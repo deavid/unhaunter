@@ -1,0 +1,17 @@
+[package]
+name = "unnavigation-core"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+repository.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bevy = { workspace = true }
+unspatial-core = { path = "../unspatial-core" }
+unboard-core = { path = "../unboard-core" }
+unrender-std = { path = "../unrender-std" }

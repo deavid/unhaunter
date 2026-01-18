@@ -1,0 +1,24 @@
+[package]
+name = "unmainmenu-plugin"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+repository.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+
+unfoundation-core = { path = "../unfoundation-core" }
+unengine-core = { path = "../unengine-core" }
+unui-core = { path = "../unui-core" }
+untypes-core = { path = "../untypes-core" }
+unsettings-core = { path = "../unsettings-core" }
+unmenu-core = { path = "../unmenu-core" }
+unprofile-core = { path = "../unprofile-core" }
+
+bevy = { workspace = true }
+bevy-persistent = { workspace = true }

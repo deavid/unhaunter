@@ -1,0 +1,23 @@
+[package]
+name = "unmaphub-plugin"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+repository.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+
+undifficulty-core = { path = "../undifficulty-core" }
+unfoundation-core = { path = "../unfoundation-core" }
+unui-core = { path = "../unui-core" }
+unevents-core = { path = "../unevents-core" }
+untypes-core = { path = "../untypes-core" }
+unmenu-core = { path = "../unmenu-core" }
+
+bevy = { workspace = true }
+bevy_platform = { workspace = true }

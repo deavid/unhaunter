@@ -1,0 +1,25 @@
+[package]
+name = "unwalkie-core"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+repository.workspace = true
+license.workspace = true
+authors.workspace = true
+homepage.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+unwalkie-types = { path = "../unwalkie-types" }
+
+unfoundation-core = { path = "../unfoundation-core" }
+unghost-core = { path = "../unghost-core" }
+untypes-core = { path = "../untypes-core" }
+ungear-core = { path = "../ungear-core" }
+
+bevy = { workspace = true }
+bevy_platform = { workspace = true }
+enum-iterator = { workspace = true }
+rand = { workspace = true }

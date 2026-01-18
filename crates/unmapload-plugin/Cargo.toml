@@ -1,0 +1,29 @@
+[package]
+name = "unmapload-plugin"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+repository.workspace = true
+license.workspace = true
+authors.workspace = true
+homepage.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+unspatial-core = { path = "../unspatial-core" }
+unbehavior = { path = "../unbehavior" }
+undifficulty-core = { path = "../undifficulty-core" }
+unboard-core = { path = "../unboard-core" }
+unlight-plugin = { path = "../unlight-plugin" }
+unevents-core = { path = "../unevents-core" }
+untypes-core = { path = "../untypes-core" }
+untiled-core = { path = "../untiled-core" }
+unrender-std = { path = "../unrender-std" }
+unmapload-core = { path = "../unmapload-core" }
+
+bevy = { workspace = true }
+bevy_asset_loader = { workspace = true }
+bevy_platform = { workspace = true }
+ndarray = { workspace = true }

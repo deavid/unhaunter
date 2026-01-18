@@ -1,0 +1,20 @@
+[package]
+name = "unfog-core"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+repository.workspace = true
+license.workspace = true
+authors.workspace = true
+homepage.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+
+unspatial-core = { path = "../unspatial-core" }
+
+bevy = { workspace = true }
+bevy_platform = { workspace = true }
+ndarray = { workspace = true }

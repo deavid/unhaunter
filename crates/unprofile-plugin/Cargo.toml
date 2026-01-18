@@ -1,0 +1,19 @@
+[package]
+name = "unprofile-plugin"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+repository.workspace = true
+license.workspace = true
+authors.workspace = true
+homepage.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bevy = { workspace = true }
+bevy-persistent = { workspace = true }
+dirs = { workspace = true }
+unprofile-core = { path = "../unprofile-core" }
+ron = { workspace = true }

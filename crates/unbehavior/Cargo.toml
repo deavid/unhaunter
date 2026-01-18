@@ -1,0 +1,22 @@
+[package]
+name = "unbehavior"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+repository.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+unspatial-core = { path = "../unspatial-core" }
+bevy = { workspace = true }
+bevy_platform = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }
+ordered-float = { workspace = true }
+fastapprox = { workspace = true }
+tiled = { workspace = true }

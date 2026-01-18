@@ -1,5 +1,5 @@
 use clap::Parser;
-use uncore::resources::cli_options::CliOptions;
+use untypes_core::cli::CliOptions;
 
 #[derive(Parser, Debug)]
 #[clap(author, version, about, long_about = None)]
@@ -17,7 +17,7 @@ fn main() {
             eprintln!("Failed to update assetidx files: {}", e);
         }
     }
-    unhaunter::app_run(CliOptions {
+    unhaunter::wasm::app_run(CliOptions {
         include_draft_maps: args.draft_maps,
     });
 }

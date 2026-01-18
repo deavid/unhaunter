@@ -1,0 +1,17 @@
+[package]
+name = "unmetrics-plugin"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+repository.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+unmetrics-core = { path = "../unmetrics-core" }
+untypes-core = { path = "../untypes-core" }
+bevy = { workspace = true }
+ordered-float = { workspace = true }
