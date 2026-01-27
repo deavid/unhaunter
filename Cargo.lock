@@ -5636,10 +5636,12 @@ checksum = "f8c1ae7cc0fdb8b842d65d127cb981574b0d2b249b74d1c7a2986863dc134f71"
 name = "unassets-core"
 version = "0.3.2-dev"
 dependencies = [
+ "anyhow",
  "bevy",
  "bevy_platform",
  "thiserror 2.0.17",
  "untypes-core",
+ "walkdir",
 ]
 
 [[package]]
@@ -5692,6 +5694,7 @@ dependencies = [
  "bevy_platform",
  "ordered-float 5.1.0",
  "rand 0.9.2",
+ "unassets-core",
  "unbehavior",
  "unboard-core",
  "undifficulty-core",
@@ -5701,7 +5704,7 @@ dependencies = [
  "ungear-core",
  "unghost-core",
  "uninteraction-core",
- "unlight-plugin",
+ "unlight-core",
  "unmapload-core",
  "unnavigation-core",
  "unpicking-core",
@@ -5872,7 +5875,7 @@ dependencies = [
  "ungearitems-core",
  "unghost-core",
  "uninteraction-core",
- "unlight-plugin",
+ "unlight-core",
  "unmetrics-core",
  "unplayer-core",
  "unprofile-core",
@@ -5932,6 +5935,7 @@ dependencies = [
  "anyhow",
  "bevy",
  "clap",
+ "unassets-core",
  "uncampaign-plugin",
  "unclassic-mode-plugin",
  "unengine-plugin",
@@ -6039,6 +6043,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "unlight-core"
+version = "0.3.2-dev"
+dependencies = [
+ "bevy",
+ "bevy_platform",
+ "ndarray",
+ "unbehavior",
+ "unfoundation-core",
+ "unspatial-core",
+]
+
+[[package]]
 name = "unlight-plugin"
 version = "0.3.2-dev"
 dependencies = [
@@ -6057,6 +6073,7 @@ dependencies = [
  "ungear-core",
  "ungearitems-core",
  "uninteraction-core",
+ "unlight-core",
  "unmetrics-core",
  "unplayer-core",
  "unrender-std",
@@ -6065,6 +6082,7 @@ dependencies = [
  "unspatial-core",
  "unthermal-core",
  "untypes-core",
+ "unui-core",
 ]
 
 [[package]]
@@ -6125,6 +6143,8 @@ version = "0.3.2-dev"
 dependencies = [
  "bevy",
  "bevy_asset_loader",
+ "bevy_platform",
+ "tiled",
 ]
 
 [[package]]
@@ -6139,7 +6159,6 @@ dependencies = [
  "unboard-core",
  "undifficulty-core",
  "unevents-core",
- "unlight-plugin",
  "unmapload-core",
  "unrender-std",
  "unspatial-core",
@@ -6240,6 +6259,7 @@ dependencies = [
  "unbehavior",
  "unevents-core",
  "unfoundation-core",
+ "unmapload-core",
  "unplayer-core",
  "unrender-std",
  "unspatial-core",
@@ -6292,7 +6312,7 @@ dependencies = [
  "unfoundation-core",
  "ungear-core",
  "uninteraction-core",
- "unlight-plugin",
+ "unlight-core",
  "unnavigation-core",
  "unplayer-core",
  "unprofile-core",
@@ -6518,6 +6538,7 @@ name = "untmxmap-plugin"
 version = "0.3.2-dev"
 dependencies = [
  "bevy",
+ "bevy-persistent",
  "bevy_platform",
  "normalize-path",
  "tiled",
@@ -6525,6 +6546,7 @@ dependencies = [
  "unboard-core",
  "unevents-core",
  "unrender-std",
+ "unsettings-core",
  "untiled-core",
  "untypes-core",
 ]
@@ -6623,7 +6645,7 @@ dependencies = [
  "ungearitems-core",
  "unghost-core",
  "uninteraction-core",
- "unlight-plugin",
+ "unlight-core",
  "unplayer-core",
  "unprofile-core",
  "unrender-std",

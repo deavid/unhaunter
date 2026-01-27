@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 
 unspatial-core = { path = "../unspatial-core" }
+unlight-core = { path = "../unlight-core" }
 unbehavior = { path = "../unbehavior" }
 undifficulty-core = { path = "../undifficulty-core" }
 unfoundation-core = { path = "../unfoundation-core" }
@@ -23,6 +24,7 @@ unrender-std = { path = "../unrender-std" }
 unplayer-core = { path = "../unplayer-core" }
 unmetrics-core = { path = "../unmetrics-core" }
 uninteraction-core = { path = "../uninteraction-core" }
+unui-core = { path = "../unui-core" }
 unfog-core = { path = "../unfog-core" }
 ungear-core = { path = "../ungear-core" }
 ungearitems-core = { path = "../ungearitems-core" }

@@ -1,17 +1,18 @@
 use super::utils::*;
-use crate::resources::light_grid::LightGrid;
-use crate::types::light::LightFieldData;
-use crate::types::prebaked_lighting_data::{LightInfo, PrebakedLightingData, WaveEdge};
 use bevy::prelude::*;
 use bevy_platform::collections::{HashMap, HashSet};
 use bevy_platform::time::Instant;
-use ndarray::{Array2, Array3};
+use ndarray::Array3;
 use std::collections::VecDeque;
 use unbehavior::behavior::Behavior;
-use unbehavior::class::Class;
 use unboard_core::resources::board_topology::{BoardCollisionField, BoardTopology};
 use unevents_core::events::board_topology_rebuild::BoardTopologyToRebuild;
-use unevents_core::events::loadlevel::MapGeometryInitializedEvent;
+use unevents_core::events::loadlevel::{LevelReadyEvent, MapGeometryInitializedEvent};
+use unlight_core::resources::light_grid::LightGrid;
+use unlight_core::types::light::LightFieldData;
+use unlight_core::types::prebaked_lighting_data::{
+    LightInfo, PrebakedLightingData, WaveEdge, WaveEdgeData,
+};
 use unspatial_core::boardposition::BoardPosition;
 use unspatial_core::position::Position;
 
@@ -23,6 +24,15 @@ pub fn init_light_grid(
         lg.light_field = Array3::from_elem(ev.map_size, LightFieldData::default());
         lg.current_exposure = 10.0;
         lg.current_exposure_accel = 0.0;
+        lg.exposure_history.clear();
+        lg.exposure_weights.clear();
+        const N: usize = 240;
+        for i in 0..N {
+            lg.exposure_history.push_back(10.0);
+            let weight =
+                0.5 * (1.0 - (2.0 * std::f32::consts::PI * i as f32 / (N as f32 - 1.0)).cos());
+            lg.exposure_weights.push(weight);
+        }
     }
 }
 
@@ -83,6 +93,43 @@ pub fn rebuild_lighting_field(
     // Apply ambient light to walls
     apply_ambient_light_to_walls(&bf, &bcf, &mut lfs);
 
+    // Diagnostic check for abrupt light cut-offs
+    let mut failure_indices = Vec::new();
+    let directions = [(0, 1, 0), (1, 0, 0), (0, -1, 0), (-1, 0, 0)];
+    for ((i, j, k), data) in lfs.indexed_iter() {
+        if data.lux > 0.1 && bcf.0[(i, j, k)].see_through {
+            let mut failed = false;
+            for &(dx, dy, dz) in &directions {
+                let ni = i as i64 + dx;
+                let nj = j as i64 + dy;
+                let nk = k as i64 + dz;
+                if is_in_bounds((ni, nj, nk), bf.map_size) {
+                    let n_idx = (ni as usize, nj as usize, nk as usize);
+                    if bcf.0[n_idx].see_through {
+                        let n_lux = lfs[n_idx].lux;
+                        if n_lux < data.lux / 10.0 || n_lux > data.lux * 10.0 {
+                            failed = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if failed {
+                failure_indices.push((i, j, k));
+            }
+        }
+    }
+    if !failure_indices.is_empty() {
+        error!(
+            "Lighting consistency check failed at {} points",
+            failure_indices.len()
+        );
+        for idx in failure_indices {
+            lfs[idx].lux += 50.0;
+            lfs[idx].color = (1.0, 0.0, 0.0); // Highlight in Red
+        }
+    }
+
     // Update final exposure and stats
     update_exposure_and_stats(&bf, &mut lg, &lfs);
 
@@ -90,6 +137,20 @@ pub fn rebuild_lighting_field(
     let tot_cnt = 4.0;
     avg_time.0 = (avg_time.0 * avg_time.1 + total_time * tot_cnt) / (avg_time.1 + tot_cnt);
     avg_time.1 += 1.0;
+}
+
+/// System to prebake lighting when the level is ready.
+pub fn prebake_lighting_on_level_ready(
+    bf: Res<BoardTopology>,
+    mut bcf: ResMut<BoardCollisionField>,
+    mut lg: ResMut<LightGrid>,
+    mut ev: MessageReader<LevelReadyEvent>,
+    qt: Query<(Entity, &Position, &Behavior)>,
+) {
+    for _ in ev.read() {
+        unrender_std::utils::collision::rebuild_collision_data(&bf, &mut bcf, &qt);
+        prebake_lighting_field(&bf, &bcf, &mut lg, &qt);
+    }
 }
 
 /// Computes the prebaked lighting field for a map.
@@ -114,10 +175,13 @@ pub fn prebake_lighting_field(
     for (entity, pos, behavior) in qt.iter() {
         let board_pos = pos.to_board_position();
         let idx = board_pos.ndidx();
-        let is_door = behavior.key_cvo().class == Class::Door;
 
-        if is_door {
+        if behavior.p.is_door {
             lg.prebaked_metadata.doors.push(entity);
+        }
+
+        if behavior.p.is_breaker {
+            lg.prebaked_metadata.breakers.push(entity);
         }
 
         // Check if this entity emits light
@@ -182,7 +246,7 @@ pub fn prebake_lighting_field(
 
     // Track statistics
     let mut _propagated_tiles = 0;
-    let mut _wave_edges_count = 0;
+    lg.prebaked_wave_edges = Vec::new();
 
     // Define neighbor directions
     let directions = [
@@ -250,19 +314,23 @@ pub fn prebake_lighting_field(
                     .unwrap()
                     .clone();
                 // Mark the current position as a wave edge with history
-                prebaked[pos.ndidx()].wave_edge = Some(WaveEdge {
-                    src_light_lux,
-                    distance_travelled,
-                    current_pos: (pos.x as f32, pos.y as f32, pos.z as f32),
-                    iir_mean_pos: (pos_mid.x as f32, pos_mid.y as f32, pos_mid.z as f32),
-                    iir_mean_iir_mean_pos: (
-                        pos_last.x as f32,
-                        pos_last.y as f32,
-                        pos_last.z as f32,
-                    ),
+                lg.prebaked_wave_edges.push(WaveEdgeData {
+                    position: pos.clone(),
+                    source_id,
+                    lux: src_light_lux / (distance_travelled * distance_travelled),
+                    color,
+                    wave_edge: WaveEdge {
+                        src_light_lux,
+                        distance_travelled,
+                        current_pos: (pos.x as f32, pos.y as f32, pos.z as f32),
+                        iir_mean_pos: (pos_mid.x as f32, pos_mid.y as f32, pos_mid.z as f32),
+                        iir_mean_iir_mean_pos: (
+                            pos_last.x as f32,
+                            pos_last.y as f32,
+                            pos_last.z as f32,
+                        ),
+                    },
                 });
-
-                _wave_edges_count += 1;
 
                 // If it's the edge, it's because we stopped here. So we stop.
                 continue;
@@ -308,12 +376,10 @@ pub fn prebake_lighting_field(
     }
 
     // Create a HashSet of all source IDs
-    let all_source_ids: HashSet<u32> = visited_by_source.keys().copied().collect();
+    let _all_source_ids: HashSet<u32> = visited_by_source.keys().copied().collect();
 
     // Store the prebaked data in LightGrid
     lg.prebaked_lighting = prebaked;
-    // Pass the HashSet of all source IDs to find_wave_edge_tiles
-    lg.prebaked_wave_edges = find_wave_edge_tiles(bf, lg, &all_source_ids);
 
     // Call prebake_propagation_data
     prebake_propagation_data(bf, bcf, lg);
@@ -328,11 +394,12 @@ pub fn prebake_lighting_field(
 fn prebake_propagation_data(bf: &BoardTopology, bcf: &BoardCollisionField, lg: &mut LightGrid) {
     let map_size = bf.map_size;
 
-    // Create and initialize the vector of Array2
-    lg.prebaked_propagation = vec![
-        Array2::from_elem((map_size.0, map_size.1), [false; 4]);
-        lg.prebaked_metadata.light_sources.len() + 1
-    ];
+    // Create and initialize the vector of Array3
+    lg.prebaked_propagation =
+        vec![
+            Array3::from_elem((map_size.0, map_size.1, map_size.2), [false; 4]);
+            lg.prebaked_metadata.light_sources.len() + 1
+        ];
 
     // Second pass - compute allowed propagation directions for each light source
     for (source_entity, source_idx) in &lg.prebaked_metadata.light_sources {
@@ -389,8 +456,7 @@ fn prebake_propagation_data(bf: &BoardTopology, bcf: &BoardCollisionField, lg: &
                     distance_field[n_idx] = new_distance;
 
                     // Mark that we can propagate from pos in direction dir_idx
-                    lg.prebaked_propagation[source_id as usize][(pos.x as usize, pos.y as usize)]
-                        [dir_idx] = true;
+                    lg.prebaked_propagation[source_id as usize][pos.ndidx()][dir_idx] = true;
 
                     queue.push_front(neighbor_pos.clone());
                 }

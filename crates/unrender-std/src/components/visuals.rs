@@ -18,6 +18,23 @@ impl Default for LightSensitive {
     }
 }
 
+/// Component that stores the upscale factor of the asset (e.g., 3.0 for zoom03x).
+/// Used to downscale the Transform so the object maintains its intended size.
+#[derive(Component, Debug, Clone, Copy, Reflect)]
+pub struct ResolutionFactor(pub f32);
+
+impl Default for ResolutionFactor {
+    fn default() -> Self {
+        Self(1.0)
+    }
+}
+
+impl ResolutionFactor {
+    pub fn ratio(&self) -> f32 {
+        1.0 / self.0
+    }
+}
+
 /// Component that gives the renderer information about how to render the ghost implementation.
 #[derive(Component, Debug, Clone, Copy, Reflect, Default)]
 pub struct SpectralClarity {
@@ -147,11 +164,21 @@ impl Default for Ethereal {
 }
 
 /// Component that identifies an entity as a light viewer (usually the player's eyes).
-#[derive(Component, Clone, Copy, Debug, Default, Reflect)]
+#[derive(Component, Clone, Copy, Debug, Reflect)]
 pub struct Viewer {
     pub id: usize,
     pub health: f32,
     pub sanity: f32,
+}
+
+impl Default for Viewer {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            health: 100.0,
+            sanity: 100.0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Reflect, Default)]
