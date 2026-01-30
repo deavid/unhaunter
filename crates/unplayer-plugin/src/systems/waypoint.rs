@@ -11,9 +11,10 @@ use unnavigation_core::components::waypoint::{
     Waypoint, WaypointOwner, WaypointQueue, WaypointType,
 };
 use unnavigation_core::pathfinding::Pathfinder;
-use unplayer_core::resources::PlayerInput;
+use unplayer_core::components::{MainPlayer, PlayerInput};
 use unrender_std::components::game::GameSprite;
-use unrender_std::utils::perspective;
+use unrender_std::resources::visibility_data::VisibilityData;
+use unspatial_core::perspective;
 use unspatial_core::position::Position;
 use unui_core::resources::MouseVisibility;
 
@@ -26,8 +27,8 @@ pub(crate) fn waypoint_creation_system(
     mut commands: Commands,
     q_window: Query<&Window, With<PrimaryWindow>>,
     q_camera: Query<(&Camera, &GlobalTransform), With<GCameraArena>>,
-    q_player: Query<(Entity, &Position), With<PlayerSprite>>,
-    mut q_player_queue: Query<&mut WaypointQueue, With<PlayerSprite>>,
+    q_player: Query<(Entity, &Position, &VisibilityData), (With<PlayerSprite>, With<MainPlayer>)>,
+    mut q_player_queue: Query<&mut WaypointQueue, (With<PlayerSprite>, With<MainPlayer>)>,
     q_existing_waypoints: Query<Entity, (With<Waypoint>, With<WaypointOwner>)>,
     q_interactives: Query<(
         Entity,
@@ -47,11 +48,11 @@ pub(crate) fn waypoint_creation_system(
         return;
     }
 
-    let Ok((player_entity, player_pos)) = q_player.single() else {
+    let Some((player_entity, player_pos, visibility_data)) = q_player.iter().next() else {
         return;
     };
 
-    let Ok(mut waypoint_queue) = q_player_queue.single_mut() else {
+    let Some(mut waypoint_queue) = q_player_queue.iter_mut().next() else {
         return;
     };
 
@@ -129,6 +130,7 @@ pub(crate) fn waypoint_creation_system(
                     interactive_entity,
                     &mut waypoint_queue,
                     &pathfinder,
+                    visibility_data,
                 );
             }
             interactive_clicked = true;
@@ -147,47 +149,45 @@ pub(crate) fn waypoint_creation_system(
             return;
         };
 
-        // Convert cursor position to world coordinates
-        if let Some(target) =
+        let Some(target) =
             perspective::screen_to_world(cursor_pos, player_pos.z, camera, camera_transform)
-        {
-            debug!("Ground click detected at {:?}", target);
+        else {
+            return;
+        };
 
-            // First check if the click is in a stairs area
-            if let Some((
-                _stair_entity,
-                _stair_pos,
-                _stair_component,
-                _behavior,
+        // Ground clicks should clear existing waypoints
+        clear_player_waypoints(
+            &mut commands,
+            &q_existing_waypoints,
+            player_entity,
+            &mut waypoint_queue,
+        );
+
+        // Check if there are stairs near the clicked point
+        if let Some((_stair_entity, _stair_pos, _stairs, _behavior, start_waypoint, end_waypoint)) =
+            detect_stair_area(target, &q_stairs)
+        {
+            // Found stairs - create stair waypoints for traversal
+            create_stair_waypoints(
+                &mut commands,
+                &q_existing_waypoints,
+                player_entity,
                 start_waypoint,
                 end_waypoint,
-            )) = detect_stair_area(target, &q_stairs)
-            {
-                debug!(
-                    "Stair area detected! Creating waypoints from {:?} to {:?}",
-                    start_waypoint, end_waypoint
-                );
-                // Create stair traversal waypoints
-                create_stair_waypoints(
-                    &mut commands,
-                    &q_existing_waypoints,
-                    player_entity,
-                    start_waypoint,
-                    end_waypoint,
-                    &mut waypoint_queue,
-                );
-            } else {
-                // Use pathfinding to create a sequence of waypoints
-                create_pathfinding_waypoints(
-                    &mut commands,
-                    &q_existing_waypoints,
-                    player_entity,
-                    *player_pos,
-                    target,
-                    &mut waypoint_queue,
-                    &pathfinder,
-                );
-            }
+                &mut waypoint_queue,
+            );
+        } else {
+            // Use pathfinding to create a sequence of waypoints
+            create_pathfinding_waypoints(
+                &mut commands,
+                &q_existing_waypoints,
+                player_entity,
+                *player_pos,
+                target,
+                &mut waypoint_queue,
+                &pathfinder,
+                visibility_data,
+            );
         }
     }
 }
@@ -196,7 +196,10 @@ pub(crate) fn waypoint_creation_system(
 /// Replaces the old click-to-move update system.
 pub(crate) fn waypoint_following_system(
     mut commands: Commands,
-    q_player: Query<(Entity, &Position, &WaypointQueue), With<PlayerSprite>>,
+    mut q_player: Query<
+        (Entity, &Position, &WaypointQueue, &mut PlayerInput),
+        (With<PlayerSprite>, With<MainPlayer>),
+    >,
     q_waypoints: Query<(&Position, &Waypoint), (With<WaypointOwner>, Without<PlayerSprite>)>,
     q_interactives: Query<(
         Entity,
@@ -205,12 +208,11 @@ pub(crate) fn waypoint_following_system(
         &Behavior,
         Option<&unbehavior::components::RoomState>,
     )>,
-    mut player_input: ResMut<PlayerInput>,
     mut interactive_stuff: InteractiveStuff,
     mut ev_room: MessageWriter<RoomChangedEvent>,
     mut ev_npc: MessageWriter<NpcHelpEvent>,
 ) {
-    for (player_entity, player_pos, waypoint_queue) in q_player.iter() {
+    for (player_entity, player_pos, waypoint_queue, mut player_input) in q_player.iter_mut() {
         if let Some(current_waypoint_entity) = waypoint_queue.next() {
             if let Ok((waypoint_pos, waypoint)) = q_waypoints.get(current_waypoint_entity) {
                 let current = Vec2::new(player_pos.x, player_pos.y);
@@ -350,6 +352,7 @@ fn create_pathfinding_waypoints(
     target_pos: Position,
     waypoint_queue: &mut WaypointQueue,
     pathfinder: &Pathfinder,
+    visibility_data: &VisibilityData,
 ) {
     // Clear existing waypoints first
     clear_player_waypoints(
@@ -360,7 +363,7 @@ fn create_pathfinding_waypoints(
     );
 
     // Use pathfinding to get a sequence of board positions
-    let path = pathfinder.find_path(start_pos, target_pos);
+    let path = pathfinder.find_path(start_pos, target_pos, visibility_data);
 
     if path.is_empty() {
         debug!("No path found from {:?} to {:?}", start_pos, target_pos);
@@ -402,6 +405,7 @@ fn create_pathfinding_waypoints_to_interaction(
     interaction_target: Entity,
     waypoint_queue: &mut WaypointQueue,
     pathfinder: &Pathfinder,
+    visibility_data: &VisibilityData,
 ) {
     // Clear existing waypoints first
     clear_player_waypoints(
@@ -412,7 +416,7 @@ fn create_pathfinding_waypoints_to_interaction(
     );
 
     // Use pathfinding to get a sequence of board positions (treating target as walkable)
-    let path = pathfinder.find_path_to_interactive(start_pos, target_pos);
+    let path = pathfinder.find_path_to_interactive(start_pos, target_pos, visibility_data);
 
     if path.is_empty() {
         debug!("No path found from {:?} to {:?}", start_pos, target_pos);

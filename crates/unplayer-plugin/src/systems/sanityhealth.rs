@@ -8,7 +8,7 @@ use undifficulty_core::current_difficulty::CurrentDifficulty;
 use unfoundation_core::types::grade::Grade;
 use unfoundation_core::utils::time::PrintingTimer;
 use unlight_core::resources::light_grid::LightGrid;
-use unplayer_core::resources::game_config::GameConfig;
+use unplayer_core::components::MainPlayer;
 use unprofile_core::profile::PlayerProfileData;
 use unrender_std::utils::light::lerp_color;
 use unsound_core::resources::SoundGrid;
@@ -20,13 +20,15 @@ use unui_core::components::game_ui::DamageBackground;
 
 const DEBUG_PLAYER: bool = false;
 
-#[derive(Default)]
-struct MeanSound(f32);
+pub(crate) fn calculate_sanity(crazyness: f32) -> f32 {
+    const LINEAR: f32 = 30.0;
+    const SCALE: f32 = 100.0;
+    (SCALE * LINEAR) / ((crazyness + LINEAR * LINEAR).max(0.01).sqrt())
+}
 
 fn lose_sanity(
     time: Res<Time>,
     mut timer: Local<PrintingTimer>,
-    mut mean_sound: Local<MeanSound>,
     mut qp: Query<(&mut PlayerSprite, &Position)>,
     _bf: Res<BoardTopology>,
     _bcf: Res<BoardCollisionField>,
@@ -63,27 +65,27 @@ fn lose_sanity(
         }
         const MASS: f32 = 10.0;
         if roomdb.room_tiles.contains_key(&bpos) {
-            mean_sound.0 =
-                ((sound * dt + mean_sound.0 * MASS) / (MASS + dt)).clamp(0.00000001, 100000.0);
+            ps.mean_sound =
+                ((sound * dt + ps.mean_sound * MASS) / (MASS + dt)).clamp(0.00000001, 100000.0);
         } else {
             // prevent sanity from being lost outside of the location.
-            mean_sound.0 /= 1.8_f32.powf(dt);
+            ps.mean_sound /= 1.8_f32.powf(dt);
         }
-        let crazy = lux.max(0.00001).recip() / f_temp * f_temp2 * mean_sound.0 * 10.0
-            + mean_sound.0 / f_temp * f_temp2;
-        let sanity_recover: f32 = if ps.sanity() < difficulty.0.max_recoverable_sanity {
+        let crazy = lux.max(0.00001).recip() / f_temp * f_temp2 * ps.mean_sound * 10.0
+            + ps.mean_sound / f_temp * f_temp2;
+        let sanity_recover: f32 = if ps.sanity < difficulty.0.max_recoverable_sanity {
             4.0 / 100.0 / difficulty.0.sanity_drain_rate
         } else {
             0.0
         };
         ps.crazyness +=
             (crazy.clamp(0.000000001, 10000000.0).sqrt() * 0.2 * difficulty.0.sanity_drain_rate
-                - sanity_recover * ps.crazyness / (1.0 + mean_sound.0 * 10.0))
+                - sanity_recover * ps.crazyness / (1.0 + ps.mean_sound * 10.0))
                 * dt;
         if ps.crazyness < 0.0 {
             ps.crazyness = 0.0;
         }
-        ps.mean_sound = mean_sound.0;
+        ps.sanity = calculate_sanity(ps.crazyness);
         if ps.health < 100.0 && ps.health > 0.0 {
             ps.health += (0.1 * dt + (1.0 - ps.health / 100.0) * dt * 10.0)
                 * difficulty.0.health_recovery_rate;
@@ -92,7 +94,7 @@ fn lose_sanity(
             ps.health = 100.0;
         }
         if timer.just_finished() && DEBUG_PLAYER {
-            dbg!(ps.sanity(), mean_sound.0, ps.health);
+            dbg!(ps.sanity, ps.mean_sound, ps.health);
         }
     }
 }
@@ -100,39 +102,36 @@ fn lose_sanity(
 fn recover_sanity(
     time: Res<Time>,
     mut qp: Query<&mut PlayerSprite>,
-    gc: Res<GameConfig>,
     mut timer: Local<PrintingTimer>,
     // Access the difficulty settings
     difficulty: Res<CurrentDifficulty>,
 ) {
-    // Current player recovers sanity while in the truck.
+    // Players recover sanity while in the truck.
     let dt = time.delta_secs();
     timer.tick(time.delta());
     for mut ps in &mut qp {
-        if ps.id == gc.player_id {
-            // --- Gradual Health Recovery --- Health points recovered per second
-            const HEALTH_RECOVERY_RATE: f32 = 2.0;
-            if ps.health < 100.0 {
-                ps.health += HEALTH_RECOVERY_RATE * dt;
+        // --- Gradual Health Recovery --- Health points recovered per second
+        const HEALTH_RECOVERY_RATE: f32 = 2.0;
+        if ps.health < 100.0 {
+            ps.health += HEALTH_RECOVERY_RATE * dt;
 
-                // Clamp health to a maximum of 100%
-                ps.health = ps.health.min(100.0);
-            }
-            if ps.sanity() < difficulty.0.max_recoverable_sanity {
-                ps.crazyness /= 1.07_f32.powf(dt);
-            } else {
-                ps.crazyness /= 1.005_f32.powf(dt);
-            }
-            if timer.just_finished() {
-                dbg!(ps.sanity());
-            }
+            // Clamp health to a maximum of 100%
+            ps.health = ps.health.min(100.0);
+        }
+        if ps.sanity < difficulty.0.max_recoverable_sanity {
+            ps.crazyness /= 1.07_f32.powf(dt);
+        } else {
+            ps.crazyness /= 1.005_f32.powf(dt);
+        }
+        ps.sanity = calculate_sanity(ps.crazyness);
+        if timer.just_finished() {
+            dbg!(ps.sanity);
         }
     }
 }
 
 fn visual_health(
-    qp: Query<&PlayerSprite>,
-    gc: Res<GameConfig>,
+    qp: Query<&PlayerSprite, With<MainPlayer>>,
     mut qb: Query<(
         Option<&mut ImageNode>,
         &mut BackgroundColor,
@@ -140,11 +139,8 @@ fn visual_health(
     )>,
 ) {
     for player in &qp {
-        if player.id != gc.player_id {
-            continue;
-        }
         let health = (player.health.clamp(0.0, 100.0) / 100.0).clamp(0.0, 1.0);
-        let crazyness = (1.0 - player.sanity() / 100.0).clamp(0.0, 1.0);
+        let crazyness = (1.0 - player.sanity / 100.0).clamp(0.0, 1.0);
         for (mut o_uiimage, mut bgcolor, dmg) in &mut qb {
             let rhealth = (1.0 - health).powf(dmg.exp);
             let crazyness = crazyness.powf(dmg.exp);

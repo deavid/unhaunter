@@ -4,8 +4,7 @@ use undifficulty_core::current_difficulty::CurrentDifficulty;
 use ungear_core::components::playergear::PlayerGear;
 use ungear_core::types::GearKind;
 use unghost_core::components::ghost_sprite::GhostSprite;
-use unplayer_core::components::PlayerSprite;
-use unplayer_core::resources::game_config::GameConfig;
+use unplayer_core::components::MainPlayer;
 use unspatial_core::position::Position;
 use untypes_core::states::{AppState, GameState};
 use unwalkie_core::events::WalkieEvent;
@@ -16,9 +15,8 @@ use unwalkie_core::resources::WalkiePlay;
 /// Uses a stopwatch to avoid spamming the reminder and only warns within the first minute inside.
 fn player_forgot_equipment(
     mut walkie_play: ResMut<WalkiePlay>,
-    qp: Query<(&PlayerSprite, &Position, &PlayerGear)>,
+    qp: Query<(&Position, &PlayerGear), With<MainPlayer>>,
     roomdb: Res<RoomDB>,
-    gc: Res<GameConfig>,
     mut stopwatch: Local<Stopwatch>,
     app_state: Res<State<AppState>>,
     game_state: Res<State<GameState>>,
@@ -40,27 +38,26 @@ fn player_forgot_equipment(
         return;
     }
     // Find the active player's position
-    let Some((player_pos, player_gear)) = qp.iter().find_map(|(player, pos, gear)| {
-        if player.id == gc.player_id {
-            Some((*pos, gear))
-        } else {
-            None
-        }
-    }) else {
-        return;
-    };
-    let player_bpos = player_pos.to_board_position();
+    let mut any_player_inside_without_gear = false;
+    for (player_pos, player_gear) in qp.iter() {
+        let player_bpos = player_pos.to_board_position();
 
-    if roomdb.room_tiles.get(&player_bpos).is_none() {
-        // Player is not inside the location, no need to remind them.
+        if roomdb.room_tiles.get(&player_bpos).is_some() {
+            if player_gear.right_hand.is_some() {
+                // At least one player has an item, no need to remind anyone.
+                walkie_play.mark(WalkieEvent::GearInVan, time.elapsed_secs_f64());
+                stopwatch.reset();
+                return;
+            }
+            any_player_inside_without_gear = true;
+        }
+    }
+
+    if !any_player_inside_without_gear {
         stopwatch.reset();
         return;
     }
-    if player_gear.right_hand.is_some() {
-        // Player has an item, no need to remind them.
-        walkie_play.mark(WalkieEvent::GearInVan, time.elapsed_secs_f64());
-        return;
-    }
+
     stopwatch.tick(time.delta());
     if stopwatch.elapsed().as_secs_f32() < 1.0 {
         // Wait before reminding the player.
@@ -77,10 +74,9 @@ fn player_forgot_equipment(
 /// Only triggers if the player is inside the location and the ghost's rage is high but not yet hunting.
 fn ghost_near_hunt(
     mut walkie_play: ResMut<WalkiePlay>,
-    qp: Query<(&PlayerSprite, &Position, &PlayerGear)>,
+    qp: Query<(&Position, &PlayerGear), With<MainPlayer>>,
     roomdb: Res<RoomDB>,
     difficulty: Res<CurrentDifficulty>,
-    gc: Res<GameConfig>,
     q_ghost: Query<&GhostSprite>,
     q_gear: Query<&GearKind>,
     time: Res<Time>,
@@ -90,44 +86,38 @@ fn ghost_near_hunt(
         return;
     }
     // Find the active player's position and gear
-    let Some((player_pos, player_gear)) = qp.iter().find_map(|(player, pos, gear)| {
-        if player.id == gc.player_id {
-            Some((*pos, gear))
-        } else {
-            None
-        }
-    }) else {
-        return;
-    };
+    for (player_pos, player_gear) in qp.iter() {
+        // If player has RepellentFlask, disable this system
+        let check_gear = |entity: Entity| -> bool {
+            if let Ok(kind) = q_gear.get(entity) {
+                *kind == GearKind::RepellentFlask
+            } else {
+                false
+            }
+        };
 
-    // If player has RepellentFlask, disable this system
-    let check_gear = |entity: Entity| -> bool {
-        if let Ok(kind) = q_gear.get(entity) {
-            *kind == GearKind::RepellentFlask
-        } else {
-            false
-        }
-    };
+        let has_repellent = player_gear.left_hand.map(check_gear).unwrap_or(false)
+            || player_gear.right_hand.map(check_gear).unwrap_or(false)
+            || player_gear.inventory.iter().any(|&e| check_gear(e));
 
-    let has_repellent = player_gear.left_hand.map(check_gear).unwrap_or(false)
-        || player_gear.right_hand.map(check_gear).unwrap_or(false)
-        || player_gear.inventory.iter().any(|&e| check_gear(e));
-
-    if has_repellent {
-        return;
-    }
-
-    let player_bpos = player_pos.to_board_position();
-
-    if roomdb.room_tiles.get(&player_bpos).is_none() {
-        // Player is not inside the location, no need to tell them.
-        return;
-    }
-    for ghost in q_ghost.iter() {
-        if (ghost.rage > ghost.rage_limit * 0.8) && !ghost.hunt_warning_active && !ghost.hunt_target
-        {
-            walkie_play.set(WalkieEvent::GhostNearHunt, time.elapsed_secs_f64());
+        if has_repellent {
             return;
+        }
+
+        let player_bpos = player_pos.to_board_position();
+
+        if roomdb.room_tiles.get(&player_bpos).is_none() {
+            // Player is not inside the location, no need to tell them.
+            continue;
+        }
+        for ghost in q_ghost.iter() {
+            if (ghost.rage > ghost.rage_limit * 0.8)
+                && !ghost.hunt_warning_active
+                && !ghost.hunt_target
+            {
+                walkie_play.set(WalkieEvent::GhostNearHunt, time.elapsed_secs_f64());
+                return;
+            }
         }
     }
 }

@@ -4,8 +4,10 @@ use bevy::window::WindowResolution;
 use std::time::Duration;
 use uncampaign_plugin::plugin::UnhaunterCampaignPlugin;
 use unclassic_mode_plugin::plugin::ClassicModePlugin;
+use undifficulty_core::plugin::UnhaunterDifficultyPlugin;
 use unengine_plugin::plugin::UnhaunterEnginePlugin;
 use unfog_plugin::plugin::UnhaunterFogPlugin;
+use unfps_plugin::plugin::UnhaunterFpsPlugin;
 use ungear_plugin::plugin::UnhaunterGearPlugin;
 use ungearitems_plugin::plugin::UnhaunterGearItemsPlugin;
 use unghost_plugin::plugin::UnhaunterGhostPlugin;
@@ -23,7 +25,6 @@ use unpicking_plugin::plugin::CustomSpritePickingPlugin;
 use unplayer_plugin::plugin::UnhaunterPlayerPlugin;
 use unprofile_plugin::plugin::UnhaunterProfilePlugin;
 use unrender_plugin::plugin::UnhaunterRenderPlugin;
-use unroot_plugin::plugin::UnhaunterRootPlugin;
 use unsettings_plugin::plugin::UnhaunterSettingsPlugin;
 use unsound_plugin::plugin::SoundPlugin;
 use unsummary_plugin::plugin::UnhaunterSummaryPlugin;
@@ -32,6 +33,7 @@ use untmxmap_plugin::plugin::UnhaunterTmxMapPlugin;
 use untruck_plugin::plugin::UnhaunterTruckPlugin;
 use untypes_core::cli::CliOptions;
 use untypes_core::platform::plt;
+use unui_plugin::plugin::UnhaunterUiPlugin;
 use unwalkie_plugin::plugin::UnhaunterWalkiePlugin;
 
 pub fn app_run(cli_options: CliOptions) {
@@ -66,8 +68,10 @@ pub fn app_run(cli_options: CliOptions) {
     app.add_plugins(CustomSpritePickingPlugin);
 
     app.add_plugins((
+        UnhaunterFpsPlugin,
         UnhaunterSettingsPlugin,
-        UnhaunterRootPlugin,
+        UnhaunterDifficultyPlugin,
+        UnhaunterUiPlugin,
         UnhaunterEnginePlugin,
         UnmetricsPlugin,
         ThermalPlugin,

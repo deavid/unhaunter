@@ -1,7 +1,7 @@
 use crate::components::walk_target_indicator::WalkTargetIndicator;
 use bevy::prelude::*;
 use unnavigation_core::components::move_to::MoveToTarget;
-use unplayer_core::components::PlayerSprite;
+use unplayer_core::components::{MainPlayer, PlayerSprite};
 use unspatial_core::position::Position;
 
 /// System that manages the walk target indicator.
@@ -9,16 +9,23 @@ use unspatial_core::position::Position;
 /// and despawns it when the MoveToTarget component is removed.
 pub(crate) fn manage_walk_target_indicator(
     mut commands: Commands,
-    player_query: Query<&MoveToTarget, (With<PlayerSprite>, Without<WalkTargetIndicator>)>,
+    player_query: Query<
+        &MoveToTarget,
+        (
+            With<PlayerSprite>,
+            With<MainPlayer>,
+            Without<WalkTargetIndicator>,
+        ),
+    >,
     mut indicator_query: Query<(Entity, &mut Position), With<WalkTargetIndicator>>,
-    move_target_exists_query: Query<&MoveToTarget, With<PlayerSprite>>,
+    move_target_exists_query: Query<&MoveToTarget, (With<PlayerSprite>, With<MainPlayer>)>,
 ) {
     let has_move_target = move_target_exists_query.iter().next().is_some();
     let indicator_exists = indicator_query.iter().next().is_some();
 
     if has_move_target && !indicator_exists {
         // Player has a move target but no indicator exists - spawn one
-        if let Ok(move_target) = player_query.single() {
+        if let Some(move_target) = player_query.iter().next() {
             let target_position = move_target.position;
 
             commands
@@ -41,8 +48,8 @@ pub(crate) fn manage_walk_target_indicator(
         }
     } else if has_move_target && indicator_exists {
         // Player has a move target and the indicator exists - update indicator's position
-        if let Ok(move_target) = move_target_exists_query.single()
-            && let Ok((_indicator_entity, mut indicator_position)) = indicator_query.single_mut()
+        if let Some(move_target) = move_target_exists_query.iter().next()
+            && let Some((_, mut indicator_position)) = indicator_query.iter_mut().next()
         {
             indicator_position.x = move_target.position.x;
             indicator_position.y = move_target.position.y;

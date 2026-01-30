@@ -62,6 +62,15 @@ impl LightData {
         sq_m.sqrt()
     }
 
+    pub fn max(&self, other: &Self) -> Self {
+        Self {
+            visible: self.visible.max(other.visible),
+            red: self.red.max(other.red),
+            infrared: self.infrared.max(other.infrared),
+            ultraviolet: self.ultraviolet.max(other.ultraviolet),
+        }
+    }
+
     pub fn normalize(&self) -> Self {
         let mag = self.magnitude() + 1.0;
         Self {
@@ -69,6 +78,15 @@ impl LightData {
             red: self.red / mag,
             infrared: self.infrared / mag,
             ultraviolet: self.ultraviolet / mag,
+        }
+    }
+
+    pub fn scale(&self, factor: f32) -> Self {
+        Self {
+            visible: self.visible * factor,
+            red: self.red * factor,
+            infrared: self.infrared * factor,
+            ultraviolet: self.ultraviolet * factor,
         }
     }
 }

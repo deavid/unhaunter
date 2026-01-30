@@ -16,6 +16,8 @@ members = [
     "crates/undifficulty-core",
     "crates/unfog-plugin",
     "crates/unfog-core",
+    "crates/unfps-core",
+    "crates/unfps-plugin",
     "crates/ungear-core",
     "crates/ungear-plugin",
     "crates/ungearitems-core",
@@ -48,7 +50,6 @@ members = [
     "crates/unprofile-plugin",
     "crates/unrender-std",
     "crates/unrender-plugin",
-    "crates/unroot-plugin",
     "crates/unsettings-core",
     "crates/unsettings-plugin",
     "crates/unspatial-core",
@@ -117,7 +118,6 @@ bevy_asset_loader = { version = "0.24.0", features = ["2d"] }
 bevy_math = "0.17"
 bevy-persistent = { version = "0.9", features = ["all"] }
 bevy_platform = "0.17"
-bevy_framepace = "0.20"
 bevy_dylib = "0.17"
 bevy_picking = "0.17"
 ndarray = "0.17"
@@ -154,6 +154,7 @@ uncampaign-plugin = { path = "crates/uncampaign-plugin" }
 unclassic-mode-plugin = { path = "crates/unclassic-mode-plugin" }
 unengine-plugin = { path = "crates/unengine-plugin" }
 unfog-plugin = { path = "crates/unfog-plugin" }
+unfps-plugin = { path = "crates/unfps-plugin" }
 ungear-plugin = { path = "crates/ungear-plugin" }
 ungearitems-plugin = { path = "crates/ungearitems-plugin" }
 unghost-plugin = { path = "crates/unghost-plugin" }
@@ -175,10 +176,11 @@ unsound-plugin = { path = "crates/unsound-plugin" }
 unrender-plugin = { path = "crates/unrender-plugin" }
 unmanual-plugin = { path = "crates/unmanual-plugin" }
 unpicking-plugin = { path = "crates/unpicking-plugin" }
-unroot-plugin = { path = "crates/unroot-plugin" }
 untruck-plugin = { path = "crates/untruck-plugin" }
 unwalkie-plugin = { path = "crates/unwalkie-plugin" }
 untmxmap-plugin = { path = "crates/untmxmap-plugin" }
+unui-plugin = { path = "crates/unui-plugin" }
+undifficulty-core = { path = "crates/undifficulty-core" }
 
 [[bin]]
 name = "unhaunter_game"

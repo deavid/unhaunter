@@ -4,7 +4,6 @@ use bevy_persistent::Persistent;
 use unboard_core::components::mapcolor::MapColor;
 use unevents_core::events::sound::SoundEvent;
 use unfoundation_core::types::gear::{Hand, VisualKey};
-use ungear_core::assets::GearAssets;
 use ungear_core::components::core::GearSprite;
 use ungear_core::components::core::StatusText;
 use ungear_core::components::deployedgear::DeployedGear;
@@ -14,12 +13,12 @@ use ungear_core::resources::spawner::GearSpawnerRegistry;
 use ungear_core::types::gear::GearKind;
 use uninteraction_core::interaction::Triggered;
 use unplayer_core::components::{Inventory, InventoryNext, InventoryStats};
-use unplayer_core::resources::PlayerState;
+use unrender_std::assets::GearAssets;
 use unrender_std::components::game::GameSprite;
 use unrender_std::components::sprite_layer::SpriteLayer;
 use unrender_std::resources::sprite_registry::SpriteRegistry;
-use unrender_std::utils::perspective;
 use unsettings_core::audio::{AudioSettings, SoundOutput};
+use unspatial_core::perspective;
 use unspatial_core::position::Position;
 use untags_core::tags::PlayerTag;
 use untypes_core::states::{AppState, GameState};
@@ -108,7 +107,6 @@ fn sound_playback_system(
 fn keyboard_gear(
     _keyboard_input: Res<ButtonInput<KeyCode>>,
     mut _q_gear: Query<&mut PlayerGear, With<PlayerTag>>,
-    _player_state: Res<PlayerState>,
     _looking_gear: Res<LookingGear>,
 ) {
     // TODO: Implement using Entity-based gear

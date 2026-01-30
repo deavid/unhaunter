@@ -2,6 +2,10 @@
 
 struct CustomMaterial {
     color: vec4<f32>,
+    ctl: vec4<f32>,
+    ctr: vec4<f32>,
+    cbl: vec4<f32>,
+    cbr: vec4<f32>,
     ambient_color: vec4<f32>,
     gamma: f32,
     gtl: f32,
@@ -176,25 +180,29 @@ fn fragment(
     let d2_br = max(0.0001, (Lx+0.5)*(Lx+0.5) + (Ly-0.5)*(Ly-0.5)); // Bottom
     let d2_bl = max(0.0001, (Lx+0.5)*(Lx+0.5) + (Ly+0.5)*(Ly+0.5)); // Left
 
-    // Inverse distance weighting (IDW) with power 2
-    let w_c = 1.0 / d2_c;
-    let w_tr = 1.0 / d2_tr;
-    let w_tl = 1.0 / d2_tl;
-    let w_br = 1.0 / d2_br;
-    let w_bl = 1.0 / d2_bl;
+    // --- Improved Smooth Bilinear + Center Bump ---
+    // Calculate weights for standard bilinear interpolation on the 4 corners.
+    // Lxc and Lyc are in range [-0.5, 0.5] inside the floor diamond.
+    let Lxc = clamp(Lx, -0.5, 0.5);
+    let Lyc = clamp(Ly, -0.5, 0.5);
 
-    let w_sum = w_c + w_tr + w_tl + w_br + w_bl;
+    // Standard bilinear weights for a square grid:
+    // Top (gtl): Lx=0.5, Ly=-0.5
+    // Right (gtr): Lx=0.5, Ly=0.5
+    // Left (gbl): Lx=-0.5, Ly=-0.5
+    // Bottom (gbr): Lx=-0.5, Ly=0.5
+    let w_tl = (0.5 + Lxc) * (0.5 - Lyc);
+    let w_tr = (0.5 + Lxc) * (0.5 + Lyc);
+    let w_bl = (0.5 - Lxc) * (0.5 - Lyc);
+    let w_br = (0.5 - Lxc) * (0.5 + Lyc);
 
-    // Weights are assigned to Rust variables:
-    // gtl -> Top
-    // gtr -> Right
-    // gbl -> Left
-    // gbr -> Bottom
-    var gamma: f32 = (material.gamma * w_c + material.gtr * w_tr + material.gtl * w_tl + material.gbr * w_br + material.gbl * w_bl) / w_sum;
+    var gamma: f32 = material.gtl * w_tl + material.gtr * w_tr + material.gbl * w_bl + material.gbr * w_br;
+    var interp_color: vec4<f32> = material.ctl * w_tl + material.ctr * w_tr + material.cbl * w_bl + material.cbr * w_br;
 
-    // Softening effect (optional, kept for continuity)
-    var wcf: f32 = 1.0;
-    gamma = (gamma + material.gamma / wcf) / (1.0 + wcf);
+    // Dithering to hide banding in smooth gradients
+    let noise = fract(sin(dot(mesh.uv, vec2<f32>(12.9898, 78.233))) * 43758.5453);
+    gamma += (noise - 0.5) / 255.0;
+
     // --- End of Blend ---
 
     // Black point:
@@ -207,8 +215,8 @@ fn fragment(
     let gamma4c: vec4<f32> = vec4<f32>(1.0 + gamma, 1.0 + gamma, 1.0 + gamma, 2.0);
     let corrected_color_rgb = (pow(color + b4, gamma4b) * gamma4a + gamma4a * color) / (gamma4c);
 
-    // Apply material color tint to the gamma-corrected color
-    let final_color = corrected_color_rgb * material.color;
+    // Apply material color tint (interpolated) to the gamma-corrected color
+    let final_color = corrected_color_rgb * interp_color;
 
     // Apply material ambient color
     var ambient = material.ambient_color;
