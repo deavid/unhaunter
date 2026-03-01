@@ -6,9 +6,9 @@ use unassets_core::resources::maps::Maps;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use undifficulty_core::difficulty_state::DifficultySelectionState;
 use undifficulty_core::manual_types::ManualChapterIndex;
-use unevents_core::events::loadlevel::LoadLevelEvent;
 use unfoundation_core::platform::plt::FONT_SCALE;
 use unmanual_core::assets::ManualAssets;
+use unmapload_core::events::loadlevel::LoadLevelEvent;
 use untypes_core::states::AppState;
 use unui_core::assets::UiAssets;
 
@@ -85,7 +85,8 @@ pub(crate) fn preplay_manual_system(
                             .path
                             .clone();
                         ev_load_level.write(LoadLevelEvent { map_filepath });
-                        next_state.set(AppState::Loading);
+                        // SP-5: exit to InGame is handled by SimulationState observer in unreplicon-plugin.
+                        next_state.set(AppState::MissionLoading);
                     }
                 } else {
                     // No tutorial chapter, start game immediately.
@@ -94,7 +95,8 @@ pub(crate) fn preplay_manual_system(
                         .clone();
 
                     ev_load_level.write(LoadLevelEvent { map_filepath });
-                    next_state.set(AppState::Loading);
+                    // SP-5: exit to InGame is handled by SimulationState observer in unreplicon-plugin.
+                    next_state.set(AppState::MissionLoading);
                 }
             }
         }

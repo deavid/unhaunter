@@ -1,6 +1,6 @@
 use bevy::color::palettes::css;
 use bevy::prelude::*;
-use rand::Rng;
+use rand::prelude::*;
 use unbehavior::roomdb::RoomDB;
 use unboard_core::components::mapcolor::MapColor;
 use unboard_core::resources::board_topology::{BoardCollisionField, BoardTopology};
@@ -11,7 +11,9 @@ use unghost_core::components::ghost_influence::{GhostInfluence, InfluenceType};
 use unghost_core::components::ghost_sprite::GhostSprite;
 use unghost_core::resources::object_interaction::ObjectInteractionConfig;
 use unmetrics_core::metrics::SendMetric;
-use unplayer_core::components::{Hiding, PlayerSprite};
+use unplayer_core::components::{
+    Hiding, PlayerDisconnected, PlayerInactive, PlayerSpectating, PlayerSprite,
+};
 use unrender_std::components::game::GameSprite;
 use unrender_std::components::sprite_layer::SpriteLayer;
 use unspatial_core::boardposition::BoardPosition;
@@ -19,6 +21,7 @@ use unspatial_core::perspective;
 use unspatial_core::position::Position;
 use unsummary_core::summary::SummaryData;
 use untags_core::tags::PlayerTag;
+use untruck_core::components::in_truck::InTruck;
 
 use crate::components::fade_out::FadeOut;
 use crate::metrics::GHOST_MOVEMENT;
@@ -41,7 +44,16 @@ pub(crate) fn ghost_movement(
             Without<FadeOut>,
         ),
     >,
-    qp: Query<(&Position, &PlayerSprite, Option<&Hiding>), With<PlayerTag>>,
+    qp: Query<
+        (&Position, &PlayerSprite, Option<&Hiding>),
+        (
+            With<PlayerTag>,
+            Without<PlayerSpectating>,
+            Without<PlayerDisconnected>,
+            Without<PlayerInactive>,
+            Without<InTruck>,
+        ),
+    >,
     roomdb: Res<RoomDB>,
     mut summary: ResMut<SummaryData>,
     bf: Res<BoardTopology>,
@@ -101,7 +113,7 @@ pub(crate) fn ghost_movement(
                     ghost.hunting = 0.0;
                     ghost.hunt_target = false;
                     finalize = true;
-                    warn!("Hunt finished");
+                    info!("Hunt finished");
                 }
             } else {
                 pos.x += delta.dx / 200.0 * dt * difficulty.0.ghost_speed;
@@ -149,7 +161,11 @@ pub(crate) fn ghost_movement(
                 let player_pos_l: Vec<(&Position, bool)> = qp
                     .iter()
                     .filter(|(_, p, _)| p.health > 0.0)
-                    .map(|(pos, _, hiding)| (pos, hiding.is_some()))
+                    .map(
+                        |(pos, _, hiding): (&Position, &PlayerSprite, Option<&Hiding>)| {
+                            (pos, hiding.is_some())
+                        },
+                    )
                     .collect();
                 if !player_pos_l.is_empty() {
                     let idx = rng.random_range(0..player_pos_l.len());
@@ -252,11 +268,11 @@ pub(crate) fn ghost_movement(
                 if hunt {
                     if !ghost.hunt_target {
                         ghost.hunt_time_secs = time.elapsed_secs();
-                        warn!("Hunting player for {:.1}s", ghost.hunting);
+                        info!("Hunting player for {:.1}s", ghost.hunting);
                         // Removed mute event - now triggered anticipatory during hunt warning
                     }
                 } else if ghost.hunt_target {
-                    warn!("Hunt temporarily ended (remaining) {:.1}s", ghost.hunting);
+                    info!("Hunt temporarily ended (remaining) {:.1}s", ghost.hunting);
                 }
                 // Final check to ensure the chosen bpos is valid before assigning.
                 // This is somewhat redundant with checks in sampling, but good for safety.

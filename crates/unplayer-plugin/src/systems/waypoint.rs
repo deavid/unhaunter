@@ -1,21 +1,22 @@
-use crate::components::player_sprite::PlayerSprite;
 use bevy::{prelude::*, window::PrimaryWindow};
 use unbehavior::behavior::Behavior;
 use unbehavior::behavior::Interactive;
 use unbehavior::components::Stairs;
 use unengine_core::GCameraArena;
 use unevents_core::events::npc_help::NpcHelpEvent;
-use unevents_core::events::roomchanged::RoomChangedEvent;
-use uninteraction_core::interactivestuff::InteractiveStuff;
+use unevents_core::events::roomchanged::InteractionExecutionType;
+use uninteraction_core::interaction::ExecuteInteractionEvent;
 use unnavigation_core::components::waypoint::{
     Waypoint, WaypointOwner, WaypointQueue, WaypointType,
 };
 use unnavigation_core::pathfinding::Pathfinder;
+use unplayer_core::components::PlayerSprite;
 use unplayer_core::components::{MainPlayer, PlayerInput};
 use unrender_std::components::game::GameSprite;
 use unrender_std::resources::visibility_data::VisibilityData;
 use unspatial_core::perspective;
 use unspatial_core::position::Position;
+use untruck_core::components::in_truck::InTruck;
 use unui_core::resources::MouseVisibility;
 
 use super::pathfinding::detect_stair_area;
@@ -42,13 +43,20 @@ pub(crate) fn waypoint_creation_system(
     mouse: Res<ButtonInput<MouseButton>>,
     mouse_visibility: Res<MouseVisibility>,
     pathfinder: Pathfinder,
+    q_in_truck: Query<(), (With<MainPlayer>, With<InTruck>)>,
+    game_state: Res<State<untypes_core::states::GameState>>,
 ) {
+    // Skip if local player is in truck or game is paused
+    if !q_in_truck.is_empty() || *game_state == untypes_core::states::GameState::Pause {
+        return;
+    }
     // Only process clicks when mouse is visible
     if !mouse_visibility.is_visible {
         return;
     }
 
     let Some((player_entity, player_pos, visibility_data)) = q_player.iter().next() else {
+        trace!("[WAYPOINT-TRACE] waypoint_creation_system: No MainPlayer entity found");
         return;
     };
 
@@ -84,9 +92,14 @@ pub(crate) fn waypoint_creation_system(
                 continue; // Skip this click
             }
 
-            debug!(
-                "waypoint_creation_system: Creating waypoint to interactive entity {:?} on floor {}",
-                interactive_entity, interactive_floor
+            trace!(
+                "[WAYPOINT-TRACE] waypoint_creation_system: Creating waypoint to interactive entity {:?} on floor {}, player_entity={:?}, player_pos=({:.2},{:.2},{:.2})",
+                interactive_entity,
+                interactive_floor,
+                player_entity,
+                player_pos.x,
+                player_pos.y,
+                player_pos.z
             );
 
             // Calculate the actual interaction point (e.g., door handle)
@@ -155,6 +168,11 @@ pub(crate) fn waypoint_creation_system(
             return;
         };
 
+        trace!(
+            "[WAYPOINT-TRACE] waypoint_creation_system: Ground click detected. player_entity={:?}, player_pos=({:.2},{:.2},{:.2}), target=({:.2},{:.2},{:.2})",
+            player_entity, player_pos.x, player_pos.y, player_pos.z, target.x, target.y, target.z
+        );
+
         // Ground clicks should clear existing waypoints
         clear_player_waypoints(
             &mut commands,
@@ -208,10 +226,15 @@ pub(crate) fn waypoint_following_system(
         &Behavior,
         Option<&unbehavior::components::RoomState>,
     )>,
-    mut interactive_stuff: InteractiveStuff,
-    mut ev_room: MessageWriter<RoomChangedEvent>,
+    mut ev_interaction: MessageWriter<ExecuteInteractionEvent>,
     mut ev_npc: MessageWriter<NpcHelpEvent>,
+    authority: Option<Res<untypes_core::roles::AuthorityRole>>,
+    q_in_truck: Query<(), (With<MainPlayer>, With<InTruck>)>,
 ) {
+    if !q_in_truck.is_empty() {
+        return;
+    }
+    let is_authority = authority.is_some();
     for (player_entity, player_pos, waypoint_queue, mut player_input) in q_player.iter_mut() {
         if let Some(current_waypoint_entity) = waypoint_queue.next() {
             if let Ok((waypoint_pos, waypoint)) = q_waypoints.get(current_waypoint_entity) {
@@ -230,25 +253,26 @@ pub(crate) fn waypoint_following_system(
                     }
                     WaypointType::Interact(interaction_target) => {
                         // For interaction waypoints, try to interact as soon as we're close enough
-                        if let Ok((_, interactive_pos, interactive, behavior, room_state)) =
-                            q_interactives.get(*interaction_target)
+                        if let Ok((_, _, _, behavior, _)) = q_interactives.get(*interaction_target)
                         {
                             let distance = player_pos.distance(waypoint_pos);
                             if distance <= INTERACTION_DISTANCE {
                                 if behavior.is_npc() {
                                     ev_npc.write(NpcHelpEvent::new(*interaction_target));
                                 }
-                                // Execute the interaction
-                                if interactive_stuff.execute_interaction(
-                                    *interaction_target,
-                                    interactive_pos,
-                                    Some(interactive),
-                                    behavior,
-                                    room_state,
-                                    unevents_core::events::roomchanged::InteractionExecutionType::ChangeState,
-                                ) {
-                                    ev_room.write(RoomChangedEvent::default());
+
+                                if !is_authority {
+                                    // On the client, signal predictive intent
+                                    ev_interaction.write(ExecuteInteractionEvent {
+                                        entity: *interaction_target,
+                                        ietype: InteractionExecutionType::ChangeState,
+                                        force_tuid: None,
+                                    });
                                 }
+
+                                // Always signal intent via input. This will be processed
+                                // authoritatively by player_movement_system on the Host.
+                                player_input.interact = true;
                                 true // Complete the waypoint after interaction
                             } else {
                                 // Still too far, keep moving
@@ -264,10 +288,15 @@ pub(crate) fn waypoint_following_system(
                 if should_complete_waypoint {
                     // Complete waypoint and stop moving
                     player_input.movement = Vec2::ZERO;
+                    trace!(
+                        "[WAYPOINT-TRACE] waypoint_following: COMPLETED waypoint, entity={:?}, setting movement=ZERO",
+                        player_entity
+                    );
                     complete_waypoint(&mut commands, player_entity, current_waypoint_entity);
                 } else {
                     // Continue moving towards waypoint
-                    player_input.movement = to_target.normalize();
+                    let normalized = to_target.normalize();
+                    player_input.movement = normalized;
                 }
             } else {
                 // Waypoint entity no longer exists, remove it from queue
@@ -392,7 +421,17 @@ fn create_pathfinding_waypoints(
         waypoint_queue.push(waypoint_entity);
     }
 
-    debug!("Created {} waypoints for pathfinding", path.len() - 1);
+    trace!(
+        "[WAYPOINT-TRACE] create_pathfinding_waypoints: Created {} waypoints for player_entity={:?}, from=({:.2},{:.2},{:.2}) to=({:.2},{:.2},{:.2})",
+        path.len() - 1,
+        player_entity,
+        start_pos.x,
+        start_pos.y,
+        start_pos.z,
+        target_pos.x,
+        target_pos.y,
+        target_pos.z
+    );
 }
 
 /// Helper function to create waypoints using pathfinding that end with an interaction
@@ -532,4 +571,59 @@ fn create_stair_waypoints(
     waypoint_queue.push(end_waypoint_entity);
 
     debug!("Created 2 waypoints for stair traversal");
+}
+
+/// System to update waypoints for remote players based on synced input
+pub(crate) fn remote_player_waypoint_system(
+    mut commands: Commands,
+    q_remote_players: Query<
+        (Entity, &Position, &PlayerInput),
+        (
+            With<PlayerSprite>,
+            Without<MainPlayer>,
+            Changed<PlayerInput>,
+        ),
+    >,
+    mut q_player_queue: Query<&mut WaypointQueue, With<PlayerSprite>>,
+    q_existing_waypoints: Query<Entity, (With<Waypoint>, With<WaypointOwner>)>,
+    q_main_player: Query<&VisibilityData, With<MainPlayer>>,
+    pathfinder: Pathfinder,
+) {
+    let visibility_data = VisibilityData::default();
+    let visibility = q_main_player.iter().next().unwrap_or(&visibility_data);
+
+    for (entity, pos, input) in q_remote_players.iter() {
+        // We only care if queue exists (it should)
+        if let Ok(mut queue) = q_player_queue.get_mut(entity) {
+            match input.target_position {
+                Some(target) => {
+                    let target_pos = Position {
+                        x: target.x,
+                        y: target.y,
+                        z: pos.z,
+                        visual_priority: 0.0,
+                    };
+                    // Use MainPlayer visibility to visualize the path from our perspective
+                    create_pathfinding_waypoints(
+                        &mut commands,
+                        &q_existing_waypoints,
+                        entity,
+                        *pos,
+                        target_pos,
+                        &mut queue,
+                        &pathfinder,
+                        visibility,
+                    );
+                }
+                None => {
+                    clear_player_waypoints(
+                        &mut commands,
+                        &q_existing_waypoints,
+                        entity,
+                        &mut queue,
+                    );
+                }
+            }
+        }
+    }
 }

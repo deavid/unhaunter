@@ -3,12 +3,10 @@ use bevy_persistent::Persistent;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use unghost_core::resources::current_evidence_readings::CurrentEvidenceReadings;
 use unghost_core::resources::ghost_guess::GhostGuess;
-use unghost_core::resources::{PotentialIDData, PotentialIDTimer};
+use unghost_core::resources::potential_id_timer::{PotentialIDData, PotentialIDTimer};
 use unghost_core::types::evidence::Evidence;
 use unprofile_core::profile::PlayerProfileData;
-use unwalkie_core::{events::WalkieEvent, resources::WalkiePlay};
-
-use untypes_core::states::GameState;
+use unwalkie_core::{events::walkie_types::WalkieEvent, resources::WalkiePlay};
 
 // PotentialIDTimer struct definition removed from here
 
@@ -193,8 +191,5 @@ fn potential_id_prompt_system(
 }
 
 pub(crate) fn app_setup(app: &mut App) {
-    app.add_systems(
-        Update,
-        potential_id_prompt_system.run_if(in_state(GameState::None)),
-    );
+    app.add_systems(Update, potential_id_prompt_system);
 }

@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 use bevy::time::Stopwatch;
 
-use unghost_core::components::GhostBreach;
+use unghost_core::components::ghost_breach::GhostBreach;
 use unlight_core::resources::light_grid::LightGrid;
 use unplayer_core::components::{MainPlayer, PlayerSprite};
 use unspatial_core::position::Position;
@@ -9,10 +9,10 @@ use untypes_core::states::{AppState, GameState};
 
 use unbehavior::roomdb::RoomDB;
 use ungear_core::components::playergear::PlayerGear;
-use ungear_core::types::GearKind;
+use ungear_core::types::gear::kind::GearKind;
 use ungearitems_core::components::thermometer::Thermometer;
 use uninteraction_core::interaction::Toggleable;
-use unwalkie_core::events::WalkieEvent;
+use unwalkie_core::events::walkie_types::WalkieEvent;
 use unwalkie_core::resources::WalkiePlay;
 
 /// System that monitors the player's exposure to darkness.
@@ -22,19 +22,15 @@ use unwalkie_core::resources::WalkiePlay;
 /// a walkie-talkie warning event is triggered. The timer resets if the player leaves the dark or the game state changes.
 fn trigger_darkness_level_system(
     time: Res<Time>,
-    light_grid: Res<LightGrid>,
+    light_grid: If<Res<LightGrid>>,
     roomdb: Res<RoomDB>,
     mut walkie_play: ResMut<WalkiePlay>,
-    game_state: Res<State<GameState>>,
+    _game_state: Res<State<GameState>>,
     app_state: Res<State<AppState>>,
     qp: Query<(&Position, &PlayerSprite), With<MainPlayer>>,
     mut stopwatch: Local<Stopwatch>,
 ) {
     if app_state.get() != &AppState::InGame {
-        stopwatch.reset();
-        return;
-    }
-    if *game_state.get() != GameState::None {
         stopwatch.reset();
         return;
     }
@@ -64,7 +60,7 @@ fn trigger_breach_showcase(
     time: Res<Time>,
     roomdb: Res<RoomDB>,
     mut walkie_play: ResMut<WalkiePlay>,
-    game_state: Res<State<GameState>>,
+    _game_state: Res<State<GameState>>,
     app_state: Res<State<AppState>>,
     qp: Query<(&Position, &PlayerSprite), With<MainPlayer>>,
     q_breach: Query<&Position, With<GhostBreach>>,
@@ -73,14 +69,11 @@ fn trigger_breach_showcase(
     if app_state.get() != &AppState::InGame {
         return;
     }
-    if *game_state.get() != GameState::None {
-        return;
-    }
 
     // Check if any evidence is confirmed
     for button_data in truck_button_query.iter() {
-        if let untruck_core::uibutton::TruckButtonType::Evidence(_) = button_data.class
-            && button_data.status == untruck_core::uibutton::TruckButtonState::Pressed
+        if let untruck_core::types::truck_button::TruckButtonType::Evidence(_) = button_data.class
+            && button_data.status == untruck_core::types::truck_button::TruckButtonState::Pressed
         {
             return; // Don't fire if any evidence is confirmed
         }
@@ -110,23 +103,20 @@ fn trigger_ghost_showcase(
     time: Res<Time>,
     roomdb: Res<RoomDB>,
     mut walkie_play: ResMut<WalkiePlay>,
-    game_state: Res<State<GameState>>,
+    _game_state: Res<State<GameState>>,
     app_state: Res<State<AppState>>,
     qp: Query<(&Position, &PlayerSprite), With<MainPlayer>>,
-    q_ghost: Query<&Position, With<unghost_core::components::GhostSprite>>,
+    q_ghost: Query<&Position, With<unghost_core::components::ghost_sprite::GhostSprite>>,
     truck_button_query: Query<&untruck_core::components::truck_ui_button::TruckUIButton>, // Added
 ) {
     if app_state.get() != &AppState::InGame {
         return;
     }
-    if *game_state.get() != GameState::None {
-        return;
-    }
 
     // Check if any evidence is confirmed
     for button_data in truck_button_query.iter() {
-        if let untruck_core::uibutton::TruckButtonType::Evidence(_) = button_data.class
-            && button_data.status == untruck_core::uibutton::TruckButtonState::Pressed
+        if let untruck_core::types::truck_button::TruckButtonType::Evidence(_) = button_data.class
+            && button_data.status == untruck_core::types::truck_button::TruckButtonState::Pressed
         {
             return; // Don't fire if any evidence is confirmed
         }
@@ -152,18 +142,15 @@ fn trigger_ghost_showcase(
 /// Triggers a walkie-talkie event if the player uses gear that requires darkness in a lit room.
 fn trigger_room_lights_on_gear_needs_dark(
     time: Res<Time>,
-    light_grid: Res<LightGrid>,
+    light_grid: If<Res<LightGrid>>,
     roomdb: Res<RoomDB>,
     mut walkie_play: ResMut<WalkiePlay>,
-    game_state: Res<State<GameState>>,
+    _game_state: Res<State<GameState>>,
     app_state: Res<State<AppState>>,
     qp: Query<(&Position, &PlayerSprite, &PlayerGear), With<MainPlayer>>,
     q_gear: Query<(&Toggleable, &GearKind)>,
 ) {
     if app_state.get() != &AppState::InGame {
-        return;
-    }
-    if *game_state.get() != GameState::None {
         return;
     }
     for (player_pos, _player, player_gear) in qp.iter() {
@@ -199,7 +186,7 @@ fn trigger_room_lights_on_gear_needs_dark(
 fn trigger_thermometer_non_freezing_fixation(
     time: Res<Time>,
     mut walkie_play: ResMut<WalkiePlay>,
-    game_state: Res<State<GameState>>,
+    _game_state: Res<State<GameState>>,
     app_state: Res<State<AppState>>,
     mut stopwatch: Local<Stopwatch>,
     mut trigger_count: Local<u32>,
@@ -216,17 +203,13 @@ fn trigger_thermometer_non_freezing_fixation(
         stopwatch.reset();
         return;
     }
-    if *game_state.get() != GameState::None {
-        stopwatch.reset();
-        return;
-    }
     let mut any_player_fixing_on_cold = false;
     for (player_gear, _) in qp.iter() {
         // Check if right hand is a Thermometer and enabled
         if let Some(hand_entity) = player_gear.right_hand
             && let Ok((thermo, toggleable)) = q_thermometer.get(hand_entity)
         {
-            let temp_c = unfoundation_core::utils::kelvin_to_celsius(thermo.temp);
+            let temp_c = unfoundation_core::utils::temperature::kelvin_to_celsius(thermo.temp);
             if toggleable.is_on && (1.0..=10.0).contains(&temp_c) {
                 any_player_fixing_on_cold = true;
                 break;

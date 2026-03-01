@@ -1,15 +1,19 @@
 use crate::components::player::Hiding;
-use bevy::color::palettes::css;
 use bevy::prelude::*;
 use bevy_platform::collections::HashMap;
 use unbehavior::behavior::Behavior;
-use unboard_core::components::mapcolor::MapColor;
 use ungear_core::components::playergear::PlayerGear;
-use unplayer_core::components::{PlayerInputMapping, PlayerSprite};
+use unplayer_core::components::{MainPlayer, PlayerInputMapping, PlayerSprite};
 use unrender_std::components::animation::AnimationTimer;
 use unrender_std::components::visuals::ResolutionFactor;
 use unsound_core::emitter::SoundEmitter;
 use unspatial_core::position::Position;
+
+/// Component to tag the hiding overlay visual, linking it to the player.
+#[derive(Component)]
+struct HidingOverlay {
+    player: Entity,
+}
 
 /// Allows the player to hide in a designated hiding spot.
 ///
@@ -21,8 +25,13 @@ fn hide_player(
     mut commands: Commands,
     keyboard_input: Res<ButtonInput<KeyCode>>,
     mut players: Query<
-        (Entity, &PlayerInputMapping, &mut Position, &PlayerGear),
-        (Without<Hiding>, Without<Behavior>),
+        (
+            Entity,
+            &PlayerInputMapping,
+            &mut Position,
+            &PlayerGear,
+        ),
+        (With<MainPlayer>, Without<Hiding>, Without<Behavior>),
     >,
     hiding_spots: Query<
         (Entity, &Position, &Behavior, Option<&ResolutionFactor>),
@@ -31,7 +40,9 @@ fn hide_player(
     mut ga: SoundEmitter,
     mut hold_timers: Local<HashMap<Entity, Timer>>,
 ) {
-    for (player_entity, input_mapping, mut player_pos, player_gear) in players.iter_mut() {
+    for (player_entity, input_mapping, mut player_pos, player_gear) in
+        players.iter_mut()
+    {
         // Get the player's hold timer or create a new one
         let timer = hold_timers
             .entry(player_entity)
@@ -57,14 +68,9 @@ fn hide_player(
                 timer.reset();
 
                 // Add the Hiding component to the player
-                commands
-                    .entity(player_entity)
-                    .insert(Hiding {
-                        hiding_spot: hiding_spot_entity,
-                    })
-                    .insert(MapColor {
-                        color: css::DARK_GRAY.with_alpha(0.5).into(),
-                    });
+                commands.entity(player_entity).insert(Hiding {
+                    hiding_spot: Some(hiding_spot_entity),
+                });
                 player_pos.x = (player_pos.x + hiding_spot_pos.x) / 2.0;
                 player_pos.y = (player_pos.y + hiding_spot_pos.y) / 2.0;
 
@@ -78,14 +84,17 @@ fn hide_player(
                     parent
                         .spawn(Sprite {
                             image: ga.asset_server.load("img/hiding_overlay.png"),
-                            color: css::WHITE.with_alpha(0.4).into(),
+                            color: Color::WHITE.with_alpha(0.4),
                             ..default()
                         })
                         .insert(
                             // Position relative to parent
                             Transform::from_xyz(0.0, 0.0, 0.02)
                                 .with_scale(Vec3::splat(0.20 * upscale_f)),
-                        );
+                        )
+                        .insert(HidingOverlay {
+                            player: player_entity,
+                        });
                 });
             }
         } else {
@@ -102,15 +111,12 @@ fn hide_player(
 fn unhide_player(
     mut commands: Commands,
     keyboard_input: Res<ButtonInput<KeyCode>>,
-    mut players: Query<(
-        Entity,
-        &PlayerInputMapping,
-        &mut Transform,
-        &mut Visibility,
-        &Hiding,
-    )>,
+    mut players: Query<
+        (Entity, &PlayerInputMapping, &Hiding),
+        (With<MainPlayer>, With<PlayerSprite>),
+    >,
 ) {
-    for (player_entity, input_mapping, _, _visibility, hiding) in players.iter_mut() {
+    for (player_entity, input_mapping, _) in players.iter_mut() {
         if keyboard_input.just_pressed(input_mapping.controls.activate) {
             // Using 'activate' for unhiding Remove the Hiding component
             commands.entity(player_entity).remove::<Hiding>();
@@ -120,14 +126,23 @@ fn unhide_player(
                 .insert(AnimationTimer::from_range(
                     Timer::from_seconds(0.20, TimerMode::Repeating),
                     vec![32],
-                ))
-                .insert(MapColor {
-                    color: Color::WHITE.with_alpha(1.0),
-                });
+                ));
+        }
+    }
+}
 
-            commands
-                .entity(hiding.hiding_spot)
-                .despawn_related::<Children>();
+/// System to cleanup hiding overlays when the player stops hiding.
+///
+/// This handles cleaning up visuals regardless of how the player stopped hiding
+/// (input or network sync).
+fn cleanup_hiding_overlays(
+    mut commands: Commands,
+    overlays: Query<(Entity, &HidingOverlay)>,
+    players: Query<&Hiding>,
+) {
+    for (overlay_entity, overlay) in overlays.iter() {
+        if !players.contains(overlay.player) {
+            commands.entity(overlay_entity).despawn();
         }
     }
 }
@@ -135,6 +150,7 @@ fn unhide_player(
 pub(crate) fn app_setup(app: &mut App) {
     app.add_systems(
         Update,
-        (hide_player, unhide_player).run_if(in_state(untypes_core::states::GameState::None)),
+        (hide_player, unhide_player, cleanup_hiding_overlays)
+            .run_if(in_state(untypes_core::states::GameState::None)),
     );
 }

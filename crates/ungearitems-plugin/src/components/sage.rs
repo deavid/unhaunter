@@ -1,19 +1,21 @@
 use crate::metrics;
 
 use bevy::prelude::*;
-use rand::Rng;
+use bevy_replicon::prelude::{SendMode, ToClients};
+use rand::RngExt;
 use unboard_core::components::mapcolor::MapColor;
 use unfoundation_core::random_seed;
 use unfoundation_core::types::gear::EquipmentPosition;
 use unfoundation_core::utils::time::format_time;
 use ungear_core::components::core::{GearSprite, StatusText};
+use ungear_core::types::gear::sprite_id::GearSpriteID;
 use ungearitems_core::components::sage::{SageBundleData, SageSmokeParticle, SmokeParticleTimer};
 use unghost_core::components::ghost_sprite::GhostSprite;
 use uninteraction_core::interaction::Triggered;
 use unmetrics_core::metrics::SendMetric;
 use unrender_std::components::game::GameSprite;
 use unrender_std::components::sprite_layer::SpriteLayer;
-use unrender_std::resources::sprite_registry::GearSpriteID;
+use unreplicon_core::messages::SpawnParticleNetEvent;
 use unsound_core::emitter::SoundEmitter;
 use unspatial_core::direction::Direction;
 use unspatial_core::perspective;
@@ -31,9 +33,14 @@ pub(crate) fn update_sage(
     )>,
     mut gs_audio: SoundEmitter,
     mut commands: Commands,
+    authority: Option<Res<untypes_core::roles::AuthorityRole>>,
+    asset_server: Res<AssetServer>,
+    mut ev_particles: MessageWriter<ToClients<SpawnParticleNetEvent>>,
 ) {
+    let is_authority = authority.is_some();
+
     for (entity, mut sage, mut status, mut sprite, pos, _ep, triggered) in q_sage.iter_mut() {
-        if triggered.is_some() && !sage.is_active && !sage.consumed {
+        if is_authority && triggered.is_some() && !sage.is_active && !sage.consumed {
             sage.is_active = true;
             sage.burn_timer.reset();
 
@@ -43,7 +50,7 @@ pub(crate) fn update_sage(
             commands.entity(entity).remove::<Triggered>();
         }
 
-        if sage.is_active && !sage.consumed {
+        if is_authority && sage.is_active && !sage.consumed {
             sage.burn_timer.tick(gs_audio.time.delta());
 
             // Spawn smoke particles
@@ -51,33 +58,54 @@ pub(crate) fn update_sage(
                 sage.is_active = false;
                 sage.consumed = true;
             } else if (sage.smoke_produced as f32) < sage.burn_timer.elapsed_secs() * 3.0 {
-                let mut pos = *pos;
+                let mut p = *pos;
                 let mut rng = random_seed::rng();
-                pos.z += 0.2;
-                pos.x += rng.random_range(-0.2..0.2);
-                pos.y += rng.random_range(-0.2..0.2);
+                p.z += 0.2;
+                p.x += rng.random_range(-0.2..0.2);
+                p.y += rng.random_range(-0.2..0.2);
 
-                // Spawn smoke particle
+                // Broadcast smoke particle to all connected clients (join clients).
+                ev_particles.write(ToClients {
+                    mode: SendMode::Broadcast,
+                    message: SpawnParticleNetEvent {
+                        particle_type: "smoke".to_string(),
+                        position: [p.x, p.y, p.z],
+                    },
+                });
+
+                // Also spawn the particle locally on the authority node.
+                //
+                // `handle_spawn_particle` only runs on non-server clients, so the
+                // listen-server host and offline-mode player would otherwise never
+                // see smoke or benefit from the ghost-calming effect applied by
+                // `sage_smoke_system`. Direct spawn fixes both issues.
                 commands
                     .spawn(Sprite {
-                        image: gs_audio.asset_server.load("img/smoke.png"),
+                        image: asset_server.load("img/smoke.png"),
+                        color: Color::NONE,
                         ..default()
                     })
                     .insert(
-                        Transform::from_translation(perspective::to_screen_coord(pos))
+                        Transform::from_translation(perspective::to_screen_coord(p))
                             .with_scale(Vec3::new(0.2, 0.2, 0.2)),
                     )
                     .insert(SageSmokeParticle)
                     .insert(GameSprite)
-                    .insert(pos)
+                    .insert(p)
+                    .insert(Direction {
+                        dx: rng.random_range(-0.9..0.9),
+                        dy: rng.random_range(-0.9..0.9),
+                        dz: rng.random_range(-0.5..0.5),
+                    })
                     .insert(MapColor {
-                        color: Color::WHITE.with_alpha(0.00),
+                        color: Color::srgba(1.0, 1.0, 1.0, 0.20),
                     })
                     .insert(SmokeParticleTimer(Timer::from_seconds(
                         5.0,
                         TimerMode::Once,
                     )))
                     .insert(SpriteLayer::default());
+
                 sage.smoke_produced += 1;
             }
         }

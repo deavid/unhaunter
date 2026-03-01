@@ -2,11 +2,11 @@ use bevy::prelude::*;
 
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use ungear_core::components::playergear::PlayerGear;
-use ungear_core::types::GearKind;
+use ungear_core::types::gear::kind::GearKind;
 use uninteraction_core::interaction::Toggleable;
 use unplayer_core::components::{MainPlayer, PlayerSprite};
-use untypes_core::states::{AppState, GameState};
-use unwalkie_core::events::WalkieEvent;
+use untypes_core::states::AppState;
+use unwalkie_core::events::walkie_types::WalkieEvent;
 use unwalkie_core::resources::WalkiePlay;
 
 pub(crate) struct TutorialGearExplanationsTriggerPlugin;
@@ -19,7 +19,7 @@ impl Plugin for TutorialGearExplanationsTriggerPlugin {
                 trigger_evidence_gear_explanations,
                 trigger_support_item_explanations,
             )
-                .run_if(in_state(AppState::InGame).and(in_state(GameState::None))),
+                .run_if(in_state(AppState::InGame)),
         );
     }
 }
@@ -64,7 +64,7 @@ fn trigger_evidence_gear_explanations(
                             && walkie_play
                                 .set(WalkieEvent::GearExplanation(*kind), time.elapsed_secs_f64())
                         {
-                            info!(
+                            debug!(
                                 "Evidence gear explanation triggered for {:?} because it's enabled.",
                                 kind
                             );
@@ -105,7 +105,7 @@ fn trigger_support_item_explanations(
             )
             && walkie_play.set(WalkieEvent::GearExplanation(*kind), time.elapsed_secs_f64())
         {
-            info!(
+            debug!(
                 "Support item explanation triggered for {:?} because it's in an active hand.",
                 kind
             );

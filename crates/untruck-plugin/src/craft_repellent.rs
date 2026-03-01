@@ -1,13 +1,13 @@
 use bevy::prelude::*;
 use ungear_core::components::playergear::PlayerGear;
 use ungear_core::resources::spawner::GearSpawnerRegistry;
-use ungear_core::types::GearKind;
+use ungear_core::types::gear::kind::GearKind;
 use ungearitems_core::components::repellentflask::RepellentFlask;
 use unghost_core::types::ghost::types::GhostType;
 
 /// Crafts a repellent for the specified ghost type.
 /// Returns true if a new bottle was consumed (should count as a craft).
-pub(crate) fn craft_repellent(
+pub fn craft_repellent(
     commands: &mut Commands,
     gear_registry: &GearSpawnerRegistry,
     playergear: &mut PlayerGear,
@@ -54,7 +54,12 @@ pub(crate) fn craft_repellent(
 
         // Put in right hand (swap if needed)
         if let Some(old_rh) = playergear.right_hand.take() {
-            playergear.inventory.push(old_rh);
+            if playergear.inventory.len() < 2 {
+                playergear.inventory.push(old_rh);
+            } else {
+                // No space in backpack, return to van (despawn)
+                commands.entity(old_rh).despawn();
+            }
         }
         playergear.right_hand = Some(entity);
         flask_entity = Some(entity);

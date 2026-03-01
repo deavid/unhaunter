@@ -9,6 +9,7 @@ use unboard_core::components::spawning::VanEntryPoint;
 use unmapload_core::components::PendingTiledLayerProperties;
 use unrender_std::components::game::{GameSprite, MapTileSprite};
 use unspatial_core::boardposition::MapEntityFieldBPos;
+use unspatial_core::components::NetworkOriginalMapPosition;
 use unspatial_core::position::Position;
 use untiled_core::tiledmap::map::{MapLayer, MapTile};
 use untypes_core::hydration::HydrationStage;
@@ -68,10 +69,16 @@ pub(crate) fn process_and_spawn_tile(
         }
 
         // Create transparent material initially (will fade in later)
-        let mut mat = p.materials1.get(&b.material).unwrap().clone();
-        mat.data.color.alpha = 0.0;
-        let mat = p.materials1.add(mat);
-        b.material = MeshMaterial2d(mat);
+        if !p.cli.is_headless() {
+            let mut mat = p
+                .materials1
+                .get(&b.material)
+                .expect("Material not found in tile_spawning")
+                .clone();
+            mat.data.color.alpha = 0.0;
+            let mat = p.materials1.add(mat);
+            b.material = MeshMaterial2d(mat);
+        }
 
         commands
             .spawn(b)
@@ -142,7 +149,13 @@ pub(crate) fn process_and_spawn_tile(
     beh.flip(tile.flip_x);
 
     // Add board position component
-    entity.insert(MapEntityFieldBPos(pos.to_board_position()));
+    entity
+        .insert(MapEntityFieldBPos(pos.to_board_position()))
+        .insert(NetworkOriginalMapPosition {
+            position: pos.to_board_position(),
+            tileset: beh.cfg().tileset.clone(),
+            tileuid: beh.cfg().tileuid,
+        });
 
     // Add standard components to all tile entities
     let mut transform = Transform::from_xyz(t_x, t_y, pos.visual_priority);

@@ -1,14 +1,17 @@
 use bevy::prelude::*;
-use rand::Rng;
+use rand::RngExt;
 use unfoundation_core::random_seed;
 use ungear_core::components::core::{Battery, Electronic, GearSprite, ItemName, StatusText};
+use ungear_core::types::gear::sprite_id::GearSpriteID;
 use ungear_core::types::gear::utils::on_off;
 pub(crate) use ungearitems_core::components::redtorch::RedTorch;
 use uninteraction_core::interaction::Toggleable;
+use unmetrics_core::metrics::SendMetric;
 use unrender_std::components::light::LightEmitter;
-use unrender_std::resources::sprite_registry::GearSpriteID;
 use unsound_core::emitter::SoundEmitter;
 use unspatial_core::position::Position;
+
+use crate::metrics;
 
 pub(crate) fn update_redtorch(
     mut q_redtorch: Query<(
@@ -24,6 +27,7 @@ pub(crate) fn update_redtorch(
     )>,
     mut ga: SoundEmitter,
 ) {
+    let measure = metrics::REDTORCH_UPDATE.time_measure();
     for (
         mut redtorch,
         mut redtorch_render,
@@ -71,7 +75,7 @@ pub(crate) fn update_redtorch(
             color.blue += k * 0.3;
             redtorch_render.color = Color::Srgba(color);
         } else {
-            redtorch_render.color = Color::srgb(1.0, 0.20, 0.07);
+            redtorch_render.color = Color::srgb(1.0, 0.05, 0.005);
         }
 
         // Update Sprite
@@ -106,6 +110,8 @@ pub(crate) fn update_redtorch(
             status.0 = format!("{}: {}\n{}", name.0, on_s, msg);
         }
     }
+
+    measure.end_ms();
 }
 
 pub(crate) fn app_setup(app: &mut App) {

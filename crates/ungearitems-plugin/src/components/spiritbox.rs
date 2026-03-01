@@ -16,16 +16,19 @@ use uninteraction_core::interaction::Toggleable;
 
 use bevy::prelude::*;
 use bevy_persistent::Persistent;
-use rand::Rng;
-use unfoundation_core::utils::kelvin_to_celsius;
+use rand::RngExt;
+use unfoundation_core::utils::temperature::kelvin_to_celsius;
+use ungear_core::types::gear::sprite_id::GearSpriteID;
 use ungear_core::types::gear::utils::on_off;
 pub(crate) use ungearitems_core::components::spiritbox::SpiritBox;
 use unghost_core::components::ghost_sprite::{GhostBehaviorDynamics, GhostSprite};
 use unghost_core::types::evidence::Evidence;
 use unlight_core::resources::light_grid::LightGrid;
+use unmetrics_core::metrics::SendMetric;
 use unprofile_core::profile::PlayerProfileData;
-use unrender_std::resources::sprite_registry::GearSpriteID;
 use unspatial_core::position::Position;
+
+use crate::metrics;
 
 pub(crate) fn update_spiritbox(
     mut q_spiritbox: Query<(
@@ -42,13 +45,14 @@ pub(crate) fn update_spiritbox(
         Option<&mut SpiritBoxInternal>,
     )>,
     mut gs_audio: SoundEmitter,
-    tg: Res<ThermalGrid>,
-    sg: Res<SoundGrid>,
+    tg: If<Res<ThermalGrid>>,
+    sg: If<Res<SoundGrid>>,
     q_ghost: Query<(&GhostSprite, &Position, &GhostBehaviorDynamics)>,
-    lg: Res<LightGrid>,
-    player_profile: Res<Persistent<PlayerProfileData>>,
+    lg: If<Res<LightGrid>>,
+    player_profile: If<Res<Persistent<PlayerProfileData>>>,
     mut commands: Commands,
 ) {
+    let measure = metrics::SPIRITBOX_UPDATE.time_measure();
     for (
         entity,
         mut spiritbox,
@@ -137,7 +141,7 @@ pub(crate) fn update_spiritbox(
                 let sound_reading = sound.iter().sum::<Vec2>().length() * 100.0;
                 let light_clamped = (light_lux * 5.0).clamp(0.3, 10.0);
                 let temp_clamped = (temp_c - 3.0).clamp(0.5, 10.0);
-                spiritbox.charge += sound_reading / temp_clamped.powi(2) / light_clamped / 15.0
+                spiritbox.charge += sound_reading / temp_clamped.powi(2) / light_clamped / 5.5
                     * spiritbox_clarity.max(0.0);
             }
 
@@ -259,6 +263,8 @@ pub(crate) fn update_spiritbox(
                 0.0
             };
     }
+
+    measure.end_ms();
 }
 
 pub(crate) fn app_setup(app: &mut App) {

@@ -1,14 +1,17 @@
 use bevy::prelude::*;
-use rand::Rng;
+use rand::RngExt;
 use unfoundation_core::random_seed;
 use unfoundation_core::types::gear::EquipmentPosition;
 use ungear_core::components::core::{Battery, Electronic, GearSprite, StatusText};
+use ungear_core::types::gear::sprite_id::GearSpriteID;
 use ungear_core::types::gear::utils::on_off;
 pub(crate) use ungearitems_core::components::videocam::Videocam;
 use uninteraction_core::interaction::Toggleable;
+use unmetrics_core::metrics::SendMetric;
 use unrender_std::components::light::LightEmitter;
-use unrender_std::resources::sprite_registry::GearSpriteID;
 use unspatial_core::position::Position;
+
+use crate::metrics;
 
 pub(crate) fn update_videocam(
     mut q_videocam: Query<(
@@ -23,6 +26,7 @@ pub(crate) fn update_videocam(
         &EquipmentPosition,
     )>,
 ) {
+    let measure = metrics::VIDEOCAM_UPDATE.time_measure();
     for (
         mut videocam,
         mut videocam_render,
@@ -89,6 +93,8 @@ pub(crate) fn update_videocam(
         // Update GearSprite
         sprite.0 = GearSpriteID::Videocam.to_visual_key();
     }
+
+    measure.end_ms();
 }
 
 pub(crate) fn app_setup(app: &mut App) {

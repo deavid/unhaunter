@@ -2,13 +2,13 @@ use crate::components::truck_ui_button::TruckUIButton;
 use bevy::prelude::*;
 use bevy_persistent::Persistent;
 use bevy_platform::collections::{HashMap, HashSet};
-use unevents_core::events::loadlevel::LevelLoadedEvent;
 use unfoundation_core::colors;
-use unghost_core::components::GhostSprite;
+use unghost_core::components::ghost_sprite::GhostSprite;
 use unghost_core::resources::current_evidence_readings::CurrentEvidenceReadings;
 use unghost_core::resources::ghost_guess::GhostGuess;
 use unghost_core::types::evidence::Evidence;
 use unghost_core::types::ghost::types::GhostType;
+use unmapload_core::events::loadlevel::LevelLoadedEvent;
 use unprofile_core::profile::PlayerProfileData;
 use untruck_core::types::truck_button::{TruckButtonState, TruckButtonType};
 use untypes_core::states::GameState;
@@ -255,7 +255,7 @@ fn clear_seen_evidence_hints_on_mission_change(
     // We iterate through them to consume them for this reader and then clear the hints.
     for _event in level_loaded_events.read() {
         seen_evidence_hints.0.clear();
-        info!("Journal: Resetting GhostGuess for new mission");
+        debug!("Journal: Resetting GhostGuess for new mission");
         *ghost_guess = GhostGuess::default();
     }
 }

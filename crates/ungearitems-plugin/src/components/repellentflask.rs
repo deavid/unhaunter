@@ -1,5 +1,3 @@
-use bevy_platform::collections::HashSet;
-use fastapprox::faster;
 use ndarray::Array3;
 use unboard_core::components::mapcolor::MapColor;
 use unboard_core::resources::board_topology::{BoardCollisionField, BoardTopology};
@@ -13,18 +11,19 @@ use uninteraction_core::interaction::Triggered;
 use unmetrics_core::metrics::SendMetric;
 use unrender_std::components::game::GameSprite;
 use unrender_std::components::sprite_layer::SpriteLayer;
+use unrender_std::components::visuals::Emissive;
 use unsound_core::emitter::SoundEmitter;
-use unspatial_core::boardposition::BoardPosition;
 use unspatial_core::direction::Direction;
 use unspatial_core::position::Position;
 use unsummary_core::summary::SummaryData;
+use untypes_core::states::AppState;
 
 use crate::metrics;
 
 use bevy::{color::palettes::css, prelude::*};
-use rand::Rng;
+use rand::RngExt;
+use ungear_core::types::gear::sprite_id::GearSpriteID;
 pub(crate) use ungearitems_core::components::repellentflask::RepellentFlask;
-use unrender_std::resources::sprite_registry::GearSpriteID;
 
 // Colors for repellent particles
 const ELECTRIC_BLUE: Color = Color::srgba(0.0, 0.3, 1.0, 1.0);
@@ -44,7 +43,9 @@ pub(crate) fn update_repellentflask(
     _gs_audio: SoundEmitter,
     mut summary: ResMut<SummaryData>,
     mut commands: Commands,
+    authority: Option<Res<untypes_core::roles::AuthorityRole>>,
 ) {
+    let is_authority = authority.is_some();
     for (entity, mut repellent, mut status, mut sprite, pos, ep, triggered) in
         q_repellent.iter_mut()
     {
@@ -60,14 +61,20 @@ pub(crate) fn update_repellentflask(
         if repellent.active {
             let mut rng = random_seed::rng();
             if rng.random_range(0.0..1.0) <= 0.5 {
-                if repellent.qty == RepellentFlask::MAX_QTY {
-                    summary.repellent_used_amt += 1;
+                if is_authority {
+                    if repellent.qty == RepellentFlask::MAX_QTY {
+                        summary.repellent_used_amt += 1;
+                    }
+                    repellent.qty -= 1;
+                    if repellent.qty <= 0 {
+                        repellent.qty = 0;
+                        repellent.active = false;
+                    }
                 }
-                repellent.qty -= 1;
-                if repellent.qty <= 0 {
-                    repellent.qty = 0;
-                    repellent.active = false;
-                } else if let Some(liquid_content) = repellent.liquid_content {
+
+                if repellent.qty > 0
+                    && let Some(liquid_content) = repellent.liquid_content
+                {
                     let mut pos = *pos;
                     pos.z += 0.2;
                     let spread: f32 = if matches!(ep, EquipmentPosition::Deployed) {
@@ -87,11 +94,14 @@ pub(crate) fn update_repellentflask(
                         .insert(MapColor {
                             color: css::YELLOW.with_alpha(0.3).with_blue(0.02).into(),
                         })
+                        .insert(Emissive {
+                            color: css::YELLOW.into(),
+                            intensity: 1.0,
+                            light_reactivity: 2.0,
+                            pulse_speed: 10.0,
+                        })
                         .insert(RepellentParticle::new(liquid_content))
                         .insert(SpriteLayer::default());
-                } else {
-                    repellent.qty = 0;
-                    repellent.active = false;
                 }
             }
         }
@@ -134,65 +144,54 @@ fn repellent_update(
     mut cmd: Commands,
     mut qgs: Query<(&Position, &mut GhostSprite)>,
     mut qrp: Query<
-        (&mut Position, &mut RepellentParticle, &mut MapColor, Entity),
+        (
+            &mut Position,
+            &mut RepellentParticle,
+            &mut MapColor,
+            Entity,
+            Option<&mut Emissive>,
+        ),
         Without<GhostSprite>,
     >,
     bf: Res<BoardTopology>,
     bcf: Res<BoardCollisionField>,
     difficulty: Res<CurrentDifficulty>,
-    mut pressure_base: Local<Array3<f32>>,
     mut positions: Local<Array3<Vec<Vec3>>>,
+    mut positions_dirty: Local<Vec<(usize, usize, usize)>>,
     time: Res<Time>,
 ) {
     let measure = metrics::REPELLENT_UPDATE.time_measure();
+
+    // Cleaning previous frame data relative to positions
+    for idx in positions_dirty.drain(..) {
+        if let Some(cell) = positions.get_mut(idx) {
+            cell.clear();
+        }
+    }
+
+    if qrp.is_empty() {
+        return;
+    }
 
     let mut rng = random_seed::rng();
     let dt = time.delta_secs();
     const SPREAD: f32 = 0.1;
     const SPREAD_SHORT: f32 = 0.02;
-    if pressure_base.dim() != bf.map_size {
-        *pressure_base = Array3::from_elem(bf.map_size, 0.0);
-    }
-
-    pressure_base
-        .indexed_iter_mut()
-        .for_each(|(p, v)| *v = if bcf.0[p].player_free { 20.0 } else { 0.0 });
     if positions.dim() != bf.map_size {
         *positions = Array3::from_elem(bf.map_size, Vec::with_capacity(8));
     }
-    positions.iter_mut().for_each(|v| v.clear());
 
-    const RADIUS: f32 = 0.7;
-    let mut p_set = HashSet::with_capacity(1024);
-
-    for (r_pos, rep, _, _) in &qrp {
+    // Collect particle positions per cell for same-cell repulsion
+    for (r_pos, _rep, _, _, _) in &qrp {
         let bpos = r_pos.to_board_position();
-        let life = 1.001 - rep.life_factor();
         let nidx = bpos.ndidx();
-        let Some(pres) = pressure_base.get_mut(nidx) else {
-            continue;
-        };
-        *pres += life;
-        p_set.insert(nidx);
-        positions[nidx].push(r_pos.to_vec3());
-    }
-    let mut pressure: Array3<f32> = Array3::from_elem(bf.map_size, 0.0);
-    for &p in p_set.iter() {
-        let pres = pressure_base[p];
-        if !(0.0001..=19.0).contains(&pres) {
-            // Skip cells that don't have anything on them or are walls
-            continue;
-        }
-        let bpos = BoardPosition::from_ndidx(p);
-        for nb in bpos.iter_xy_neighbors(2, bf.map_size) {
-            let dist2 = nb.distance2(&bpos) * RADIUS;
-            let exponent: f32 = -0.5 * dist2;
-            let gauss = faster::exp(exponent);
-            pressure[nb.ndidx()] += gauss * pres;
+        if let Some(cell) = positions.get_mut(nidx) {
+            cell.push(r_pos.to_vec3());
+            positions_dirty.push(nidx);
         }
     }
 
-    for (mut r_pos, mut rep, mut mapcolor, entity) in &mut qrp {
+    for (mut r_pos, mut rep, mut mapcolor, entity, mut o_emissive) in &mut qrp {
         rep.life -= dt;
         if rep.life < 0.0 {
             cmd.entity(entity).despawn();
@@ -200,37 +199,34 @@ fn repellent_update(
         }
         let life_factor = rep.life_factor();
         let rev_factor = 1.01 - life_factor;
-
-        // Handle color transition
-        let life_factor = rep.life_factor();
         let alpha = life_factor.cbrt() / 2.0 + 0.01;
 
         if rep.hit_correct {
             mapcolor.color = ELECTRIC_BLUE.with_alpha(alpha.cbrt());
+            if let Some(ref mut emissive) = o_emissive {
+                emissive.color = ELECTRIC_BLUE;
+            }
         } else if rep.hit_incorrect {
             mapcolor.color = BRIGHT_RED.with_alpha(alpha.cbrt());
+            if let Some(ref mut emissive) = o_emissive {
+                emissive.color = BRIGHT_RED;
+            }
         } else {
             mapcolor.color = RepellentParticle::DEFAULT_COLOR.with_alpha(alpha);
+            if let Some(ref mut emissive) = o_emissive {
+                emissive.color = css::YELLOW.into();
+            }
         }
+
+        if let Some(ref mut emissive) = o_emissive {
+            emissive.intensity = alpha * 0.1;
+        }
+
         let bpos = r_pos.to_board_position();
-        let rr_pos = Position {
-            x: r_pos.x + rng.random_range(-0.5..0.5),
-            y: r_pos.y + rng.random_range(-0.5..0.5),
-            z: r_pos.z + rng.random_range(-0.5..0.5),
-            visual_priority: r_pos.visual_priority,
-        };
         let ndidx = bpos.ndidx();
 
+        // Same-cell particle repulsion
         let mut total_force = Direction::zero();
-        for nb in bpos.iter_xy_neighbors(2, bf.map_size) {
-            let npos = nb.to_position();
-            let vector = rr_pos.delta(npos);
-            let dist2 = vector.distance2();
-            let psi = pressure[nb.ndidx()] / (0.2 + dist2) * 3.0;
-
-            total_force.dx += vector.dx * psi;
-            total_force.dy += vector.dy * psi;
-        }
         let v_pos = r_pos.to_vec3();
         for &s_p in positions[ndidx].iter() {
             let dist2 = v_pos.distance_squared(s_p) + 0.1;
@@ -241,8 +237,6 @@ fn repellent_update(
         }
         total_force.dx += rng.random_range(-0.1..0.1);
         total_force.dy += rng.random_range(-0.1..0.1);
-
-        // total_force = total_force.normalized().mul(total_force.distance().sqrt());
         const PRESSURE_FORCE_SCALE: f32 = 1e-5;
         rep.dir = rep
             .dir
@@ -346,5 +340,5 @@ fn repellent_update(
 
 pub(crate) fn app_setup(app: &mut App) {
     app.add_systems(Update, update_repellentflask);
-    app.add_systems(Update, repellent_update);
+    app.add_systems(Update, repellent_update.run_if(in_state(AppState::InGame)));
 }

@@ -2,12 +2,12 @@ use bevy::{prelude::*, time::Stopwatch};
 use unbehavior::roomdb::RoomDB;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use ungear_core::components::playergear::PlayerGear;
-use ungear_core::types::GearKind;
+use ungear_core::types::gear::kind::GearKind;
 use unghost_core::components::ghost_sprite::GhostSprite;
 use unplayer_core::components::MainPlayer;
 use unspatial_core::position::Position;
 use untypes_core::states::{AppState, GameState};
-use unwalkie_core::events::WalkieEvent;
+use unwalkie_core::events::walkie_types::WalkieEvent;
 use unwalkie_core::resources::WalkiePlay;
 
 /// Reminds the player to pick up equipment if they enter the location without any gear during the tutorial.
@@ -19,16 +19,11 @@ fn player_forgot_equipment(
     roomdb: Res<RoomDB>,
     mut stopwatch: Local<Stopwatch>,
     app_state: Res<State<AppState>>,
-    game_state: Res<State<GameState>>,
+    _game_state: Res<State<GameState>>,
     time: Res<Time>,
 ) {
     if app_state.get() != &AppState::InGame {
         // We want to play this only when the player is in the game.
-        stopwatch.reset();
-        return;
-    }
-    if game_state.get() != &GameState::None {
-        // We want to play this only when the player is not in the truck.
         stopwatch.reset();
         return;
     }

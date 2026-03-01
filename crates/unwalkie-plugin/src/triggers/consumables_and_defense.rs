@@ -3,14 +3,15 @@ use unbehavior::roomdb::RoomDB;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use undifficulty_core::manual_types::ManualChapterIndex;
 use ungear_core::components::playergear::PlayerGear;
-use ungear_core::types::GearKind;
-use ungearitems_core::{components::quartz::QuartzStoneData, prelude::SageBundleData};
-use unghost_core::components::GhostSprite;
+use ungear_core::types::gear::kind::GearKind;
+use ungearitems_core::components::quartz::QuartzStoneData;
+use ungearitems_core::components::sage::SageBundleData;
+use unghost_core::components::ghost_sprite::GhostSprite;
 use unplayer_core::components::{MainPlayer, PlayerSprite};
 use unspatial_core::position::Position;
 use untruck_core::truckgear::TruckGear;
 use untypes_core::states::{AppState, GameState};
-use unwalkie_core::events::WalkieEvent;
+use unwalkie_core::events::walkie_types::WalkieEvent;
 use unwalkie_core::resources::WalkiePlay;
 
 /// Triggers a feedback event when the player's quartz stone cracks, after the hunt is over or player leaves the location.
@@ -20,11 +21,11 @@ fn quartz_cracked_feedback(
     q_quartz: Query<&QuartzStoneData>,
     roomdb: Res<RoomDB>,
     app_state: Res<State<AppState>>,
-    game_state: Res<State<GameState>>,
+    _game_state: Res<State<GameState>>,
     time: Res<Time>,
     mut last_cracks: Local<Option<u8>>,
 ) {
-    if app_state.get() != &AppState::InGame || *game_state.get() != GameState::None {
+    if app_state.get() != &AppState::InGame {
         *last_cracks = None;
         return;
     }
@@ -63,11 +64,11 @@ fn quartz_shattered_feedback(
     q_quartz: Query<&QuartzStoneData>,
     roomdb: Res<RoomDB>,
     app_state: Res<State<AppState>>,
-    game_state: Res<State<GameState>>,
+    _game_state: Res<State<GameState>>,
     time: Res<Time>,
     mut shattered: Local<bool>,
 ) {
-    if app_state.get() != &AppState::InGame || *game_state.get() != GameState::None {
+    if app_state.get() != &AppState::InGame {
         *shattered = false;
         return;
     }
@@ -103,7 +104,7 @@ fn quartz_shattered_feedback(
 fn trigger_quartz_unused_in_relevant_situation_system(
     time: Res<Time>,
     app_state: Res<State<AppState>>,
-    game_state: Res<State<GameState>>,
+    _game_state: Res<State<GameState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     player_query: Query<(&PlayerGear, &Position), (With<PlayerSprite>, With<MainPlayer>)>,
     ghost_query: Query<&GhostSprite>,
@@ -113,7 +114,7 @@ fn trigger_quartz_unused_in_relevant_situation_system(
     q_gear: Query<&GearKind>,
 ) {
     // 1. System Run Condition Checks
-    if *app_state.get() != AppState::InGame || *game_state.get() != GameState::None {
+    if *app_state.get() != AppState::InGame {
         return;
     }
 
@@ -191,7 +192,7 @@ fn trigger_quartz_unused_in_relevant_situation_system(
 fn trigger_sage_unused_in_relevant_situation_system(
     time: Res<Time>,
     app_state: Res<State<AppState>>,
-    game_state: Res<State<GameState>>,
+    _game_state: Res<State<GameState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     player_query: Query<(&PlayerGear, &Position), (With<PlayerSprite>, With<MainPlayer>)>,
     ghost_query: Query<&GhostSprite>,
@@ -202,7 +203,7 @@ fn trigger_sage_unused_in_relevant_situation_system(
     q_sage: Query<&SageBundleData>,
 ) {
     // 1. System Run Condition Checks
-    if *app_state.get() != AppState::InGame || *game_state.get() != GameState::None {
+    if *app_state.get() != AppState::InGame {
         return;
     }
 
@@ -326,7 +327,7 @@ struct SageEffectivenessTracker {
 fn trigger_sage_activated_ineffectively_system(
     time: Res<Time>,
     app_state: Res<State<AppState>>,
-    game_state: Res<State<GameState>>,
+    _game_state: Res<State<GameState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     player_query: Query<(Entity, &PlayerGear), (With<PlayerSprite>, With<MainPlayer>)>, // Added Entity to ID player
     ghost_query: Query<&GhostSprite>,
@@ -336,7 +337,7 @@ fn trigger_sage_activated_ineffectively_system(
     q_sage: Query<&SageBundleData>,
 ) {
     // 1. System Run Condition & Chapter Check & Reset conditions
-    if *app_state.get() != AppState::InGame || *game_state.get() != GameState::None {
+    if *app_state.get() != AppState::InGame {
         if tracker.is_tracking_this_sage_burn {
             *tracker = SageEffectivenessTracker::default();
         }
@@ -483,7 +484,7 @@ fn reset_hunt_sage_tracker_on_mission_change(
 fn trigger_sage_unused_defensively_during_hunt_system(
     time: Res<Time>,
     app_state: Res<State<AppState>>,
-    game_state: Res<State<GameState>>,
+    _game_state: Res<State<GameState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     player_query: Query<&PlayerGear, (With<PlayerSprite>, With<MainPlayer>)>,
     ghost_query: Query<&GhostSprite>,
@@ -493,7 +494,7 @@ fn trigger_sage_unused_defensively_during_hunt_system(
     q_sage: Query<&SageBundleData>,
 ) {
     // 1. System Run Condition & Chapter Check
-    if *app_state.get() != AppState::InGame || *game_state.get() != GameState::None {
+    if *app_state.get() != AppState::InGame {
         // Tracker reset is handled by `reset_hunt_sage_tracker_on_mission_change`
         return;
     }

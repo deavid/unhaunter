@@ -4,15 +4,20 @@ use bevy_persistent::Persistent;
 
 use unbehavior::behavior::Behavior;
 use unbehavior::components::Door;
+use unbehavior::components::HidingSpot;
 use unbehavior::roomdb::RoomDB;
 use unbehavior::state::TileState;
 use ungear_core::components::playergear::PlayerGear;
+use unmetrics_core::metrics::SendMetric;
 use unplayer_core::components::{Hiding, MainPlayer, PlayerInputMapping, PlayerSprite};
 use unprofile_core::profile::PlayerProfileData;
 use unspatial_core::position::Position;
+use untruck_core::components::in_truck::InTruck;
 use untypes_core::states::{AppState, GameState};
-use unwalkie_core::events::WalkieEvent;
+use unwalkie_core::events::walkie_types::WalkieEvent;
 use unwalkie_core::resources::WalkiePlay;
+
+use crate::metrics;
 
 const PLAYER_STUCK_MAX_DISTANCE: f32 = 1.0;
 const ERRATIC_MOVEMENT_EARLY_SECONDS: f32 = 5.0;
@@ -24,7 +29,7 @@ const PLAYER_ERRATIC_MAX_DISTANCE: f32 = 6.0;
 /// triggers a walkie-talkie warning. The threshold is higher for experienced players.
 fn check_player_stuck_at_start(
     time: Res<Time>,
-    game_state: Res<State<GameState>>,
+    _game_state: Res<State<GameState>>,
     app_state: Res<State<AppState>>,
     roomdb: Res<RoomDB>,
     player_query: Query<(&Position, &PlayerSprite), With<MainPlayer>>,
@@ -33,10 +38,6 @@ fn check_player_stuck_at_start(
     player_profile: Res<Persistent<PlayerProfileData>>,
 ) {
     if app_state.get() != &AppState::InGame {
-        stuck_timer.reset();
-        return;
-    }
-    if *game_state.get() != GameState::None {
         stuck_timer.reset();
         return;
     }
@@ -88,7 +89,7 @@ fn check_player_stuck_at_start(
 /// triggers a walkie-talkie warning. Only applies to players with few completed missions.
 fn check_erratic_movement_early(
     time: Res<Time>,
-    game_state: Res<State<GameState>>,
+    _game_state: Res<State<GameState>>,
     app_state: Res<State<AppState>>,
     roomdb: Res<RoomDB>,
     player_query: Query<(&Position, &PlayerSprite), With<MainPlayer>>,
@@ -100,9 +101,6 @@ fn check_erratic_movement_early(
     if app_state.get() != &AppState::InGame {
         not_entered_timer.reset();
         *avg_position = None;
-        return;
-    }
-    if *game_state.get() != GameState::None {
         return;
     }
 
@@ -154,7 +152,7 @@ fn check_erratic_movement_early(
 /// triggers a walkie-talkie hint about door interaction.
 fn check_door_interaction_hesitation(
     time: Res<Time>,
-    game_state: Res<State<GameState>>,
+    _game_state: Res<State<GameState>>,
     app_state: Res<State<AppState>>,
     roomdb: Res<RoomDB>,
     player_query: Query<(&Position, &PlayerSprite), With<MainPlayer>>,
@@ -163,10 +161,6 @@ fn check_door_interaction_hesitation(
     mut hesitation_timer: Local<Stopwatch>,
 ) {
     if app_state.get() != &AppState::InGame {
-        hesitation_timer.reset();
-        return;
-    }
-    if *game_state.get() != GameState::None {
         hesitation_timer.reset();
         return;
     }
@@ -219,14 +213,14 @@ fn check_door_interaction_hesitation(
 fn trigger_struggling_with_grab_drop(
     time: Res<Time>,
     app_state: Res<State<AppState>>,
-    game_state: Res<State<GameState>>,
+    _game_state: Res<State<GameState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     keyboard_input: Res<ButtonInput<KeyCode>>,
     player_query: Query<(&PlayerGear, &PlayerInputMapping), With<MainPlayer>>,
     mut full_and_failed_grab_timer: Local<Option<Stopwatch>>,
 ) {
     // 1. System Run Condition
-    if *app_state.get() != AppState::InGame || *game_state.get() != GameState::None {
+    if *app_state.get() != AppState::InGame {
         *full_and_failed_grab_timer = None;
         return;
     }
@@ -287,17 +281,13 @@ fn trigger_struggling_with_grab_drop(
 fn trigger_struggling_with_hide_unhide(
     time: Res<Time>,
     app_state: Res<State<AppState>>,
-    game_state: Res<State<GameState>>,
+    _game_state: Res<State<GameState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     keyboard_input: Res<ButtonInput<KeyCode>>,
     player_query: Query<&PlayerInputMapping, (With<MainPlayer>, Without<Hiding>)>,
     mut hide_key_timer: Local<Option<Stopwatch>>,
 ) {
     if app_state.get() != &AppState::InGame {
-        *hide_key_timer = None;
-        return;
-    }
-    if *game_state.get() != GameState::None {
         *hide_key_timer = None;
         return;
     }
@@ -345,8 +335,8 @@ fn trigger_player_stays_hidden_too_long(
     app_state: Res<State<AppState>>,
     game_state: Res<State<GameState>>,
     mut walkie_play: ResMut<WalkiePlay>,
-    hiding_query: Query<Entity, With<Hiding>>,
-    ghost_query: Query<&unghost_core::components::GhostSprite>,
+    hiding_query: Query<Entity, (With<Hiding>, Without<InTruck>)>,
+    ghost_query: Query<&unghost_core::components::ghost_sprite::GhostSprite>,
     mut post_hunt_hidden_timer: Local<Option<f32>>,
 ) {
     if app_state.get() != &AppState::InGame {
@@ -357,7 +347,7 @@ fn trigger_player_stays_hidden_too_long(
         *post_hunt_hidden_timer = None;
         return;
     }
-    // Only proceed if ANY player is hiding
+    // Only proceed if ANY player is hiding (and not in the truck)
     let any_player_hiding = !hiding_query.is_empty();
     if !any_player_hiding {
         *post_hunt_hidden_timer = None;
@@ -396,34 +386,32 @@ fn trigger_player_stays_hidden_too_long(
 fn trigger_hunt_active_near_hiding_spot_no_hide(
     time: Res<Time>,
     app_state: Res<State<AppState>>,
-    game_state: Res<State<GameState>>,
+    _game_state: Res<State<GameState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     player_query: Query<(&Position, Entity), Without<Hiding>>,
-    hiding_spots: Query<(&Position, &Behavior)>,
-    ghost_query: Query<&unghost_core::components::GhostSprite>,
+    hiding_spots: Query<&Position, With<HidingSpot>>,
+    ghost_query: Query<&unghost_core::components::ghost_sprite::GhostSprite>,
     mut near_hiding_timer: Local<Option<f32>>,
 ) {
     if app_state.get() != &AppState::InGame {
         *near_hiding_timer = None;
         return;
     }
-    if *game_state.get() != GameState::None {
-        *near_hiding_timer = None;
-        return;
-    }
+    let measure = metrics::TRIGGER_HUNT_ACTIVE_NEAR_HIDING_SPOT_NO_HIDE.time_measure();
     // Check if any ghost is actively hunting (hunting > 10.0)
     let hunt_active = ghost_query.iter().any(|g| g.hunting > 10.0);
     if !hunt_active {
         *near_hiding_timer = None;
+        measure.end_ms();
         return;
     }
     // Get player position (not hiding) - iterate all non-hiding players (First Responder)
     for (player_pos, _) in player_query.iter() {
-        // Find a hiding spot within 1.5 units
+        // Find a hiding spot nearby
+        // FIXME: This is slow on some maps / computers.
         let near_hiding = hiding_spots
             .iter()
-            .filter(|(_, behavior)| behavior.p.object.hidingspot)
-            .any(|(spot_pos, _)| player_pos.distance(spot_pos) < 1.5);
+            .any(|spot_pos| player_pos.distance2(spot_pos) < 3.0);
         if near_hiding {
             let now = time.elapsed_secs_f64() as f32;
             if let Some(start) = *near_hiding_timer {
@@ -444,6 +432,7 @@ fn trigger_hunt_active_near_hiding_spot_no_hide(
             *near_hiding_timer = None;
         }
     }
+    measure.end_ms();
 }
 
 /// Registers the locomotion and interaction systems to the Bevy app.
@@ -460,7 +449,6 @@ pub(crate) fn app_setup(app: &mut App) {
             trigger_struggling_with_hide_unhide,
             trigger_player_stays_hidden_too_long,
             trigger_hunt_active_near_hiding_spot_no_hide,
-        )
-            .run_if(in_state(GameState::None)), // Corrected in_state path
+        ),
     );
 }

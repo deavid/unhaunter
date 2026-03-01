@@ -1,9 +1,7 @@
 use bevy::prelude::*;
 
 #[derive(Component)]
-pub struct PlayerTag {
-    pub id: usize,
-}
+pub struct PlayerTag;
 
 #[derive(Component)]
 pub struct GhostTag;

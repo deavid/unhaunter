@@ -1,15 +1,30 @@
 use bevy::prelude::*;
 use unfoundation_core::types::gear::Hand;
+use ungearitems_core::gear_details::GearDetails;
+use unreplicon_core::network_id::NetworkId;
 use unsettings_core::controls::ControlKeys;
 use unspatial_core::direction::Direction;
 use unspatial_core::position::Position;
+use unreplicon_core::resources::Uuid;
 
 #[derive(Component, Debug, Clone, Default)]
 pub struct MainPlayer;
 
+/// Component added to players who have disconnected but whose entity is being retained.
+#[derive(Component, Debug, Clone, Default)]
+pub struct PlayerDisconnected;
+
+/// Marks a player entity that is connected but unresponsive (no heartbeat for >5s).
+#[derive(Component, Debug, Clone, Default)]
+pub struct PlayerInactive;
+
+/// Component added to players who are spectating (dead or finished).
+#[derive(Component, Debug, Clone, Default)]
+pub struct PlayerSpectating;
+
 /// Component that acts as a virtual joystick for player movement.
 /// All input systems write to this component, and the movement system reads from it.
-#[derive(Component, Debug, Default, Clone)]
+#[derive(Component, Debug, Clone)]
 pub struct PlayerInput {
     /// The desired movement direction and magnitude.
     /// This is a normalized Vec2 where:
@@ -27,6 +42,61 @@ pub struct PlayerInput {
 
     /// Whether the player wants to interact with an object.
     pub interact: bool,
+
+    /// Whether the player wants to grab an object.
+    pub grab: bool,
+
+    /// Whether the player wants to drop an object.
+    pub drop: bool,
+
+    /// Whether the player wants to use the item in their right hand.
+    pub use_right_hand: bool,
+
+    /// Whether the player wants to use the item in their left hand.
+    pub use_left_hand: bool,
+
+    /// Predicted target state for the item in the right hand.
+    pub target_right_hand: Option<(bool, GearDetails)>,
+
+    /// Predicted target state for the item in the left hand.
+    pub target_left_hand: Option<(bool, GearDetails)>,
+
+    /// Cycle inventory.
+    pub inventory_cycle: bool,
+
+    /// Swap hands.
+    pub inventory_swap: bool,
+
+    /// The desired aiming direction and magnitude.
+    pub aim_direction: Vec2,
+
+    /// Player current sanity. Reported by the client.
+    pub sanity: f32,
+
+    /// Mean sound level around the player. Reported by the client.
+    pub mean_sound: f32,
+}
+
+impl Default for PlayerInput {
+    fn default() -> Self {
+        Self {
+            movement: Vec2::ZERO,
+            target_position: None,
+            run: false,
+            interact: false,
+            grab: false,
+            drop: false,
+            use_right_hand: false,
+            use_left_hand: false,
+            target_right_hand: None,
+            target_left_hand: None,
+            inventory_cycle: false,
+            inventory_swap: false,
+            aim_direction: Vec2::ZERO,
+            sanity: 100.0,
+            mean_sound: 0.0,
+        }
+    }
 }
 
 impl PlayerInput {
@@ -34,12 +104,22 @@ impl PlayerInput {
         Self::default()
     }
 
-    /// Clear any existing movement input
+    /// Clear transient one-shot input events.
+    ///
+    /// Only clears events that should fire for exactly one frame (e.g., interact, grab).
+    /// Persistent state like `movement`, `run`, and `aim_direction` is NOT cleared here
+    /// because it must survive across frames for network sync — `client_send_input_system`
+    /// in unnet-plugin may run before or after the input systems that set these fields.
     pub fn clear(&mut self) {
-        self.movement = Vec2::ZERO;
-        self.target_position = None;
-        self.run = false;
         self.interact = false;
+        self.grab = false;
+        self.drop = false;
+        self.use_right_hand = false;
+        self.use_left_hand = false;
+        self.target_right_hand = None;
+        self.target_left_hand = None;
+        self.inventory_cycle = false;
+        self.inventory_swap = false;
     }
 }
 
@@ -93,8 +173,10 @@ impl InventoryStats {
 /// health, and mean sound exposure.
 #[derive(Component, Debug)]
 pub struct PlayerSprite {
-    /// The unique identifier for the player (e.g., Player 1, Player 2).
-    pub id: usize,
+    /// The unique identifier for the player (persistent UUID).
+    pub id: Uuid,
+    /// The unique identifier for the player's Replicon client (u64).
+    pub network_id: NetworkId,
     /// The player's accumulated "craziness" level. Higher craziness reduces sanity.
     pub crazyness: f32,
     /// The player's current sanity level (0.0 - 100.0).
@@ -116,28 +198,12 @@ pub struct PlayerInputMapping {
     pub controls: ControlKeys,
 }
 
-impl PlayerInputMapping {
-    pub fn new(id: usize) -> Self {
-        Self {
-            controls: Self::default_controls(id),
-        }
-    }
-
-    /// Returns the default `ControlKeys` for the given player ID.
-    fn default_controls(id: usize) -> ControlKeys {
-        match id {
-            1 => ControlKeys::WASD,
-            2 => ControlKeys::IJKL,
-            _ => ControlKeys::NONE,
-        }
-    }
-}
-
 impl PlayerSprite {
-    /// Creates a new `PlayerSprite` with the specified ID.
-    pub fn new(id: usize, spawn_position: Position) -> Self {
+    /// Creates a new `PlayerSprite` with the specified identity.
+    pub fn new(id: Uuid, network_id: NetworkId, spawn_position: Position) -> Self {
         Self {
             id,
+            network_id,
             crazyness: 0.0,
             sanity: 100.0,
             mean_sound: 0.0,
@@ -151,7 +217,7 @@ impl PlayerSprite {
 /// Marks a player entity that is currently hiding.
 #[derive(Component)]
 pub struct Hiding {
-    pub hiding_spot: Entity,
+    pub hiding_spot: Option<Entity>,
 }
 
 /// Component for managing player stamina and running ability

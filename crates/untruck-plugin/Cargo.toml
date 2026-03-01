@@ -23,9 +23,11 @@ ungear-core = { path = "../ungear-core" }
 ungearitems-core = { path = "../ungearitems-core" }
 unsettings-core = { path = "../unsettings-core" }
 unprofile-core = { path = "../unprofile-core" }
+unreplicon-core = { path = "../unreplicon-core" }
 unwalkie-core = { path = "../unwalkie-core" }
 unghost-core = { path = "../unghost-core" }
 unbehavior = { path = "../unbehavior" }
+unmapload-core = { path = "../unmapload-core" }
 
 bevy = { workspace = true }
 bevy_asset_loader = { workspace = true }

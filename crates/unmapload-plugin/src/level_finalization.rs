@@ -11,14 +11,14 @@ use bevy_platform::collections::HashMap;
 use unbehavior::behavior::Behavior;
 use unbehavior::roomdb::RoomDB;
 use unboard_core::resources::board_topology::{BoardCollisionField, BoardTopology};
-use unevents_core::events::loadlevel::LevelReadyEvent;
-use unevents_core::events::roomchanged::RoomChangedEvent;
+use unevents_core::events::roomchanged::{RoomChangedEvent, RoomStateSyncEvent};
+use unmapload_core::events::loadlevel::LevelReadyEvent;
 use unrender_std::board::tiledata::PreMesh;
 use unrender_std::components::visuals::ResolutionFactor;
 use unrender_std::utils::collision::rebuild_collision_data;
 use unspatial_core::boardposition::BoardPosition;
 use unspatial_core::position::Position;
-use untypes_core::states::{AppState, GameState};
+use untypes_core::states::{AppState, GameState, SimulationState};
 
 /// Processes level completion after the level is fully loaded.
 ///
@@ -39,13 +39,17 @@ fn after_level_ready(
     bcf: Res<BoardCollisionField>,
     mut ev: MessageReader<LevelReadyEvent>,
     mut ev_room: MessageWriter<RoomChangedEvent>,
+    mut ev_room_sync: MessageWriter<RoomStateSyncEvent>,
     roomdb: Res<RoomDB>,
     mut next_app_state: ResMut<NextState<AppState>>,
     mut next_game_state: ResMut<NextState<GameState>>,
+    mut next_sim_state: ResMut<NextState<SimulationState>>,
 ) {
     if ev.is_empty() {
         return;
     }
+
+    next_sim_state.set(SimulationState::Spawning);
 
     // Get level parameters
     let open_van = ev.read().next().unwrap().open_van;
@@ -54,7 +58,8 @@ fn after_level_ready(
     next_app_state.set(AppState::InGame);
     next_game_state.set(GameState::None);
 
-    // Send room changed event with van open state
+    // Send synchronization events
+    ev_room_sync.write(RoomStateSyncEvent);
     ev_room.write(RoomChangedEvent::init(open_van));
 
     // --- Calculate Usable Haunted Area ---
@@ -90,12 +95,12 @@ fn after_level_ready(
     }
 
     // Log area statistics for each floor and its rooms
-    info!("--- Usable Haunted Area Calculation ---");
+    trace!("--- Usable Haunted Area Calculation ---");
     let mut sorted_floors: Vec<_> = area_per_floor.keys().collect();
     sorted_floors.sort();
 
     for floor_z in sorted_floors {
-        info!("--- Floor {} ---", floor_z);
+        trace!("--- Floor {} ---", floor_z);
 
         // Print rooms for this floor
         if let Some(floor_rooms) = rooms_per_floor.get(floor_z) {
@@ -104,19 +109,19 @@ fn after_level_ready(
 
             for room_name in sorted_rooms {
                 if let Some(area) = floor_rooms.get(room_name) {
-                    info!("  Room '{}': {:.2} m²", room_name, area);
+                    trace!("  Room '{}': {:.2} m²", room_name, area);
                 }
             }
         }
 
         // Print floor total
         if let Some(area) = area_per_floor.get(floor_z) {
-            info!("  Floor {} Total: {:.2} m²", floor_z, area);
+            trace!("  Floor {} Total: {:.2} m²", floor_z, area);
         }
     }
 
-    info!("Grand Total Usable Area: {:.2} m²", total_usable_area_m2);
-    info!("--------------------------------------");
+    trace!("Grand Total Usable Area: {:.2} m²", total_usable_area_m2);
+    trace!("--------------------------------------");
 }
 
 /// Processes sprite placeholders (PreMesh) into actual mesh components.
@@ -151,7 +156,7 @@ fn process_pre_meshes(
             } => {
                 if let Some(image) = images.get(image_handle) {
                     let sz = image.texture_descriptor.size;
-                    println!(
+                    trace!(
                         "Physical image size: {} x {} (Resolution Factor: {})",
                         sz.width, sz.height, rf.0
                     );
@@ -171,7 +176,7 @@ fn process_pre_meshes(
 
                     // Replace PreMesh with actual Mesh
                     commands.entity(entity).insert(mesh2d).remove::<PreMesh>();
-                    println!("Processed entity: {:?}", entity);
+                    trace!("Processed entity: {:?}", entity);
                 }
             }
         }
@@ -188,17 +193,16 @@ fn rebuild_collision_on_level_ready(
     rebuild_collision_data(&bf, &mut bcf, &qt);
 
     // Log completion
-    info!("Map collision data rebuilt");
+    debug!("Map collision data rebuilt");
 }
 
 pub(crate) fn app_setup(app: &mut App) {
-    use bevy::prelude::on_message;
-    use unevents_core::events::loadlevel::LevelReadyEvent;
+    use unmapload_core::events::loadlevel::LevelReadyEvent;
 
     app.add_systems(Update, process_pre_meshes).add_systems(
         Update,
         (rebuild_collision_on_level_ready, after_level_ready)
             .chain()
-            .run_if(on_message::<LevelReadyEvent>),
+            .run_if(bevy::prelude::on_message::<LevelReadyEvent>),
     );
 }

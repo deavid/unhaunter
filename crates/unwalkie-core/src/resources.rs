@@ -1,7 +1,7 @@
-use crate::events::WalkieEvent;
+use crate::events::walkie_types::WalkieEvent;
 use bevy::prelude::*;
 use bevy_platform::collections::HashMap;
-use rand::Rng;
+use rand::prelude::*;
 use unfoundation_core::random_seed;
 use unghost_core::types::evidence::Evidence;
 use unwalkie_types::types::VoiceLineData;
@@ -96,7 +96,7 @@ impl WalkiePlay {
         let dice = rng.random_range(0..=max_dice_value);
         if dice > dice_threshold {
             // Skip playing this event, played too many times.
-            info!(
+            debug!(
                 "WalkiePlay: skipped: {:?}  play dice: {}/{} (threshold: {})",
                 event, dice, max_dice_value, dice_threshold
             );
@@ -123,7 +123,7 @@ impl WalkiePlay {
             return false;
         }
 
-        warn!(
+        debug!(
             "WalkiePlay: {:?} - play dice: {}/{} (threshold: {})",
             event, dice, max_dice_value, dice_threshold
         );

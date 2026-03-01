@@ -1,18 +1,24 @@
 use unfoundation_core::random_seed;
 use ungear_core::components::core::{Battery, Electronic, GearSprite, ItemName, StatusText};
 use uninteraction_core::interaction::{Toggleable, Triggered};
+use unmetrics_core::metrics::SendMetric;
 use unrender_std::components::light::LightEmitter;
 use unsound_core::emitter::SoundEmitter;
 use unspatial_core::position::Position;
 
+use crate::metrics;
+
 use bevy::prelude::*;
 use enum_iterator::Sequence;
-use rand::Rng;
+use rand::RngExt;
+use ungear_core::types::gear::sprite_id::GearSpriteID;
 pub(crate) use ungearitems_core::components::flashlight::{Flashlight, FlashlightStatus};
-use unrender_std::resources::sprite_registry::GearSpriteID;
+use untypes_core::cli::CliOptions;
 
 pub(crate) fn update_flashlight(
+    mut commands: Commands,
     mut q_flashlight: Query<(
+        Entity,
         &mut Flashlight,
         &mut LightEmitter,
         &mut StatusText,
@@ -25,8 +31,11 @@ pub(crate) fn update_flashlight(
         &ItemName,
     )>,
     mut ga: SoundEmitter,
+    _cli: Res<CliOptions>,
 ) {
+    let measure = metrics::FLASHLIGHT_UPDATE.time_measure();
     for (
+        entity,
         mut flashlight,
         mut flashlight_render,
         mut status,
@@ -47,6 +56,8 @@ pub(crate) fn update_flashlight(
             } else if flashlight.status != FlashlightStatus::Off {
                 flashlight.status = FlashlightStatus::Off;
             }
+            // Remove Triggered now that we've processed it
+            commands.entity(entity).remove::<Triggered>();
         }
 
         // Sync Toggleable with FlashlightStatus
@@ -55,25 +66,28 @@ pub(crate) fn update_flashlight(
         // Update Logic
         flashlight.frame_counter += 1;
         flashlight.frame_counter %= 210;
-        if flashlight.frame_counter.is_multiple_of(5) {
-            flashlight.rand = random_seed::rng().random_range(0..12);
-            const HS_MASS: f32 = 2.0;
-            flashlight.heatsink_temp =
-                (flashlight.heatsink_temp * HS_MASS + flashlight.inner_temp) / (HS_MASS + 1.0);
-        }
-
-        // Update Battery Drain Rate
-        battery.drain_rate = flashlight.calculate_output_power() / 5000.0;
-
-        if electronic.glitch_timer <= 0.0 {
-            if battery.level <= 0.0 {
-                flashlight.status = FlashlightStatus::Off;
+        // if is_host { -- Enable simulation on client for prediction
+        {
+            if flashlight.frame_counter.is_multiple_of(5) {
+                flashlight.rand = random_seed::rng().random_range(0..12);
+                const HS_MASS: f32 = 2.0;
+                flashlight.heatsink_temp =
+                    (flashlight.heatsink_temp * HS_MASS + flashlight.inner_temp) / (HS_MASS + 1.0);
             }
-            flashlight.inner_temp += flashlight.output_power / 50000.0;
-            flashlight.inner_temp /= 1.00032;
-            if flashlight.inner_temp > 1.0 && flashlight.status != FlashlightStatus::Off {
-                flashlight.status = FlashlightStatus::Off;
-                ga.play_audio("sounds/effects-dingdingding.ogg".into(), 0.7, pos);
+
+            // Update Battery Drain Rate
+            battery.drain_rate = flashlight.calculate_output_power() / 5000.0;
+
+            if electronic.glitch_timer <= 0.0 {
+                if battery.level <= 0.0 {
+                    flashlight.status = FlashlightStatus::Off;
+                }
+                flashlight.inner_temp += flashlight.output_power / 50000.0;
+                flashlight.inner_temp /= 1.00032;
+                if flashlight.inner_temp > 1.0 && flashlight.status != FlashlightStatus::Off {
+                    flashlight.status = FlashlightStatus::Off;
+                    ga.play_audio("sounds/effects-dingdingding.ogg".into(), 0.7, pos);
+                }
             }
         }
 
@@ -112,7 +126,7 @@ pub(crate) fn update_flashlight(
         };
 
         // Update Status Text
-        let on_s = flashlight.status.string();
+        let on_s = flashlight.status.as_ref();
         let overheat = if flashlight.heatsink_temp > 0.8 {
             "OVERHEAT"
         } else {
@@ -139,6 +153,8 @@ pub(crate) fn update_flashlight(
             );
         }
     }
+
+    measure.end_ms();
 }
 
 pub(crate) fn app_setup(app: &mut App) {

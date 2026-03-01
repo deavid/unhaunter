@@ -11,7 +11,7 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
-unrender-std = { path = "../unrender-std" }
 bevy = { workspace = true }
 bevy_platform = { workspace = true }
 tiled = { workspace = true }
+unrender-core = { path = "../unrender-core" }

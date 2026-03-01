@@ -23,9 +23,9 @@ use bevy_persistent::Persistent;
 use unassets_core::resources::maps::Maps;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use undifficulty_core::difficulty_settings::DifficultySettings;
-use unevents_core::events::loadlevel::LoadLevelEvent;
 use unfoundation_core::colors;
 use unfoundation_core::platform::plt::FONT_SCALE;
+use unmapload_core::events::loadlevel::LoadLevelEvent;
 use unmenu_core::components::MenuMouseTracker;
 use unmenu_core::events::KeyboardNavigate;
 use unmenu_core::mission_select::{CurrentMissionSelectMode, MissionSelectMode};
@@ -173,7 +173,7 @@ fn handle_selection_input(
                     .progression
                     .update_deposit(mission_data.required_deposit)
                 {
-                    warn!("{}", error_msg);
+                    info!("{}", error_msg);
                     if let Ok(mut text) = q_desc_text.single_mut() {
                         text.0 = error_msg;
                     }
@@ -188,7 +188,8 @@ fn handle_selection_input(
                 ev_load_level.write(LoadLevelEvent {
                     map_filepath: mission_data.map_filepath.clone(),
                 });
-                next_app_state.set(AppState::Loading);
+                // SP-5: exit to InGame is handled by SimulationState observer in unreplicon-plugin.
+                next_app_state.set(AppState::MissionLoading);
                 return;
             }
             _ => {}

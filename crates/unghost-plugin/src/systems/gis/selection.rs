@@ -1,6 +1,7 @@
 use crate::components::interaction::Locked;
 use bevy::prelude::*;
 use rand::Rng;
+use rand::RngExt;
 use unbehavior::behavior::Behavior;
 use unbehavior::components::{Door, InteractableByGhost};
 use unbehavior::state::TileState;
@@ -9,15 +10,22 @@ use undifficulty_core::current_difficulty::CurrentDifficulty;
 use unevents_core::events::ghost_interaction::{GhostInteractionEvent, GhostInteractionType};
 use unfoundation_core::random_seed;
 use unghost_core::components::ghost_sprite::GhostSprite;
+use unmetrics_core::metrics::SendMetric;
 use unrender_std::resources::visibility_data::VisibilityData;
 use unspatial_core::position::Position;
+
+use crate::metrics;
 
 // Simple debug toggle to make GIS interactions more frequent and verbose during development
 const GIS_DEBUG: bool = false;
 
 /// Registers selection systems with the Bevy app
 pub(crate) fn app_setup(app: &mut App) {
-    app.add_systems(bevy::prelude::Update, ghost_interaction_selection_system);
+    app.add_systems(
+        bevy::prelude::Update,
+        ghost_interaction_selection_system
+            .run_if(resource_exists::<untypes_core::roles::AuthorityRole>),
+    );
 }
 
 /// System that determines when and what interactions a ghost performs based on personality.
@@ -42,6 +50,7 @@ fn ghost_interaction_selection_system(
     )>,
     mut ev_ghost_interaction: MessageWriter<GhostInteractionEvent>,
 ) {
+    let measure = metrics::GIS_SELECTION.time_measure();
     let mut rng = random_seed::rng();
 
     for (ghost_sprite, ghost_pos) in q_ghost.iter() {
@@ -111,12 +120,12 @@ fn ghost_interaction_selection_system(
                     if GIS_DEBUG {
                         // One-line log for emitted interaction
                         if let Some(p) = destination {
-                            info!(
+                            debug!(
                                 "GIS selection -> emitted {:?} to {:?} with dest ({:.2}, {:.2}, {:.2})",
                                 interaction_type, target, p.x, p.y, p.z
                             );
                         } else {
-                            info!(
+                            debug!(
                                 "GIS selection -> emitted {:?} to {:?}",
                                 interaction_type, target
                             );
@@ -124,11 +133,14 @@ fn ghost_interaction_selection_system(
                     }
 
                     // Only trigger one interaction per frame to avoid spam
+                    measure.end_ms();
                     return;
                 }
             }
         }
     }
+
+    measure.end_ms();
 }
 
 /// Finds a suitable target entity for the given interaction type.
@@ -343,43 +355,43 @@ fn find_interaction_target(
         if GIS_DEBUG {
             match interaction_type {
                 GhostInteractionType::Toggle => {
-                    info!(
+                    debug!(
                         "GIS selection -> no target for Toggle: nearby={}, togglables(lights+switches)={}",
                         nearby_count, can_emit_light_count
                     );
                 }
                 GhostInteractionType::DoorSlam | GhostInteractionType::DoorCreak => {
-                    info!(
+                    debug!(
                         "GIS selection -> no door target: nearby={}, doors_total={}, open={}, closed={}",
                         nearby_count, doors_total, doors_open, doors_closed
                     );
                 }
                 GhostInteractionType::Lock => {
-                    info!(
+                    debug!(
                         "GIS selection -> no lock target: nearby={}, doors_total={}, closed_unlocked={}, locked={}",
                         nearby_count, doors_total, doors_unlocked, doors_locked
                     );
                 }
                 GhostInteractionType::TripBreaker => {
-                    info!(
+                    debug!(
                         "GIS selection -> no breaker target: nearby={}, breakers_on={}, breakers_off={}",
                         nearby_count, breaker_on, breaker_off
                     );
                 }
                 GhostInteractionType::Throw => {
-                    info!(
+                    debug!(
                         "GIS selection -> no throw target: nearby={}, throwable_flag={}, with_dest={}",
                         nearby_count, throwable_flag, throwable_with_dest
                     );
                 }
                 GhostInteractionType::Nudge => {
-                    info!(
+                    debug!(
                         "GIS selection -> no nudge target: nearby={}, nudgeable_flag={}",
                         nearby_count, nudgeable_flag
                     );
                 }
                 GhostInteractionType::HauntedMove => {
-                    info!(
+                    debug!(
                         "GIS selection -> no haunted move target: nearby={}, haunt_flag={}, with_dest={}",
                         nearby_count, haunt_flag, haunt_with_dest
                     );
@@ -467,9 +479,10 @@ fn find_throw_destination(
 
         // Check if destination is valid (walkable floor) AND within map bounds
         let board_pos = candidate_pos.to_board_position();
-        if let Some(idx) = board_pos.ndidx_checked(board_topology.map_size)
-            && let Some(collision_data) = board_collision.0.get(idx)
-            && collision_data.player_free
+        if let Some(_collision_data) = board_pos
+            .ndidx_checked(board_topology.map_size)
+            .and_then(|idx| board_collision.0.get(idx))
+            .filter(|c| c.player_free)
         {
             return Some(candidate_pos);
         }
@@ -491,9 +504,10 @@ fn find_throw_destination(
         };
 
         let board_pos = candidate_pos.to_board_position();
-        if let Some(idx) = board_pos.ndidx_checked(board_topology.map_size)
-            && let Some(collision_data) = board_collision.0.get(idx)
-            && collision_data.player_free
+        if let Some(_collision_data) = board_pos
+            .ndidx_checked(board_topology.map_size)
+            .and_then(|idx| board_collision.0.get(idx))
+            .filter(|c| c.player_free)
         {
             return Some(candidate_pos);
         }
@@ -529,9 +543,10 @@ fn find_movement_destination(
 
         // Check if destination is valid (walkable floor) AND within map bounds
         let board_pos = candidate_pos.to_board_position();
-        if let Some(idx) = board_pos.ndidx_checked(board_topology.map_size)
-            && let Some(collision_data) = board_collision.0.get(idx)
-            && collision_data.player_free
+        if let Some(_collision_data) = board_pos
+            .ndidx_checked(board_topology.map_size)
+            .and_then(|idx| board_collision.0.get(idx))
+            .filter(|c| c.player_free)
         {
             return Some(candidate_pos);
         }
@@ -564,9 +579,10 @@ fn find_nudge_destination(
         };
 
         let board_pos = candidate_pos.to_board_position();
-        if let Some(idx) = board_pos.ndidx_checked(board_topology.map_size)
-            && let Some(collision_data) = board_collision.0.get(idx)
-            && collision_data.player_free
+        if let Some(_collision_data) = board_pos
+            .ndidx_checked(board_topology.map_size)
+            .and_then(|idx| board_collision.0.get(idx))
+            .filter(|c| c.player_free)
         {
             return Some(candidate_pos);
         }

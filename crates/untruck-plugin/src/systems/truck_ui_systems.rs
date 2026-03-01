@@ -2,52 +2,28 @@ use crate::components::truck::TruckUI;
 use crate::components::truck_ui_button::TruckUIButton;
 use crate::craft_repellent::craft_repellent;
 use crate::uibutton::TruckButtonType;
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy_persistent::Persistent;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use unevents_core::events::mission::MissionEvent;
-use unevents_core::events::truck::TruckUIEvent;
 use ungear_core::components::playergear::PlayerGear;
 use ungear_core::resources::spawner::GearSpawnerRegistry;
-use ungear_core::types::GearKind;
+use ungear_core::types::gear::kind::GearKind;
 use ungearitems_core::components::repellentflask::RepellentFlask;
 use unghost_core::resources::ghost_guess::GhostGuess;
+use unreplicon_core::network_id::NetworkId;
+use unreplicon_core::resources::MissionEndRequested;
 use unplayer_core::components::{MainPlayer, PlayerSprite};
 use unsettings_core::audio::AudioSettings;
+use untruck_core::events::truck::TruckUIEvent;
+use untruck_core::types::repellent_tracker::RepellentCraftTracker;
+use untypes_core::roles::LobbyPresenceRole;
 use untypes_core::states::{AppState, GameState};
 
 // Component to mark the progress bar for hold buttons
 #[derive(Component)]
 pub(crate) struct ProgressIndicator;
-
-/// Tracks the number of repellent bottles crafted and returned during the current mission.
-/// This resource is used to enforce the per-mission craft limit based on difficulty.
-#[derive(Resource, Default)]
-pub(crate) struct RepellentCraftTracker {
-    pub crafted_count: u32,
-    pub max_crafts: u32,
-}
-
-impl RepellentCraftTracker {
-    pub(crate) fn remaining_crafts(&self) -> u32 {
-        self.max_crafts.saturating_sub(self.crafted_count)
-    }
-
-    pub(crate) fn can_craft(&self) -> bool {
-        self.crafted_count < self.max_crafts
-    }
-
-    pub(crate) fn craft(&mut self) {
-        if self.can_craft() {
-            self.crafted_count += 1;
-        }
-    }
-
-    pub(crate) fn reset(&mut self, max_crafts: u32) {
-        self.crafted_count = 0;
-        self.max_crafts = max_crafts;
-    }
-}
 
 fn cleanup(mut commands: Commands, qtui: Query<Entity, With<TruckUI>>) {
     for e in qtui.iter() {
@@ -56,7 +32,7 @@ fn cleanup(mut commands: Commands, qtui: Query<Entity, With<TruckUI>>) {
 }
 
 // Initialize the repellent craft tracker when entering a mission
-fn init_repellent_tracker(
+pub(crate) fn init_repellent_tracker(
     mut craft_tracker: ResMut<RepellentCraftTracker>,
     difficulty: Res<CurrentDifficulty>,
 ) {
@@ -64,7 +40,7 @@ fn init_repellent_tracker(
 }
 
 // Reset the repellent craft tracker when leaving the game
-fn reset_repellent_tracker(mut craft_tracker: ResMut<RepellentCraftTracker>) {
+pub(crate) fn reset_repellent_tracker(mut craft_tracker: ResMut<RepellentCraftTracker>) {
     craft_tracker.reset(0);
 }
 
@@ -259,6 +235,7 @@ fn hold_button_system(
                                     info!("Sent CraftRepellent event");
                                 } else {
                                     info!("Craft repellent limit reached!");
+                                    // Optimization for net clients: if the UI haven't updated yet, don't let them click.
                                 }
                             }
                             TruckButtonType::EndMission => {
@@ -310,6 +287,13 @@ fn hold_button_system(
     }
 }
 
+#[derive(SystemParam)]
+struct TruckNetParams<'w, 's> {
+    lobby_presence: Option<Res<'w, LobbyPresenceRole>>,
+    mission_end_requested: Res<'w, MissionEndRequested>,
+    q_net_id: Query<'w, 's, &'static NetworkId>,
+}
+
 fn truckui_event_handle(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
@@ -323,13 +307,19 @@ fn truckui_event_handle(
     mut q_repellent: Query<&mut RepellentFlask>,
     q_gearkind: Query<&GearKind>,
     mut ev_mission: MessageWriter<MissionEvent>,
+    net_params: TruckNetParams,
 ) {
     for ev in ev_truckui.read() {
         match ev {
             TruckUIEvent::EndMission => {
+                if !net_params.mission_end_requested.0 {
+                    continue;
+                }
                 ev_mission.write(MissionEvent::End);
             }
-            TruckUIEvent::ExitTruck => game_next_state.set(GameState::None),
+            TruckUIEvent::ExitTruck => {
+                game_next_state.set(GameState::None);
+            }
             TruckUIEvent::CraftRepellent => {
                 for (_player, mut gear) in q_gear.iter_mut() {
                     if let Some(ghost_type) = gg.ghost_type {
@@ -345,6 +335,24 @@ fn truckui_event_handle(
                         // Only count as a craft if we actually consumed a new bottle
                         if consumed_new_bottle {
                             craft_tracker.craft();
+                        }
+
+                        if net_params.lobby_presence.is_some() {
+                            // Ensure the entity has a NetworkId so it can be synced to clients.
+                            let mut ensure_id = |o_entity: Option<Entity>| {
+                                if let Some(entity) = o_entity
+                                    && net_params.q_net_id.get(entity).is_err()
+                                {
+                                    let rng_val = unfoundation_core::random_seed::heavy_rng_seed();
+                                    let net_id = NetworkId(rng_val.max(1000));
+                                    commands.entity(entity).insert(net_id);
+                                }
+                            };
+                            ensure_id(gear.left_hand);
+                            ensure_id(gear.right_hand);
+                            for e in &gear.inventory {
+                                ensure_id(Some(*e));
+                            }
                         }
 
                         commands
@@ -408,10 +416,21 @@ fn update_craft_button_text(
     }
 }
 
-pub(crate) fn app_setup(app: &mut App) {
-    // Initialize the RepellentCraftTracker resource
-    app.init_resource::<RepellentCraftTracker>();
+fn update_end_mission_button_status(
+    mission_end_req: Res<unreplicon_core::resources::MissionEndRequested>,
+    mut q_button: Query<&mut TruckUIButton, With<Button>>,
+) {
+    if !mission_end_req.is_changed() {
+        return;
+    }
+    for mut button in &mut q_button {
+        if matches!(button.class, TruckButtonType::EndMission) {
+            button.disabled = !mission_end_req.0;
+        }
+    }
+}
 
+pub(crate) fn app_setup(app: &mut App) {
     app.add_systems(OnExit(AppState::InGame), cleanup);
     app.add_systems(OnEnter(GameState::Truck), show_ui);
     app.add_systems(OnExit(GameState::Truck), hide_ui);
@@ -422,9 +441,8 @@ pub(crate) fn app_setup(app: &mut App) {
             hold_button_system,
             truckui_event_handle.after(hold_button_system),
             update_craft_button_text,
+            update_end_mission_button_status,
         )
             .run_if(in_state(GameState::Truck)),
     );
-    app.add_systems(OnEnter(AppState::InGame), init_repellent_tracker);
-    app.add_systems(OnExit(AppState::InGame), reset_repellent_tracker);
 }

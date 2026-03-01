@@ -28,7 +28,10 @@ ungearitems-core = { path = "../ungearitems-core" }
 untags-core = { path = "../untags-core" }
 unspatial-core = { path = "../unspatial-core" }
 unghost-core = { path = "../unghost-core" }
+untruck-core = { path = "../untruck-core" }
+unreplicon-core = { workspace = true }
 
 bevy = { workspace = true }
 bevy_asset_loader = { workspace = true }
+bevy_replicon = { workspace = true }
 rand = { workspace = true }

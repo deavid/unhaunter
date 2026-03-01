@@ -17,6 +17,8 @@ use unui_core::assets::UiAssets;
 pub(crate) enum MenuID {
     Campaign,
     CustomMission,
+    MultiplayerLobby,
+    Hub,
     Manual,
     Settings,
     #[cfg(not(target_arch = "wasm32"))]
@@ -28,6 +30,8 @@ impl std::fmt::Display for MenuID {
         let text = match &self {
             MenuID::Campaign => "Campaign",
             MenuID::CustomMission => "Custom Mission",
+            MenuID::MultiplayerLobby => "Multiplayer Lobby",
+            MenuID::Hub => "Play Online",
             MenuID::Manual => "Manual",
             MenuID::Settings => "Settings",
             #[cfg(not(target_arch = "wasm32"))]
@@ -61,24 +65,36 @@ pub(crate) fn setup(mut player_profile: ResMut<Persistent<PlayerProfileData>>) {
         error!("Failed to persist PlayerProfileData: {:?}", e);
     }
 
-    info!("Main menu camera setup and player level updated");
+    debug!("Main menu camera setup and player level updated");
 }
 
 pub(crate) fn setup_ui(
     mut commands: Commands,
     ui_assets: Res<UiAssets>,
     player_profile: Res<Persistent<PlayerProfileData>>,
+    lobby_presence: Option<Res<untypes_core::roles::LobbyPresenceRole>>,
 ) {
-    let menu_items = vec![
-        (MenuID::Campaign, MenuID::Campaign.to_string()),
-        (MenuID::CustomMission, MenuID::CustomMission.to_string()),
+    let mut menu_items = if lobby_presence.is_none() {
+        vec![
+            (MenuID::Campaign, MenuID::Campaign.to_string()),
+            (MenuID::CustomMission, MenuID::CustomMission.to_string()),
+            (MenuID::Hub, MenuID::Hub.to_string()),
+        ]
+    } else {
+        vec![(
+            MenuID::MultiplayerLobby,
+            MenuID::MultiplayerLobby.to_string(),
+        )]
+    };
+
+    menu_items.extend(vec![
         (MenuID::Manual, MenuID::Manual.to_string()),
         (MenuID::Settings, MenuID::Settings.to_string()),
         #[cfg(not(target_arch = "wasm32"))]
         (MenuID::Quit, MenuID::Quit.to_string()),
-    ];
+    ]);
 
-    warn!("Setting up main menu with items: {:?}", menu_items);
+    debug!("Setting up main menu with items: {:?}", menu_items);
 
     // Create standard menu layout using templates
     let root_entity = commands
@@ -112,7 +128,7 @@ pub(crate) fn setup_ui(
         templates::create_player_status_bar(parent, &ui_assets, &player_profile);
     });
 
-    warn!("Main menu created with root entity: {:?}", root_entity);
+    debug!("Main menu created with root entity: {:?}", root_entity);
 }
 
 pub(crate) fn menu_event(
@@ -147,6 +163,14 @@ pub(crate) fn menu_event(
                     next_map_hub_state.set(MapHubState::DifficultySelection);
                     info!("Transitioning to MapHub/DifficultySelection state (for Custom Mission)");
                 }
+                MenuID::MultiplayerLobby => {
+                    next_app_state.set(AppState::Lobby);
+                    info!("Transitioning to Lobby state");
+                }
+                MenuID::Hub => {
+                    next_app_state.set(AppState::Hub);
+                    info!("Transitioning to Hub state");
+                }
                 MenuID::Manual => {
                     next_app_state.set(AppState::UserManual);
                     info!("Transitioning to UserManual state");
@@ -173,6 +197,7 @@ pub(crate) fn manage_title_song(
     mut q_sound: Query<&mut MenuSound>,
     app_state: Res<State<AppState>>,
     audio_settings: Res<Persistent<AudioSettings>>,
+    global_volume: Res<bevy::audio::GlobalVolume>,
 ) {
     let should_play_song = !matches!(app_state.get(), AppState::InGame);
 
@@ -184,8 +209,9 @@ pub(crate) fn manage_title_song(
         }
     } else if should_play_song {
         // Only spawn the song if the volume is greater than 0
-        let desired_volume =
-            audio_settings.volume_music.as_f32() * audio_settings.volume_master.as_f32();
+        let desired_volume = audio_settings.volume_music.as_f32()
+            * audio_settings.volume_master.as_f32()
+            * global_volume.volume.to_linear();
         if desired_volume > 0.0 {
             commands
                 .spawn(MenuSound::default())
@@ -209,17 +235,19 @@ pub(crate) fn despawn_sound(
     mut commands: Commands,
     mut qs: Query<(Entity, &mut AudioSink, &MenuSound)>,
     audio_settings: Res<Persistent<AudioSettings>>,
+    global_volume: Res<bevy::audio::GlobalVolume>,
 ) {
     for (entity, mut sink, menusound) in &mut qs {
         let vol = sink.volume().to_linear();
         let v = if menusound.despawn {
             vol / 1.02
         } else {
-            let desired_vol =
-                audio_settings.volume_music.as_f32() * audio_settings.volume_master.as_f32();
+            let desired_vol = audio_settings.volume_music.as_f32()
+                * audio_settings.volume_master.as_f32()
+                * global_volume.volume.to_linear();
             const STEPS: f32 = 120.0;
             if vol < desired_vol / 2.0 {
-                vol * 1.02
+                f32::max(vol * 1.02, 0.002)
             } else {
                 (vol * STEPS + desired_vol) / (STEPS + 1.0)
             }
@@ -227,7 +255,7 @@ pub(crate) fn despawn_sound(
         sink.set_volume(bevy::audio::Volume::Linear(v));
         if v < 0.001 {
             commands.entity(entity).despawn();
-            info!("Song despawned");
+            debug!("Song despawned");
         }
     }
 }

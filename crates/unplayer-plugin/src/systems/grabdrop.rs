@@ -1,18 +1,18 @@
-use crate::components::player_sprite::{PlayerInputMapping, PlayerSprite};
 use bevy::prelude::*;
 use unbehavior::behavior::Behavior;
 use unbehavior::components::FloorItemCollidable;
 use unboard_core::components::mapcolor::MapColor;
 use unboard_core::resources::board_topology::BoardCollisionField;
+use unevents_core::events::sound::SoundEvent;
 use unfoundation_core::types::gear::{EquipmentPosition, Hand};
 use ungear_core::components::deployedgear::DeployedGear;
 use ungear_core::components::playergear::{HeldObject, PlayerGear};
 use ungear_core::resources::spawner::GearMarker;
-use ungear_core::types::gear::GearKind;
-use uninteraction_core::interaction::{Toggleable, Triggered};
+use ungear_core::types::gear::kind::GearKind;
+use unplayer_core::components::{PlayerInput, PlayerSprite};
 use unrender_std::components::game::GameSprite;
 use unrender_std::components::sprite_layer::SpriteLayer;
-use unsound_core::emitter::SoundEmitter;
+use unreplicon_core::messages::{HostFloorGearDroppedEvent, HostFloorGearPickedUpEvent};
 use unspatial_core::position::Position;
 
 fn sync_held_gear_position(
@@ -20,14 +20,10 @@ fn sync_held_gear_position(
     mut q_gear: Query<&mut Position, (With<GearMarker>, Without<PlayerSprite>)>,
 ) {
     for (player_pos, player_gear) in q_player.iter() {
-        if let Some(e) = player_gear.left_hand
-            && let Ok(mut gear_pos) = q_gear.get_mut(e)
-        {
+        if let Some(mut gear_pos) = player_gear.left_hand.and_then(|e| q_gear.get_mut(e).ok()) {
             *gear_pos = *player_pos;
         }
-        if let Some(e) = player_gear.right_hand
-            && let Ok(mut gear_pos) = q_gear.get_mut(e)
-        {
+        if let Some(mut gear_pos) = player_gear.right_hand.and_then(|e| q_gear.get_mut(e).ok()) {
             *gear_pos = *player_pos;
         }
         for &e in &player_gear.inventory {
@@ -43,8 +39,10 @@ fn update_held_object_position(
     mut q_held: Query<&mut Position, (Without<PlayerSprite>, Without<GearMarker>)>,
 ) {
     for (player_pos, player_gear) in q_player.iter() {
-        if let Some(held) = &player_gear.held_item
-            && let Ok(mut object_pos) = q_held.get_mut(held.entity)
+        if let Some(mut object_pos) = player_gear
+            .held_item
+            .as_ref()
+            .and_then(|held| q_held.get_mut(held.entity).ok())
         {
             *object_pos = *player_pos;
             object_pos.z += 0.25;
@@ -53,17 +51,17 @@ fn update_held_object_position(
 }
 
 fn grab_object(
-    keyboard_input: Res<ButtonInput<KeyCode>>,
-    mut players: Query<(&mut PlayerGear, &Position, &PlayerInputMapping)>,
+    mut players: Query<(&mut PlayerGear, &Position, &PlayerInput)>,
     pickables: Query<
         (Entity, &Position, Option<&GearKind>, Option<&Behavior>),
         (Without<PlayerSprite>, With<FloorItemCollidable>),
     >,
     mut commands: Commands,
-    asset_server: Res<AssetServer>,
+    mut ev_sound: MessageWriter<SoundEvent>,
+    mut ev_floor_pickup: MessageWriter<HostFloorGearPickedUpEvent>,
 ) {
-    for (mut player_gear, player_pos, input_mapping) in players.iter_mut() {
-        if keyboard_input.just_pressed(input_mapping.controls.grab) {
+    for (mut player_gear, player_pos, player_input) in players.iter_mut() {
+        if player_input.grab {
             let mut closest = None;
             let mut min_dist = 1.0;
 
@@ -71,11 +69,11 @@ fn grab_object(
                 let dist = player_pos.distance(pos);
                 if dist < min_dist {
                     min_dist = dist;
-                    closest = Some((entity, gear_kind, behavior));
+                    closest = Some((entity, pos, gear_kind, behavior));
                 }
             }
 
-            if let Some((entity, gear_kind, behavior)) = closest {
+            if let Some((entity, pos, gear_kind, behavior)) = closest {
                 if gear_kind.is_some() {
                     let mut grabbed = false;
                     if player_gear.right_hand.is_none() {
@@ -103,9 +101,15 @@ fn grab_object(
                         commands.entity(entity).remove::<GameSprite>();
                         commands.entity(entity).remove::<SpriteLayer>();
                         commands.entity(entity).remove::<MapColor>();
-                        commands.spawn(AudioPlayer::new(
-                            asset_server.load("sounds/item-pickup-whoosh.ogg"),
-                        ));
+                        ev_sound.write(SoundEvent {
+                            sound_file: "sounds/item-pickup-whoosh.ogg".to_string(),
+                            volume: 1.0,
+                            position: Some(*player_pos),
+                            broadcast: true,
+                        });
+                        ev_floor_pickup.write(HostFloorGearPickedUpEvent {
+                            pos: [pos.x, pos.y, pos.z],
+                        });
                     }
                 } else if let Some(behavior) = behavior
                     && behavior.p.object.pickable
@@ -113,9 +117,12 @@ fn grab_object(
                 {
                     player_gear.held_item = Some(HeldObject { entity });
                     commands.entity(entity).remove::<FloorItemCollidable>();
-                    commands.spawn(AudioPlayer::new(
-                        asset_server.load("sounds/item-pickup-whoosh.ogg"),
-                    ));
+                    ev_sound.write(SoundEvent {
+                        sound_file: "sounds/item-pickup-whoosh.ogg".to_string(),
+                        volume: 1.0,
+                        position: Some(*player_pos),
+                        broadcast: true,
+                    });
                 }
             }
         }
@@ -123,20 +130,16 @@ fn grab_object(
 }
 
 fn drop_object(
-    keyboard_input: Res<ButtonInput<KeyCode>>,
-    mut players: Query<(
-        &mut PlayerGear,
-        &Position,
-        &PlayerInputMapping,
-        &PlayerSprite,
-    )>,
+    mut players: Query<(&mut PlayerGear, &Position, &PlayerInput, &PlayerSprite)>,
     mut commands: Commands,
     board_collision: Res<BoardCollisionField>,
     pickables: Query<&Position, (With<FloorItemCollidable>, Without<PlayerSprite>)>,
-    asset_server: Res<AssetServer>,
+    mut ev_sound: MessageWriter<SoundEvent>,
+    mut ev_floor_drop: MessageWriter<HostFloorGearDroppedEvent>,
+    q_gear_kind: Query<&GearKind>,
 ) {
-    for (mut player_gear, player_pos, input_mapping, player_sprite) in players.iter_mut() {
-        if keyboard_input.just_pressed(input_mapping.controls.drop) {
+    for (mut player_gear, player_pos, player_input, player_sprite) in players.iter_mut() {
+        if player_input.drop {
             // Check if the tile is free
             let bpos = player_pos.to_board_position();
             let is_free = board_collision
@@ -159,9 +162,12 @@ fn drop_object(
                 let entity = held.entity;
                 commands.entity(entity).insert(*player_pos);
                 commands.entity(entity).insert(FloorItemCollidable);
-                commands.spawn(AudioPlayer::new(
-                    asset_server.load("sounds/item-drop-clunk.ogg"),
-                ));
+                ev_sound.write(SoundEvent {
+                    sound_file: "sounds/item-drop-clunk.ogg".to_string(),
+                    volume: 1.0,
+                    position: Some(*player_pos),
+                    broadcast: true,
+                });
                 continue;
             }
 
@@ -172,9 +178,23 @@ fn drop_object(
                 commands.entity(entity).insert(DeployedGear {
                     direction: player_sprite.movement,
                 });
-                commands.spawn(AudioPlayer::new(
-                    asset_server.load("sounds/item-drop-clunk.ogg"),
-                ));
+                ev_sound.write(SoundEvent {
+                    sound_file: "sounds/item-drop-clunk.ogg".to_string(),
+                    volume: 1.0,
+                    position: Some(*player_pos),
+                    broadcast: true,
+                });
+                if let Ok(kind) = q_gear_kind.get(entity) {
+                    ev_floor_drop.write(HostFloorGearDroppedEvent {
+                        kind: *kind,
+                        pos: [player_pos.x, player_pos.y, player_pos.z],
+                        direction: [
+                            player_sprite.movement.dx,
+                            player_sprite.movement.dy,
+                            player_sprite.movement.dz,
+                        ],
+                    });
+                }
                 if !player_gear.inventory.is_empty() {
                     let next_item = player_gear.inventory.remove(0);
                     player_gear.right_hand = Some(next_item);
@@ -187,13 +207,9 @@ fn drop_object(
     }
 }
 
-fn cycle_inventory(
-    keyboard_input: Res<ButtonInput<KeyCode>>,
-    mut players: Query<(&mut PlayerGear, &PlayerInputMapping)>,
-    mut commands: Commands,
-) {
-    for (mut player_gear, input_mapping) in players.iter_mut() {
-        if keyboard_input.just_pressed(input_mapping.controls.cycle) {
+fn cycle_inventory(mut players: Query<(&mut PlayerGear, &PlayerInput)>, mut commands: Commands) {
+    for (mut player_gear, player_input) in players.iter_mut() {
+        if player_input.inventory_cycle {
             if let Some(entity) = player_gear.right_hand.take() {
                 player_gear.inventory.push(entity);
                 commands.entity(entity).insert(EquipmentPosition::Stowed);
@@ -209,13 +225,9 @@ fn cycle_inventory(
     }
 }
 
-fn swap_hands(
-    keyboard_input: Res<ButtonInput<KeyCode>>,
-    mut players: Query<(&mut PlayerGear, &PlayerInputMapping)>,
-    mut commands: Commands,
-) {
-    for (mut player_gear, input_mapping) in players.iter_mut() {
-        if keyboard_input.just_pressed(input_mapping.controls.swap) {
+fn swap_hands(mut players: Query<(&mut PlayerGear, &PlayerInput)>, mut commands: Commands) {
+    for (mut player_gear, player_input) in players.iter_mut() {
+        if player_input.inventory_swap {
             let tmp = player_gear.left_hand;
             player_gear.left_hand = player_gear.right_hand;
             player_gear.right_hand = tmp;
@@ -233,54 +245,17 @@ fn swap_hands(
     }
 }
 
-fn item_trigger_system(
-    mut commands: Commands,
-    keyboard_input: Res<ButtonInput<KeyCode>>,
-    q_player: Query<(&PlayerGear, &PlayerInputMapping)>,
-    mut q_toggleable: Query<(&mut Toggleable, Option<&Position>)>,
-    mut ga: SoundEmitter,
-) {
-    for (player_gear, input_mapping) in q_player.iter() {
-        if keyboard_input.just_pressed(input_mapping.controls.right_hand_trigger)
-            && let Some(entity) = player_gear.right_hand
-        {
-            if let Ok((mut toggle, pos)) = q_toggleable.get_mut(entity) {
-                toggle.is_on = !toggle.is_on;
-                if let Some(pos) = pos {
-                    ga.play_audio("sounds/switch-on-1.ogg".into(), 1.0, pos);
-                } else {
-                    ga.play_audio_nopos("sounds/switch-on-1.ogg".into(), 1.0);
-                }
-            }
-            commands.entity(entity).insert(Triggered);
-        }
-        if keyboard_input.just_pressed(input_mapping.controls.left_hand_trigger)
-            && let Some(entity) = player_gear.left_hand
-        {
-            if let Ok((mut toggle, pos)) = q_toggleable.get_mut(entity) {
-                toggle.is_on = !toggle.is_on;
-                if let Some(pos) = pos {
-                    ga.play_audio("sounds/switch-on-1.ogg".into(), 1.0, pos);
-                } else {
-                    ga.play_audio_nopos("sounds/switch-on-1.ogg".into(), 1.0);
-                }
-            }
-            commands.entity(entity).insert(Triggered);
-        }
-    }
-}
-
 pub(crate) fn app_setup(app: &mut App) {
+    use unplayer_core::authoritative::PlayerAuthoritativeLogicSet;
+    use untypes_core::states::AppState;
     app.add_systems(
         Update,
-        (
-            sync_held_gear_position,
-            update_held_object_position,
-            grab_object,
-            drop_object,
-            cycle_inventory,
-            swap_hands,
-        ),
+        (sync_held_gear_position, update_held_object_position).run_if(in_state(AppState::InGame)),
     );
-    app.add_systems(PreUpdate, item_trigger_system);
+    app.add_systems(
+        Update,
+        (grab_object, drop_object, cycle_inventory, swap_hands)
+            .in_set(PlayerAuthoritativeLogicSet)
+            .run_if(in_state(AppState::InGame)),
+    );
 }

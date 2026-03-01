@@ -10,9 +10,9 @@ use ungear_core::components::deployedgear::DeployedGear;
 use ungear_core::components::playergear::PlayerGear;
 use ungear_core::resources::looking_gear::LookingGear;
 use ungear_core::resources::spawner::GearSpawnerRegistry;
-use ungear_core::types::gear::GearKind;
-use uninteraction_core::interaction::Triggered;
-use unplayer_core::components::{Inventory, InventoryNext, InventoryStats};
+use ungear_core::types::gear::kind::GearKind;
+use unmetrics_core::metrics::SendMetric;
+use unplayer_core::components::{Inventory, InventoryNext, InventoryStats, MainPlayer};
 use unrender_std::assets::GearAssets;
 use unrender_std::components::game::GameSprite;
 use unrender_std::components::sprite_layer::SpriteLayer;
@@ -21,7 +21,10 @@ use unsettings_core::audio::{AudioSettings, SoundOutput};
 use unspatial_core::perspective;
 use unspatial_core::position::Position;
 use untags_core::tags::PlayerTag;
-use untypes_core::states::{AppState, GameState};
+use untruck_core::components::in_truck::InTruck;
+use untypes_core::states::AppState;
+
+use crate::metrics;
 
 fn update_deployed_gear_sprites(
     mut commands: Commands,
@@ -29,6 +32,7 @@ fn update_deployed_gear_sprites(
     gear_assets: Res<GearAssets>,
     sprite_registry: Res<SpriteRegistry>,
 ) {
+    let measure = metrics::UPDATE_DEPLOYED_GEAR_SPRITES.time_measure();
     for (entity, pos, gear_sprite, sprite) in q_gear.iter_mut() {
         let index = sprite_registry.get(&gear_sprite.0);
         if let Some(mut sprite) = sprite {
@@ -54,6 +58,7 @@ fn update_deployed_gear_sprites(
             ));
         }
     }
+    measure.end_ms();
 }
 
 fn sound_playback_system(
@@ -62,13 +67,21 @@ fn sound_playback_system(
     qp: Query<&Position, With<PlayerTag>>,
     mut commands: Commands,
     audio_settings: Res<Persistent<AudioSettings>>,
+    time: Res<Time>,
+    mut last_error_log: Local<f32>,
 ) {
+    let measure = metrics::SOUND_PLAYBACK.time_measure();
+    let now = time.elapsed_secs();
+    let mut can_log = now - *last_error_log > 1.0;
     for sound_event in sound_events.read() {
         let Some(player_position) = qp.iter().next() else {
+            measure.end_ms();
             return;
         };
-        if !player_position.is_finite() {
-            warn!("Player position is not finite: {player_position:?}")
+        if !player_position.is_finite() && can_log {
+            error!("Player position is not finite: {player_position:?}");
+            *last_error_log = now;
+            can_log = false;
         }
         let dist = sound_event
             .position
@@ -102,18 +115,22 @@ fn sound_playback_system(
             sound.insert(Transform::from_translation(spos_vec));
         }
     }
+    measure.end_ms();
 }
 
 fn keyboard_gear(
     _keyboard_input: Res<ButtonInput<KeyCode>>,
     mut _q_gear: Query<&mut PlayerGear, With<PlayerTag>>,
     _looking_gear: Res<LookingGear>,
+    q_in_truck: Query<(), (With<MainPlayer>, With<InTruck>)>,
 ) {
-    // TODO: Implement using Entity-based gear
+    if !q_in_truck.is_empty() {
+        // TODO: Implement using Entity-based gear
+    }
 }
 
 fn update_gear_ui(
-    q_gear: Query<&PlayerGear, With<PlayerTag>>,
+    q_gear: Query<&PlayerGear, With<MainPlayer>>,
     mut qi: Query<(&Inventory, &mut ImageNode), Without<InventoryNext>>,
     mut qin: Query<(&InventoryNext, &mut ImageNode), Without<Inventory>>,
     mut qs: Query<(&InventoryStats, &mut Text, &mut Node)>,
@@ -124,7 +141,9 @@ fn update_gear_ui(
     sprite_registry: Res<SpriteRegistry>,
     looking_gear: Res<LookingGear>,
 ) {
+    let measure = metrics::UPDATE_GEAR_UI.time_measure();
     let Some(player_gear) = q_gear.iter().next() else {
+        measure.end_ms();
         return;
     };
 
@@ -193,27 +212,16 @@ fn update_gear_ui(
             Display::None
         };
     }
-}
 
-fn gear_trigger_handler() {}
-
-fn clear_trigger_handler(mut commands: Commands, q_triggered: Query<Entity, With<Triggered>>) {
-    for entity in q_triggered.iter() {
-        commands.entity(entity).remove::<Triggered>();
-    }
+    measure.end_ms();
 }
 
 pub(crate) fn app_setup(app: &mut App) {
     app.add_systems(FixedUpdate, update_gear_ui)
         .add_systems(
             Update,
-            (
-                update_deployed_gear_sprites,
-                sound_playback_system,
-                gear_trigger_handler,
-            )
+            (update_deployed_gear_sprites, sound_playback_system)
                 .run_if(in_state(AppState::InGame)),
         )
-        .add_systems(Update, keyboard_gear.run_if(in_state(GameState::None)))
-        .add_systems(PostUpdate, clear_trigger_handler);
+        .add_systems(Update, keyboard_gear.run_if(in_state(AppState::InGame)));
 }

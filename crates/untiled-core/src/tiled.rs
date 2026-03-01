@@ -3,12 +3,13 @@ use std::sync::Arc;
 use bevy::prelude::*;
 use bevy_platform::collections::HashMap;
 
-use unrender_std::materials::CustomMaterial1;
+use unrender_core::materials::CustomMaterial1;
 
 #[derive(Debug, Clone)]
 pub enum AtlasData {
     Sheet((Handle<TextureAtlasLayout>, CustomMaterial1)),
     Tiles(Vec<(Handle<Image>, CustomMaterial1)>),
+    Headless,
 }
 
 #[derive(Debug, Clone)]

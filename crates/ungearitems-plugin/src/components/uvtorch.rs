@@ -1,14 +1,17 @@
 use bevy::prelude::*;
-use rand::Rng;
+use rand::RngExt;
 use unfoundation_core::random_seed;
 use ungear_core::components::core::{Battery, Electronic, GearSprite, ItemName, StatusText};
+use ungear_core::types::gear::sprite_id::GearSpriteID;
 use ungear_core::types::gear::utils::on_off;
 pub(crate) use ungearitems_core::components::uvtorch::UVTorch;
 use uninteraction_core::interaction::Toggleable;
+use unmetrics_core::metrics::SendMetric;
 use unrender_std::components::light::LightEmitter;
-use unrender_std::resources::sprite_registry::GearSpriteID;
 use unsound_core::emitter::SoundEmitter;
 use unspatial_core::position::Position;
+
+use crate::metrics;
 
 pub(crate) trait UVTorchExt {
     fn calculate_output_power(&self, battery_level: f32, glitch_timer: f32) -> f32;
@@ -23,7 +26,7 @@ impl UVTorchExt for UVTorch {
 
         match self.enabled {
             false => 0.0,
-            true => 2.0 * (battery_level.sqrt() + 0.05),
+            true => 4.0 * (battery_level.sqrt() + 0.05),
         }
     }
 
@@ -47,6 +50,7 @@ pub(crate) fn update_uvtorch(
     )>,
     mut ga: SoundEmitter,
 ) {
+    let measure = metrics::UVTORCH_UPDATE.time_measure();
     for (
         mut uvtorch,
         mut uvtorch_render,
@@ -85,7 +89,7 @@ pub(crate) fn update_uvtorch(
             color.green += k * 0.4;
             uvtorch_render.color = Color::Srgba(color);
         } else {
-            uvtorch_render.color = Color::srgb(0.60, 0.25, 1.00);
+            uvtorch_render.color = Color::srgb(0.40, 0.01, 1.00);
         }
 
         // Update Sprite
@@ -120,6 +124,8 @@ pub(crate) fn update_uvtorch(
             status.0 = format!("{}: {}\n{}", name.0, on_s, msg);
         }
     }
+
+    measure.end_ms();
 }
 
 pub(crate) fn app_setup(app: &mut App) {

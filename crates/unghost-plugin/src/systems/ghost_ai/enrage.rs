@@ -3,18 +3,22 @@ use super::roar::{RoarDecision, RoarReason, RoarType, execute_roar_decision};
 use crate::components::fade_out::FadeOut;
 use crate::metrics::GHOST_ENRAGE;
 use bevy::prelude::*;
-use rand::Rng;
+use rand::RngExt;
 use unbehavior::roomdb::RoomDB;
 use unboard_core::resources::board_topology::BoardCollisionField;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use unevents_core::events::ambient_sound_mute::AmbientSoundMuteEvent;
 use unfoundation_core::random_seed;
-use unfoundation_core::utils::{MeanValue, PrintingTimer};
+use unfoundation_core::utils::mean::MeanValue;
+use unfoundation_core::utils::time::PrintingTimer;
 use unghost_core::components::ghost_sprite::{GhostBehaviorDynamics, GhostSprite};
 use unmetrics_core::metrics::SendMetric;
-use unplayer_core::components::{Hiding, PlayerSprite};
+use unplayer_core::components::{
+    Hiding, PlayerDisconnected, PlayerInactive, PlayerSpectating, PlayerSprite,
+};
 use unsound_core::emitter::SoundEmitter;
 use unspatial_core::position::Position;
+use untruck_core::components::in_truck::InTruck;
 
 /// Enables/disables debug logs for hunting behavior.
 const DEBUG_HUNTS: bool = true;
@@ -36,14 +40,22 @@ pub(crate) fn ghost_enrage(
     mut timer: Local<PrintingTimer>,
     mut avg_angry: Local<MeanValue>,
     mut qg: Query<(&mut GhostSprite, &Position, &GhostBehaviorDynamics), Without<FadeOut>>,
-    mut q_player: Query<(&mut PlayerSprite, &Position, Option<&Hiding>)>,
+    mut q_player: Query<
+        (&mut PlayerSprite, &Position, Option<&Hiding>),
+        (
+            Without<PlayerSpectating>,
+            Without<PlayerDisconnected>,
+            Without<PlayerInactive>,
+            Without<InTruck>,
+        ),
+    >,
     mut gs_audio: SoundEmitter,
     mut commands: Commands,
     board_collision: Res<BoardCollisionField>,
     mut last_roar: Local<f32>,
     difficulty: Res<CurrentDifficulty>,
     roomdb: Res<RoomDB>,
-    mut ev_ambient_mute: MessageWriter<AmbientSoundMuteEvent>,
+    mut ev_ambient_mute: Option<MessageWriter<AmbientSoundMuteEvent>>,
 ) {
     let measure = GHOST_ENRAGE.time_measure();
 
@@ -200,7 +212,15 @@ fn handle_salty_trace_spawning_simple(
 /// Calculate minimum distance to any alive player
 fn calculate_min_player_distance(
     ghost_position: &Position,
-    q_player: &Query<(&mut PlayerSprite, &Position, Option<&Hiding>)>,
+    q_player: &Query<
+        (&mut PlayerSprite, &Position, Option<&Hiding>),
+        (
+            Without<PlayerSpectating>,
+            Without<PlayerDisconnected>,
+            Without<PlayerInactive>,
+            Without<InTruck>,
+        ),
+    >,
 ) -> f32 {
     q_player
         .iter()
@@ -232,7 +252,15 @@ pub(crate) struct HuntingResult {
 pub(crate) fn handle_hunting_phase(
     ghost: &mut GhostSprite,
     ghost_position: &Position,
-    q_player: &mut Query<(&mut PlayerSprite, &Position, Option<&Hiding>)>,
+    q_player: &mut Query<
+        (&mut PlayerSprite, &Position, Option<&Hiding>),
+        (
+            Without<PlayerSpectating>,
+            Without<PlayerDisconnected>,
+            Without<PlayerInactive>,
+            Without<InTruck>,
+        ),
+    >,
     time: &Res<Time>,
     difficulty: &Res<CurrentDifficulty>,
     dt: f32,
@@ -285,7 +313,7 @@ pub(crate) fn handle_warning_phases(
     ghost: &mut GhostSprite,
     dt: f32,
     time: &Res<Time>,
-    ev_ambient_mute: &mut MessageWriter<AmbientSoundMuteEvent>,
+    o_ev_ambient_mute: &mut Option<MessageWriter<AmbientSoundMuteEvent>>,
 ) -> WarningResult {
     let mut result = WarningResult {
         roar_triggered: false,
@@ -317,14 +345,16 @@ pub(crate) fn handle_warning_phases(
         // Send stronger mute event when hunt is about to start (anticipatory)
         if ghost.hunt_warning_timer <= 0.5 && ghost.hunt_warning_timer > 0.5 - dt {
             // Send stronger/faster mute for actual hunt start
-            ev_ambient_mute.write(AmbientSoundMuteEvent::default());
+            if let Some(ev_ambient_mute) = o_ev_ambient_mute {
+                ev_ambient_mute.write(AmbientSoundMuteEvent::default());
+            }
 
             // Trigger hunt after warning period
             ghost.hunt_warning_active = false;
             ghost.hunt_warning_intensity = 1.0; //Max intensity
             ghost.hunt_target = true;
             ghost.hunt_time_secs = time.elapsed_secs();
-            warn!("Hunting player for {:.1}s", ghost.hunting);
+            info!("Hunting player for {:.1}s", ghost.hunting);
 
             result.hunt_started = true;
         }
@@ -339,7 +369,15 @@ pub(crate) fn handle_warning_phases(
 pub(crate) fn calculate_rage_update(
     ghost: &mut GhostSprite,
     ghost_position: &Position,
-    q_player: &Query<(&mut PlayerSprite, &Position, Option<&Hiding>)>,
+    q_player: &Query<
+        (&mut PlayerSprite, &Position, Option<&Hiding>),
+        (
+            Without<PlayerSpectating>,
+            Without<PlayerDisconnected>,
+            Without<PlayerInactive>,
+            Without<InTruck>,
+        ),
+    >,
     dynamics: &GhostBehaviorDynamics,
     avg_angry: &mut MeanValue,
     difficulty: &Res<CurrentDifficulty>,
@@ -428,7 +466,7 @@ pub(crate) fn trigger_hunt_start(
     ghost: &mut GhostSprite,
     _rage_result: &RageUpdateResult,
     difficulty: &Res<CurrentDifficulty>,
-    ev_ambient_mute: &mut MessageWriter<AmbientSoundMuteEvent>,
+    o_ev_ambient_mute: &mut Option<MessageWriter<AmbientSoundMuteEvent>>,
 ) {
     // Start Pre-Warning Phase (anticipatory audio muting)
     ghost.pre_warning_timer = 3.0;
@@ -440,7 +478,9 @@ pub(crate) fn trigger_hunt_start(
     ghost.hunt_warning_active = false;
 
     // Send anticipatory mute event BEFORE the hunt warning begins
-    ev_ambient_mute.write(AmbientSoundMuteEvent::default());
+    if let Some(ev_ambient_mute) = o_ev_ambient_mute {
+        ev_ambient_mute.write(AmbientSoundMuteEvent::default());
+    }
 }
 
 /// Determine roar decision based on current state
@@ -497,7 +537,7 @@ pub(crate) fn debug_log_ghost_state(
     rage_result: &RageUpdateResult,
     roar_decision: &RoarDecision,
 ) {
-    info!(
+    debug!(
         "Ghost calm time: {:.1}, rage: {:.1}, rage limit: {:.1}, hunting: {:.1}, warn act: {}, warning int: {:.1}, warning timer: {:.1}, roar reason: {:?}",
         ghost.calm_time_secs,
         ghost.rage,

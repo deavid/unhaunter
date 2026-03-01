@@ -3,11 +3,12 @@ use bevy_platform::collections::HashMap;
 use bevy_platform::collections::HashSet;
 use bevy_platform::time::Instant;
 use rand::Rng;
+use rand::RngExt;
 use rand::prelude::IndexedRandom;
 use rand::seq::SliceRandom;
 use unboard_core::resources::board_topology::BoardTopology;
 use unfoundation_core::random_seed;
-use unghost_core::components::InfluenceType;
+use unghost_core::components::ghost_influence::InfluenceType;
 use unspatial_core::position::Position;
 
 /// Represents one complete ghost setup configuration (spawn + influences)
@@ -250,7 +251,7 @@ pub(crate) fn generate_scored_ghost_setup(
     };
 
     let elapsed = start_time.elapsed();
-    info!(
+    debug!(
         "Ghost setup simulation completed: {} simulations in {:.2?}. Selected setup score: {:.2}",
         simulation_count, elapsed, chosen_setup.score
     );

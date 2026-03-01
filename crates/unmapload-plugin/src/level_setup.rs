@@ -13,12 +13,13 @@ use unboard_core::resources::board_topology::{
 };
 use unboard_core::types::fielddata::CollisionFieldData;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
-use unevents_core::events::loadlevel::{LevelLoadedEvent, MapGeometryInitializedEvent};
+use unmapload_core::events::loadlevel::{LevelLoadedEvent, MapGeometryInitializedEvent};
 use unrender_std::board::spritedb::SpriteDB;
 use unrender_std::components::game::{GameSound, GameSprite};
 use unrender_std::materials::CustomMaterial1;
 use untiled_core::tiled::MapTileSetDb;
 use untiled_core::tiledmap::map::MapLayerType;
+use untypes_core::states::{AppState, SimulationState};
 
 use crate::resources::LevelLoadingStatus;
 use crate::sprite_db;
@@ -44,6 +45,7 @@ pub(crate) struct LoadLevelSystemParam<'w> {
     pub roomdb: ResMut<'w, RoomDB>,
     pub difficulty: Res<'w, CurrentDifficulty>,
     pub loading_status: ResMut<'w, LevelLoadingStatus>,
+    pub cli: Res<'w, untypes_core::cli::CliOptions>,
 }
 
 /// Loads a new level based on the `LevelLoadedEvent`.
@@ -67,6 +69,7 @@ fn load_level_handler(
     mut p: LoadLevelSystemParam,
     mut ev_geometry_init: MessageWriter<MapGeometryInitializedEvent>,
     time: Res<Time>,
+    mut next_sim_state: ResMut<NextState<SimulationState>>,
 ) {
     // Get the loaded event or return early if none
     let Some(loaded_event) = ev.read().next() else {
@@ -74,6 +77,7 @@ fn load_level_handler(
     };
 
     info!("Starting level load: {}", loaded_event.map_filepath);
+    next_sim_state.set(SimulationState::Loading);
     *p.loading_status = LevelLoadingStatus::JustStarted;
 
     // --- 1. Cleanup & Reset ---
@@ -123,7 +127,7 @@ fn load_level_handler(
         loaded_event.floor_mapping.floor_to_z.len(),
     );
 
-    info!(
+    debug!(
         "Level geometry initialized: size {:?}, origin {:?}",
         map_size, origin
     );
@@ -177,12 +181,18 @@ fn load_level_handler(
         }
     }
 
-    warn!("Map spawning complete: {}", loaded_event.map_filepath);
+    debug!("Map spawning complete: {}", loaded_event.map_filepath);
+}
+
+pub(crate) fn reset_level_resources(mut roomdb: ResMut<RoomDB>, mut sdb: ResMut<SpriteDB>) {
+    roomdb.reset();
+    sdb.clear();
 }
 
 pub(crate) fn app_setup(app: &mut App) {
+    app.add_systems(OnExit(AppState::InGame), reset_level_resources);
     app.add_systems(
         PostUpdate,
-        load_level_handler.run_if(on_message::<LevelLoadedEvent>),
+        load_level_handler.run_if(bevy::prelude::on_message::<LevelLoadedEvent>),
     );
 }

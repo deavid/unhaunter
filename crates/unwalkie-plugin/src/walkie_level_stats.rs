@@ -1,8 +1,8 @@
 use bevy::prelude::*;
 use bevy_persistent::Persistent;
-use unevents_core::events::loadlevel::LevelReadyEvent;
+use unmapload_core::events::loadlevel::LevelReadyEvent;
 use unprofile_core::profile::PlayerProfileData;
-use unwalkie_core::events::WalkieEvent;
+use unwalkie_core::events::walkie_types::WalkieEvent;
 use unwalkie_core::resources::WalkiePlay;
 
 /// Helper function to parse walkie event strings back to enum variants
@@ -43,7 +43,7 @@ pub(crate) fn load_walkie_event_stats(
                 .other_mission_event_count
                 .insert(walkie_event, stats.play_count);
         } else {
-            warn!("Failed to parse walkie event ID: {}", event_id_str);
+            debug!("Failed to parse walkie event ID: {}", event_id_str);
         }
     }
 

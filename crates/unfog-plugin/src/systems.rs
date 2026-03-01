@@ -1,17 +1,20 @@
+use crate::metrics;
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
+use bevy_persistent::Persistent;
 use bevy_platform::collections::HashMap;
 use ndarray::{Array3, s};
-use rand::Rng;
+use rand::prelude::*;
 use unbehavior::behavior::Behavior;
 use unbehavior::roomdb::RoomDB;
 use unboard_core::components::chunk::{CellIterator, ChunkIterator};
 use unboard_core::components::physics::FluidEmitter;
 use unboard_core::resources::board_topology::{BoardCollisionField, BoardTopology};
-use unevents_core::events::loadlevel::{LevelReadyEvent, MapGeometryInitializedEvent};
 use unfog_core::components::MiasmaSprite;
+use unfog_core::miasma::MiasmaGrid;
 use unfog_core::resources::MiasmaConfig;
 use unfoundation_core::random_seed;
+use unmapload_core::events::loadlevel::{LevelReadyEvent, MapGeometryInitializedEvent};
 use unmetrics_core::metrics::SendMetric;
 use unnoise_core::perlin::PerlinNoise;
 use unplayer_core::components::MainPlayer;
@@ -20,27 +23,31 @@ use unrender_std::components::sprite_layer::SpriteLayer;
 use unrender_std::components::visuals::LightSensitive;
 use unrender_std::resources::visibility_data::VisibilityData;
 use unrender_std::utils::collision::rebuild_collision_data;
+use unsettings_core::video::VideoSettings;
 use unspatial_core::boardposition::BoardPosition;
 use unspatial_core::position::Position;
-use untypes_core::states::AppState;
-
-use crate::metrics;
-use unfog_core::miasma::MiasmaGrid;
 
 pub(crate) fn init_miasma_grid(
-    mut miasma: ResMut<MiasmaGrid>,
+    mut commands: Commands,
     mut ev: MessageReader<MapGeometryInitializedEvent>,
 ) {
     for ev in ev.read() {
-        miasma.pressure_field = Array3::from_elem(ev.map_size, 0.0);
-        miasma.velocity_field = Array3::from_elem(ev.map_size, Vec2::ZERO);
+        commands.insert_resource(MiasmaGrid {
+            pressure_field: Array3::from_elem(ev.map_size, 0.0),
+            velocity_field: Array3::from_elem(ev.map_size, Vec2::ZERO),
+            room_modifiers: Default::default(),
+        });
     }
 }
 
-fn initialize_miasma(
+pub(crate) fn reset_miasma_grid(mut commands: Commands) {
+    commands.remove_resource::<MiasmaGrid>();
+}
+
+pub(crate) fn initialize_miasma(
     board_data: Res<BoardTopology>,
     mut bcf: ResMut<BoardCollisionField>,
-    mut miasma: ResMut<MiasmaGrid>,
+    mut miasma: If<ResMut<MiasmaGrid>>,
     roomdb: Res<RoomDB>,
     config: Res<MiasmaConfig>,
     mut level_ready: MessageReader<LevelReadyEvent>,
@@ -50,7 +57,7 @@ fn initialize_miasma(
     if level_ready.read().next().is_none() {
         return;
     }
-    warn!("Miasma Init");
+    trace!("Miasma Init");
     rebuild_collision_data(&board_data, &mut bcf, &qt);
 
     miasma.room_modifiers.clear();
@@ -79,18 +86,19 @@ fn initialize_miasma(
         miasma.pressure_field[board_position.ndidx()] =
             config.initial_room_pressure * modifier * rng.random_range(0.9..=1.1);
     }
-    warn!("Done: Miasma Init");
+    trace!("Done: Miasma Init");
 }
 
-fn spawn_miasma(
+pub(crate) fn spawn_miasma(
     time: Res<Time>,
-    miasma: Res<MiasmaGrid>,
+    miasma: If<Res<MiasmaGrid>>,
     q_vf: Query<&VisibilityData, With<MainPlayer>>,
     mut q_miasma: Query<(Entity, &mut MiasmaSprite)>,
     q_player: Query<&Position, With<MainPlayer>>,
     ghost_assets: Res<unghost_core::assets::GhostAssets>,
     board_data: Res<BoardTopology>,
     bcf: Res<BoardCollisionField>,
+    video_settings: Res<Persistent<VideoSettings>>,
     mut commands: Commands,
 ) {
     let measure = metrics::SPAWN_MIASMA.time_measure();
@@ -98,6 +106,8 @@ fn spawn_miasma(
     let Ok(vf) = q_vf.single() else {
         return;
     };
+    let count_quality = video_settings.quality.to_quality_factor2();
+    let area_quality = video_settings.quality.to_quality_factor1();
     const THRESHOLD: f32 = 0.000001;
     const DIST_FACTOR: f32 = 0.00001;
     const MIASMA_TARGET_SPRITE_COUNT: usize = 3;
@@ -144,8 +154,9 @@ fn spawn_miasma(
         let player_dst2 = player_pos.distance2(&miasma_sprite.base_position);
 
         let vis = vf.visibility_field[bpos.ndidx()] + DIST_FACTOR / player_dst2;
-        let target_count = ((f32::cbrt(*pressure) / 3.1 + 0.1).min(1.0)
-            * MIASMA_TARGET_SPRITE_COUNT as f32) as usize;
+        let target_f =
+            (f32::cbrt(*pressure) / 3.1 + 0.1).min(1.0) * MIASMA_TARGET_SPRITE_COUNT as f32;
+        let target_count = (target_f * count_quality).ceil() as usize;
 
         let pos_count = count.entry(bpos).or_default();
 
@@ -156,11 +167,12 @@ fn spawn_miasma(
         }
     }
     // Limit the number of cells to check to 15x15 around the player
-    const MAX_RADIUS: i64 = 15;
-    let min_x = (player_bpos.x - MAX_RADIUS).max(0) as usize;
-    let max_x = (player_bpos.x + MAX_RADIUS).min(board_data.map_size.0 as i64 - 1) as usize;
-    let min_y = (player_bpos.y - MAX_RADIUS).max(0) as usize;
-    let max_y = (player_bpos.y + MAX_RADIUS).min(board_data.map_size.1 as i64 - 1) as usize;
+    let max_radius = (15.0 * area_quality).max(4.0) as i64;
+    let visibility_boost = (1.0 / count_quality).sqrt();
+    let min_x = (player_bpos.x - max_radius).max(0) as usize;
+    let max_x = (player_bpos.x + max_radius).min(board_data.map_size.0 as i64 - 1) as usize;
+    let min_y = (player_bpos.y - max_radius).max(0) as usize;
+    let max_y = (player_bpos.y + max_radius).min(board_data.map_size.1 as i64 - 1) as usize;
     let z = player_bpos.z as usize;
 
     for (bp, vis) in vf
@@ -179,8 +191,10 @@ fn spawn_miasma(
         if vis < THRESHOLD * 2.0 {
             continue;
         }
-        let target_count = ((miasma.pressure_field[bpos.ndidx()] / 1.1 + 0.1).min(1.0)
-            * MIASMA_TARGET_SPRITE_COUNT as f32) as usize;
+        let target9_f = (miasma.pressure_field[bpos.ndidx()] / 1.1 + 0.1).min(1.0)
+            * 9.0
+            * MIASMA_TARGET_SPRITE_COUNT as f32;
+        let target9_count = (target9_f * count_quality).ceil() as usize;
 
         let pos9_count = bpos
             .iter_xy_neighbors(1, board_data.map_size)
@@ -189,7 +203,7 @@ fn spawn_miasma(
 
         let pos_count = count.entry(bpos.clone()).or_default();
 
-        if pos9_count < target_count * 9 {
+        if pos9_count < target9_count {
             // Spawn miasma if too low
             let scale = rng.random_range(0.15..1.0_f32).sqrt() * 1.8;
             let mut pos = bpos
@@ -214,7 +228,8 @@ fn spawn_miasma(
                     noise_offset_y: rng.random_range(0.0..1000.0),
                     visibility: (rng.random_range(0.9..1.0_f32) / scale / 1.3)
                         .powi(2)
-                        .clamp(0.3, 2.0),
+                        .clamp(0.3, 2.0)
+                        * visibility_boost,
                     time_alive: 0.0,
                     despawn: false,
                     life: 1.0 + rng.random_range(0.0..0.5),
@@ -235,17 +250,19 @@ fn spawn_miasma(
     measure.end_ms();
 }
 
-fn animate_miasma_sprites(
+pub(crate) fn animate_miasma_sprites(
     time: Res<Time>,
     board_data: Res<BoardTopology>,
     bcf: Res<BoardCollisionField>,
-    miasma: Res<MiasmaGrid>,
+    miasma: If<Res<MiasmaGrid>>,
     noise_table: Res<PerlinNoise>,
     mut query: Query<(&mut Position, &mut MiasmaSprite)>,
+    video_settings: Res<Persistent<VideoSettings>>,
 ) {
     let measure = metrics::ANIMATE_MIASMA.time_measure();
 
     let dt = time.delta_secs();
+    let quality_factor = video_settings.quality.to_quality_factor2();
     const MOVEMENT_FACTOR: f32 = 1.01;
     for (mut pos, mut miasma_sprite) in query.iter_mut() {
         miasma_sprite.time_alive += dt;
@@ -271,18 +288,26 @@ fn animate_miasma_sprites(
         // We do *not* modify pos.z or pos.visual_priority here.  The Z position is set
         // during initialization and should remain constant.
         let bpos = pos.to_board_position();
-        let mut total_vel = Vec2::ZERO;
-        let mut total_w = 0.0001;
-        for bpos in bpos.iter_xy_neighbors(1, board_data.map_size) {
-            if !bcf.0[bpos.ndidx()].player_free {
-                continue;
+        let vel = if quality_factor > 0.4 {
+            let mut total_vel = Vec2::ZERO;
+            let mut total_w = 0.0001;
+            for bpos in bpos.iter_xy_neighbors(1, board_data.map_size) {
+                if !bcf.0[bpos.ndidx()].player_free {
+                    continue;
+                }
+                let w = (bpos.to_position().distance2(&pos) + 0.1).recip();
+                let vel = miasma.velocity_field[bpos.ndidx()];
+                total_vel += vel * w;
+                total_w += w;
             }
-            let w = (bpos.to_position().distance2(&pos) + 0.1).recip();
-            let vel = miasma.velocity_field[bpos.ndidx()];
-            total_vel += vel * w;
-            total_w += w;
-        }
-        let vel = total_vel / total_w;
+            total_vel / total_w
+        } else {
+            miasma
+                .velocity_field
+                .get(bpos.ndidx())
+                .copied()
+                .unwrap_or_default()
+        };
         const F: f32 = 0.1;
         miasma_sprite.direction /= 1.01;
         miasma_sprite.direction = miasma_sprite.direction * (1.0 - F) + vel * F;
@@ -310,22 +335,23 @@ fn animate_miasma_sprites(
     measure.end_ms();
 }
 
-fn update_miasma(
+pub(crate) fn update_miasma(
     board_data: Res<BoardTopology>,
-    bcf: Res<BoardCollisionField>,
-    mut miasma: ResMut<MiasmaGrid>,
+    bcf: If<Res<BoardCollisionField>>,
+    mut miasma: If<ResMut<MiasmaGrid>>,
     miasma_config: Res<MiasmaConfig>,
     time: Res<Time>,
     roomdb: Res<RoomDB>,
     q_player: Query<&Position, With<MainPlayer>>,
     fluid_emitter_query: Query<&FluidEmitter>,
     mut room_present: Local<Array3<bool>>,
+    video_settings: Res<Persistent<VideoSettings>>,
 ) {
     let measure = metrics::UPDATE_MIASMA.time_measure();
 
     let mut rng = random_seed::rng();
-    let mut arr = [0u8; 97];
-    rng.fill(&mut arr);
+    let quality_factor = video_settings.quality.to_quality_factor2();
+    let max_chunks = (8.0 * quality_factor).max(1.0) as usize;
 
     let dt = time.delta_secs();
     let emitters_remain = !fluid_emitter_query.is_empty();
@@ -360,32 +386,15 @@ fn update_miasma(
             let r = rng.random_range(1.0..3.0);
             dist < (r * r * r) as i64
         })
-        .take(8)
+        .take(max_chunks)
         .collect::<Vec<_>>();
-    // if rng.random_range(0..256) == 0 {
-    //     dbg!(
-    //         chunks.len(),
-    //         ChunkIterator::new(board_data.map_size).count()
-    //     );
-    //     dbg!(
-    //         chunks
-    //             .iter()
-    //             .map(|chunk| CellIterator::new(chunk).count())
-    //             .sum::<usize>()
-    //     );
-    //     let mut distances = chunks
-    //         .iter()
-    //         .map(|chunk| player_bpos.distance_to_chunk(chunk))
-    //         .collect::<Vec<_>>();
-    //     distances.sort();
-    //     warn!("Chunk distances: {:?}", distances);
-    // }
+
     for chunk in &chunks {
         // Iterate through all cells in the pressure field within the chunk.
         for p in CellIterator::new(chunk) {
             // Check for walls and closed doors (collision)
             // Allow miasma to spread through half-walls (like repellent particles)
-            let collision = &bcf.0[p];
+            let collision = &bcf.0.0[p];
             if !collision.player_free && !collision.see_through {
                 continue; // Skip full walls that block both movement and sight
             }
@@ -404,7 +413,7 @@ fn update_miasma(
             let mut neighbors = vec![bpos.top(), bpos.bottom(), bpos.left(), bpos.right()];
 
             // Add stair connections for very strong miasma transmission
-            let cp = &bcf.0[p];
+            let cp = &bcf.0.0[p];
             if cp.stair_offset != 0 {
                 let stair_target_z = bpos.z + cp.stair_offset as i64;
                 if stair_target_z >= 0 && stair_target_z < board_data.map_size.2 as i64 {
@@ -423,6 +432,7 @@ fn update_miasma(
                 .filter(|nb_pos| {
                     let n_idx = nb_pos.ndidx();
                     bcf.0
+                        .0
                         .get(n_idx)
                         .map(|collision| {
                             // Allow miasma to spread through half-walls (like repellent particles)
@@ -434,7 +444,7 @@ fn update_miasma(
             let nb_len = neighbors.len() as f32 + 0.01;
             let mut total_v = Vec2::ZERO;
             for neighbor_pos in neighbors {
-                if bcf.0.get(neighbor_pos.ndidx()).is_none() {
+                if bcf.0.0.get(neighbor_pos.ndidx()).is_none() {
                     continue;
                 }
                 let np = neighbor_pos.ndidx();
@@ -514,7 +524,7 @@ fn update_miasma(
         // Iterate through all cells in the pressure field within the chunk.
         for p in CellIterator::new(chunk) {
             let delta = pressure_changes[p];
-            let collision = &bcf.0[p];
+            let collision = &bcf.0.0[p];
             let is_room = room_present[p] && (collision.player_free || collision.see_through);
 
             let Some(entry) = miasma.pressure_field.get_mut(p) else {
@@ -561,7 +571,7 @@ fn update_miasma(
                     // Consider outside to be zero pressure always.
                     return 0.0;
                 }
-                let collision = &bcf.0[gp];
+                let collision = &bcf.0.0[gp];
                 if collision.player_free || collision.see_through {
                     // Allow pressure reading from half-walls (like repellent particles)
                     miasma.pressure_field[gp]
@@ -595,6 +605,7 @@ fn update_miasma(
             if new_velocity.x > -WALL_REPEL_SPEED
                 && !bcf
                     .0
+                    .0
                     .get(bpos.right().ndidx())
                     .map(|c| c.player_free)
                     .unwrap_or(true)
@@ -603,6 +614,7 @@ fn update_miasma(
             }
             if new_velocity.x < WALL_REPEL_SPEED
                 && !bcf
+                    .0
                     .0
                     .get(bpos.left().ndidx())
                     .map(|c| c.player_free)
@@ -613,6 +625,7 @@ fn update_miasma(
             if new_velocity.y < WALL_REPEL_SPEED
                 && !bcf
                     .0
+                    .0
                     .get(bpos.top().ndidx())
                     .map(|c| c.player_free)
                     .unwrap_or(true)
@@ -621,6 +634,7 @@ fn update_miasma(
             }
             if new_velocity.y > -WALL_REPEL_SPEED
                 && !bcf
+                    .0
                     .0
                     .get(bpos.bottom().ndidx())
                     .map(|c| c.player_free)
@@ -637,18 +651,4 @@ fn update_miasma(
     miasma.velocity_field = new_velocities;
 
     measure.end_ms();
-}
-
-pub(crate) fn app_setup(app: &mut App) {
-    app.add_systems(Update, init_miasma_grid);
-    app.add_systems(
-        Update,
-        initialize_miasma
-            .run_if(on_message::<LevelReadyEvent>)
-            .after(init_miasma_grid),
-    );
-    app.add_systems(
-        Update,
-        (spawn_miasma, animate_miasma_sprites, update_miasma).run_if(in_state(AppState::InGame)),
-    );
 }

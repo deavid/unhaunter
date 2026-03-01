@@ -3,20 +3,24 @@ use bevy::prelude::*;
 use unbehavior::behavior::Behavior;
 use unbehavior::behavior::Interactive;
 use unbehavior::components::RoomState;
-use unboard_core::resources::board_topology::{BoardCollisionField, BoardTopology};
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use unevents_core::events::npc_help::NpcHelpEvent;
-use unevents_core::events::roomchanged::{InteractionExecutionType, RoomChangedEvent};
+use unevents_core::events::roomchanged::InteractionExecutionType;
 use unfog_core::miasma::MiasmaGrid;
 use ungear_core::components::playergear::PlayerGear;
-use uninteraction_core::interactivestuff::InteractiveStuff;
+use uninteraction_core::interaction::ExecuteInteractionEvent;
 use unnavigation_core::collision_handler::CollisionHandler;
+use unplayer_core::components::MainPlayer;
 use unplayer_core::components::PlayerInput;
+use unplayer_core::components::PlayerSpectating;
 use unplayer_core::components::PlayerSprite;
 use unrender_std::components::animation::{AnimationTimer, CharacterAnimation};
+use unreplicon_core::messages::HostInteractionOccurred;
+use unreplicon_core::messages::InteractionRequestMessage;
 use unspatial_core::direction::Direction;
 use unspatial_core::perspective;
 use unspatial_core::position::Position;
+use untruck_core::components::in_truck::InTruck;
 use unui_core::resources::MouseVisibility;
 
 const PLAYER_SPEED: f32 = 0.04;
@@ -27,6 +31,95 @@ const DIR_STEPS: f32 = 15.0;
 const DIR_MAG2: f32 = DIR_MAX / DIR_STEPS;
 const DIR_MAG3: f32 = DIR_MAG2 * 40.0;
 const DIR_RED: f32 = 1.001;
+
+pub(crate) fn player_interaction_system(
+    players: Query<
+        (
+            &Position,
+            &PlayerInput,
+            Option<&Hiding>,
+            Option<&InTruck>,
+            Option<&PlayerSpectating>,
+        ),
+        With<MainPlayer>,
+    >,
+    interactables: Query<
+        (
+            Entity,
+            &Position,
+            &Interactive,
+            &Behavior,
+            Option<&RoomState>,
+        ),
+        Without<PlayerSprite>,
+    >,
+    mut ev_interaction: MessageWriter<ExecuteInteractionEvent>,
+    mut ev_interaction_req: MessageWriter<InteractionRequestMessage>,
+    mut ev_host_interact: MessageWriter<HostInteractionOccurred>,
+    mut ev_npc: Option<MessageWriter<NpcHelpEvent>>,
+    authority: Option<Res<untypes_core::roles::AuthorityRole>>,
+) {
+    for (pos, player_input, hiding, in_truck, spectating) in players.iter() {
+        if in_truck.is_some() || hiding.is_some() || spectating.is_some() {
+            continue;
+        }
+        if player_input.interact {
+            let mut max_dist = 1.4;
+            let mut selected_entity = None;
+            for (entity, item_pos, interactive, behavior, _) in interactables.iter() {
+                let cp_delta = interactive.control_point_delta(behavior);
+                let item_pos = Position {
+                    x: item_pos.x + cp_delta.x,
+                    y: item_pos.y + cp_delta.y,
+                    z: item_pos.z + cp_delta.z,
+                    visual_priority: item_pos.visual_priority,
+                };
+                let new_dist = pos.delta(item_pos);
+                let dref = new_dist;
+                let dist = dref.distance();
+                if dist < max_dist {
+                    max_dist = dist + 0.00001;
+                    selected_entity = Some(entity);
+                }
+            }
+            if let Some(entity) = selected_entity {
+                for (entity, item_pos, _, behavior, _) in
+                    interactables.iter().filter(|(e, _, _, _, _)| *e == entity)
+                {
+                    if behavior.is_npc()
+                        && let Some(ev) = ev_npc.as_mut()
+                    {
+                        ev.write(NpcHelpEvent::new(entity));
+                    }
+                    ev_interaction.write(ExecuteInteractionEvent {
+                        entity,
+                        ietype: InteractionExecutionType::ChangeState,
+                        force_tuid: None,
+                    });
+                    let bpos = item_pos.to_board_position();
+                    let bpos_arr = [bpos.x as i32, bpos.y as i32, bpos.z as i32];
+                    if authority.is_some() {
+                        // On the host (authority), signal the network layer to
+                        // broadcast this interaction to all connected join clients.
+                        ev_host_interact.write(HostInteractionOccurred {
+                            position: bpos_arr,
+                            ietype: InteractionExecutionType::ChangeState,
+                            force_tuid: None,
+                        });
+                    } else {
+                        // On join clients, forward the request to the server so
+                        // it is validated and then broadcast to other clients.
+                        ev_interaction_req.write(InteractionRequestMessage {
+                            position: bpos_arr,
+                            ietype: InteractionExecutionType::ChangeState,
+                            force_tuid: None,
+                        });
+                    }
+                }
+            }
+        }
+    }
+}
 
 /// System responsible for applying movement to the player based on the PlayerInput component.
 ///
@@ -42,6 +135,7 @@ const DIR_RED: f32 = 1.001;
 /// and click-to-move input to use the same movement implementation.
 pub(crate) fn player_movement_system(
     time: Res<Time>,
+    authority: Option<Res<untypes_core::roles::AuthorityRole>>,
     mut players: Query<(
         &mut Position,
         &mut Direction,
@@ -50,7 +144,10 @@ pub(crate) fn player_movement_system(
         &PlayerGear,
         &PlayerInput,
         Option<&Hiding>,
+        Option<&InTruck>,
         &mut Stamina,
+        Option<&MainPlayer>,
+        Has<PlayerSpectating>,
     )>,
     colhand: CollisionHandler,
     interactables: Query<
@@ -63,40 +160,72 @@ pub(crate) fn player_movement_system(
         ),
         Without<PlayerSprite>,
     >,
-    mut interactive_stuff: InteractiveStuff,
-    mut ev_room: MessageWriter<RoomChangedEvent>,
-    mut ev_npc: MessageWriter<NpcHelpEvent>,
     difficulty: Res<CurrentDifficulty>,
-    _board_topology: Res<BoardTopology>,
-    _board_collision: Res<BoardCollisionField>,
-    miasma: Res<MiasmaGrid>,
+    miasma: If<Res<MiasmaGrid>>,
     mut avg_running: Local<f32>,
-    mouse_visibility: Res<MouseVisibility>,
+    mut last_error_log: Local<f32>,
+    mouse_visibility: Option<Res<MouseVisibility>>,
 ) {
+    let is_authority = authority.is_some();
     let dt = time.delta_secs() * 60.0;
+    let now = time.elapsed_secs();
+    let mut can_log = false;
+    if now - *last_error_log > 1.0 {
+        can_log = true;
+        *last_error_log = now;
+    }
 
-    for (mut pos, mut dir, mut player, mut anim, player_gear, player_input, hiding, mut stamina) in
-        players.iter_mut()
+    for (
+        mut pos,
+        mut dir,
+        mut player,
+        mut anim,
+        player_gear,
+        player_input,
+        hiding,
+        in_truck,
+        mut stamina,
+        main_player,
+        is_spectating,
+    ) in players.iter_mut()
     {
+        let is_main_player = main_player.is_some();
+        if !is_authority && !is_main_player {
+            continue;
+        }
+
+        if in_truck.is_some() {
+            continue;
+        }
+
         if !dir.is_finite() {
-            warn!("Player direction is not finite: {dir:?}");
+            if can_log {
+                error!("Player direction is not finite: {dir:?}");
+                can_log = false;
+            }
             *dir = Direction::zero();
         }
         if !pos.is_finite() {
-            warn!("Player position is not finite: {pos:?}");
+            if can_log {
+                error!("Player position is not finite: {pos:?}");
+                can_log = false;
+            }
             if let Some((_, int_pos, _, _, _)) = interactables.iter().next() {
                 *pos = *int_pos;
             }
         }
 
         let mut col_delta;
-        if hiding.is_none() {
+        if hiding.is_none() && !is_spectating {
             col_delta = colhand.delta(&pos);
             if col_delta.is_finite() {
                 pos.x -= col_delta.x;
                 pos.y -= col_delta.y;
             } else {
-                warn!("Player collision delta is not finite: {col_delta:?}");
+                if can_log {
+                    error!("Player collision delta is not finite: {col_delta:?}");
+                    can_log = false;
+                }
                 col_delta = Vec3::ZERO;
             }
         } else {
@@ -117,6 +246,30 @@ pub(crate) fn player_movement_system(
         d.dx -= col_delta_n.x * col_dotp;
         d.dy -= col_delta_n.y * col_dotp;
         let delta = d / 0.1 + dir.normalized() / DIR_MAG2 / 1000.0;
+
+        if is_spectating {
+            let spectate_speed = PLAYER_SPEED * difficulty.0.player_speed * 2.0;
+            pos.x += d.dx * spectate_speed * dt;
+            pos.y += d.dy * spectate_speed * dt;
+
+            // Apply collision detection for spectators (keeps them in bounds)
+            col_delta = colhand.spectator_delta(&pos);
+            if col_delta.is_finite() {
+                pos.x -= col_delta.x;
+                pos.y -= col_delta.y;
+            }
+
+            // Update orientation immediately
+            if d.distance() > 0.001 {
+                dir.dx = d.dx;
+                dir.dy = d.dy;
+                dir.dz = 0.0;
+            }
+
+            let dscreen = perspective::direction_to_screen_coord(delta);
+            anim.set_range(CharacterAnimation::from_dir(dscreen.x, dscreen.y * 2.0).to_vec());
+            continue;
+        }
 
         // Speed Penalty Based on Held Object Weight
         let speed_penalty = if player_gear.held_item.is_some() {
@@ -171,8 +324,10 @@ pub(crate) fn player_movement_system(
         player.movement.dx += DIR_MAG3 * d.dx * (*avg_running + 0.5);
         player.movement.dy += DIR_MAG3 * d.dy * (*avg_running + 0.5);
 
-        pos.x += pdx;
-        pos.y += pdy;
+        if is_main_player {
+            pos.x += pdx;
+            pos.y += pdy;
+        }
 
         // Update player animation - make animations faster when running
         let animation_speed_factor = if run_multiplier > 1.0 { 1.5 } else { 1.0 };
@@ -185,56 +340,24 @@ pub(crate) fn player_movement_system(
             .to_vec(),
         );
 
-        // Handle Interaction
-        if player_input.interact {
-            let mut max_dist = 1.4;
-            let mut selected_entity = None;
-            for (entity, item_pos, interactive, behavior, _) in interactables.iter() {
-                let cp_delta = interactive.control_point_delta(behavior);
-                let item_pos = Position {
-                    x: item_pos.x + cp_delta.x,
-                    y: item_pos.y + cp_delta.y,
-                    z: item_pos.z + cp_delta.z,
-                    visual_priority: item_pos.visual_priority,
-                };
-                let new_dist = pos.delta(item_pos);
-                let dref = new_dist;
-                let dist = dref.distance();
-                if dist < max_dist {
-                    max_dist = dist + 0.00001;
-                    selected_entity = Some(entity);
-                }
-            }
-            if let Some(entity) = selected_entity {
-                for (entity, item_pos, interactive, behavior, rs) in
-                    interactables.iter().filter(|(e, _, _, _, _)| *e == entity)
-                {
-                    if behavior.is_npc() {
-                        ev_npc.write(NpcHelpEvent::new(entity));
-                    }
-                    if interactive_stuff.execute_interaction(
-                        entity,
-                        item_pos,
-                        Some(interactive),
-                        behavior,
-                        rs,
-                        InteractionExecutionType::ChangeState,
-                    ) {
-                        ev_room.write(RoomChangedEvent::default());
-                    }
-                }
-            }
-        }
-
-        if !mouse_visibility.is_visible {
-            if d.distance() > 0.1 {
-                *dir = player.movement;
-            } else {
-                let dir_dist = (dir.dx.powi(2) + dir.dy.powi(2)).sqrt();
-                if dir_dist > DIR_MIN {
-                    dir.dx /= DIR_RED;
-                    dir.dy /= DIR_RED;
-                }
+        if is_main_player
+            && mouse_visibility
+                .as_ref()
+                .map(|m| m.is_visible)
+                .unwrap_or(false)
+        {
+            // Let mouse_aim_system handle Direction for MainPlayer
+        } else if player_input.aim_direction.length_squared() > 0.001 {
+            dir.dx = player_input.aim_direction.x;
+            dir.dy = player_input.aim_direction.y;
+            dir.dz = 0.0;
+        } else if d.distance() > 0.1 {
+            *dir = player.movement;
+        } else {
+            let dir_dist = (dir.dx.powi(2) + dir.dy.powi(2)).sqrt();
+            if dir_dist > DIR_MIN {
+                dir.dx /= DIR_RED;
+                dir.dy /= DIR_RED;
             }
         }
     }

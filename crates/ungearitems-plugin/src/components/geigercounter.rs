@@ -3,21 +3,24 @@ use undifficulty_core::current_difficulty::CurrentDifficulty;
 use unfoundation_core::random_seed;
 use unghost_core::resources::haunt_state::HauntState;
 use unghost_core::types::evidence::Evidence;
+use unmetrics_core::metrics::SendMetric;
 use unprofile_core::profile::PlayerProfileData;
 use unsound_core::emitter::SoundEmitter;
 use unsound_core::resources::SoundGrid;
 use unspatial_core::position::Position;
 
+use crate::metrics;
+
 use bevy::prelude::*;
-use rand::Rng as _;
+use rand::RngExt;
 use unfoundation_core::types::gear::EquipmentPosition;
 use ungear_core::components::core::{
     Battery, Electronic, GearSprite, PerceivedClarity, StatusText,
 };
+use ungear_core::types::gear::sprite_id::GearSpriteID;
 use ungear_core::types::gear::utils::on_off;
 pub(crate) use ungearitems_core::components::geigercounter::GeigerCounter;
 use uninteraction_core::interaction::Toggleable;
-use unrender_std::resources::sprite_registry::GearSpriteID;
 
 pub(crate) trait GeigerCounterExt {
     fn calculate_output_sound(&self, haunt_state: &HauntState) -> f32;
@@ -46,11 +49,12 @@ pub(crate) fn update_geigercounter(
         &mut PerceivedClarity,
     )>,
     mut gs_audio: SoundEmitter,
-    sg: Res<SoundGrid>,
+    sg: If<Res<SoundGrid>>,
     difficulty: Res<CurrentDifficulty>,
     haunt_state: Res<HauntState>,
-    player_profile: Res<Persistent<PlayerProfileData>>,
+    player_profile: If<Res<Persistent<PlayerProfileData>>>,
 ) {
+    let measure = metrics::GEIGER_UPDATE.time_measure();
     for (
         mut geiger,
         mut status,
@@ -218,6 +222,8 @@ pub(crate) fn update_geigercounter(
                 0.0
             };
     }
+
+    measure.end_ms();
 }
 
 pub(crate) fn app_setup(app: &mut App) {

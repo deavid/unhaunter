@@ -5,7 +5,26 @@ This project is a 2D isometric paranormal investigation game built with Bevy.
 Note that Bevy releases quite often and this game is likely using a Bevy version much newer than the one you might be
 familiar with.
 
+See the following migration summaries for up-to-date Bevy patterns and project-specific choices:
+
+- docs/bevy_0.16_migration_filtered.md
+- docs/bevy_0.17_migration_filtered.md
+- docs/bevy_0.18_migration_filtered.md
+
 Do not guess. If something feels off ask questions to the user.
+
+Unless the user asks specifically and directly, DO NOT CODE, DO NOT FIX. If the user asks to review, DO NOT CODE,
+generate a review report instead.
+
+If the ask is to do X, do not overstep the ask. Don't do more than asked.
+
+You have been warned:
+
+- If you modify code when you were not asked to fix or code anything, your code will be reverted no questions asked.
+- If you do what the user asked but you also modified something else without being asked, everything you did will be
+  reverted no questions asked, including what was correctly done.
+
+We have zero BS tolerance.
 
 ## Architecture & Module Structure
 

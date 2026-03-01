@@ -1,13 +1,13 @@
 use bevy::color::palettes::css;
 use bevy::prelude::*;
+use bevy_persistent::Persistent;
 use bevy_platform::collections::{HashMap, HashSet};
-use rand::Rng;
+use rand::RngExt;
 
 use unbehavior::behavior::{Behavior, Interactive};
 use unboard_core::components::mapcolor::MapColor;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use unfog_core::components::MiasmaSprite;
-use unfoundation_core::platform::plt::IS_WASM;
 use unfoundation_core::random_seed;
 use ungear_core::components::playergear::PlayerGear;
 use unlight_core::resources::light_grid::LightGrid;
@@ -15,12 +15,13 @@ use unlight_core::types::light::LightData;
 use unplayer_core::components::MainPlayer;
 use unrender_std::components::game::MapTileSprite;
 use unrender_std::components::visuals::{
-    AlphaModulator, EctoplasmVisuals, Ethereal, InfraredSensitive, LightSensitive, SpectralClarity,
-    SpectralInfluence, UltravioletSensitive, Viewer,
+    AlphaModulator, EctoplasmVisuals, Emissive, Ethereal, InfraredSensitive, LightSensitive,
+    SpectralClarity, SpectralInfluence, UltravioletSensitive, Viewer,
 };
 use unrender_std::materials::CustomMaterial1;
 use unrender_std::resources::visibility_data::VisibilityData;
 use unrender_std::utils::light::lerp_color;
+use unsettings_core::video::VideoSettings;
 use unspatial_core::boardposition::BoardPosition;
 use unspatial_core::direction::Direction;
 use unspatial_core::orientation::Orientation;
@@ -31,8 +32,9 @@ use unui_core::resources::MouseVisibility;
 use crate::maplight::definitions::{ActiveFlashlights, GridResources};
 use crate::maplight::sampler::{LightingSampler, SpectralParams};
 use crate::maplight::visuals::{
-    apply_alpha_modulator_visuals, apply_ecto_visuals, apply_ethereal_visuals, apply_ir_visuals,
-    apply_miasma_pressure, apply_uv_visuals, step_alpha_clamped, update_spectral_influence,
+    apply_alpha_modulator_visuals, apply_ecto_visuals, apply_emissive_visuals,
+    apply_ethereal_visuals, apply_ir_visuals, apply_miasma_pressure, apply_uv_visuals,
+    step_alpha_clamped, update_spectral_influence,
 };
 use crate::metrics::APPLY_LIGHTING;
 use unmetrics_core::metrics::SendMetric;
@@ -58,14 +60,28 @@ pub(crate) fn apply_lighting_to_tiles_system(
                 Option<&MapColor>,
                 Option<&MiasmaSprite>,
                 Option<&AlphaModulator>,
+                Option<&Emissive>,
             ),
         ),
         With<MapTileSprite>,
     >,
     materials1: ResMut<Assets<CustomMaterial1>>,
     qp: Query<(&Position, &Viewer, &Direction, &PlayerGear, Has<MainPlayer>)>,
+    q_special: Query<
+        Entity,
+        (
+            With<MapTileSprite>,
+            Or<(
+                With<Ethereal>,
+                With<EctoplasmVisuals>,
+                With<AlphaModulator>,
+                With<Interactive>,
+                With<LightSensitive>,
+            )>,
+        ),
+    >,
     active_flashlights: Res<ActiveFlashlights>,
-    mut lg: ResMut<LightGrid>,
+    mut lg: If<ResMut<LightGrid>>,
     grids: GridResources,
     // haunt_state: Res<HauntState>,
     q_vf: Query<&VisibilityData, With<MainPlayer>>,
@@ -73,10 +89,12 @@ pub(crate) fn apply_lighting_to_tiles_system(
     difficulty: Res<CurrentDifficulty>,
     mut visible: Local<HashSet<Entity>>,
     mouse_visibility: Res<MouseVisibility>,
+    video_settings: Res<Persistent<VideoSettings>>,
 ) {
     let bf = &grids.bf;
     let bef = &grids.bef;
     let miasma = &grids.miasma;
+    let video_quality = video_settings.quality.to_quality_factor3();
 
     let measure = APPLY_LIGHTING.time_measure();
 
@@ -141,6 +159,8 @@ pub(crate) fn apply_lighting_to_tiles_system(
     let max_z = (player_ndidx.2 + 1).min(map_depth - 1);
     let mut entities = Vec::with_capacity(256);
 
+    let video_quality_recip = video_quality.recip().round() as usize;
+
     for z in min_z..=max_z {
         for x in min_x..=max_x {
             for y in min_y..=max_y {
@@ -148,22 +168,14 @@ pub(crate) fn apply_lighting_to_tiles_system(
                 let dist = ((player_ndidx.0 as isize - x as isize).abs()
                     + (player_ndidx.1 as isize - y as isize).abs()
                     + (player_ndidx.2 as isize - z as isize).abs())
-                    as usize;
+                    as usize
+                    + 1;
                 let min_threshold = ((n * BIG_PRIME) ^ mask) % VSMALL_PRIME;
-                let skip_tile = min_threshold * dist / 9 > update_radius.saturating_sub(dist + 2);
+                let skip_tile = min_threshold * dist * video_quality_recip / 9
+                    > update_radius.saturating_sub(dist + 2);
                 if vf.visibility_field[(x, y, z)] > 0.00001 {
                     if skip_tile {
-                        for &entity in &bef.0[(x, y, z)] {
-                            if let Ok(comp) = qt2.get(entity)
-                                && (comp.4.is_none()
-                                    || comp.7.is_some()
-                                    || comp.8.is_some()
-                                    || comp.10.0.is_some()
-                                    || comp.10.5.is_some())
-                            {
-                                entities.push(entity);
-                            }
-                        }
+                        // Skip
                     } else {
                         entities.extend_from_slice(&bef.0[(x, y, z)]);
                     }
@@ -172,39 +184,66 @@ pub(crate) fn apply_lighting_to_tiles_system(
         }
     }
 
-    for e in visible.iter() {
-        if let Ok((
-            _entity,
-            _pos,
-            _mat,
-            _vis,
-            o_behavior,
-            _o_spectral_influence,
-            o_interactive,
-            o_ethereal,
-            o_ecto_vis,
-            _o_spectral_clarity,
-            (o_light_sens, _o_ir_sens, _o_uv_sens, _o_map_color, _o_miasma, o_alpha_mod),
-        )) = qt2.get(*e)
-        {
-            // Ensure entities with hover state changes are always processed
-            // Also always process ghosts and breaches to ensure smooth oscillation
-            // And light sensitive entities (player) to ensure smooth lighting
-            if o_interactive.map(|x| x.hovered).unwrap_or_default()
-                || o_behavior.is_none()
-                || o_ethereal.is_some()
-                || o_ecto_vis.is_some()
-                || o_light_sens.is_some()
-                || o_alpha_mod.is_some()
-                || rng.random_range(0..100) < 15
-            {
-                entities.push(*e);
+    // --- Special Entity Updates (Always) ---
+    // Entities that are interactive, ethereal, etc. must update every frame
+    // to ensure smooth animation and responsiveness.
+    for entity in q_special.iter() {
+        if visible.contains(&entity) {
+            entities.push(entity);
+        }
+    }
+
+    // --- Flashlight Coverage Updates ---
+    // Tiles touched by active flashlights must update to ensure crisp edges.
+    // Iterating dense field might be faster than spatial query if N is small.
+    for fl in active_flashlights.list.iter() {
+        // Optimization: We could use bounding box, but iterating array is simd-fast.
+        // We only check if > 0.
+        // To speed this up, we can use the flashlight pos and direction to
+        // limit the iteration range.
+        let c_z = fl.pos.z as isize;
+
+        // Fallback to full simple box for now to rely on vis_field array access speed
+        // Actually, iterating 64x64 is tiny (4096).
+        // Let's just iterate the whole valid Z plane for the flashlight
+        let fl_z = c_z.clamp(0, map_depth as isize - 1) as usize;
+
+        // We use the pre-computed vis_field to just pick what is lit.
+        // Note: vis_field is 3D.
+        // Iterating only relevant Z slices.
+        for z in fl_z.saturating_sub(1)..=fl_z.min(map_depth - 1) {
+            // Only iterate a loose bounding box around the player/flashlight
+            // Because flashlights can be 200m long, we should arguably iterate the whole map
+            // or trust the pre-computed bounds.
+            // For now, let's just iterate the sub-volume likely to be affected.
+            // A 64x64 loop is cheap enough.
+            for x in 0..map_width {
+                for y in 0..map_height {
+                    if fl.vis_field[(x, y, z)] > 0.001 {
+                        entities.extend_from_slice(&bef.0[(x, y, z)]);
+                    }
+                }
             }
         }
     }
 
+    // --- Background Decay (Random Sample) ---
+    // Iterate visible set to find candidates for "turning off".
+    // We do NOT check components here to avoid O(N) query lookup overhead.
+    // Purely random sampling.
+    let decay_rate = 5; // 5% per frame -> ~0.3s to full sweep
+    for e in visible.iter() {
+        if rng.random_range(0..100) < decay_rate {
+            entities.push(*e);
+        }
+    }
+
+    // Sort and Deduplicate
+    entities.sort_unstable();
+    entities.dedup();
+
     for entity in entities.iter() {
-        let min_threshold: f32 = rng.random::<f32>() / 10.0;
+        let min_threshold: f32 = rng.random::<f32>() / 10.0 / video_quality;
         if let Ok((
             _entity_id,
             pos,
@@ -216,7 +255,7 @@ pub(crate) fn apply_lighting_to_tiles_system(
             o_ethereal,
             o_ecto_vis,
             o_spectral_clarity,
-            (o_light_sens, o_ir_sens, o_uv_sens, o_map_color, o_miasma, o_alpha_mod),
+            (o_light_sens, o_ir_sens, o_uv_sens, o_map_color, o_miasma, o_alpha_mod, o_emissive),
         )) = qt2.get_mut(*entity)
         {
             // --- Per-Entity Spectral & Visual Processing ---
@@ -297,9 +336,9 @@ pub(crate) fn apply_lighting_to_tiles_system(
                 o_light_sens,
             );
 
-            let ((mut r, mut g, mut b), light_data) = sampler
+            let ((mut r, mut g, mut b), _raw, light_data) = sampler
                 .fpos_gamma_color(*pos, o_light_sens.is_some())
-                .unwrap_or(((1.0, 1.0, 1.0), LightData::UNIT_VISIBLE));
+                .unwrap_or(((1.0, 1.0, 1.0), (1.0, 1.0, 1.0), LightData::UNIT_VISIBLE));
             if let Some(ls) = o_light_sens {
                 r = (r + ls.bias).max(0.05);
                 g = (g + ls.bias).max(0.05);
@@ -349,7 +388,9 @@ pub(crate) fn apply_lighting_to_tiles_system(
                 // Players and characters need smoother color transitions than tiles
                 smooth_f = 3.0;
             }
-            let map_color = o_map_color.map(|x| x.color).unwrap_or_default();
+            let map_color = o_map_color
+                .map(|x| x.color)
+                .unwrap_or(Color::LinearRgba(LinearRgba::rgb(1.0, 1.0, 1.0)));
 
             if let Some(ethereal) = o_ethereal {
                 smooth_f = 299.0;
@@ -402,6 +443,7 @@ pub(crate) fn apply_lighting_to_tiles_system(
 
             // remove brightness calculation for main tile:
             let mut dst_color = src_color_base;
+
             let difficulty_val = &difficulty.0;
 
             if let Some(am) = o_alpha_mod {
@@ -409,7 +451,13 @@ pub(crate) fn apply_lighting_to_tiles_system(
             }
 
             if let Some(uv_sens) = o_uv_sens {
-                apply_uv_visuals(uv_sens, &ld, &mut dst_color, &mut opacity);
+                apply_uv_visuals(
+                    uv_sens,
+                    &ld,
+                    vf.visibility_field[bpos.ndidx()],
+                    &mut dst_color,
+                    &mut opacity,
+                );
             }
 
             if let Some(ir_sens) = o_ir_sens {
@@ -450,6 +498,21 @@ pub(crate) fn apply_lighting_to_tiles_system(
                 apply_miasma_pressure(pos, miasma, bf, &mut opacity);
             }
 
+            if let Some(emissive) = o_emissive {
+                apply_emissive_visuals(
+                    emissive,
+                    &light_data,
+                    elapsed,
+                    vf.visibility_field[bpos.ndidx()],
+                    &mut dst_color,
+                );
+            }
+
+            if !is_tile {
+                let mc = map_color.to_linear().to_vec4();
+                let sc = dst_color.to_linear().to_vec4();
+                dst_color = LinearRgba::from_vec4(mc * sc * 0.9 + mc * 0.1).into();
+            }
             let prev_a = new_mat.data.color.alpha();
             dst_color.set_alpha(step_alpha_clamped(
                 opacity,
@@ -573,7 +636,7 @@ pub(crate) fn apply_lighting_to_tiles_system(
                 }
             }
 
-            let invisible = new_mat.data.color.alpha() < 0.005
+            let invisible = (is_tile && new_mat.data.color.alpha() < 0.005)
                 || o_behavior.map(|b| b.p.display.disable).unwrap_or_default();
             let new_vis = if invisible {
                 Visibility::Hidden
@@ -591,7 +654,7 @@ pub(crate) fn apply_lighting_to_tiles_system(
                 visible.insert(entity.to_owned());
             }
             let delta = orig_mat.data.delta(&new_mat.data);
-            let thr = if IS_WASM { 0.2 } else { 0.02 };
+            let thr = 0.02;
             let auto_hide = o_behavior
                 .map(|b| b.p.display.auto_hide)
                 .unwrap_or_default();

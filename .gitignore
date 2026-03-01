@@ -12,3 +12,7 @@ flamegraph.svg
 /dist
 index.scip
 assets/upscaled
+player*.uuid
+hub_config.ron
+procman_config.ron
+unhaunter_dedicated

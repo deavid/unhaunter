@@ -1,13 +1,13 @@
 use bevy::{audio::Volume, prelude::*, time::Stopwatch};
 use bevy_persistent::Persistent;
 use rand::seq::IndexedRandom;
-use unevents_core::events::hint::OnScreenHintEvent;
-use unevents_core::events::loadlevel::LevelReadyEvent;
 use unfoundation_core::random_seed;
+use unmapload_core::events::loadlevel::LevelReadyEvent;
 use unsettings_core::audio::AudioSettings;
 use untypes_core::states::{AppState, GameState};
 use unui_core::components::game_ui::WalkieText;
-use unwalkie_core::events::WalkieTalkingEvent;
+use unui_core::events::hint::OnScreenHintEvent;
+use unwalkie_core::events::walkie_types::WalkieTalkingEvent;
 use unwalkie_core::resources::{WalkiePlay, WalkieSoundState};
 use unwalkie_types::types::VoiceLineData;
 
@@ -39,7 +39,7 @@ fn walkie_talk(
     mut hint_event_writer: MessageWriter<OnScreenHintEvent>,
     mut walkie_talking_writer: MessageWriter<WalkieTalkingEvent>,
     q_sound_state: Query<(Entity, &WalkieSoundState)>,
-    mut qt: Query<&mut Text, With<WalkieText>>,
+    mut qt: Query<(&mut Text, &mut Visibility), With<WalkieText>>,
     mut stopwatch: Local<Stopwatch>,
     time: Res<Time>,
 ) {
@@ -54,12 +54,32 @@ fn walkie_talk(
         // Already playing a sound
         if walkie_play.urgent_pending {
             // Stop all sounds, clean up the state.
+
+            // Since the event was interrupted, we want to allow it to be played again later.
+            // We revert the stats for this event so it doesn't count as "consumed".
+            if let Some(interrupted_event) = walkie_play.event.clone() {
+                let mut remove = false;
+                if let Some(stats) = walkie_play.played_events.get_mut(&interrupted_event) {
+                    if stats.count > 1 {
+                        stats.count -= 1;
+                        // Allow immediate retry once the channel is free
+                        stats.last_played = 0.0;
+                    } else {
+                        remove = true;
+                    }
+                }
+                if remove {
+                    walkie_play.played_events.remove(&interrupted_event);
+                }
+            }
+
             walkie_play.event = None;
             walkie_play.state = None;
             walkie_play.current_voice_line = None;
             walkie_play.urgent_pending = false;
-            for mut text in qt.iter_mut() {
+            for (mut text, mut vis) in qt.iter_mut() {
                 text.0 = "".to_string();
+                *vis = Visibility::Hidden;
             }
             stopwatch.reset();
             // Also despawn the sound
@@ -101,10 +121,10 @@ fn walkie_talk(
                     .get(&walkie_event)
                     .copied()
                     .unwrap_or_default();
-                use rand::Rng;
+                use rand::prelude::*;
                 let mut rng = random_seed::rng();
                 let dice = rng.random_range(0..=saved_count.pow(2));
-                info!(
+                debug!(
                     "hint dice: {:?}: {}/{}",
                     walkie_event,
                     dice,
@@ -129,7 +149,12 @@ fn walkie_talk(
     };
     stopwatch.reset();
 
-    for mut text in qt.iter_mut() {
+    for (mut text, mut vis) in qt.iter_mut() {
+        if new_state.is_some() {
+            *vis = Visibility::Inherited;
+        } else {
+            *vis = Visibility::Hidden;
+        }
         text.0 = match new_state {
             Some(WalkieSoundState::Intro) => "**bzzrt**".to_string(),
             Some(WalkieSoundState::Talking) => {

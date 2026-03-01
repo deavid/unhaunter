@@ -78,6 +78,7 @@ fn setup_ui(
                     padding: UiRect::axes(Val::Px(10.0 * UI_SCALE), Val::Px(1.0 * UI_SCALE)),
                     ..default()
                 })
+                .insert(Visibility::Hidden)
                 .insert(WalkieText);
         });
 
@@ -314,7 +315,7 @@ fn setup_ui(
         .insert(colors::DEBUG_BCOLOR)
         .insert(GameUI)
         .with_children(game_ui);
-    info!("Game UI loaded");
+    debug!("Game UI loaded");
 }
 
 fn setup_ui_evidence(parent: &mut ChildSpawnerCommands, ui_assets: &UiAssets) {

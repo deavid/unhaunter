@@ -1,24 +1,24 @@
 use crate::components::player::Stamina;
-use crate::components::player_sprite::PlayerSprite;
 use bevy::prelude::*;
 use bevy_persistent::Persistent;
 use unbehavior::roomdb::RoomDB;
-use unboard_core::resources::board_topology::{BoardCollisionField, BoardTopology};
+use unboard_core::resources::board_topology::BoardTopology;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use unfoundation_core::types::grade::Grade;
-use unfoundation_core::utils::time::PrintingTimer;
+use ungear_core::components::playergear::PlayerGear;
 use unlight_core::resources::light_grid::LightGrid;
 use unplayer_core::components::MainPlayer;
+use unplayer_core::components::PlayerInput;
+use unplayer_core::components::PlayerSpectating;
+use unplayer_core::components::PlayerSprite;
 use unprofile_core::profile::PlayerProfileData;
 use unrender_std::utils::light::lerp_color;
 use unsound_core::resources::SoundGrid;
 use unspatial_core::position::Position;
 use unsummary_core::summary::SummaryData;
 use unthermal_core::resources::ThermalGrid;
-use untypes_core::states::AppState;
+use untruck_core::components::in_truck::InTruck;
 use unui_core::components::game_ui::DamageBackground;
-
-const DEBUG_PLAYER: bool = false;
 
 pub(crate) fn calculate_sanity(crazyness: f32) -> f32 {
     const LINEAR: f32 = 30.0;
@@ -28,18 +28,20 @@ pub(crate) fn calculate_sanity(crazyness: f32) -> f32 {
 
 fn lose_sanity(
     time: Res<Time>,
-    mut timer: Local<PrintingTimer>,
-    mut qp: Query<(&mut PlayerSprite, &Position)>,
-    _bf: Res<BoardTopology>,
-    _bcf: Res<BoardCollisionField>,
-    thermal_grid: Res<ThermalGrid>,
-    sound_grid: Res<SoundGrid>,
-    lg: Res<LightGrid>,
+    mut qp: Query<
+        (&mut PlayerSprite, &Position),
+        (
+            With<MainPlayer>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
+    >,
+    thermal_grid: If<Res<ThermalGrid>>,
+    sound_grid: If<Res<SoundGrid>>,
+    lg: If<Res<LightGrid>>,
     roomdb: Res<RoomDB>,
-    // Access the difficulty settings
     difficulty: Res<CurrentDifficulty>,
 ) {
-    timer.tick(time.delta());
     let dt = time.delta_secs();
     for (mut ps, pos) in &mut qp {
         let bpos = pos.to_board_position();
@@ -86,6 +88,16 @@ fn lose_sanity(
             ps.crazyness = 0.0;
         }
         ps.sanity = calculate_sanity(ps.crazyness);
+    }
+}
+
+fn health_regen(
+    time: Res<Time>,
+    mut qp: Query<&mut PlayerSprite, (Without<InTruck>, Without<PlayerSpectating>)>,
+    difficulty: Res<CurrentDifficulty>,
+) {
+    let dt = time.delta_secs();
+    for mut ps in &mut qp {
         if ps.health < 100.0 && ps.health > 0.0 {
             ps.health += (0.1 * dt + (1.0 - ps.health / 100.0) * dt * 10.0)
                 * difficulty.0.health_recovery_rate;
@@ -93,22 +105,16 @@ fn lose_sanity(
         if ps.health > 100.0 {
             ps.health = 100.0;
         }
-        if timer.just_finished() && DEBUG_PLAYER {
-            dbg!(ps.sanity, ps.mean_sound, ps.health);
-        }
     }
 }
 
 fn recover_sanity(
     time: Res<Time>,
-    mut qp: Query<&mut PlayerSprite>,
-    mut timer: Local<PrintingTimer>,
-    // Access the difficulty settings
+    mut qp: Query<&mut PlayerSprite, (With<MainPlayer>, With<InTruck>, Without<PlayerSpectating>)>,
     difficulty: Res<CurrentDifficulty>,
 ) {
     // Players recover sanity while in the truck.
     let dt = time.delta_secs();
-    timer.tick(time.delta());
     for mut ps in &mut qp {
         // --- Gradual Health Recovery --- Health points recovered per second
         const HEALTH_RECOVERY_RATE: f32 = 2.0;
@@ -124,38 +130,52 @@ fn recover_sanity(
             ps.crazyness /= 1.005_f32.powf(dt);
         }
         ps.sanity = calculate_sanity(ps.crazyness);
-        if timer.just_finished() {
-            dbg!(ps.sanity);
-        }
     }
 }
 
 fn visual_health(
-    qp: Query<&PlayerSprite, With<MainPlayer>>,
+    qp: Query<(&PlayerSprite, Has<PlayerSpectating>), With<MainPlayer>>,
     mut qb: Query<(
         Option<&mut ImageNode>,
         &mut BackgroundColor,
         &DamageBackground,
     )>,
 ) {
-    for player in &qp {
-        let health = (player.health.clamp(0.0, 100.0) / 100.0).clamp(0.0, 1.0);
-        let crazyness = (1.0 - player.sanity / 100.0).clamp(0.0, 1.0);
-        for (mut o_uiimage, mut bgcolor, dmg) in &mut qb {
-            let rhealth = (1.0 - health).powf(dmg.exp);
-            let crazyness = crazyness.powf(dmg.exp);
-            let alpha = ((rhealth * 10.0).clamp(0.0, 0.3) + rhealth.powi(2) * 0.7 + crazyness)
-                .clamp(0.0, 1.0);
-            let rhealth2 = (1.0 - alpha * 0.9).clamp(0.0001, 1.0);
-            let red = f32::tanh(rhealth * 2.0).clamp(0.0, 1.0) * rhealth2;
-            let dst_color = Color::srgba(red, 0.0, 0.0, alpha);
-            let old_color = o_uiimage.as_ref().map(|x| x.color).unwrap_or(bgcolor.0);
-            let new_color = lerp_color(old_color, dst_color, 0.2);
-            if old_color != new_color {
-                if let Some(uiimage) = o_uiimage.as_mut() {
-                    uiimage.color = new_color;
-                } else {
-                    bgcolor.0 = new_color;
+    for (player_sprite, is_spectating) in &qp {
+        if is_spectating {
+            // Spectator visual effect (desaturated/blue tint)
+            for (mut o_uiimage, mut bgcolor, _dmg) in &mut qb {
+                // Ignore dmg.exp for spectator, use fixed visual
+                let dst_color = Color::srgba(0.0, 0.0, 0.2, 0.4);
+                let old_color = o_uiimage.as_ref().map(|x| x.color).unwrap_or(bgcolor.0);
+                let new_color = lerp_color(old_color, dst_color, 0.1);
+                if old_color != new_color {
+                    if let Some(uiimage) = o_uiimage.as_mut() {
+                        uiimage.color = new_color;
+                    } else {
+                        bgcolor.0 = new_color;
+                    }
+                }
+            }
+        } else {
+            let health = (player_sprite.health.clamp(0.0, 100.0) / 100.0).clamp(0.0, 1.0);
+            let crazyness = (1.0 - player_sprite.sanity / 100.0).clamp(0.0, 1.0);
+            for (mut o_uiimage, mut bgcolor, dmg) in &mut qb {
+                let rhealth = (1.0 - health).powf(dmg.exp);
+                let crazyness = crazyness.powf(dmg.exp);
+                let alpha = ((rhealth * 10.0).clamp(0.0, 0.3) + rhealth.powi(2) * 0.7 + crazyness)
+                    .clamp(0.0, 1.0);
+                let rhealth2 = (1.0 - alpha * 0.9).clamp(0.0001, 1.0);
+                let red = f32::tanh(rhealth * 2.0).clamp(0.0, 1.0) * rhealth2;
+                let dst_color = Color::srgba(red, 0.0, 0.0, alpha);
+                let old_color = o_uiimage.as_ref().map(|x| x.color).unwrap_or(bgcolor.0);
+                let new_color = lerp_color(old_color, dst_color, 0.2);
+                if old_color != new_color {
+                    if let Some(uiimage) = o_uiimage.as_mut() {
+                        uiimage.color = new_color;
+                    } else {
+                        bgcolor.0 = new_color;
+                    }
                 }
             }
         }
@@ -185,25 +205,71 @@ fn update_player_stamina(
     }
 }
 
-fn handle_player_death(
-    mut player_query: Query<&mut PlayerSprite>,
+use unreplicon_core::messages::PlayerDiedEvent;
+
+fn detect_and_apply_death(
+    mut commands: Commands,
+    mut player_query: Query<
+        (Entity, &mut PlayerSprite, Option<&mut PlayerGear>),
+        Without<PlayerSpectating>,
+    >,
+    mut ev_death: MessageWriter<PlayerDiedEvent>,
+) {
+    for (entity, player, mut gear) in player_query.iter_mut() {
+        if player.health <= 0.0 {
+            info!(
+                "Player {:?} ({:?}) died! Entering spectate mode.",
+                entity, player.id
+            );
+            commands.entity(entity).insert(PlayerSpectating);
+
+            // Despawn all gear
+            if let Some(ref mut gear) = gear {
+                if let Some(e) = gear.left_hand {
+                    commands.entity(e).despawn();
+                }
+                if let Some(e) = gear.right_hand {
+                    commands.entity(e).despawn();
+                }
+                for e in gear.inventory.iter() {
+                    commands.entity(*e).despawn();
+                }
+                if let Some(h) = &gear.held_item {
+                    commands.entity(h.entity).despawn();
+                }
+                // Empty the inventory
+                **gear = PlayerGear::default();
+            }
+            ev_death.write(PlayerDiedEvent {
+                id: player.network_id,
+            });
+        }
+    }
+}
+
+fn update_profile_death_stats(
+    mut ev_death: MessageReader<PlayerDiedEvent>,
     mut player_profile: ResMut<Persistent<PlayerProfileData>>,
+    local_player: Res<unreplicon_core::resources::LocalPlayer>,
+    q_players: Query<&PlayerSprite>,
     mut summary_data: ResMut<SummaryData>,
-    mut next_app_state: ResMut<NextState<AppState>>,
     board_topology: Res<BoardTopology>,
-    _board_collision: Res<BoardCollisionField>,
     difficulty_res: Res<CurrentDifficulty>,
 ) {
-    for player in player_query.iter_mut() {
-        if player.health <= 0.0 {
+    for ev in ev_death.read() {
+        let player_uuid = q_players
+            .iter()
+            .find(|p| p.network_id == ev.id)
+            .map(|p| p.id);
+
+        if local_player.0 == player_uuid && player_uuid.is_some() {
+            // It's us!
             let initial_deposit_held = player_profile.progression.insurance_deposit;
 
             player_profile.progression.insurance_deposit = 0;
-            player_profile.statistics.total_deaths += 1; // Global deaths
+            player_profile.statistics.total_deaths += 1;
 
-            // Record death for specific map and difficulty
             let map_path_str = board_topology.map_path.clone();
-
             let current_difficulty_variant = difficulty_res.0.difficulty;
 
             let map_specific_stats = player_profile
@@ -224,33 +290,52 @@ fn handle_player_death(
             summary_data.costs_deducted_from_deposit = initial_deposit_held;
             summary_data.money_earned = 0;
             summary_data.grade_achieved = Grade::NA;
-
-            next_app_state.set(AppState::Summary);
-
-            break;
         }
     }
 }
 
+pub(crate) fn debug_kill_spectator(
+    keyboard_input: If<Res<ButtonInput<KeyCode>>>,
+    mut player_query: Query<&mut PlayerSprite, With<MainPlayer>>,
+) {
+    let shift =
+        keyboard_input.pressed(KeyCode::ShiftLeft) || keyboard_input.pressed(KeyCode::ShiftRight);
+    let ctrl = keyboard_input.pressed(KeyCode::ControlLeft)
+        || keyboard_input.pressed(KeyCode::ControlRight);
+
+    if shift && ctrl && keyboard_input.just_pressed(KeyCode::KeyK) {
+        for mut player in player_query.iter_mut() {
+            player.health = -10.0;
+        }
+    }
+}
+
+pub(crate) fn server_apply_client_sanity(
+    mut q_player: Query<(&PlayerInput, &mut PlayerSprite), Without<MainPlayer>>,
+) {
+    for (input, mut sprite) in &mut q_player {
+        sprite.sanity = input.sanity;
+        sprite.mean_sound = input.mean_sound;
+    }
+}
+
 pub(crate) fn app_setup(app: &mut App) {
-    app.add_systems(
+    use untypes_core::roles::{AuthorityRole, LocalPlayerRole};
+    use untypes_core::states::SimulationState;
+
+    app.add_message::<PlayerDiedEvent>().add_systems(
         Update,
         (
-            lose_sanity,
-            visual_health,
+            lose_sanity.run_if(resource_exists::<LocalPlayerRole>),
+            recover_sanity,
+            health_regen.run_if(resource_exists::<AuthorityRole>),
+            server_apply_client_sanity.run_if(resource_exists::<AuthorityRole>),
+            visual_health.run_if(resource_exists::<LocalPlayerRole>),
             update_player_stamina,
-            handle_player_death,
+            detect_and_apply_death,
+            update_profile_death_stats.run_if(resource_exists::<LocalPlayerRole>),
+            debug_kill_spectator,
         )
-            .run_if(
-                in_state(untypes_core::states::GameState::None)
-                    .and(in_state(untypes_core::states::AppState::InGame)),
-            ),
-    );
-    app.add_systems(
-        Update,
-        recover_sanity.run_if(
-            in_state(untypes_core::states::GameState::Truck)
-                .and(in_state(untypes_core::states::AppState::InGame)),
-        ),
+            .run_if(in_state(SimulationState::Ready)),
     );
 }

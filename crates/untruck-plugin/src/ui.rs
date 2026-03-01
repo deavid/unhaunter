@@ -60,6 +60,10 @@ fn setup_ui(
         Visibility::Hidden
     };
 
+    // Client doesn't have a UI for equipment yet, so we spawn a dummy one to avoid panics.
+    // In a real implementation we would have a read-only view of the truck.
+    // However, the current UI handles interaction which only the host should do.
+
     type Cb<'a, 'b> = &'b mut ChildSpawnerCommands<'a>;
     let panel_material = materials.add(UIPanelMaterial {
         color: colors::TRUCKUI_PANEL_BGCOLOR.into(),

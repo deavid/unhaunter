@@ -1,6 +1,7 @@
 use bevy::color::palettes::css;
 use bevy::prelude::*;
 use rand::Rng;
+use rand::RngExt;
 use unboard_core::resources::board_topology::BoardTopology;
 use undifficulty_core::difficulty_settings::DifficultyStruct;
 use unfog_core::components::MiasmaSprite;
@@ -8,7 +9,7 @@ use unfog_core::miasma::MiasmaGrid;
 use unfog_core::resources::MiasmaConfig;
 use unlight_core::types::light::LightData;
 use unrender_std::components::visuals::{
-    AlphaModulator, Ethereal, InfraredSensitive, SpectralClarity, UltravioletSensitive,
+    AlphaModulator, Emissive, Ethereal, InfraredSensitive, SpectralClarity, UltravioletSensitive,
 };
 use unrender_std::utils::light::lerp_color;
 use unspatial_core::boardposition::BoardPosition;
@@ -48,11 +49,12 @@ pub(crate) fn apply_miasma_pressure(
 pub(crate) fn apply_uv_visuals(
     uv_sens: &UltravioletSensitive,
     ld: &LightData,
+    visibility: f32,
     dst_color: &mut Color,
     opacity: &mut f32,
 ) {
-    *opacity = (*opacity + ld.ultraviolet * uv_sens.intensity).clamp(0.0, 1.3);
-    let f = (ld.ultraviolet * uv_sens.color_shift).clamp(0.0, 1.0);
+    *opacity = (*opacity + ld.ultraviolet * uv_sens.intensity * visibility).clamp(0.0, 1.3);
+    let f = (ld.ultraviolet * uv_sens.color_shift * visibility).clamp(0.0, 1.0);
     *dst_color = lerp_color(*dst_color, css::MEDIUM_SLATE_BLUE.into(), f);
 }
 
@@ -126,10 +128,27 @@ pub(crate) fn apply_ethereal_visuals(
         .cbrt();
     *opacity = *opacity * (1.0 - k_hit) + orig_opacity.cbrt() * k_hit;
 
-    *dst_color = srgba
+    let mut final_color = srgba
         .with_red(r * ld.visible + e_rl * 1.1 + ethereal.miss_delta / 2.0)
-        .with_green(g * ld.visible + e_uv + e_rl + ethereal.miss_delta / 2.5)
-        .into();
+        .with_green(g * ld.visible + e_uv + e_rl + ethereal.miss_delta / 2.5);
+
+    if ethereal.warning_active || ethereal.hunt_target {
+        // Make the ghost bright red and pulsing during a hunt/warning
+        let pulse = (elapsed * 8.0).sin() * 0.5 + 0.5;
+        let base_intensity = if ethereal.hunt_target {
+            1.0
+        } else {
+            ethereal.warning_intensity
+        };
+        let intensity = base_intensity.max(0.5) + pulse * 0.2;
+
+        final_color = final_color.with_red((final_color.red + intensity).max(1.0));
+        final_color = final_color.with_green(final_color.green * 0.2);
+        final_color = final_color.with_blue(final_color.blue * 0.2);
+
+        *opacity = opacity.max(0.9);
+    }
+    *dst_color = final_color.into();
     *dst_color = dst_color.with_luminance((dst_color.luminance() - e_infra / 2.0).clamp(0.0, 1.0));
 }
 
@@ -178,6 +197,7 @@ pub(crate) fn apply_miasma_cloud_visuals(
     ld: &LightData,
     miasma: &MiasmaGrid,
     miasma_config: &MiasmaConfig,
+    quality_factor: f32,
     dst_color: &mut Color,
     opacity: &mut f32,
 ) {
@@ -213,7 +233,8 @@ pub(crate) fn apply_miasma_cloud_visuals(
     let miasma_visibility = average_pressure.max(0.0).sqrt()
         * miasma_config.miasma_visibility_factor
         * miasma_sprite.life.clamp(0.0, 1.0)
-        * (ld.magnitude().atan() / 1.1 + 0.4);
+        * (ld.magnitude().atan() / 1.1 + 0.4)
+        * (1.0 + (1.0 - quality_factor.clamp(0.1, 1.0)) * 0.35);
 
     *dst_color =
         dst_color.with_luminance((dst_color.luminance().sqrt() * 0.9 + 0.01).clamp(0.0, 1.0));
@@ -227,22 +248,46 @@ pub(crate) fn step_alpha_clamped(
     opacity: f32,
     prev_a: f32,
     smooth_a: f32,
-    is_special: bool,
+    _is_special: bool,
     map_alpha: f32,
 ) -> f32 {
-    const A_DELTA: f32 = 0.02;
+    const A_DELTA: f32 = 0.01;
     let f_a = 1.0 / (1.0 + smooth_a);
 
     let next_a = opacity * f_a + prev_a * (1.0 - f_a);
-    let mut new_a = if (next_a - opacity).abs() < A_DELTA {
+    let new_a = if (next_a - opacity).abs() < A_DELTA {
         opacity
     } else {
         next_a - A_DELTA * (next_a - opacity).signum()
     };
-    if is_special {
-        // For special entities, avoid linear stepping and just use the exponential lerp
-        new_a = opacity;
-    }
 
     (new_a * map_alpha).clamp(0.0, 1.0)
+}
+
+pub(crate) fn apply_emissive_visuals(
+    emissive: &Emissive,
+    ld_abs: &LightData,
+    elapsed: f32,
+    visibility: f32,
+    dst_color: &mut Color,
+) {
+    let mut boost = emissive.intensity;
+    if emissive.pulse_speed > 0.0 {
+        boost *= (elapsed * emissive.pulse_speed).sin() * 0.15 + 0.85;
+    }
+    // Phosphorescence/Fluorescence: Stimulus in, light out.
+    boost += ld_abs.magnitude() * emissive.light_reactivity;
+
+    // Apply visibility to the final boost.
+    // If we can't see the tile, we can't see its emission.
+    boost *= visibility;
+
+    let mut dcl = dst_color.to_linear();
+    let ecl = emissive.color.to_linear();
+
+    dcl.red += ecl.red * boost;
+    dcl.green += ecl.green * boost;
+    dcl.blue += ecl.blue * boost;
+
+    *dst_color = dcl.into();
 }

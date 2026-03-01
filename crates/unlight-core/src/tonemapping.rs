@@ -1,101 +1,119 @@
 use bevy::prelude::*;
 
-pub const K_COLD: f32 = 0.6;
 pub const DARK_COLOR2: Color = Color::srgba(0.2, 0.6, 1.0, 1.0);
-pub const BRIGHTNESS: f32 = 1.0;
+pub const BRIGHTNESS: f32 = 2.5;
 
-/// Artistic tonemapping: Sigmoid-ish curve with highlight protection (shoulder).
-pub fn artistic_tonemap(x: f32) -> f32 {
-    let v = x.powf(1.3);
-    v * 1.8 / (1.0 + v * 0.45)
+/// Blue tint threshold: perceived brightness below this gets progressively blue-tinted.
+const BLUE_TINT_THRESHOLD: f32 = 0.5;
+
+/// Artistic tonemapping: Compression curve modulated by eye adaptation.
+///
+/// - When dark-adapted (low exposure): High contrast, fast saturation.
+///   Small lights look bright (clipping), darkness is lifted.
+/// - When bright-adapted (high exposure): Gentle compression, high dynamic range.
+/// - Bloom: When a light is much brighter than the adapted level (x > 3),
+///   output exceeds 1.0, producing washout/blinding in the shader.
+pub fn artistic_tonemap(x: f32, exposure: f32) -> f32 {
+    // When exposure is low (e.g. 0.1), k drops to ~0.4 (steep curve).
+    // When exposure is high (e.g. 1.0), k rises to ~0.75 (gentle S-curve).
+    let k = (exposure * 0.75).clamp(0.40, 2.0);
+    let compressed = x.powf(1.5) / (x.powf(1.5) + k);
+    // Bloom: when over-exposed (x >> adapted level), allow output > 1.0
+    // for blinding/washout effect.
+    let bloom = x.cbrt() - 1.0;
+    compressed + bloom.max(0.0)
 }
 
-pub fn f_gamma(lux: f32) -> f32 {
-    fastapprox::faster::pow(lux, 0.9)
+pub struct TonemappingParams {
+    pub tutorial_light_factor: f32,
+    pub dark_color2: Vec4,
+    pub brightness: f32,
+    pub exposure: f32,
 }
 
-pub fn calc_gamma(lux: f32, tc: f32, exposure: f32, k_cold: f32, brightness: f32) -> f32 {
-    let p_cold_f = (1.0 - (lux / k_cold).tanh()) * 2.0;
-    let p_exp_color =
-        ((-(exposure + 0.0001).ln() / 2.0 - 1.5 + p_cold_f).tanh() + 0.5).clamp(0.0, 1.0);
-
-    // Ensure lux has a tiny floor to prevent precision divergence in pitch black
-    let lux_f = lux.max(0.0001);
-
-    f_gamma(
-        lux_f * brightness * (1.0 + p_cold_f + (p_exp_color * 2.0).powi(2))
-            + (tc + p_cold_f * 2.0 + (p_exp_color * 2.0).powi(2)) / (10.0 + exposure + lux_f),
-    ) + p_exp_color / 40.0
+impl TonemappingParams {
+    pub fn new(
+        tutorial_light_factor: f32,
+        dark_color2: Color,
+        brightness: f32,
+        exposure: f32,
+    ) -> Self {
+        Self {
+            tutorial_light_factor,
+            dark_color2: LinearRgba::from(dark_color2).to_vec4(),
+            brightness,
+            exposure,
+        }
+    }
 }
 
+/// Compute the blue tint factor based on absolute lux.
+fn blue_tint_factor(absolute_lux: f32, params: &TonemappingParams) -> f32 {
+    let base = ((BLUE_TINT_THRESHOLD - absolute_lux) / BLUE_TINT_THRESHOLD).clamp(0.0, 1.0);
+    (base + params.tutorial_light_factor * 0.2).clamp(0.0, 1.0)
+}
+
+/// Compute per-vertex gamma (brightness) for the shader.
+///
+/// `lux` is the already-tonemapped perceived brightness.
+/// `tc` is tint_comp: darkness of the texture's own color
+/// (0.0 = bright texture, 1.0 = dark texture).
+pub fn calc_gamma(lux: f32, tc: f32, params: &TonemappingParams) -> f32 {
+    // lux arrives already tonemapped via artistic_tonemap in the sampler.
+    // Do NOT tonemap again — double-sigmoid breaks monotonicity.
+    let tm_lux = lux.max(0.0);
+
+    // Base gamma directly from tonemapped brightness
+    let base_gamma = tm_lux * params.brightness;
+
+    // Small boost for dark textures so they don't vanish completely
+    let tc_boost = tc * 0.05 / (1.0 + tm_lux * 4.0);
+
+    // Compensate gamma for blue tint darkening (blue tint reduces R/G channels)
+    let absolute_lux = lux * params.exposure;
+    let blue_t = blue_tint_factor(absolute_lux, params);
+    let blue_comp = 1.0 + blue_t * 0.05;
+
+    ((base_gamma + tc_boost) * blue_comp).max(0.001)
+}
+
+/// Compute per-vertex color tint for the shader.
+///
+/// `lux` is the already-tonemapped perceived brightness.
+/// Applies blue night-vision tint in dark areas, neutral/white in bright areas.
 #[allow(clippy::too_many_arguments)]
 pub fn calc_rgba(
     lux: f32,
     visibility: f32,
     bcolor: Option<Color>,
-    exposure: f32,
-    k_cold: f32,
-    tutorial_light_factor: f32,
-    dark_color2: Color,
     dst_color: Color,
     is_tile: bool,
     map_color_alpha: f32,
+    params: &TonemappingParams,
 ) -> LinearRgba {
-    let p_cold_f = (1.0 - (lux / k_cold).tanh()) * 2.0;
-    let p_exp_color =
-        ((-(exposure + 0.0001).ln() / 2.0 - 1.5 + p_cold_f).tanh() + 0.5).clamp(0.0, 1.0);
-    let p_exp_color_tint = (p_exp_color + tutorial_light_factor * 0.20).clamp(0.0, 1.0);
+    // Blue tint based on absolute lux
+    let absolute_lux = lux * params.exposure;
+    let blue_t = blue_tint_factor(absolute_lux, params);
+    let white_v = Vec4::ONE;
+    let tint_v = white_v + (params.dark_color2 - white_v) * blue_t;
 
-    // Use a clamped lux for the dark color lerp to ensure consistency in pitch black
-    let color_lux = lux.max(0.001);
-
-    // Inline lerp_color logic to avoid dependency on unrender-std
-    let start = Color::WHITE.to_srgba();
-    let end = dark_color2.to_srgba();
-    let t = p_exp_color_tint / f_gamma(color_lux).clamp(1.0, 300.0);
-    let p_dark2 = Color::srgba(
-        start.red + (end.red - start.red) * t,
-        start.green + (end.green - start.green) * t,
-        start.blue + (end.blue - start.blue) * t,
-        start.alpha + (end.alpha - start.alpha) * t,
-    );
-
-    let mut base = dst_color;
-    if is_tile && let Some(bc) = bcolor {
-        let bc_srgba = bc.to_srgba();
-        let max_c = bc_srgba.red.max(bc_srgba.green).max(bc_srgba.blue).max(0.2);
-        base = Color::srgb(
-            bc_srgba.red / max_c,
-            bc_srgba.green / max_c,
-            bc_srgba.blue / max_c,
-        );
-    }
-
-    let mut rgba = LinearRgba::from(base).to_vec4() * LinearRgba::from(p_dark2).to_vec4();
-
-    // Scale RGB if it's a tile
+    let mut base_v = LinearRgba::from(dst_color).to_vec4();
     if is_tile {
-        let tmp_val = LinearRgba::from_vec4(rgba);
-        let lum = tmp_val.luminance();
-        let target_lum = 0.8;
-        let intensity_factor = target_lum / lum.max(0.01);
-        rgba.x *= intensity_factor;
-        rgba.y *= intensity_factor;
-        rgba.z *= intensity_factor;
-
-        // Apply anti-pitch-black ambient logic per-corner to ensure smoothness
-        const DARK_COLOR_CORNER: Color = Color::srgba(0.247 / 1.5, 0.714 / 1.5, 0.878, 1.0);
-        let dark_f = (p_exp_color_tint / 16.0 + tutorial_light_factor * 0.01).clamp(0.0, 1.0);
-        let dark_spike = LinearRgba::from(DARK_COLOR_CORNER).to_vec4() * dark_f;
-
-        rgba.x += dark_spike.x;
-        rgba.y += dark_spike.y;
-        rgba.z += dark_spike.z;
-
-        // Alpha from visibility (smooth for tiles)
-        rgba.w = (visibility * map_color_alpha).clamp(0.0, 1.0);
+        if let Some(bc) = bcolor {
+            let bc_srgba = bc.to_srgba();
+            let max_c = bc_srgba.red.max(bc_srgba.green).max(bc_srgba.blue).max(0.2);
+            base_v = Vec4::new(
+                bc_srgba.red / max_c,
+                bc_srgba.green / max_c,
+                bc_srgba.blue / max_c,
+                base_v.w,
+            );
+        }
+        // Alpha from visibility
+        base_v.w = (visibility * map_color_alpha).clamp(0.0, 1.0);
     }
     // For non-tile, rgba.w already comes from dst_color which includes spectral/manual alpha
 
-    LinearRgba::from_vec4(rgba)
+    let rgba_v = base_v * tint_v;
+    LinearRgba::from_vec4(rgba_v)
 }

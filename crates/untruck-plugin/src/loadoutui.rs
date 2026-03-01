@@ -1,20 +1,24 @@
 use super::uibutton::{TruckButtonState, TruckButtonType, TruckUIButton};
-use crate::systems::truck_ui_systems::RepellentCraftTracker;
 use crate::types::evidence_status::EvidenceStatus;
 use bevy::prelude::*;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use unfoundation_core::colors;
 use unfoundation_core::platform::plt::{FONT_SCALE, UI_SCALE};
 use unfoundation_core::types::gear::Hand;
+use unfoundation_core::types::gear::VisualKey;
 use ungear_core::components::playergear::PlayerGear;
 use ungear_core::resources::spawner::GearSpawnerRegistry;
-use ungear_core::types::gear::{GearKind, VisualKey};
+use ungear_core::types::gear::kind::GearKind;
 use unghost_core::types::evidence::Evidence;
 use unplayer_core::components::{Inventory, InventoryNext};
 use unplayer_core::components::{MainPlayer, PlayerSprite};
 use unrender_std::assets::GearAssets;
 use unrender_std::materials::UIPanelMaterial;
 use unrender_std::resources::sprite_registry::SpriteRegistry;
+use unreplicon_core::messages::{TruckLoadoutAction, TruckLoadoutMessage};
+use unreplicon_core::network_id::NetworkId;
+use untruck_core::types::repellent_tracker::RepellentCraftTracker;
+use untypes_core::roles::LobbyPresenceRole;
 use untypes_core::states::GameState;
 use unui_core::assets::UiAssets;
 
@@ -464,10 +468,14 @@ fn button_clicked(
     _craft_tracker: ResMut<RepellentCraftTracker>,
     gear_registry: Res<GearSpawnerRegistry>,
     mut commands: Commands,
+    lobby_presence: Option<Res<LobbyPresenceRole>>,
+    authority: Option<Res<untypes_core::roles::AuthorityRole>>,
+    mut ev_loadout: MessageWriter<TruckLoadoutMessage>,
 ) {
     let Some(ev) = ev_clk.read().next() else {
         return;
     };
+
     let Some(mut p_gear) = q_gear
         .iter_mut()
         .find_map(|(_p, g, is_main)| if is_main { Some(g) } else { None })
@@ -482,6 +490,11 @@ fn button_clicked(
             };
             if let Some(e) = entity {
                 commands.entity(e).despawn();
+                if authority.is_none() {
+                    ev_loadout.write(TruckLoadoutMessage {
+                        action: TruckLoadoutAction::ClearHand(inv.hand),
+                    });
+                }
             }
         }
         LoadoutButton::InventoryNext(invnext) => {
@@ -490,23 +503,49 @@ fn button_clicked(
             {
                 let e = p_gear.inventory.remove(idx);
                 commands.entity(e).despawn();
+                if authority.is_none() {
+                    ev_loadout.write(TruckLoadoutMessage {
+                        action: TruckLoadoutAction::ClearInventorySlot(idx),
+                    });
+                }
             }
         }
         LoadoutButton::Van(kind) => {
             if *kind == GearKind::None {
                 return;
             }
+            // Bail early if there is no room, to avoid a spurious spawn+despawn.
+            let has_space = p_gear.left_hand.is_none()
+                || p_gear.right_hand.is_none()
+                || p_gear.inventory.len() < 2;
+            if !has_space {
+                return;
+            }
             // Spawn item and put in hand or inventory
             let entity = gear_registry.spawn(&mut commands, *kind);
+
+            if lobby_presence.is_some() {
+                // Ensure the entity has a NetworkId so it can be synced to clients.
+                // We use heavy_rng_seed to avoid needing a direct dependency on `rand`,
+                // and clamp to >1000 to avoid reserved IDs.
+                let rng_val = unfoundation_core::random_seed::heavy_rng_seed();
+                let net_id = NetworkId(rng_val.max(1000));
+                commands.entity(entity).insert(net_id);
+            }
+
             if p_gear.left_hand.is_none() {
                 p_gear.left_hand = Some(entity);
             } else if p_gear.right_hand.is_none() {
                 p_gear.right_hand = Some(entity);
-            } else if p_gear.inventory.len() < 4 {
-                p_gear.inventory.push(entity);
             } else {
-                // No space, despawn
-                commands.entity(entity).despawn();
+                p_gear.inventory.push(entity);
+            }
+            // For join clients, notify the server so it can mirror this selection
+            // in the server-side PlayerGear (used by sync_gear_to_net at mission start).
+            if authority.is_none() {
+                ev_loadout.write(TruckLoadoutMessage {
+                    action: TruckLoadoutAction::AddGear(*kind),
+                });
             }
         }
     }

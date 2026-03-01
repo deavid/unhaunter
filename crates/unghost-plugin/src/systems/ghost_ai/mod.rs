@@ -1,18 +1,15 @@
 use std::f64::consts::PI;
 
 use bevy::prelude::*;
-use rand::Rng;
+use bevy_replicon::prelude::{SendMode, ToClients};
+use rand::prelude::*;
 use unboard_core::components::mapcolor::MapColor;
 use unfoundation_core::random_seed;
-use ungearitems_core::components::sage::{SageSmokeParticle, SmokeParticleTimer};
 use unghost_core::components::ghost_sprite::{GhostBehaviorDynamics, GhostSprite};
 use unghost_core::resources::haunt_state::HauntState;
-use unrender_std::components::game::GameSprite;
-use unrender_std::components::sprite_layer::SpriteLayer;
 use unrender_std::components::visuals::ResolutionFactor;
+use unreplicon_core::messages::SpawnParticleNetEvent;
 use unsound_core::emitter::SoundEmitter;
-use unspatial_core::direction::Direction;
-use unspatial_core::perspective;
 use unspatial_core::position::Position;
 
 use crate::components::fade_out::FadeOut;
@@ -34,46 +31,35 @@ pub(crate) fn ghost_fade_out_system(
         &mut MapColor,
         &Position,
         Option<&GhostSprite>,
+        Option<&mut GhostBehaviorDynamics>,
     )>,
     mut ga: SoundEmitter,
+    mut ev_particles: MessageWriter<ToClients<SpawnParticleNetEvent>>,
 ) {
     let mut rng = random_seed::rng();
-    for (entity, mut fade_out, mut map_color, position, ghost_sprite) in query.iter_mut() {
+    for (entity, mut fade_out, mut map_color, position, ghost_sprite, o_dynamics) in
+        query.iter_mut()
+    {
         fade_out.timer.tick(ga.time.delta());
         let rem_f = fade_out.timer.remaining_secs() / fade_out.timer.duration().as_secs_f32();
 
         // Fade out the sprite
         map_color.color.set_alpha(rem_f);
 
+        if let Some(mut dynamics) = o_dynamics {
+            dynamics.visual_alpha_multiplier = rem_f;
+        }
+
         // Emit smoke particles while fading
         if fade_out.timer.remaining_secs() > 0.0 && rng.random_bool(((1.0 - rem_f) / 3.0) as f64) {
             let pos = *position;
-            commands
-                .spawn(Sprite {
-                    image: ga.asset_server.load("img/smoke.png"),
-                    color: Color::NONE,
-                    ..default()
-                })
-                .insert(
-                    Transform::from_translation(perspective::to_screen_coord(pos))
-                        .with_scale(Vec3::new(0.2, 0.2, 0.2)),
-                )
-                .insert(SageSmokeParticle)
-                .insert(GameSprite)
-                .insert(pos)
-                .insert(Direction {
-                    dx: rng.random_range(-0.9..0.9),
-                    dy: rng.random_range(-0.9..0.9),
-                    dz: rng.random_range(-0.5..0.5), // Add Z direction for smoke particles
-                })
-                .insert(MapColor {
-                    color: Color::WHITE.with_alpha(0.20),
-                })
-                .insert(SmokeParticleTimer(Timer::from_seconds(
-                    5.0,
-                    TimerMode::Once,
-                )))
-                .insert(SpriteLayer::default());
+            ev_particles.write(ToClients {
+                mode: SendMode::Broadcast,
+                message: SpawnParticleNetEvent {
+                    particle_type: "smoke".to_string(),
+                    position: [pos.x, pos.y, pos.z],
+                },
+            });
         }
 
         // Play roar sounds
@@ -170,9 +156,9 @@ pub(crate) fn ghost_scale_glitch_system(
             let glitch_intensity = ghost.repellent_hits_delta.clamp(0.0, 1.0);
 
             // Generate random scale variations
-            let scale_x = base_scale + rng.random_range(-glitch_intensity..glitch_intensity) * 0.8
-                - glitch_intensity * 0.2;
-            let scale_y = base_scale + rng.random_range(-glitch_intensity..glitch_intensity) * 0.8;
+            let scale_x = base_scale + rng.random_range(-glitch_intensity..glitch_intensity) * 0.4
+                - glitch_intensity * 0.1;
+            let scale_y = base_scale + rng.random_range(-glitch_intensity..glitch_intensity) * 0.4;
             let scale_z = base_scale; // Keep Z scale consistent
 
             // Apply the glitch scale
@@ -182,8 +168,8 @@ pub(crate) fn ghost_scale_glitch_system(
         } else if ghost.repellent_misses_delta > 0.0 {
             let glitch_intensity = ghost.repellent_misses_delta.clamp(0.0, 1.0);
             // Generate random scale variations
-            let scale_x = base_scale + glitch_intensity * 0.15;
-            let scale_y = base_scale + glitch_intensity * 0.1;
+            let scale_x = base_scale + glitch_intensity * 0.075;
+            let scale_y = base_scale + glitch_intensity * 0.05;
             let scale_z = base_scale; // Keep Z scale consistent
 
             // Apply the glitch scale
@@ -206,17 +192,24 @@ pub(crate) fn ghost_scale_glitch_system(
 }
 
 pub(crate) fn app_setup(app: &mut App) {
+    use untypes_core::states::SimulationState;
+
     app.add_systems(
         Update,
         (
-            ghost_movement,
-            ghost_enrage,
-            ghost_fade_out_system,
+            ghost_movement.run_if(resource_exists::<untypes_core::roles::AuthorityRole>),
+            ghost_enrage.run_if(resource_exists::<untypes_core::roles::AuthorityRole>),
+            ghost_fade_out_system.run_if(resource_exists::<untypes_core::roles::AuthorityRole>),
             update_ghost_warning_field,
-            ghost_scale_glitch_system,
-            ghost_visual_sync,
-            ghost_influence_visual_sync,
-        ),
+            ghost_scale_glitch_system
+                .run_if(resource_exists::<untypes_core::roles::AuthorityRole>),
+        )
+            .run_if(in_state(SimulationState::Ready)),
+    );
+
+    app.add_systems(
+        Update,
+        (ghost_visual_sync, ghost_influence_visual_sync).run_if(in_state(SimulationState::Ready)),
     );
 
     // Initialize dynamic behavior update system

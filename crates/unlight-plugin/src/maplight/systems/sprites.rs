@@ -1,5 +1,7 @@
 use bevy::color::palettes::css;
 use bevy::prelude::*;
+use bevy_persistent::Persistent;
+use rand::RngExt;
 use unboard_core::components::mapcolor::MapColor;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use unfog_core::components::MiasmaSprite;
@@ -8,23 +10,27 @@ use ungear_core::components::playergear::PlayerGear;
 use ungearitems_core::components::salt::UVReactive;
 use unlight_core::resources::light_grid::LightGrid;
 use unlight_core::types::light::LightData;
+use unmetrics_core::metrics::SendMetric;
 use unplayer_core::components::MainPlayer;
 use unrender_std::components::game::MapTileSprite;
 use unrender_std::components::visuals::{
-    AlphaModulator, EctoplasmVisuals, Ethereal, InfraredSensitive, LightSensitive, ShadowCaster,
-    SpectralClarity, SpectralInfluence, UltravioletSensitive,
+    AlphaModulator, EctoplasmVisuals, Emissive, Ethereal, InfraredSensitive, LightSensitive,
+    ShadowCaster, SpectralClarity, SpectralInfluence, UltravioletSensitive,
 };
 use unrender_std::materials::CustomMaterial1;
 use unrender_std::resources::visibility_data::VisibilityData;
 use unrender_std::utils::light::lerp_color;
+use unsettings_core::video::VideoSettings;
 use unspatial_core::position::Position;
 
 use crate::maplight::definitions::{ActiveFlashlights, GridResources};
 use crate::maplight::sampler::{LightingSampler, SpectralParams};
 use crate::maplight::visuals::{
-    apply_alpha_modulator_visuals, apply_ecto_visuals, apply_ethereal_visuals, apply_ir_visuals,
-    apply_miasma_cloud_visuals, apply_uv_visuals, update_spectral_influence,
+    apply_alpha_modulator_visuals, apply_ecto_visuals, apply_emissive_visuals,
+    apply_ethereal_visuals, apply_ir_visuals, apply_miasma_cloud_visuals, apply_uv_visuals,
+    update_spectral_influence,
 };
+use crate::metrics;
 
 pub(crate) fn highlight_placement_tiles_system(
     qp: Query<(&Position, &PlayerGear, Has<MainPlayer>)>,
@@ -77,24 +83,28 @@ pub(crate) fn apply_lighting_to_sprites_system(
                 Option<&UVReactive>,
                 Option<&MiasmaSprite>,
                 Option<&AlphaModulator>,
+                Option<&Emissive>,
             ),
         ),
         Without<MapTileSprite>,
     >,
     mut materials1: ResMut<Assets<CustomMaterial1>>,
     active_flashlights: Res<ActiveFlashlights>,
-    lg: Res<LightGrid>,
+    lg: If<Res<LightGrid>>,
     grids: GridResources,
     q_vf: Query<&VisibilityData, With<MainPlayer>>,
     difficulty: Res<CurrentDifficulty>,
     time: Res<Time>,
+    video_settings: Res<Persistent<VideoSettings>>,
 ) {
     let Ok(vf) = q_vf.single() else {
         return;
     };
+    let measure = metrics::APPLY_LIGHTING_SPRITES.time_measure();
     let bf = &grids.bf;
     let miasma = &grids.miasma;
     let miasma_config = &grids.miasma_config;
+    let quality_factor = video_settings.quality.to_quality_factor3();
     let elapsed = time.elapsed_secs();
     let dt = time.delta_secs();
 
@@ -126,6 +136,7 @@ pub(crate) fn apply_lighting_to_sprites_system(
             uv_reactive,
             o_miasma,
             o_alpha_mod,
+            o_emissive,
         ),
     ) in qt.iter_mut()
     {
@@ -139,15 +150,19 @@ pub(crate) fn apply_lighting_to_sprites_system(
         } else {
             continue;
         };
+        // Reduce the chances of refreshing the sprite color by the quality setting
+        if rng.random_range(0.0..2.0) > quality_factor {
+            continue;
+        }
         let bpos = pos.to_board_position_size(bf.map_size);
         let map_color = o_color.map(|x| x.color).unwrap_or_default();
         let visibility: f32 = vf.visibility_field[bpos.ndidx()].clamp(0.0, 1.0);
         let mut opacity: f32 = map_color.alpha() * visibility;
         opacity = (opacity.powf(0.5) * 2.0 - 0.1).clamp(0.0001, 1.0);
 
-        let ((mut r, mut g, mut b), ld_abs) = sampler
+        let ((mut r, mut g, mut b), _raw, ld_abs) = sampler
             .fpos_gamma_color(*pos, o_light_sens.is_some())
-            .unwrap_or(((1.0, 1.0, 1.0), LightData::UNIT_VISIBLE));
+            .unwrap_or(((1.0, 1.0, 1.0), (1.0, 1.0, 1.0), LightData::UNIT_VISIBLE));
 
         if let Some(light_sens) = o_light_sens {
             r = (r + light_sens.bias).max(0.05);
@@ -166,14 +181,25 @@ pub(crate) fn apply_lighting_to_sprites_system(
         let ld = ld_abs.normalize();
 
         let mut dst_color = Color::srgb(r, g, b);
-        let mut smooth_a: f32 = 1.0;
+
+        // Apply MapColor as a multiplicative tint (Albedo)
+        if let Some(map_color) = o_color {
+            let mcl = map_color.color.to_linear();
+            let mut dcl = dst_color.to_linear();
+            dcl.red *= mcl.red;
+            dcl.green *= mcl.green;
+            dcl.blue *= mcl.blue;
+            dst_color = dcl.into();
+        }
+
+        let mut smooth_a: f32 = quality_factor;
 
         if let Some(uv_sens) = o_uv_sens {
-            apply_uv_visuals(uv_sens, &ld, &mut dst_color, &mut opacity);
+            apply_uv_visuals(uv_sens, &ld, visibility, &mut dst_color, &mut opacity);
         }
 
         if let Some(uv_react) = uv_reactive {
-            let uv_react = uv_react.0;
+            let uv_react = uv_react.0 * visibility;
             dst_color = lerp_color(
                 dst_color,
                 css::GREEN.into(),
@@ -197,35 +223,22 @@ pub(crate) fn apply_lighting_to_sprites_system(
             apply_alpha_modulator_visuals(am, elapsed, &mut opacity);
         }
 
+        if let Some(emissive) = o_emissive {
+            apply_emissive_visuals(emissive, &ld_abs, elapsed, visibility, &mut dst_color);
+        }
+
         let difficulty_val = &difficulty.0;
 
         if let Some(ethereal) = o_ethereal {
-            if !ethereal.warning_active && !ethereal.hunt_target {
-                apply_ethereal_visuals(
-                    ethereal,
-                    o_spectral_clarity,
-                    &ld,
-                    difficulty_val,
-                    elapsed,
-                    &mut opacity,
-                    &mut dst_color,
-                );
-            } else {
-                // Handle warning/hunt colors (copied from tile logic for now)
-                dst_color = if ethereal.warning_active {
-                    lerp_color(
-                        css::RED.into(),
-                        css::ALICE_BLUE.into(),
-                        ethereal.warning_intensity.clamp(0.0, 1.0),
-                    )
-                } else {
-                    lerp_color(
-                        css::RED.into(),
-                        css::ALICE_BLUE.into(),
-                        (ethereal.calm_time_secs / 10.0).clamp(0.0, 1.0),
-                    )
-                };
-            }
+            apply_ethereal_visuals(
+                ethereal,
+                o_spectral_clarity,
+                &ld,
+                difficulty_val,
+                elapsed,
+                &mut opacity,
+                &mut dst_color,
+            );
         }
 
         if let Some(_ecto) = o_ecto_vis.filter(|e| e.use_breach_curve) {
@@ -247,10 +260,22 @@ pub(crate) fn apply_lighting_to_sprites_system(
                 &ld,
                 miasma,
                 miasma_config,
+                quality_factor,
                 &mut dst_color,
                 &mut opacity,
             );
         }
+        let visibility2 = visibility * visibility;
+        let mut dcl = dst_color.to_linear();
+        let is_hunting = o_ethereal
+            .map(|e| e.warning_active || e.hunt_target)
+            .unwrap_or(false);
+        if !is_hunting {
+            dcl.red *= visibility2;
+            dcl.green *= visibility2;
+            dcl.blue *= visibility2;
+        }
+        dst_color = dcl.into();
 
         let old_a = (sprite_color.alpha()).clamp(0.0001, 1.0);
         dst_color.set_alpha(
@@ -276,4 +301,5 @@ pub(crate) fn apply_lighting_to_sprites_system(
             mat.data.color = smooth_color;
         }
     }
+    measure.end_ms();
 }

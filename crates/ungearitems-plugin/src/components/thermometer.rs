@@ -1,21 +1,24 @@
 use bevy::prelude::*;
 use bevy_persistent::Persistent;
-use rand::Rng;
+use rand::RngExt;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use unfoundation_core::random_seed;
 use unfoundation_core::utils::temperature::kelvin_to_celsius;
 use ungear_core::components::core::{
     Battery, Electronic, GearSprite, ItemName, PerceivedClarity, StatusText,
 };
+use ungear_core::types::gear::sprite_id::GearSpriteID;
 use ungear_core::types::gear::utils::on_off;
 use ungearitems_core::components::thermometer::Thermometer;
 use unghost_core::types::evidence::Evidence;
 use uninteraction_core::interaction::Toggleable;
+use unmetrics_core::metrics::SendMetric;
 use unprofile_core::profile::PlayerProfileData;
-use unrender_std::resources::sprite_registry::GearSpriteID;
 use unsound_core::emitter::SoundEmitter;
 use unspatial_core::position::Position;
 use unthermal_core::resources::ThermalGrid;
+
+use crate::metrics;
 
 pub(crate) fn update_thermometer(
     mut q_thermometer: Query<(
@@ -30,10 +33,13 @@ pub(crate) fn update_thermometer(
         &mut PerceivedClarity,
     )>,
     mut gs_audio: SoundEmitter,
-    tg: Res<ThermalGrid>,
+    tg: If<Res<ThermalGrid>>,
     difficulty: Res<CurrentDifficulty>,
     player_profile: Res<Persistent<PlayerProfileData>>,
+    authority: Option<Res<untypes_core::roles::AuthorityRole>>,
 ) {
+    let measure = metrics::TEMPERATURE_UPDATE.time_measure();
+    let is_authority = authority.is_some();
     for (
         mut thermometer,
         mut status,
@@ -50,7 +56,9 @@ pub(crate) fn update_thermometer(
         thermometer.frame_counter = thermometer.frame_counter.wrapping_add(1);
 
         // Update Battery Drain Rate
-        battery.drain_rate = if toggle.is_on { 0.0001 } else { 0.0 };
+        if is_authority {
+            battery.drain_rate = if toggle.is_on { 0.0001 } else { 0.0 };
+        }
 
         // Update Sprite
         sprite.0 = match toggle.is_on {
@@ -60,6 +68,9 @@ pub(crate) fn update_thermometer(
 
         // Update Logic
         if toggle.is_on {
+            // We update the thermometer temperature locally on both client and server.
+            // This ensures the thermometer is responsive even if the server is slow
+            // to sync or if we want local simulation to take precedence.
             const K: f32 = 0.7;
             let pos = Position {
                 x: pos.x + rng.random_range(-K..K) + rng.random_range(-K..K),
@@ -82,7 +93,9 @@ pub(crate) fn update_thermometer(
                 let sum_temp: f32 = thermometer.temp_l2.iter().sum();
                 let avg_temp: f32 = sum_temp / thermometer.temp_l2.len() as f32;
                 thermometer.temp = (avg_temp * 5.0).round() / 5.0;
+            }
 
+            if thermometer.frame_counter % 5 == 0 {
                 // Update blinking_hint_active
                 const HINT_ACKNOWLEDGE_THRESHOLD: u32 = 3;
                 if kelvin_to_celsius(thermometer.temp) < 0.0 && electronic.glitch_timer <= 0.0 {
@@ -95,13 +108,13 @@ pub(crate) fn update_thermometer(
                 } else {
                     thermometer.blinking_hint_active = false;
                 }
-            } else {
-                // Ensure blinking_hint_active is false if not updating temp this frame,
-                // or if we want it to strictly follow the evidence condition.
-                // For now, let's ensure it's false if the condition isn't met.
-                if !(kelvin_to_celsius(thermometer.temp) < 0.0 && electronic.glitch_timer <= 0.0) {
-                    thermometer.blinking_hint_active = false;
-                }
+            }
+
+            // Ensure blinking_hint_active is false if not updating temp this frame,
+            // or if we want it to strictly follow the evidence condition.
+            // For now, let's ensure it's false if the condition isn't met.
+            if !(kelvin_to_celsius(thermometer.temp) < 0.0 && electronic.glitch_timer <= 0.0) {
+                thermometer.blinking_hint_active = false;
             }
 
             // Possibly play crackling/static sounds during glitches
@@ -153,6 +166,8 @@ pub(crate) fn update_thermometer(
             0.0
         };
     }
+
+    measure.end_ms();
 }
 
 pub(crate) fn app_setup(app: &mut App) {
