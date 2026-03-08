@@ -4,7 +4,7 @@ use crate::components::fade_out::FadeOut;
 use crate::metrics::GHOST_ENRAGE;
 use bevy::prelude::*;
 use rand::RngExt;
-use unbehavior::roomdb::RoomDB;
+use unbehavior::roomdb::RoomTopology;
 use unboard_core::resources::board_topology::BoardCollisionField;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use unevents_core::events::ambient_sound_mute::AmbientSoundMuteEvent;
@@ -34,14 +34,15 @@ pub(crate) struct RageUpdateResult {
 /// during a hunt.
 ///
 /// This system updates the ghost's rage based on player proximity, sanity, and
-/// sound levels. It triggers hunts when rage exceeds a threshold and handles
-/// player damage during hunts.
+/// sound levels. It triggers hunts when rage exceeds a threshold.
+/// Player health damage during hunts is handled client-side by
+/// `client_ghost_aura_damage` in `unplayer-plugin`.
 pub(crate) fn ghost_enrage(
     mut timer: Local<PrintingTimer>,
     mut avg_angry: Local<MeanValue>,
     mut qg: Query<(&mut GhostSprite, &Position, &GhostBehaviorDynamics), Without<FadeOut>>,
-    mut q_player: Query<
-        (&mut PlayerSprite, &Position, Option<&Hiding>),
+    q_player: Query<
+        (&PlayerSprite, &Position, Option<&Hiding>),
         (
             Without<PlayerSpectating>,
             Without<PlayerDisconnected>,
@@ -54,7 +55,7 @@ pub(crate) fn ghost_enrage(
     board_collision: Res<BoardCollisionField>,
     mut last_roar: Local<f32>,
     difficulty: Res<CurrentDifficulty>,
-    roomdb: Res<RoomDB>,
+    room_topology: Res<RoomTopology>,
     mut ev_ambient_mute: Option<MessageWriter<AmbientSoundMuteEvent>>,
 ) {
     let measure = GHOST_ENRAGE.time_measure();
@@ -84,14 +85,7 @@ pub(crate) fn ghost_enrage(
 
         // 5. Handle hunting phase
         if ghost.hunt_target {
-            let hunt_result = handle_hunting_phase(
-                &mut ghost,
-                ghost_position,
-                &mut q_player,
-                &gs_audio.time,
-                &difficulty,
-                dt,
-            );
+            let hunt_result = handle_hunting_phase(&mut ghost, dt);
 
             if hunt_result.should_roar {
                 let roar_decision = RoarDecision {
@@ -123,7 +117,7 @@ pub(crate) fn ghost_enrage(
             dynamics,
             &mut avg_angry,
             &difficulty,
-            &roomdb,
+            &room_topology,
             dt,
         );
 
@@ -213,7 +207,7 @@ fn handle_salty_trace_spawning_simple(
 fn calculate_min_player_distance(
     ghost_position: &Position,
     q_player: &Query<
-        (&mut PlayerSprite, &Position, Option<&Hiding>),
+        (&PlayerSprite, &Position, Option<&Hiding>),
         (
             Without<PlayerSpectating>,
             Without<PlayerDisconnected>,
@@ -249,37 +243,11 @@ pub(crate) struct HuntingResult {
 }
 
 /// Handle the hunting phase of ghost behavior
-pub(crate) fn handle_hunting_phase(
-    ghost: &mut GhostSprite,
-    ghost_position: &Position,
-    q_player: &mut Query<
-        (&mut PlayerSprite, &Position, Option<&Hiding>),
-        (
-            Without<PlayerSpectating>,
-            Without<PlayerDisconnected>,
-            Without<PlayerInactive>,
-            Without<InTruck>,
-        ),
-    >,
-    time: &Res<Time>,
-    difficulty: &Res<CurrentDifficulty>,
-    dt: f32,
-) -> HuntingResult {
+pub(crate) fn handle_hunting_phase(ghost: &mut GhostSprite, dt: f32) -> HuntingResult {
     // Reset warning states during hunting
     ghost.hunt_warning_active = false;
     ghost.hunt_warning_intensity = 1.0;
     ghost.hunt_warning_timer = 0.0;
-
-    let ghost_strength = (time.elapsed_secs() - ghost.hunt_time_secs).clamp(0.0, 2.0);
-
-    // Apply player damage during hunt
-    // Damage all players based on distance to ghost
-    for (mut player, player_pos, _) in q_player.iter_mut() {
-        let dist2 = calculate_weighted_distance_squared(ghost_position, player_pos) + 2.0;
-        let dmg = dist2.recip() * difficulty.0.health_drain_rate;
-        let damage_to_apply = dmg * dt * 30.0 * ghost_strength / (1.0 + ghost.calm_time_secs / 5.0);
-        player.health -= damage_to_apply;
-    }
 
     // Determine roar during hunting
     let roar_type = if ghost.hunting > 4.0 {
@@ -370,7 +338,7 @@ pub(crate) fn calculate_rage_update(
     ghost: &mut GhostSprite,
     ghost_position: &Position,
     q_player: &Query<
-        (&mut PlayerSprite, &Position, Option<&Hiding>),
+        (&PlayerSprite, &Position, Option<&Hiding>),
         (
             Without<PlayerSpectating>,
             Without<PlayerDisconnected>,
@@ -381,7 +349,7 @@ pub(crate) fn calculate_rage_update(
     dynamics: &GhostBehaviorDynamics,
     avg_angry: &mut MeanValue,
     difficulty: &Res<CurrentDifficulty>,
-    roomdb: &Res<RoomDB>,
+    room_topology: &Res<RoomTopology>,
     dt: f32,
 ) -> RageUpdateResult {
     // Calculate player-induced rage
@@ -407,7 +375,7 @@ pub(crate) fn calculate_rage_update(
             angry2 * inv_sanity + player_sprite.mean_sound.sqrt() * inv_sanity * dt * 3000.1;
 
         let player_board_position = player_pos.to_board_position();
-        if roomdb.room_tiles.contains_key(&player_board_position) {
+        if room_topology.room_tiles.contains_key(&player_board_position) {
             player_in_room = true;
             total_inv_sanity += inv_sanity;
         }

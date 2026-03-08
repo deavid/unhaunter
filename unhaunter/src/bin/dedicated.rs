@@ -46,10 +46,15 @@ fn main() {
 
     let bind_addresses = args.bind.clone();
 
-    let net_mode = untypes_core::cli::NetMode::Host {
+    let net_mode = untypes_core::cli::CliNetMode::PeerHost {
         port: args.host,
         bind_addresses,
     };
+
+    println!(
+        "Starting Unhaunter Dedicated Server on port {}...",
+        args.host
+    );
 
     // --- Validation ---
     let mut final_map_path = args.map.clone();

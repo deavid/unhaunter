@@ -3,11 +3,15 @@ use bevy_replicon::prelude::{
     AppRuleExt, Channel, ClientId, ClientMessageAppExt, ConnectedClient, FromClient, Replicated,
     ServerState,
 };
+use std::str::FromStr;
+use undifficulty_core::current_difficulty::CurrentDifficulty;
 use unmapload_core::events::loadlevel::LoadLevelEvent;
-use unprofile_core::profile::PlayerProfileData;
+use unprofile_core::profile::RuntimeInstallationId;
 use unreplicon_core::components::{LobbyInfo, LobbyPlayerInfo, SelectedMission, ServerGamePhase};
 use unreplicon_core::messages::{RequestSelectDifficulty, RequestSelectMap, RequestStartMission};
+use unreplicon_core::ownership::OwnerId;
 use unreplicon_core::resources::{ClientUuidMap, CurrentMapSeed, HostGone, LocalPlayer};
+use untypes_core::difficulty::Difficulty;
 use untypes_core::roles::{AuthorityRole, LocalPlayerRole};
 use untypes_core::states::{AppState, BootState};
 use uuid::Uuid;
@@ -23,6 +27,9 @@ pub(super) fn app_setup(app: &mut App) {
     app.replicate::<ServerGamePhase>();
     app.replicate::<SelectedMission>();
 
+    // Register local UI messages
+    app.add_message::<untypes_core::roles::DisconnectRequest>();
+
     // Initialize resources that are referenced by lobby UI systems.
     app.init_resource::<ClientUuidMap>();
     app.init_resource::<LocalPlayer>();
@@ -30,26 +37,41 @@ pub(super) fn app_setup(app: &mut App) {
     app.init_resource::<HostGone>();
     app.init_resource::<unreplicon_core::resources::RoomIdentification>();
 
-    // Observer: fires whenever a client entity gains ConnectedClient component.
-    app.add_observer(on_client_connected);
     // Observer: fires whenever a client entity loses ConnectedClient on disconnect.
     app.add_observer(on_client_disconnected);
 
     app.add_systems(
-        OnEnter(ServerState::Running),
-        auto_start_headless_lobby.run_if(in_state(BootState::Ready)),
+        Update,
+        process_newly_connected_clients.run_if(resource_exists::<AuthorityRole>),
+    );
+
+    // Two hooks so the transition to Lobby is caught regardless of which state
+    // settles last.  On a dedicated server, ServerState::Running fires at startup
+    // (before maps load) and BootState::Ready fires once maps are ready — both
+    // can be the "later" one depending on timing.
+    app.add_systems(
+        Update,
+        auto_start_headless_lobby.run_if(
+            (in_state(ServerState::Running).or(resource_exists::<AuthorityRole>))
+                .and(in_state(BootState::Ready))
+                .and(in_state(AppState::MainMenu)),
+        ),
     );
 
     // Server-side lobby lifecycle
     app.add_systems(
+        Update,
+        spawn_lobby_entity_if_missing.run_if(resource_exists::<AuthorityRole>),
+    );
+    app.add_systems(
         OnEnter(AppState::Lobby),
-        setup_lobby_entity.run_if(in_state(ServerState::Running)),
+        reset_lobby_entity_on_reenter.run_if(resource_exists::<AuthorityRole>),
     );
 
     // Server-side: broadcast InGame state to clients when the mission starts.
     app.add_systems(
         OnEnter(AppState::InGame),
-        set_server_state_ingame.run_if(in_state(ServerState::Running)),
+        set_server_state_ingame.run_if(resource_exists::<AuthorityRole>),
     );
 
     // Server-side message handlers
@@ -60,7 +82,7 @@ pub(super) fn app_setup(app: &mut App) {
             handle_request_select_difficulty,
             handle_request_start_mission,
         )
-            .run_if(in_state(ServerState::Running)),
+            .run_if(resource_exists::<AuthorityRole>),
     );
 
     // Observe SimulationState::Ready to transition MissionLoading → InGame
@@ -68,11 +90,72 @@ pub(super) fn app_setup(app: &mut App) {
         Update,
         observe_simulation_ready_to_enter_game.run_if(in_state(AppState::MissionLoading)),
     );
+
+    // Client-side: when SelectedMission is replicated from the server, start loading the map.
+    app.add_observer(on_selected_mission_added);
+}
+
+/// Client-side observer: fires when a `SelectedMission` entity is added (via replication).
+/// Triggers local map loading so the client catches up with the server.
+fn on_selected_mission_added(
+    trigger: On<Add, SelectedMission>,
+    q_mission: Query<&SelectedMission>,
+    local_player: Option<Res<LocalPlayerRole>>,
+    authority: Option<Res<AuthorityRole>>,
+    app_state: Res<State<AppState>>,
+    mut current_map_seed: ResMut<CurrentMapSeed>,
+    mut current_difficulty: ResMut<CurrentDifficulty>,
+    mut ev_load: MessageWriter<LoadLevelEvent>,
+    mut next_app_state: ResMut<NextState<AppState>>,
+) {
+    // Only act on pure clients (not authority -- server handles this itself).
+    if authority.is_some() || local_player.is_none() {
+        return;
+    }
+    // Only act if we already clicked "Start Mission" and are in MissionLoading.
+    // A --join client landing in the Lobby sees SelectedMission replicated but
+    // must not auto-join; they still need to click the button themselves.
+    if *app_state != AppState::MissionLoading {
+        return;
+    }
+    let Ok(mission) = q_mission.get(trigger.entity) else {
+        warn!("on_selected_mission_added: SelectedMission component not found on entity");
+        return;
+    };
+    current_map_seed.0 = mission.map_seed;
+    if let Ok(diff) = Difficulty::from_str(&mission.difficulty_id) {
+        *current_difficulty = CurrentDifficulty::new(diff);
+    } else {
+        warn!(
+            "on_selected_mission_added: unknown difficulty '{}'; keeping current",
+            mission.difficulty_id
+        );
+    }
+    info!(
+        "SelectedMission replicated from server; loading map={}",
+        mission.map_path
+    );
+    ev_load.write(LoadLevelEvent {
+        map_filepath: mission.map_path.clone(),
+    });
+    next_app_state.set(AppState::MissionLoading);
 }
 
 /// Helper to get UUID for a Replicon ClientId
 fn client_uuid(client_id: ClientId, uuid_map: &Res<ClientUuidMap>) -> Option<Uuid> {
-    uuid_map.0.get(&client_id).copied()
+    let owner_id = match client_id {
+        ClientId::Server => OwnerId::Server,
+        ClientId::Client(e) => OwnerId::Client(e),
+    };
+    uuid_map.0.get(&owner_id).copied()
+}
+
+/// Helper: convert Replicon ClientId to OwnerId.
+fn to_owner_id(client_id: ClientId) -> OwnerId {
+    match client_id {
+        ClientId::Server => OwnerId::Server,
+        ClientId::Client(e) => OwnerId::Client(e),
+    }
 }
 
 /// Server: In hub-less dedicated mode, transition to Lobby immediately.
@@ -81,26 +164,33 @@ fn auto_start_headless_lobby(
     mut next_state: ResMut<NextState<AppState>>,
     authority: Option<Res<AuthorityRole>>,
     local_player: Option<Res<LocalPlayerRole>>,
+    cli: Res<untypes_core::cli::CliOptions>,
 ) {
+    let is_dedicated = cli.dedicated;
+    let is_authority = authority.is_some();
+    let is_local_player = local_player.is_some();
+    let has_procman = procman.is_some();
+
     // Dedicated server (authority, NO local player) or hub-less direct-connect authority.
-    if authority.is_some() && local_player.is_none() && procman.is_none() {
-        info!("Hub-less dedicated mode: auto-transitioning to AppState::Lobby");
+    if is_dedicated || (is_authority && !is_local_player && !has_procman) {
+        info!(
+            "Dedicated mode detected (dedicated={is_dedicated}, auth={is_authority}, local={is_local_player}, procman={has_procman}). Auto-transitioning to AppState::Lobby"
+        );
+        // We set both states for better compatibility, although dedicated servers
+        // usually only care about AppState.
         next_state.set(AppState::Lobby);
     }
 }
 
-/// Spawn (or reset) the authoritative lobby-state entity when the server enters Lobby.
-fn setup_lobby_entity(
-    mut q_existing: Query<(&mut LobbyInfo, &mut ServerGamePhase)>,
+/// Spawn the authoritative lobby-state entity if it's missing.
+fn spawn_lobby_entity_if_missing(
+    q_lobby: Query<(), With<LobbyInfo>>,
     mut commands: Commands,
     local_player: Option<Res<LocalPlayerRole>>,
-    profile: Option<Res<PlayerProfileData>>,
+    runtime_id: Option<Res<RuntimeInstallationId>>,
+    mut uuid_map: ResMut<ClientUuidMap>,
 ) {
-    if let Ok((mut lobby, mut game_phase)) = q_existing.single_mut() {
-        // Re-entering Lobby after a mission: reset selection, signal state change.
-        *game_phase = ServerGamePhase::Lobby;
-        lobby.selected_map = None;
-        info!("Lobby entity reset for new session");
+    if !q_lobby.is_empty() {
         return;
     }
 
@@ -109,9 +199,9 @@ fn setup_lobby_entity(
     let mut leader_uuid = None;
 
     if local_player.is_some()
-        && let Some(p) = profile
+        && let Some(id) = runtime_id
     {
-        let uuid = p.installation_id;
+        let uuid = id.0;
         players.push(LobbyPlayerInfo {
             player_uuid: uuid,
             current_socket: None, // Local host player
@@ -120,6 +210,7 @@ fn setup_lobby_entity(
             nickname: None,
         });
         leader_uuid = Some(uuid);
+        uuid_map.0.insert(OwnerId::Server, uuid);
     }
 
     commands.spawn((
@@ -135,6 +226,18 @@ fn setup_lobby_entity(
     info!("Lobby entity spawned (leader={:?})", leader_uuid);
 }
 
+/// Reset the authoritative lobby-state entity when the server re-enters Lobby.
+fn reset_lobby_entity_on_reenter(mut q_existing: Query<(&mut LobbyInfo, &mut ServerGamePhase)>) {
+    if let Ok((mut lobby, mut game_phase)) = q_existing.single_mut() {
+        // Re-entering Lobby after a mission: reset selection, signal state change.
+        *game_phase = ServerGamePhase::Lobby;
+        lobby.selected_map = None;
+        info!("Lobby entity reset for new session");
+    } else {
+        warn!("reset_lobby_entity_on_reenter: Lobby entity not found!");
+    }
+}
+
 /// Server: write `ServerGamePhase::InProgress` on the lobby entity when the server
 /// enters `AppState::InGame`.
 fn set_server_state_ingame(mut q: Query<&mut ServerGamePhase>) {
@@ -148,60 +251,90 @@ fn set_server_state_ingame(mut q: Query<&mut ServerGamePhase>) {
 fn observe_simulation_ready_to_enter_game(
     sim_state: Res<State<untypes_core::states::SimulationState>>,
     mut next_app_state: ResMut<NextState<AppState>>,
+    mut frame: Local<u32>,
 ) {
     if *sim_state == untypes_core::states::SimulationState::Ready {
+        info!("Simulation ready; transitioning MissionLoading -> InGame");
         next_app_state.set(AppState::InGame);
+    } else {
+        *frame += 1;
+        if frame.is_multiple_of(120) {
+            debug!("Waiting for simulation to be ready - current state: {sim_state:?}");
+        }
     }
 }
 
-/// Observer: triggered whenever `ConnectedClient` is added to an entity.
-fn on_client_connected(
-    trigger: On<Add, ConnectedClient>,
+/// System: triggered every frame on the server to handle clients that have connected
+/// but haven't been added to the lobby yet (e.g. waiting for authentication).
+fn process_newly_connected_clients(
+    q_clients: Query<Entity, With<ConnectedClient>>,
     mut q_lobby: Query<&mut LobbyInfo>,
     uuid_map: Res<ClientUuidMap>,
 ) {
-    let client_id = ClientId::Client(trigger.entity);
-    let Some(uuid) = client_uuid(client_id, &uuid_map) else {
-        warn!(
-            "on_client_connected: no UUID mapped for client {:?}; ignoring",
-            client_id
-        );
-        return;
-    };
-
+    let client_count = q_clients.iter().count();
     if q_lobby.is_empty() {
-        debug!(
-            "on_client_connected: client {:?} connected but no lobby entity exists; ignoring",
-            client_id
-        );
-        return; // Not in a lobby phase — ignore
+        // Log only when clients are present so we notice if the lobby entity never spawns.
+        if client_count > 0 {
+            warn!(
+                "process_newly_connected_clients: {} client(s) waiting but lobby entity not yet spawned!",
+                client_count
+            );
+        }
+        return;
     }
 
-    for mut lobby in q_lobby.iter_mut() {
-        // Check if player is already in the list (reconnect)
-        if let Some(player) = lobby.players.iter_mut().find(|p| p.player_uuid == uuid) {
-            player.current_socket = Some(client_id);
-            player.connected = true;
-            info!("Player {} reconnected (socket={:?})", uuid, client_id);
-        } else {
-            // New player
-            let color_index = lobby.players.len() as u8;
-            lobby.players.push(LobbyPlayerInfo {
-                player_uuid: uuid,
-                current_socket: Some(client_id),
-                tint_color_index: color_index,
-                connected: true,
-                nickname: None,
-            });
-            info!(
-                "Player {} joined lobby (socket={:?}, tint={})",
-                uuid, client_id, color_index
+    for entity in q_clients.iter() {
+        let client_id = ClientId::Client(entity);
+        let Some(uuid) = client_uuid(client_id, &uuid_map) else {
+            debug!(
+                "Still waiting for authentication/mapping: (socket={:?})",
+                client_id
             );
 
-            // If lobby has no leader, assign the first player.
-            if lobby.leader_uuid.is_none() {
-                lobby.leader_uuid = Some(uuid);
-                info!("Player {} assigned as lobby leader", uuid);
+            continue;
+        };
+
+        for mut lobby in q_lobby.iter_mut() {
+            let owner_id = to_owner_id(client_id);
+            // Check if player is already in the list
+            if let Some(player) = lobby.players.iter_mut().find(|p| p.player_uuid == uuid) {
+                if player.current_socket != Some(owner_id) || !player.connected {
+                    player.current_socket = Some(owner_id);
+                    player.connected = true;
+                    // Trigger replication by re-setting the field (even if same value,
+                    // though if we reached here something changed).
+                    lobby.set_changed();
+                    info!("Player {} reconnected (socket={:?})", uuid, client_id);
+                }
+            } else {
+                // New player
+                // Find the lowest colour slot (0..=8) not currently used by any player.
+                let mut used = [false; 9];
+                for p in lobby.players.iter() {
+                    let idx = p.tint_color_index as usize;
+                    if idx < 9 {
+                        used[idx] = true;
+                    }
+                }
+                let color_index = used.iter().position(|&u| !u).unwrap_or(9) as u8;
+
+                lobby.players.push(LobbyPlayerInfo {
+                    player_uuid: uuid,
+                    current_socket: Some(owner_id),
+                    tint_color_index: color_index,
+                    connected: true,
+                    nickname: None,
+                });
+                info!(
+                    "Player {} joined lobby (socket={:?}, tint={})",
+                    uuid, client_id, color_index
+                );
+
+                // If lobby has no leader, assign the first player.
+                if lobby.leader_uuid.is_none() {
+                    lobby.leader_uuid = Some(uuid);
+                    info!("Player {} assigned as lobby leader", uuid);
+                }
             }
         }
     }
@@ -209,19 +342,40 @@ fn on_client_connected(
 
 fn on_client_disconnected(
     trigger: On<Remove, ConnectedClient>,
-    mut q_lobby: Query<&mut LobbyInfo>,
+    mut q_lobby: Query<(&mut LobbyInfo, &ServerGamePhase)>,
     uuid_map: Res<ClientUuidMap>,
+    mut commands: Commands,
+    q_sprites: Query<(Entity, &unplayer_core::components::PlayerSprite)>,
 ) {
     let client_id = ClientId::Client(trigger.entity);
     let Some(uuid) = client_uuid(client_id, &uuid_map) else {
         return;
     };
 
-    for mut lobby in q_lobby.iter_mut() {
-        if let Some(player) = lobby.players.iter_mut().find(|p| p.player_uuid == uuid) {
-            player.connected = false;
-            player.current_socket = None;
-            info!("Player {} disconnected", uuid);
+    for (mut lobby, phase) in q_lobby.iter_mut() {
+        if *phase == ServerGamePhase::Lobby {
+            // Hard remove
+            lobby.players.retain(|p| p.player_uuid != uuid);
+            info!(
+                "Player {} hard-removed from lobby (ServerGamePhase::Lobby)",
+                uuid
+            );
+        } else {
+            // Soft remove
+            if let Some(player) = lobby.players.iter_mut().find(|p| p.player_uuid == uuid) {
+                player.connected = false;
+                player.current_socket = None;
+                info!("Player {} soft-disconnected (phase={:?})", uuid, phase);
+            }
+            if let Some((entity, _)) = q_sprites.iter().find(|(_, s)| s.id == uuid) {
+                commands
+                    .entity(entity)
+                    .insert(unplayer_core::components::PlayerDisconnected);
+                info!(
+                    "Inserted PlayerDisconnected on avatar entity for player {}",
+                    uuid
+                );
+            }
         }
 
         // If the leader left, assign leadership to the next connected player.
@@ -256,8 +410,8 @@ fn handle_request_select_map(
                 );
                 continue;
             }
-            info!("Map selected: {}", msg.map_filepath);
-            lobby.selected_map = Some(msg.map_filepath.clone());
+            info!("Map selected: {}", msg.message.map_filepath);
+            lobby.selected_map = Some(msg.message.map_filepath.clone());
         }
     }
 }
@@ -268,7 +422,13 @@ fn handle_request_select_difficulty(
     uuid_map: Res<ClientUuidMap>,
 ) {
     for msg in reader.read() {
+        trace!(
+            "Server received difficulty request from ClientId: {:?}",
+            msg.client_id
+        );
+
         let Some(sender_uuid) = client_uuid(msg.client_id, &uuid_map) else {
+            warn!("Could not find UUID for ClientId: {:?}", msg.client_id);
             continue;
         };
         for mut lobby in q_lobby.iter_mut() {
@@ -279,8 +439,8 @@ fn handle_request_select_difficulty(
                 );
                 continue;
             }
-            info!("Difficulty selected: {}", msg.difficulty_id);
-            lobby.selected_difficulty = msg.difficulty_id.clone();
+            info!("Difficulty selected: {}", msg.message.difficulty_id);
+            lobby.selected_difficulty = msg.message.difficulty_id.clone();
         }
     }
 }
@@ -290,6 +450,8 @@ fn handle_request_start_mission(
     q_lobby: Query<&LobbyInfo>,
     uuid_map: Res<ClientUuidMap>,
     mut ev_load: MessageWriter<LoadLevelEvent>,
+    mut commands: Commands,
+    mut next_app_state: ResMut<NextState<AppState>>,
 ) {
     for msg in reader.read() {
         let Some(sender_uuid) = client_uuid(msg.client_id, &uuid_map) else {
@@ -311,6 +473,16 @@ fn handle_request_start_mission(
             ev_load.write(LoadLevelEvent {
                 map_filepath: map_filepath.clone(),
             });
+            next_app_state.set(AppState::MissionLoading);
+            // Replicate mission info to connected clients so they can join.
+            commands.spawn((
+                Replicated,
+                SelectedMission {
+                    map_path: map_filepath.clone(),
+                    map_seed: msg.message.map_seed,
+                    difficulty_id: lobby.selected_difficulty.clone(),
+                },
+            ));
         }
     }
 }
