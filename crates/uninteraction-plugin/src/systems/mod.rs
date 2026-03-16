@@ -7,14 +7,23 @@ use unbehavior::behavior::Interactive;
 use unbehavior::components::RoomState;
 use unevents_core::events::board_topology_rebuild::BoardTopologyToRebuild;
 use unevents_core::events::roomchanged::RoomStateSyncEvent;
-use uninteraction_core::interaction::{Authority, ExecuteInteractionEvent};
+use uninteraction_core::interaction::ExecuteInteractionEvent;
 use unspatial_core::position::Position;
+
 pub(crate) fn app_setup(app: &mut App) {
+    // Authority-only: mutate Behavior state in response to interactions and room syncs.
     app.add_systems(
         Update,
         (interaction_event_handler, room_state_sync_system)
             .chain()
-            .run_if(in_state(untypes_core::states::SimulationState::Ready)),
+            .run_if(in_state(untypes_core::states::SimulationState::Ready))
+            .run_if(resource_exists::<untypes_core::roles::AuthorityRole>),
+    );
+    // All nodes: rebuild board topology grids when any Behavior changes (including
+    // changes arriving via bevy_replicon replication on pure clients).
+    app.add_systems(
+        Update,
+        trigger_grid_rebuild_on_sync.run_if(in_state(untypes_core::states::SimulationState::Ready)),
     );
 }
 
@@ -22,7 +31,6 @@ fn room_state_sync_system(
     mut ev_sync: MessageReader<RoomStateSyncEvent>,
     mut interactive_stuff: InteractiveStuff,
     q_interactables: Query<(Entity, &Position, &Behavior, &RoomState)>,
-    mut ev_bdr: MessageWriter<BoardTopologyToRebuild>,
 ) {
     if ev_sync.read().next().is_none() {
         return;
@@ -36,7 +44,15 @@ fn room_state_sync_system(
     }
 
     if changed {
-        debug!("Room state synchronization triggered a board topology rebuild.");
+        debug!("Room state synchronization updated Behavior; rebuild is handled reactively.");
+    }
+}
+
+fn trigger_grid_rebuild_on_sync(
+    q_changed_behavior: Query<(), Changed<Behavior>>,
+    mut ev_bdr: MessageWriter<BoardTopologyToRebuild>,
+) {
+    if !q_changed_behavior.is_empty() {
         ev_bdr.write(BoardTopologyToRebuild {
             lighting: true,
             collision: true,
@@ -47,7 +63,6 @@ fn room_state_sync_system(
 fn interaction_event_handler(
     mut ev_reader: MessageReader<ExecuteInteractionEvent>,
     mut interactive_stuff: InteractiveStuff,
-    authority_role: Option<Res<untypes_core::roles::AuthorityRole>>,
     q_interactive: Query<(
         Option<&Interactive>,
         &Behavior,
@@ -55,13 +70,7 @@ fn interaction_event_handler(
         &Position,
     )>,
     mut ev_room_sync: MessageWriter<RoomStateSyncEvent>,
-    mut ev_bdr: MessageWriter<BoardTopologyToRebuild>,
 ) {
-    let authority = if authority_role.is_some() {
-        Authority::Host
-    } else {
-        Authority::Client
-    };
     for ev in ev_reader.read() {
         if let Ok((interactive, behavior, room_state, pos)) = q_interactive.get(ev.entity) {
             if interactive_stuff.execute_interaction(
@@ -71,20 +80,10 @@ fn interaction_event_handler(
                 behavior,
                 room_state,
                 ev.ietype.clone(),
-                authority,
                 ev.force_tuid,
             ) {
-                debug!(
-                    "Interaction successful, rewriting board topology (authority={:?})",
-                    authority
-                );
-                if authority == Authority::Host {
-                    ev_room_sync.write(RoomStateSyncEvent);
-                }
-                ev_bdr.write(BoardTopologyToRebuild {
-                    lighting: true,
-                    collision: true,
-                });
+                debug!("Interaction successful, scheduling room sync");
+                ev_room_sync.write(RoomStateSyncEvent);
             }
         } else {
             warn!(
@@ -94,3 +93,4 @@ fn interaction_event_handler(
         }
     }
 }
+

@@ -1,49 +1,56 @@
 use bevy::prelude::*;
+use bevy_replicon::bytes::Bytes;
 use bevy_replicon::prelude::{
-    AppRuleExt, Channel, ClientId, ClientMessageAppExt, FromClient, Replicated, SendMode,
-    ServerMessageAppExt, ToClients,
+    AppMarkerExt, AppRuleExt, Channel, ClientId, ClientMessageAppExt, FromClient, Replicated,
+    SendMode, ServerMessageAppExt, ToClients,
 };
-use bevy_replicon::server::visibility::client_visibility::ClientVisibility;
+use bevy_replicon::shared::replication::deferred_entity::DeferredEntity;
+use bevy_replicon::shared::replication::registry::ctx::{RemoveCtx, WriteCtx};
+use bevy_replicon::shared::replication::registry::rule_fns::RuleFns;
 use bevy_replicon::shared::server_entity_map::ServerEntityMap;
+use unbehavior::behavior::Behavior;
+use unbehavior::behavior::Interactive;
 use unbehavior::components::{FloorItemCollidable, TmxEntityId};
 use unboard_core::components::spawning::PlayerSpawnPoint;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
-use unfoundation_core::types::gear::Hand;
+use unfoundation_core::types::gear::{EquipmentPosition, Hand};
+use ungear_core::components::deployedgear::DeployedGear;
 use ungear_core::components::playergear::HeldObject;
 use ungear_core::components::playergear::PlayerGear;
-use ungear_core::resources::spawner::GearSpawnerRegistry;
-use uninteraction_core::interaction::ExecuteInteractionEvent;
-use unplayer_core::components::{Hiding, MainPlayer, PlayerSpectating, PlayerSprite, Stamina};
-use unrender_std::components::visuals::Viewer;
-use unrender_std::resources::visibility_data::VisibilityData;
+use ungear_core::resources::spawner::{GearHydrated, GearMarker, GearSpawnerRegistry};
+use ungear_core::types::gear::kind::GearKind;
+use ungearitems_core::components::flashlight::FlashlightStatus;
+use uninteraction_core::interaction::{ExecuteInteractionEvent, Toggleable};
+use unplayer_core::components::{Hiding, PlayerSpectating, PlayerSprite, Stamina};
 use unreplicon_core::components::{LobbyInfo, RepliconPlayerSpawningActive};
 use unreplicon_core::messages::{
-    ExportGearStateMessage, ExportStateMessage, FloorGearDespawnBroadcast, FloorGearSpawnBroadcast,
-    HostFloorGearDroppedEvent, HostFloorGearPickedUpEvent, HostInteractionOccurred,
-    HostMovableMotionEvent, InteractionRequestMessage, MovableMotionBroadcast, OwnershipGranted,
-    OwnershipReleased, RemoteInteractionBroadcast, RequestPickupGear, TruckLoadoutAction,
-    TruckLoadoutMessage,
+    ExportGearStateMessage, ExportPlayerGearMessage, ExportStateMessage, FloorGearDespawnBroadcast,
+    FloorGearSpawnBroadcast, GearSkeletonState, HostMovableMotionEvent, InteractionRequestMessage,
+    MovableMotionBroadcast, OwnershipGranted, RequestDrop, RequestGrab, SaltDroppedMessage,
+    TruckLoadoutAction, TruckLoadoutMessage,
 };
 use unreplicon_core::network_id::NetworkId;
 use unreplicon_core::ownership::{LocallyOwned, Owner, OwnerId};
 use unreplicon_core::resources::LocalPlayer;
 use unspatial_core::boardposition::{BoardPosition, MapEntityFieldBPos};
+use unspatial_core::direction::Direction;
 use unspatial_core::position::Position;
 use untypes_core::roles::is_pure_client;
 use untypes_core::roles::{AuthorityRole, LocalPlayerRole};
-use untypes_core::states::{AppState, GameState};
+use untypes_core::states::{AppState, SimulationState};
 
 pub(super) fn app_setup(app: &mut App) {
     // Register client → server messages
     app.add_client_message::<ExportStateMessage>(Channel::Unreliable);
     app.add_client_message::<InteractionRequestMessage>(Channel::Ordered);
     app.add_client_message::<TruckLoadoutMessage>(Channel::Ordered);
-    app.add_mapped_client_message::<RequestPickupGear>(Channel::Ordered);
-    app.add_mapped_client_message::<OwnershipReleased>(Channel::Ordered);
+    app.add_client_message::<SaltDroppedMessage>(Channel::Ordered);
+    app.add_mapped_client_message::<RequestGrab>(Channel::Ordered);
+    app.add_mapped_client_message::<RequestDrop>(Channel::Ordered);
     app.add_mapped_client_message::<ExportGearStateMessage>(Channel::Unreliable);
+    app.add_mapped_client_message::<ExportPlayerGearMessage>(Channel::Unreliable);
     // Register server → client messages
-    app.add_server_message::<RemoteInteractionBroadcast>(Channel::Ordered);
-    app.add_server_message::<MovableMotionBroadcast>(Channel::Ordered);
+    app.add_mapped_server_message::<MovableMotionBroadcast>(Channel::Ordered);
     app.add_server_message::<FloorGearSpawnBroadcast>(Channel::Ordered);
     app.add_server_message::<FloorGearDespawnBroadcast>(Channel::Ordered);
     // NOTE: OwnershipGranted is registered as a plain (non-mapped) server message.
@@ -54,26 +61,92 @@ pub(super) fn app_setup(app: &mut App) {
     app.add_server_message::<OwnershipGranted>(Channel::Ordered);
 
     // Register local messages
-    app.add_message::<HostInteractionOccurred>();
     app.add_message::<HostMovableMotionEvent>();
-    app.add_message::<HostFloorGearDroppedEvent>();
-    app.add_message::<HostFloorGearPickedUpEvent>();
 
     // Register replicated components
     app.replicate::<TmxEntityId>();
     app.replicate::<Owner>();
     app.replicate::<Position>();
+    app.replicate::<Direction>();
     app.replicate::<PlayerSprite>();
     app.replicate::<Stamina>();
     app.replicate::<PlayerGear>();
     app.replicate::<HeldObject>();
     app.replicate::<Hiding>();
+    app.replicate::<untruck_core::components::in_truck::InTruck>();
     app.replicate::<PlayerSpectating>();
+    app.replicate::<GearMarker>();
+    app.replicate::<GearKind>();
+    app.replicate::<Behavior>();
+    app.replicate::<FloorItemCollidable>();
+    app.replicate::<ungear_core::components::deployedgear::DeployedGear>();
+    app.replicate::<Toggleable>();
+    app.replicate::<ungearitems_core::components::flashlight::Flashlight>();
+    app.replicate::<ungearitems_core::components::uvtorch::UVTorch>();
+    app.replicate::<ungearitems_core::components::redtorch::RedTorch>();
+    app.replicate::<ungearitems_core::components::repellentflask::RepellentFlask>();
+    app.replicate::<ungearitems_core::components::salt::SaltData>();
+    app.replicate::<ungearitems_core::components::salt::SaltPile>();
+    app.replicate::<ungearitems_core::components::sage::SageBundleData>();
+    app.replicate::<ungearitems_core::components::quartz::QuartzStoneData>();
+
+    // Register LocallyOwned as a receive marker to shield client-driven components.
+    app.register_marker::<LocallyOwned>();
+    app.set_marker_fns::<LocallyOwned, TmxEntityId>(noop_write::<TmxEntityId>, noop_remove);
+    app.set_marker_fns::<LocallyOwned, Owner>(noop_write::<Owner>, noop_remove);
+    app.set_marker_fns::<LocallyOwned, Position>(noop_write::<Position>, noop_remove);
+    app.set_marker_fns::<LocallyOwned, Direction>(noop_write::<Direction>, noop_remove);
+    app.set_marker_fns::<LocallyOwned, PlayerSprite>(noop_write::<PlayerSprite>, noop_remove);
+    app.set_marker_fns::<LocallyOwned, Stamina>(noop_write::<Stamina>, noop_remove);
+    app.set_marker_fns::<LocallyOwned, PlayerGear>(noop_write::<PlayerGear>, noop_remove);
+    app.set_marker_fns::<LocallyOwned, HeldObject>(noop_write::<HeldObject>, noop_remove);
+    app.set_marker_fns::<LocallyOwned, Hiding>(noop_write::<Hiding>, noop_remove);
+    app.set_marker_fns::<LocallyOwned, untruck_core::components::in_truck::InTruck>(
+        noop_write,
+        noop_remove,
+    );
+    app.set_marker_fns::<LocallyOwned, PlayerSpectating>(
+        noop_write::<PlayerSpectating>,
+        noop_remove,
+    );
+    app.set_marker_fns::<LocallyOwned, GearMarker>(noop_write::<GearMarker>, noop_remove);
+    app.set_marker_fns::<LocallyOwned, GearKind>(noop_write::<GearKind>, noop_remove);
+    app.set_marker_fns::<LocallyOwned, FloorItemCollidable>(noop_write, noop_remove);
+    app.set_marker_fns::<LocallyOwned, ungear_core::components::deployedgear::DeployedGear>(
+        noop_write,
+        noop_remove,
+    );
+    app.set_marker_fns::<LocallyOwned, Toggleable>(noop_write, noop_remove);
+    app.set_marker_fns::<LocallyOwned, ungearitems_core::components::flashlight::Flashlight>(
+        noop_write,
+        noop_remove,
+    );
+    app.set_marker_fns::<LocallyOwned, ungearitems_core::components::uvtorch::UVTorch>(
+        noop_write,
+        noop_remove,
+    );
+    app.set_marker_fns::<LocallyOwned, ungearitems_core::components::redtorch::RedTorch>(
+        noop_write,
+        noop_remove,
+    );
+    app.set_marker_fns::<LocallyOwned, ungearitems_core::components::repellentflask::RepellentFlask>(noop_write, noop_remove);
+    app.set_marker_fns::<LocallyOwned, ungearitems_core::components::salt::SaltData>(
+        noop_write,
+        noop_remove,
+    );
+    app.set_marker_fns::<LocallyOwned, ungearitems_core::components::sage::SageBundleData>(
+        noop_write,
+        noop_remove,
+    );
+    app.set_marker_fns::<LocallyOwned, ungearitems_core::components::quartz::QuartzStoneData>(
+        noop_write,
+        noop_remove,
+    );
 
     // Host/offline: spawn and tag player entities when InGame starts.
     // Gated by AuthorityRole so it runs on Host and Dedicated Server.
     app.add_systems(
-        OnEnter(AppState::InGame),
+        OnEnter(SimulationState::Spawning),
         setup_mission_players.run_if(resource_exists::<AuthorityRole>),
     );
 
@@ -82,12 +155,13 @@ pub(super) fn app_setup(app: &mut App) {
         Update,
         (
             handle_interaction_request,
-            broadcast_host_interactions,
             broadcast_movable_motion,
             handle_export_state,
-            handle_request_pickup_gear,
-            handle_ownership_released,
+            handle_export_player_gear_state,
+            handle_request_grab,
+            handle_request_drop,
             handle_export_gear_state,
+            handle_salt_drop,
         )
             .run_if(resource_exists::<AuthorityRole>),
     );
@@ -97,7 +171,7 @@ pub(super) fn app_setup(app: &mut App) {
         Update,
         spawn_late_joining_players
             .run_if(resource_exists::<AuthorityRole>)
-            .run_if(in_state(AppState::InGame))
+            .run_if(in_state(SimulationState::Ready))
             .run_if(resource_exists::<RepliconPlayerSpawningActive>),
     );
 
@@ -106,40 +180,95 @@ pub(super) fn app_setup(app: &mut App) {
         Update,
         handle_truck_loadout_message
             .run_if(resource_exists::<AuthorityRole>)
-            .run_if(in_state(GameState::Truck)),
+            .run_if(in_state(SimulationState::Ready)),
     );
 
     // All local players (offline, host, join): send own state to the authority every frame.
     app.add_systems(
         Update,
-        (send_export_state, send_export_gear_state)
+        send_export_state
             .run_if(in_state(AppState::InGame))
             .run_if(resource_exists::<LocalPlayerRole>),
+    );
+    // Gear state export only runs on pure join clients — the authority already has the
+    // ground truth locally. Running it on host/offline would create a feedback loop where
+    // send_export_gear_state sends the current state and handle_export_gear_state
+    // re-applies a one-frame-stale copy, causing the flashlight to flicker.
+    app.add_systems(
+        Update,
+        send_export_gear_state
+            .in_set(ungearitems_core::GearStateExportSet)
+            .run_if(in_state(AppState::InGame))
+            .run_if(is_pure_client),
     );
 
     // Client-side: apply replicated player state to local components
     app.add_systems(
         Update,
         (
-            apply_remote_interaction,
             handle_ownership_granted,
             fallback_player_ownership_from_uuid,
+            propagate_gear_ownership,
+            cleanup_gear_ownership,
         )
             .run_if(in_state(AppState::InGame))
             .run_if(is_pure_client),
     );
 
-    // Debug system for player entities
+    // Cleanup the spawning-active marker when leaving InGame
     app.add_systems(
-        Update,
-        debug_player_entities.run_if(in_state(AppState::InGame)),
+        OnEnter(SimulationState::TearingDown),
+        cleanup_mission_players,
     );
 
-    // Cleanup the spawning-active marker when leaving InGame
-    app.add_systems(OnExit(AppState::InGame), cleanup_mission_players);
+    // Client: hydrate gear entities that arrive via replication.
+    app.add_systems(
+        Update,
+        hydrate_gear_system
+            .run_if(is_pure_client)
+            .run_if(in_state(AppState::InGame)),
+    );
 }
 
-/// Helper: convert Replicon ClientId to OwnerId.
+/// Client: fires when a GearKind component appears on an entity without GearHydrated.
+/// Applies all type-specific components via the gear builder registry.
+/// Gated to pure clients — authority nodes already have all components from gear_registry.spawn().
+///
+/// FIXME WARNING: The gear builder inserts components at their DEFAULT values
+/// (e.g. Flashlight { status: Off }, Battery { level: 1.0 }, etc.).
+/// The server-side gear may already be in a different state (battery drained, flashlight on, etc.).
+/// Late-joining clients will see remote players' gear in its initial state, not the current state.
+/// Gear state synchronisation is a separate follow-up task.
+fn hydrate_gear_system(
+    mut commands: Commands,
+    gear_registry: Res<GearSpawnerRegistry>,
+    q_added: Query<(Entity, &GearKind), (With<GearMarker>, Without<GearHydrated>)>,
+) {
+    for (entity, kind) in q_added.iter() {
+        gear_registry.hydrate(&mut commands, entity, *kind);
+        commands.entity(entity).insert(GearHydrated);
+
+        // Add skin components that are not in the registry hydrate path
+        match kind {
+            GearKind::SageBundle => {
+                commands
+                    .entity(entity)
+                    .insert(ungearitems_core::components::sage::SageBundleSkin::new());
+            }
+            GearKind::QuartzStone => {
+                commands
+                    .entity(entity)
+                    .insert(ungearitems_core::components::quartz::QuartzStoneSkin::default());
+            }
+            _ => {}
+        }
+
+        info!(
+            "hydrate_gear_system: hydrated gear entity {:?} kind={:?}",
+            entity, kind
+        );
+    }
+}
 fn to_owner_id(client_id: ClientId) -> OwnerId {
     match client_id {
         ClientId::Server => OwnerId::Server,
@@ -190,35 +319,51 @@ fn setup_mission_players(
 
         let net_id = NetworkId::from(player.player_uuid);
 
+        // Determine the owner for this player's gear entities.
+        // Using same OwnerId logic as the player entity inserted below.
+        let gear_owner_id = player.current_socket.unwrap_or(OwnerId::Server);
+
         // --- Gear Initialization ---
         let mut player_gear = PlayerGear::default();
         let mut gear_id_counter = (net_id.0 % 1_000_000) * 1000;
+
+        // Store gear entities for later LocallyOwned insertion
+        let mut gear_entities = Vec::new();
 
         if difficulty.0.player_gear.left_hand.is_some() {
             let gear_entity =
                 gear_registry.spawn(&mut commands, difficulty.0.player_gear.left_hand);
             player_gear.left_hand = Some(gear_entity);
-            commands
-                .entity(gear_entity)
-                .insert((NetworkId(gear_id_counter), Replicated));
+            gear_entities.push(gear_entity);
+            commands.entity(gear_entity).insert((
+                NetworkId(gear_id_counter),
+                Replicated,
+                Owner(gear_owner_id),
+            ));
             gear_id_counter += 1;
         }
         if difficulty.0.player_gear.right_hand.is_some() {
             let gear_entity =
                 gear_registry.spawn(&mut commands, difficulty.0.player_gear.right_hand);
             player_gear.right_hand = Some(gear_entity);
-            commands
-                .entity(gear_entity)
-                .insert((NetworkId(gear_id_counter), Replicated));
+            gear_entities.push(gear_entity);
+            commands.entity(gear_entity).insert((
+                NetworkId(gear_id_counter),
+                Replicated,
+                Owner(gear_owner_id),
+            ));
             gear_id_counter += 1;
         }
         for kind in &difficulty.0.player_gear.inventory {
             if kind.is_some() {
                 let gear_entity = gear_registry.spawn(&mut commands, *kind);
                 player_gear.inventory.push(gear_entity);
-                commands
-                    .entity(gear_entity)
-                    .insert((NetworkId(gear_id_counter), Replicated));
+                gear_entities.push(gear_entity);
+                commands.entity(gear_entity).insert((
+                    NetworkId(gear_id_counter),
+                    Replicated,
+                    Owner(gear_owner_id),
+                ));
                 gear_id_counter += 1;
             }
         }
@@ -253,6 +398,12 @@ fn setup_mission_players(
             commands
                 .entity(entity)
                 .insert((Owner(OwnerId::Server), LocallyOwned));
+
+            // Also grant LocallyOwned to all gear entities this player holds
+            for gear_entity in gear_entities {
+                commands.entity(gear_entity).insert(LocallyOwned);
+            }
+
             info!(
                 "setup_mission_players: spawned host skeleton {:?} for player {}",
                 entity, player.player_uuid
@@ -275,10 +426,16 @@ fn setup_mission_players(
             // belongs to it, and send_export_state (which queries With<LocallyOwned>)
             // will never fire for that client.
             let client_id = from_owner_id(socket_owner_id);
-            commands.write_message(ToClients {
-                mode: SendMode::Direct(client_id),
-                message: OwnershipGranted { entity },
-            });
+            if client_id == bevy_replicon::prelude::ClientId::Server {
+                commands
+                    .entity(entity)
+                    .insert(unreplicon_core::ownership::LocallyOwned);
+            } else {
+                commands.write_message(ToClients {
+                    mode: SendMode::Direct(client_id),
+                    message: OwnershipGranted { entity },
+                });
+            }
             info!(
                 "setup_mission_players: spawned remote skeleton {:?} for player {} (owner={:?})",
                 entity, player.player_uuid, socket_owner_id
@@ -287,9 +444,25 @@ fn setup_mission_players(
     }
 }
 
-/// Server: on exit from `AppState::InGame`, remove the spawning-active marker.
-fn cleanup_mission_players(mut commands: Commands) {
+/// Server: on entering TearingDown, remove the spawning-active marker and despawn
+/// all player skeletons (and their gear) so they cannot carry over into the next mission.
+fn cleanup_mission_players(
+    mut commands: Commands,
+    q_players: Query<(Entity, &PlayerGear), With<PlayerSprite>>,
+) {
     commands.remove_resource::<RepliconPlayerSpawningActive>();
+    for (entity, gear) in q_players.iter() {
+        for maybe_gear_entity in [gear.left_hand, gear.right_hand]
+            .into_iter()
+            .chain(gear.inventory.iter().copied().map(Some))
+            .flatten()
+        {
+            if let Ok(mut ec) = commands.get_entity(maybe_gear_entity) {
+                ec.despawn();
+            }
+        }
+        commands.entity(entity).despawn();
+    }
 }
 
 /// Server: runs every frame during InGame to spawn player entities for clients that
@@ -338,36 +511,43 @@ fn spawn_late_joining_players(
         let mut player_gear = PlayerGear::default();
         let mut gear_id_counter = (net_id.0 % 1_000_000) * 1000;
 
+        let socket_owner_id = player.current_socket.unwrap();
+
         if difficulty.0.player_gear.left_hand.is_some() {
             let gear_entity =
                 gear_registry.spawn(&mut commands, difficulty.0.player_gear.left_hand);
             player_gear.left_hand = Some(gear_entity);
-            commands
-                .entity(gear_entity)
-                .insert((NetworkId(gear_id_counter), Replicated));
+            commands.entity(gear_entity).insert((
+                NetworkId(gear_id_counter),
+                Replicated,
+                Owner(socket_owner_id),
+            ));
             gear_id_counter += 1;
         }
         if difficulty.0.player_gear.right_hand.is_some() {
             let gear_entity =
                 gear_registry.spawn(&mut commands, difficulty.0.player_gear.right_hand);
             player_gear.right_hand = Some(gear_entity);
-            commands
-                .entity(gear_entity)
-                .insert((NetworkId(gear_id_counter), Replicated));
+            commands.entity(gear_entity).insert((
+                NetworkId(gear_id_counter),
+                Replicated,
+                Owner(socket_owner_id),
+            ));
             gear_id_counter += 1;
         }
         for kind in &difficulty.0.player_gear.inventory {
             if kind.is_some() {
                 let gear_entity = gear_registry.spawn(&mut commands, *kind);
                 player_gear.inventory.push(gear_entity);
-                commands
-                    .entity(gear_entity)
-                    .insert((NetworkId(gear_id_counter), Replicated));
+                commands.entity(gear_entity).insert((
+                    NetworkId(gear_id_counter),
+                    Replicated,
+                    Owner(socket_owner_id),
+                ));
                 gear_id_counter += 1;
             }
         }
 
-        let socket_owner_id = player.current_socket.unwrap();
         let entity = commands
             .spawn((
                 spawn_pos,
@@ -400,25 +580,52 @@ fn spawn_late_joining_players(
     }
 }
 
-fn send_export_gear_state(
-    q_local_gear: Query<
-        (
-            Entity,
-            Option<&ungearitems_core::components::flashlight::Flashlight>,
-        ),
-        With<LocallyOwned>,
-    >,
+pub fn send_export_gear_state(
+    q_local_player: Query<&PlayerGear, With<LocallyOwned>>,
+    q_flashlight: Query<&ungearitems_core::components::flashlight::Flashlight>,
+    q_uvtorch: Query<&ungearitems_core::components::uvtorch::UVTorch>,
+    q_redtorch: Query<&ungearitems_core::components::redtorch::RedTorch>,
+    q_repellent: Query<&ungearitems_core::components::repellentflask::RepellentFlask>,
+    q_salt: Query<&ungearitems_core::components::salt::SaltData>,
+    q_sage: Query<&ungearitems_core::components::sage::SageBundleData>,
+    q_quartz: Query<&ungearitems_core::components::quartz::QuartzStoneData>,
+    q_toggleable: Query<&Toggleable>,
     mut writer: MessageWriter<ExportGearStateMessage>,
 ) {
-    for (entity, flashlight) in q_local_gear.iter() {
-        if let Some(flashlight) = flashlight {
-            writer.write(ExportGearStateMessage {
-                entity,
-                is_on: flashlight.status
-                    != ungearitems_core::components::flashlight::FlashlightStatus::Off,
-                battery: 100.0, // TODO
-                temperature: flashlight.inner_temp,
-            });
+    for gear in q_local_player.iter() {
+        for &entity in gear
+            .left_hand
+            .iter()
+            .chain(gear.right_hand.iter())
+            .chain(&gear.inventory)
+        {
+            let state = if let Ok(flashlight) = q_flashlight.get(entity) {
+                GearSkeletonState::Flashlight(flashlight.status.clone())
+            } else if let Ok(uvtorch) = q_uvtorch.get(entity) {
+                GearSkeletonState::UVTorch(uvtorch.enabled)
+            } else if let Ok(redtorch) = q_redtorch.get(entity) {
+                GearSkeletonState::RedTorch(redtorch.enabled)
+            } else if let Ok(repellent) = q_repellent.get(entity) {
+                GearSkeletonState::RepellentFlask {
+                    qty: repellent.qty,
+                    liquid_content: repellent.liquid_content,
+                }
+            } else if let Ok(salt) = q_salt.get(entity) {
+                GearSkeletonState::Salt(salt.charges)
+            } else if let Ok(sage) = q_sage.get(entity) {
+                GearSkeletonState::Sage {
+                    is_active: sage.is_active,
+                    consumed: sage.consumed,
+                }
+            } else if let Ok(quartz) = q_quartz.get(entity) {
+                GearSkeletonState::Quartz(quartz.cracks)
+            } else if let Ok(toggleable) = q_toggleable.get(entity) {
+                GearSkeletonState::Toggleable(toggleable.is_on)
+            } else {
+                continue;
+            };
+
+            writer.write(ExportGearStateMessage { entity, state });
         }
     }
 }
@@ -429,25 +636,161 @@ fn handle_export_gear_state(
     mut q_gear: Query<
         (
             &Owner,
+            &GearKind,
             Option<&mut ungearitems_core::components::flashlight::Flashlight>,
+            Option<&mut ungearitems_core::components::uvtorch::UVTorch>,
+            Option<&mut ungearitems_core::components::redtorch::RedTorch>,
+            Option<&mut ungearitems_core::components::repellentflask::RepellentFlask>,
+            Option<&mut ungearitems_core::components::salt::SaltData>,
+            Option<&mut ungearitems_core::components::sage::SageBundleData>,
+            Option<&mut ungearitems_core::components::quartz::QuartzStoneData>,
+            Option<&mut Toggleable>,
         ),
-        Without<LocallyOwned>,
+        (Without<LocallyOwned>, With<Replicated>),
     >,
 ) {
     for msg in reader.read() {
-        if let Ok((owner, flashlight)) = q_gear.get_mut(msg.message.entity) {
-            if from_owner_id(owner.0) != msg.client_id {
-                continue;
-            }
-            if let Some(mut flashlight) = flashlight {
-                flashlight.status = if msg.message.is_on {
-                    ungearitems_core::components::flashlight::FlashlightStatus::High
+        let entity = msg.message.entity;
+        let state = msg.message.state.clone();
+
+        trace!(
+            "RECV: ExportGearStateMessage for entity {:?} from {:?}",
+            entity, msg.client_id
+        );
+
+        let Ok((
+            owner,
+            gear_kind,
+            flashlight,
+            uvtorch,
+            redtorch,
+            repellent,
+            salt,
+            sage,
+            quartz,
+            toggleable,
+        )) = q_gear.get_mut(entity)
+        else {
+            warn!(
+                "RECV: ExportGearStateMessage: Entity {:?} not found or missing required components in q_gear query",
+                entity
+            );
+            continue;
+        };
+        if from_owner_id(owner.0) != msg.client_id {
+            warn!(
+                "RECV: ExportGearStateMessage: Client ID mismatch. Expected {:?}, got {:?}",
+                from_owner_id(owner.0),
+                msg.client_id
+            );
+            continue;
+        }
+
+        // Handle different gear types based on GearKind
+        match gear_kind {
+            GearKind::Flashlight => {
+                if let (Some(mut f), GearSkeletonState::Flashlight(status)) = (flashlight, state) {
+                    if f.status != status {
+                        info!(
+                            "RECV: UPDATING FLASHLIGHT: Entity: {:?}, New Status: {:?}",
+                            entity, status
+                        );
+                    }
+                    let is_on = status != FlashlightStatus::Off;
+                    f.status = status;
+                    if let Some(mut t) = toggleable {
+                        t.is_on = is_on;
+                    }
                 } else {
-                    ungearitems_core::components::flashlight::FlashlightStatus::Off
-                };
-                flashlight.inner_temp = msg.message.temperature;
+                    warn!(
+                        "RECV: Failed to apply Flashlight state. Check components for entity {:?}",
+                        entity
+                    );
+                }
+            }
+            GearKind::UVTorch => {
+                if let (Some(mut uv), GearSkeletonState::UVTorch(enabled)) = (uvtorch, state) {
+                    uv.enabled = enabled;
+                    if let Some(mut t) = toggleable {
+                        t.is_on = enabled;
+                    }
+                }
+            }
+            GearKind::RedTorch => {
+                if let (Some(mut red), GearSkeletonState::RedTorch(enabled)) = (redtorch, state) {
+                    red.enabled = enabled;
+                    if let Some(mut t) = toggleable {
+                        t.is_on = enabled;
+                    }
+                }
+            }
+            GearKind::RepellentFlask => {
+                if let (
+                    Some(mut r),
+                    GearSkeletonState::RepellentFlask {
+                        qty,
+                        liquid_content,
+                    },
+                ) = (repellent, state)
+                {
+                    r.qty = qty;
+                    r.liquid_content = liquid_content;
+                    r.active = qty > 0 && liquid_content.is_some();
+                }
+            }
+            GearKind::Salt => {
+                if let (Some(mut s), GearSkeletonState::Salt(charges)) = (salt, state) {
+                    s.charges = charges;
+                }
+            }
+            GearKind::SageBundle => {
+                if let (
+                    Some(mut s),
+                    GearSkeletonState::Sage {
+                        is_active,
+                        consumed,
+                    },
+                ) = (sage, state)
+                {
+                    s.is_active = is_active;
+                    s.consumed = consumed;
+                }
+            }
+            GearKind::QuartzStone => {
+                if let (Some(mut q), GearSkeletonState::Quartz(cracks)) = (quartz, state) {
+                    q.cracks = cracks;
+                }
+            }
+            _ => {
+                if let (Some(mut t), GearSkeletonState::Toggleable(is_on)) = (toggleable, state) {
+                    t.is_on = is_on;
+                }
             }
         }
+    }
+}
+
+/// Server: handle `SaltDroppedMessage` from join clients.
+///
+/// Spawns a `Replicated` `SaltPile` entity at the reported position so that
+/// bevy_replicon broadcasts it to all connected clients.
+fn handle_salt_drop(
+    mut reader: MessageReader<FromClient<SaltDroppedMessage>>,
+    mut commands: Commands,
+) {
+    for msg in reader.read() {
+        let [x, y, z, visual_priority] = msg.message.pos;
+        let pos = unspatial_core::position::Position {
+            x,
+            y,
+            z,
+            visual_priority,
+        };
+        commands.spawn((
+            ungearitems_core::components::salt::SaltPile,
+            pos,
+            Replicated,
+        ));
     }
 }
 
@@ -456,8 +799,10 @@ fn handle_export_state(
     mut reader: MessageReader<FromClient<ExportStateMessage>>,
     mut q_players: Query<
         (
+            Entity,
             &Owner,
             &mut Position,
+            &mut Direction,
             &mut Stamina,
             &mut PlayerSprite,
             Option<&mut PlayerSpectating>,
@@ -467,7 +812,9 @@ fn handle_export_state(
     mut commands: Commands,
 ) {
     for msg in reader.read() {
-        for (owner, mut pos, mut stamina, mut sprite, spectating) in q_players.iter_mut() {
+        for (entity, owner, mut pos, mut dir, mut stamina, mut sprite, spectating) in
+            q_players.iter_mut()
+        {
             if from_owner_id(owner.0) != msg.client_id {
                 continue;
             }
@@ -476,11 +823,33 @@ fn handle_export_state(
             pos.y = msg.message.y;
             pos.z = msg.message.z;
 
+            dir.dx = msg.message.direction_dx;
+            dir.dy = msg.message.direction_dy;
+            dir.dz = msg.message.direction_dz;
+
             stamina.running = msg.message.is_running;
             stamina.current = msg.message.stamina * stamina.max;
 
+            if msg.message.is_hiding {
+                commands.entity(entity).insert(Hiding { hiding_spot: None });
+            } else {
+                commands.entity(entity).remove::<Hiding>();
+            }
+
+            if msg.message.in_truck {
+                commands
+                    .entity(entity)
+                    .insert(untruck_core::components::in_truck::InTruck);
+            } else {
+                commands
+                    .entity(entity)
+                    .remove::<untruck_core::components::in_truck::InTruck>();
+            }
+
             sprite.health = msg.message.health;
             sprite.sanity = msg.message.sanity;
+            sprite.velocity.x = msg.message.movement_dx;
+            sprite.velocity.y = msg.message.movement_dy;
 
             if msg.message.is_spectating
                 && spectating.is_none()
@@ -494,12 +863,30 @@ fn handle_export_state(
     }
 }
 
+/// Server: handle `ExportPlayerGearMessage` from connected clients.
+fn handle_export_player_gear_state(
+    mut reader: MessageReader<FromClient<ExportPlayerGearMessage>>,
+    mut q_players: Query<(&Owner, &mut PlayerGear), Without<LocallyOwned>>,
+) {
+    // TODO: Theoretical race condition: if an unreliable ExportPlayerGearMessage arrives out-of-order AFTER a RequestDrop has been processed, the server might briefly put the dropped item back into the player's inventory.
+    for msg in reader.read() {
+        for (owner, mut gear) in q_players.iter_mut() {
+            if from_owner_id(owner.0) == msg.client_id {
+                gear.left_hand = msg.message.left_hand;
+                gear.right_hand = msg.message.right_hand;
+                gear.inventory = msg.message.inventory.clone();
+                gear.held_item = msg.message.held_item.clone();
+                break;
+            }
+        }
+    }
+}
+
 /// Server: handle `InteractionRequestMessage` from connected clients.
 fn handle_interaction_request(
     mut reader: MessageReader<FromClient<InteractionRequestMessage>>,
-    q_interactive: Query<(Entity, &MapEntityFieldBPos)>,
+    q_interactive: Query<(Entity, &MapEntityFieldBPos), With<Interactive>>,
     mut ev_interact: MessageWriter<ExecuteInteractionEvent>,
-    mut ev_broadcast: MessageWriter<ToClients<RemoteInteractionBroadcast>>,
 ) {
     for msg in reader.read() {
         let target_bpos = BoardPosition {
@@ -514,38 +901,27 @@ fn handle_interaction_request(
             .map(|(e, _)| e);
 
         if let Some(entity) = found {
+            info!(
+                "SERVER: Validated door interaction at {:?} from client {:?}",
+                target_bpos, msg.client_id
+            );
+            info!(
+                "SERVER: Firing ExecuteInteractionEvent for entity {:?} (ietype={:?}, force_tuid={:?})",
+                entity, msg.message.ietype, msg.message.force_tuid
+            );
             ev_interact.write(ExecuteInteractionEvent {
                 entity,
                 ietype: msg.message.ietype.clone(),
                 force_tuid: msg.message.force_tuid,
             });
-
-            ev_broadcast.write(ToClients {
-                mode: SendMode::BroadcastExcept(msg.client_id),
-                message: RemoteInteractionBroadcast {
-                    position: msg.message.position,
-                    ietype: msg.message.ietype.clone(),
-                    force_tuid: msg.message.force_tuid,
-                },
-            });
+            // Server processes the interaction, mutating Behavior.
+            // bevy_replicon replicates the changed Behavior to all clients.
+        } else {
+            warn!(
+                "SERVER: Failed to find interactive entity at {:?}",
+                target_bpos
+            );
         }
-    }
-}
-
-/// Server: broadcast host interactions.
-fn broadcast_host_interactions(
-    mut reader: MessageReader<HostInteractionOccurred>,
-    mut ev_broadcast: MessageWriter<ToClients<RemoteInteractionBroadcast>>,
-) {
-    for msg in reader.read() {
-        ev_broadcast.write(ToClients {
-            mode: SendMode::Broadcast,
-            message: RemoteInteractionBroadcast {
-                position: msg.position,
-                ietype: msg.ietype.clone(),
-                force_tuid: msg.force_tuid,
-            },
-        });
     }
 }
 
@@ -558,7 +934,7 @@ fn broadcast_movable_motion(
         ev_broadcast.write(ToClients {
             mode: SendMode::Broadcast,
             message: MovableMotionBroadcast {
-                map_bpos: msg.map_bpos,
+                entity: msg.entity,
                 start: msg.start,
                 end: msg.end,
                 duration: msg.duration,
@@ -568,64 +944,84 @@ fn broadcast_movable_motion(
     }
 }
 
-fn handle_request_pickup_gear(
-    mut reader: MessageReader<FromClient<RequestPickupGear>>,
+fn handle_request_grab(
+    mut reader: MessageReader<FromClient<RequestGrab>>,
     mut commands: Commands,
-    q_gear: Query<(Entity, Option<&Owner>), With<FloorItemCollidable>>,
-    filter_bit: Res<crate::plugin::GlobalFilterBit>,
-    mut q_clients: Query<&mut ClientVisibility>,
+    q_items: Query<
+        (Entity, Option<&Owner>, Has<GearKind>, Has<Behavior>),
+        With<FloorItemCollidable>,
+    >,
 ) {
     for msg in reader.read() {
         let client_id = msg.client_id;
-        let gear_entity = msg.message.entity;
+        let item_entity = msg.message.entity;
 
-        if let Ok((entity, owner)) = q_gear.get(gear_entity)
+        if let Ok((entity, owner, is_gear, is_furniture)) = q_items.get(item_entity)
             && owner.is_none()
         {
             let owner_id = to_owner_id(client_id);
-            // Grant ownership
             commands.entity(entity).insert(Owner(owner_id));
+            commands.entity(entity).remove::<FloorItemCollidable>();
+            commands
+                .entity(entity)
+                .remove::<ungear_core::components::deployedgear::DeployedGear>();
 
-            // Pillar 5 Orphan step
-            // commands.entity(entity).remove::<Replicated>(); // REVERTED: Server must keep Replicated
-
-            if let OwnerId::Client(client_entity) = owner_id
-                && let Ok(mut visibility) = q_clients.get_mut(client_entity)
-            {
-                visibility.set(entity, filter_bit.0, false);
+            if is_gear {
+                // Gear visual cleanup is handled reactively on clients.
             }
 
-            commands.write_message(ToClients {
-                mode: SendMode::Direct(client_id),
-                message: OwnershipGranted { entity },
-            });
+            if is_furniture {
+                // Furniture keeps its visuals while carried.
+            }
+
+            if client_id == bevy_replicon::prelude::ClientId::Server {
+                commands
+                    .entity(entity)
+                    .insert(unreplicon_core::ownership::LocallyOwned);
+            } else {
+                commands.write_message(ToClients {
+                    mode: SendMode::Direct(client_id),
+                    message: OwnershipGranted { entity },
+                });
+            }
         }
     }
 }
 
-fn handle_ownership_released(
-    mut reader: MessageReader<FromClient<OwnershipReleased>>,
+fn handle_request_drop(
+    mut reader: MessageReader<FromClient<RequestDrop>>,
     mut commands: Commands,
-    q_gear: Query<(Entity, &Owner)>,
-    filter_bit: Res<crate::plugin::GlobalFilterBit>,
-    mut q_clients: Query<&mut ClientVisibility>,
+    q_items: Query<(Entity, &Owner, Has<GearKind>, Has<Behavior>)>,
 ) {
     for msg in reader.read() {
         let client_id = msg.client_id;
-        let gear_entity = msg.message.entity;
+        let item_entity = msg.message.entity;
 
-        if let Ok((entity, owner)) = q_gear.get(gear_entity)
+        if let Ok((entity, owner, is_gear, is_furniture)) = q_items.get(item_entity)
             && from_owner_id(owner.0) == client_id
         {
             commands.entity(entity).remove::<Owner>();
+            commands.entity(entity).insert(FloorItemCollidable);
+            commands.entity(entity).insert(Position {
+                x: msg.message.position[0],
+                y: msg.message.position[1],
+                z: msg.message.position[2],
+                ..Default::default()
+            });
 
-            // Pillar 5 Re-Adopt step (Server side)
-            commands.entity(entity).insert(Replicated);
+            if is_gear {
+                commands.entity(entity).insert(DeployedGear {
+                    direction: Direction {
+                        dx: msg.message.direction[0],
+                        dy: msg.message.direction[1],
+                        dz: msg.message.direction[2],
+                    },
+                });
+                commands.entity(entity).insert(EquipmentPosition::Deployed);
+            }
 
-            if let ClientId::Client(client_entity) = client_id
-                && let Ok(mut visibility) = q_clients.get_mut(client_entity)
-            {
-                visibility.set(entity, filter_bit.0, true);
+            if is_furniture {
+                // Furniture visuals are preserved while carried; no extra components needed.
             }
         }
     }
@@ -639,14 +1035,22 @@ fn handle_truck_loadout_message(
 ) {
     for msg in reader.read() {
         let sender_id = msg.client_id;
+        info!(
+            "TRUCK_NET: Received action {:?} from client {:?}",
+            msg.message.action, sender_id
+        );
 
-        let Some(mut p_gear) = q_players.iter_mut().find_map(|(owner, gear)| {
-            if from_owner_id(owner.0) == sender_id {
-                Some(gear)
+        let Some((owner, mut p_gear)) = q_players.iter_mut().find_map(|(owner, gear)| {
+            if crate::systems::players::from_owner_id(owner.0) == sender_id {
+                Some((owner, gear))
             } else {
                 None
             }
         }) else {
+            warn!(
+                "TRUCK_NET_FAIL: Could not find PlayerGear component for client {:?}",
+                sender_id
+            );
             continue;
         };
 
@@ -656,10 +1060,30 @@ fn handle_truck_loadout_message(
                     || p_gear.right_hand.is_none()
                     || p_gear.inventory.len() < 2;
                 if !has_space {
+                    warn!(
+                        "TRUCK_NET_FAIL: Client {:?} AddGear but inventory is full on server!",
+                        sender_id
+                    );
                     continue;
                 }
                 let entity = gear_registry.spawn(&mut commands, kind);
-                commands.entity(entity).insert(Replicated);
+                let rng_val = unfoundation_core::random_seed::heavy_rng_seed();
+                let net_id = unreplicon_core::network_id::NetworkId(rng_val.max(1000));
+
+                commands.entity(entity).insert((
+                    bevy_replicon::prelude::Replicated,
+                    Owner(owner.0),
+                    net_id,
+                ));
+
+                let client_id = crate::systems::players::from_owner_id(owner.0);
+                if client_id != bevy_replicon::prelude::ClientId::Server {
+                    commands.write_message(bevy_replicon::prelude::ToClients {
+                        mode: bevy_replicon::prelude::SendMode::Direct(client_id),
+                        message: unreplicon_core::messages::OwnershipGranted { entity },
+                    });
+                }
+
                 if p_gear.left_hand.is_none() {
                     p_gear.left_hand = Some(entity);
                 } else if p_gear.right_hand.is_none() {
@@ -667,6 +1091,10 @@ fn handle_truck_loadout_message(
                 } else {
                     p_gear.inventory.push(entity);
                 }
+                info!(
+                    "TRUCK_NET: Spawned {:?} and added to PlayerGear for {:?}",
+                    entity, sender_id
+                );
             }
             TruckLoadoutAction::ClearHand(hand) => {
                 let entity = match hand {
@@ -674,42 +1102,36 @@ fn handle_truck_loadout_message(
                     Hand::Right => p_gear.right_hand.take(),
                 };
                 if let Some(e) = entity {
+                    info!("TRUCK_NET: Despawning entity {:?} from hand {:?}", e, hand);
                     commands.entity(e).despawn();
+                } else {
+                    warn!(
+                        "TRUCK_NET_FAIL: Client {:?} requested ClearHand({:?}) but server's PlayerGear slot was ALREADY EMPTY!",
+                        sender_id, hand
+                    );
+                    warn!(
+                        "TRUCK_NET_STATE: Server thinks gear is -> left: {:?}, right: {:?}, inv: {:?}",
+                        p_gear.left_hand, p_gear.right_hand, p_gear.inventory
+                    );
                 }
             }
             TruckLoadoutAction::ClearInventorySlot(idx) => {
                 if idx < p_gear.inventory.len() {
                     let e = p_gear.inventory.remove(idx);
+                    info!(
+                        "TRUCK_NET: Despawning entity {:?} from inventory slot {}",
+                        e, idx
+                    );
                     commands.entity(e).despawn();
+                } else {
+                    warn!(
+                        "TRUCK_NET_FAIL: Client {:?} requested ClearInventorySlot({}), but server's inventory length is {}",
+                        sender_id,
+                        idx,
+                        p_gear.inventory.len()
+                    );
                 }
             }
-        }
-    }
-}
-
-fn apply_remote_interaction(
-    mut reader: MessageReader<RemoteInteractionBroadcast>,
-    q_interactive: Query<(Entity, &MapEntityFieldBPos)>,
-    mut ev_interact: MessageWriter<ExecuteInteractionEvent>,
-) {
-    for msg in reader.read() {
-        let target_bpos = BoardPosition {
-            x: msg.position[0] as i64,
-            y: msg.position[1] as i64,
-            z: msg.position[2] as i64,
-        };
-
-        let found = q_interactive
-            .iter()
-            .find(|(_, bpos)| bpos.0 == target_bpos)
-            .map(|(e, _)| e);
-
-        if let Some(entity) = found {
-            ev_interact.write(ExecuteInteractionEvent {
-                entity,
-                ietype: msg.ietype.clone(),
-                force_tuid: msg.force_tuid,
-            });
         }
     }
 }
@@ -719,27 +1141,44 @@ fn send_export_state(
     q_local: Query<
         (
             &Position,
+            &Direction,
             &PlayerSprite,
             &Stamina,
+            &PlayerGear,
             Has<Hiding>,
+            Has<untruck_core::components::in_truck::InTruck>,
             Has<PlayerSpectating>,
         ),
         With<LocallyOwned>,
     >,
     mut writer: MessageWriter<ExportStateMessage>,
+    mut gear_writer: MessageWriter<ExportPlayerGearMessage>,
 ) {
-    for (pos, sprite, stamina, is_hiding, is_spectating) in q_local.iter() {
+    for (pos, dir, sprite, stamina, gear, is_hiding, in_truck, is_spectating) in q_local.iter() {
         writer.write(ExportStateMessage {
             x: pos.x,
             y: pos.y,
             z: pos.z,
+            direction_dx: dir.dx,
+            direction_dy: dir.dy,
+            direction_dz: dir.dz,
             is_running: stamina.running,
             frame: 0,
             is_hiding,
+            in_truck,
             stamina: stamina.percentage(),
             health: sprite.health,
             sanity: sprite.sanity,
+            movement_dx: sprite.velocity.x,
+            movement_dy: sprite.velocity.y,
             is_spectating,
+        });
+
+        gear_writer.write(ExportPlayerGearMessage {
+            left_hand: gear.left_hand,
+            right_hand: gear.right_hand,
+            inventory: gear.inventory.clone(),
+            held_item: gear.held_item.clone(),
         });
     }
 }
@@ -750,6 +1189,7 @@ fn send_export_state(
 /// acquires `LocallyOwned`, at which point it falls out of the query and becomes a no-op.
 fn fallback_player_ownership_from_uuid(
     q: Query<(Entity, &PlayerSprite), Without<LocallyOwned>>,
+    q_player_gear: Query<&PlayerGear>,
     local_player: Res<LocalPlayer>,
     mut commands: Commands,
     time: Res<Time>,
@@ -785,7 +1225,19 @@ fn fallback_player_ownership_from_uuid(
                 entity, local_uuid
             );
             commands.entity(entity).insert(LocallyOwned);
-            commands.entity(entity).remove::<Replicated>();
+
+            // Also grant LocallyOwned to all gear entities this player holds
+            if let Ok(gear) = q_player_gear.get(entity) {
+                if let Some(left_hand) = gear.left_hand {
+                    commands.entity(left_hand).insert(LocallyOwned);
+                }
+                if let Some(right_hand) = gear.right_hand {
+                    commands.entity(right_hand).insert(LocallyOwned);
+                }
+                for &gear_entity in &gear.inventory {
+                    commands.entity(gear_entity).insert(LocallyOwned);
+                }
+            }
             // NOTE: We intentionally do NOT remove ConfirmHistory here.
             //
             // ConfirmHistory is bevy_replicon's per-entity history buffer used to decode
@@ -812,70 +1264,115 @@ fn handle_ownership_granted(
     mut reader: MessageReader<OwnershipGranted>,
     entity_map: Res<ServerEntityMap>,
     mut commands: Commands,
+    q_player_gear: Query<&PlayerGear>,
 ) {
     for msg in reader.read() {
         let server_entity = msg.entity;
-        if let Some(&client_entity) = entity_map.to_client().get(&server_entity) {
-            info!("handle_ownership_granted: entity {:?}", client_entity);
-            commands
-                .entity(client_entity)
-                .insert(LocallyOwned)
-                .remove::<Replicated>();
-            // FIXME: No idea why we need to remove that Confirm history, it causes tons of errors: unable to apply mutate message for tick `RepliconTick(250)`: `2416v0` missing history component inserted on the first update message.
-            // .remove::<bevy_replicon::client::confirm_history::ConfirmHistory>()
+        let client_entity = entity_map
+            .to_client()
+            .get(&server_entity)
+            .copied()
+            .unwrap_or(server_entity);
+        info!("handle_ownership_granted: entity {:?}", client_entity);
+        commands.entity(client_entity).insert(LocallyOwned);
 
-            // FIXME: Pillar 5 Orphan step (Client side):
-            // Remove from ServerEntityMap so replicon stops updating it.
-            // User says remove_by_server exists but it is not in the public API of 0.38.2.
-            // Mapping removal is currently skipped due to private API constraints.
-            // Replicated removal should mitigate some issues, but this is technically broken.
+        // Also grant LocallyOwned to all gear entities this player holds
+        if let Ok(gear) = q_player_gear.get(client_entity) {
+            if let Some(entity) = gear.left_hand {
+                commands.entity(entity).insert(LocallyOwned);
+                debug!(
+                    "handle_ownership_granted: propagating LocallyOwned to left_hand {:?}",
+                    entity
+                );
+            }
+            if let Some(entity) = gear.right_hand {
+                commands.entity(entity).insert(LocallyOwned);
+                debug!(
+                    "handle_ownership_granted: propagating LocallyOwned to right_hand {:?}",
+                    entity
+                );
+            }
+            for &entity in &gear.inventory {
+                commands.entity(entity).insert(LocallyOwned);
+                debug!(
+                    "handle_ownership_granted: propagating LocallyOwned to inventory item {:?}",
+                    entity
+                );
+            }
         }
     }
 }
 
-/// Debug system for player entities.
-fn debug_player_entities(
-    q: Query<(
-        Entity,
-        &Owner,
-        Has<LocallyOwned>,
-        Has<Replicated>,
-        Has<MainPlayer>,
-        Has<Viewer>,
-    )>,
-    q_vis: Query<(
-        Has<VisibilityData>,
-        Has<Visibility>,
-        Has<InheritedVisibility>,
-        Has<ViewVisibility>,
-    )>,
-    q_state: Query<(
-        Has<Position>,
-        Has<unspatial_core::direction::Direction>,
-        Has<PlayerSprite>,
-        Has<unrender_std::components::animation::AnimationTimer>,
-        Has<ungear_core::components::playergear::PlayerGear>,
-        Has<unplayer_core::components::PlayerInput>,
-        Has<Stamina>,
-    )>,
-    time: Res<Time>,
-    mut timer: Local<f32>,
+/// Client-side: propagate the `LocallyOwned` marker to all gear entities in local player slots.
+/// Runs constantly but filters on gear `Without<LocallyOwned>` to avoid redundant commands,
+/// catching gear entities that arrive/hydrate after the player entity is already setup.
+fn propagate_gear_ownership(
+    mut commands: Commands,
+    player_q: Query<(&PlayerGear, &LocallyOwned)>,
+    gear_q: Query<Entity, (With<GearMarker>, Without<LocallyOwned>)>,
 ) {
-    *timer -= time.delta_secs();
-    if *timer > 0.0 {
-        return;
-    }
-    *timer = 2.0;
+    for (player_gear, _locally_owned) in player_q.iter() {
+        let gear_entities = player_gear
+            .left_hand
+            .into_iter()
+            .chain(player_gear.right_hand)
+            .chain(player_gear.inventory.iter().copied());
 
-    for (entity, owner, is_local, is_replicated, is_mainplayer, is_viewer) in q.iter() {
-        let (has_visibility_data, has_visibility, has_inherited_visibility, has_view_visibility) =
-            q_vis.get(entity).unwrap_or_default();
-        let (has_pos, has_dir, has_sprite, has_anim, has_gear, has_input, has_stamina) =
-            q_state.get(entity).unwrap_or_default();
-
-        debug!(
-            "PLAYER: Entity: {:?}, Owner: {:?}, LocallyOwned: {}, Replicated: {}, Main Player: {}, Viewer: {}, data: {has_visibility_data}, pos: {has_pos}, dir: {has_dir}, spr: {has_sprite}, anim: {has_anim}, gear: {has_gear}, inp: {has_input}, stam: {has_stamina}, vis: {has_visibility}, inh_vis: {has_inherited_visibility}, view_vis: {has_view_visibility}",
-            entity, owner.0, is_local, is_replicated, is_mainplayer, is_viewer
-        );
+        for gear_entity in gear_entities {
+            if gear_q.get(gear_entity).is_ok() {
+                commands.entity(gear_entity).insert(LocallyOwned);
+                info!(
+                    "propagate_gear_ownership: Added LocallyOwned to gear entity {:?}",
+                    gear_entity
+                );
+            }
+        }
     }
+}
+
+/// Client-side: when a player entity's `LocallyOwned` is removed (or the component is changed
+/// and it no longer exists), remove it from the gear entities as well.
+fn cleanup_gear_ownership(
+    mut commands: Commands,
+    mut removed: RemovedComponents<LocallyOwned>,
+    player_q: Query<&PlayerGear>,
+    gear_q: Query<Entity, (With<GearMarker>, With<LocallyOwned>)>,
+) {
+    for player_entity in removed.read() {
+        if let Ok(player_gear) = player_q.get(player_entity) {
+            let gear_entities = player_gear
+                .left_hand
+                .into_iter()
+                .chain(player_gear.right_hand)
+                .chain(player_gear.inventory.iter().copied());
+
+            for gear_entity in gear_entities {
+                if gear_q.get(gear_entity).is_ok() {
+                    commands.entity(gear_entity).remove::<LocallyOwned>();
+                    debug!(
+                        "cleanup_gear_ownership: Removed LocallyOwned from gear entity {:?}",
+                        gear_entity
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Discards the server's value without writing it to the component.
+fn noop_write<C: Component>(
+    ctx: &mut WriteCtx,
+    rule_fns: &RuleFns<C>,
+    _entity: &mut DeferredEntity,
+    message: &mut Bytes,
+) -> Result<(), bevy::prelude::BevyError> {
+    // We use the public deserialize and discard the result.
+    // This advances the message cursor correctly.
+    let _ = rule_fns.deserialize(ctx, message)?;
+    Ok(())
+}
+
+/// Suppresses the server's component removal completely.
+fn noop_remove(_ctx: &mut RemoveCtx, _entity: &mut DeferredEntity) {
+    // Intentionally empty.
 }

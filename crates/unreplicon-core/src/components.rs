@@ -68,6 +68,9 @@ pub struct SelectedMission {
     pub map_seed: u64,
     /// String key of the difficulty chosen for this mission.
     pub difficulty_id: String,
+    /// Server-side unix timestamp (seconds) when this mission was started.
+    #[serde(default)]
+    pub started_at_unix_secs: f64,
 }
 
 /// Marker resource: inserted by `unreplicon-plugin` when replicon-based player
@@ -92,5 +95,5 @@ pub struct RepliconGhostSpawningActive;
 /// This entity carries replicated journal components (`GhostGuess`,
 /// `SummaryData`) so clients can receive them from the server without the
 /// need for a per-ghost or per-player lookup.
-#[derive(Component, Debug, Default)]
+#[derive(Component, Debug, Default, Clone, Serialize, Deserialize)]
 pub struct MissionGoalEntity;

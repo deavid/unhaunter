@@ -1,7 +1,8 @@
 use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
 
 /// Data structure for the Salt consumable.
-#[derive(Component, Debug, Clone, PartialEq, Eq)]
+#[derive(Component, Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Reflect)]
 pub struct SaltData {
     /// Number of salt charges remaining (0-4).
     pub charges: u8,
@@ -14,7 +15,8 @@ impl Default for SaltData {
 }
 
 /// Marker component for salt pile entities.
-#[derive(Component)]
+#[derive(Component, Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
+#[reflect(Component, Default)]
 pub struct SaltPile;
 
 /// Marker component for salt particle entities.

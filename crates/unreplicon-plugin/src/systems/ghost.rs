@@ -2,8 +2,10 @@ use bevy::prelude::*;
 use bevy_replicon::prelude::{
     AppRuleExt, Channel, ClientMessageAppExt, FromClient, Replicated, ServerMessageAppExt,
 };
-use unghost_core::components::ghost_sprite::GhostSprite;
+use unghost_core::components::ghost_breach::GhostBreach;
+use unghost_core::components::ghost_sprite::{GhostBehaviorDynamics, GhostSprite};
 use unghost_core::resources::ghost_guess::GhostGuess;
+use unrender_std::components::visuals::SpectralClarity;
 use unreplicon_core::components::{
     MissionGoalEntity, RepliconGhostSpawningActive, ServerGamePhase,
 };
@@ -22,9 +24,14 @@ use untypes_core::states::SimulationState;
 
 pub(super) fn app_setup(app: &mut App) {
     // Register Phase 2 replicated components.
+    app.replicate::<GhostTag>();
+    app.replicate::<GhostBreach>();
     app.replicate::<GhostSprite>();
+    app.replicate::<GhostBehaviorDynamics>();
+    app.replicate::<SpectralClarity>();
     app.replicate::<GhostGuess>();
     app.replicate::<SummaryData>();
+    app.replicate::<MissionGoalEntity>();
 
     // Register server → client messages.
     app.add_server_message::<SpawnParticleNetEvent>(Channel::Ordered);
@@ -40,11 +47,11 @@ pub(super) fn app_setup(app: &mut App) {
         setup_ghost_entities.run_if(resource_exists::<AuthorityRole>),
     );
     app.add_systems(
-        OnEnter(AppState::InGame),
+        OnEnter(SimulationState::Spawning),
         setup_goal_entity.run_if(resource_exists::<AuthorityRole>),
     );
     app.add_systems(
-        OnExit(AppState::InGame),
+        OnEnter(SimulationState::TearingDown),
         cleanup_ghost_entities.run_if(resource_exists::<AuthorityRole>),
     );
 
@@ -71,7 +78,7 @@ pub(super) fn app_setup(app: &mut App) {
         Update,
         (handle_journal_evidence_toggle, handle_journal_ghost_toggle)
             .run_if(resource_exists::<AuthorityRole>)
-            .run_if(in_state(AppState::InGame)),
+            .run_if(in_state(SimulationState::Ready)),
     );
 
     // Server: mission lifecycle
@@ -89,10 +96,20 @@ pub(super) fn app_setup(app: &mut App) {
             .run_if(resource_exists::<untypes_core::roles::LocalPlayerRole>)
             .run_if(in_state(AppState::InGame)),
     );
+
+    // Client: if the server returns to Lobby (e.g. after an abort) while we are
+    // still InGame, transition back to AppState::Lobby immediately.
+    app.add_systems(
+        Update,
+        on_server_phase_lobby
+            .run_if(is_pure_client)
+            .run_if(in_state(AppState::InGame)),
+    );
 }
 
 fn setup_ghost_entities(
     q_ghost: Query<(Entity, &Position), With<GhostTag>>,
+    q_breach: Query<Entity, With<GhostBreach>>,
     mut commands: Commands,
 ) {
     commands.insert_resource(RepliconGhostSpawningActive);
@@ -103,6 +120,14 @@ fn setup_ghost_entities(
             .insert((Replicated, LerpPosition::new(*pos)));
         info!(
             "setup_ghost_entities: ghost entity {:?} marked Replicated with LerpPosition",
+            entity
+        );
+    }
+
+    for entity in q_breach.iter() {
+        commands.entity(entity).insert(Replicated);
+        info!(
+            "setup_ghost_entities: breach entity {:?} marked Replicated",
             entity
         );
     }
@@ -180,12 +205,23 @@ fn handle_journal_evidence_toggle(
         return;
     };
     for msg in reader.read() {
-        if msg.message.mark_as_found {
+        if msg.message.discard {
+            if ghost_guess
+                .evidences_missing
+                .contains(&msg.message.evidence)
+            {
+                ghost_guess.evidences_missing.remove(&msg.message.evidence);
+            } else {
+                ghost_guess.evidences_missing.insert(msg.message.evidence);
+                ghost_guess.evidences_found.remove(&msg.message.evidence);
+            }
+        } else if msg.message.mark_as_found {
             ghost_guess.evidences_found.insert(msg.message.evidence);
             ghost_guess.evidences_missing.remove(&msg.message.evidence);
         } else {
             ghost_guess.evidences_found.remove(&msg.message.evidence);
-            ghost_guess.evidences_missing.insert(msg.message.evidence);
+            // Non-discard clear maps to "unset".
+            ghost_guess.evidences_missing.remove(&msg.message.evidence);
         }
     }
 }
@@ -198,7 +234,20 @@ fn handle_journal_ghost_toggle(
         return;
     };
     for msg in reader.read() {
-        ghost_guess.ghost_type = msg.message.ghost_type;
+        if msg.message.discard {
+            if let Some(ghost_type) = msg.message.ghost_type {
+                if ghost_guess.ghosts_discarded.contains(&ghost_type) {
+                    ghost_guess.ghosts_discarded.remove(&ghost_type);
+                } else {
+                    ghost_guess.ghosts_discarded.insert(ghost_type);
+                    if ghost_guess.ghost_type == Some(ghost_type) {
+                        ghost_guess.ghost_type = None;
+                    }
+                }
+            }
+        } else {
+            ghost_guess.ghost_type = msg.message.ghost_type;
+        }
     }
 }
 
@@ -240,6 +289,18 @@ fn server_teardown_grace_period(
     next_sim_state.set(SimulationState::Unloaded);
     next_app_state.set(AppState::Lobby);
     *timer = None;
+}
+
+fn on_server_phase_lobby(
+    q_phase: Query<&ServerGamePhase, Changed<ServerGamePhase>>,
+    mut next_app_state: ResMut<NextState<AppState>>,
+) {
+    for phase in q_phase.iter() {
+        if *phase == ServerGamePhase::Lobby {
+            info!("ServerGamePhase::Lobby observed while InGame — returning to lobby");
+            next_app_state.set(AppState::Lobby);
+        }
+    }
 }
 
 fn on_mission_concluding(

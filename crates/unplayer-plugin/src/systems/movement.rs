@@ -6,6 +6,7 @@ use unbehavior::components::RoomState;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use unevents_core::events::npc_help::NpcHelpEvent;
 use unevents_core::events::roomchanged::InteractionExecutionType;
+use unevents_core::events::sound::SoundEvent;
 use unfog_core::miasma::MiasmaGrid;
 use ungear_core::components::playergear::PlayerGear;
 use uninteraction_core::interaction::ExecuteInteractionEvent;
@@ -15,12 +16,12 @@ use unplayer_core::components::PlayerInput;
 use unplayer_core::components::PlayerSpectating;
 use unplayer_core::components::PlayerSprite;
 use unrender_std::components::animation::{AnimationTimer, CharacterAnimation};
-use unreplicon_core::messages::HostInteractionOccurred;
 use unreplicon_core::messages::InteractionRequestMessage;
 use unspatial_core::direction::Direction;
 use unspatial_core::perspective;
 use unspatial_core::position::Position;
 use untruck_core::components::in_truck::InTruck;
+use untypes_core::states::GameState;
 use unui_core::resources::MouseVisibility;
 
 const PLAYER_SPEED: f32 = 0.04;
@@ -47,7 +48,7 @@ pub(crate) fn player_interaction_system(
         (
             Entity,
             &Position,
-            &Interactive,
+            Option<&Interactive>,
             &Behavior,
             Option<&RoomState>,
         ),
@@ -55,7 +56,8 @@ pub(crate) fn player_interaction_system(
     >,
     mut ev_interaction: MessageWriter<ExecuteInteractionEvent>,
     mut ev_interaction_req: MessageWriter<InteractionRequestMessage>,
-    mut ev_host_interact: MessageWriter<HostInteractionOccurred>,
+    mut game_next_state: ResMut<NextState<GameState>>,
+    mut ev_sound: MessageWriter<SoundEvent>,
     mut ev_npc: Option<MessageWriter<NpcHelpEvent>>,
     authority: Option<Res<untypes_core::roles::AuthorityRole>>,
 ) {
@@ -67,6 +69,9 @@ pub(crate) fn player_interaction_system(
             let mut max_dist = 1.4;
             let mut selected_entity = None;
             for (entity, item_pos, interactive, behavior, _) in interactables.iter() {
+                let Some(interactive) = interactive else {
+                    continue;
+                };
                 let cp_delta = interactive.control_point_delta(behavior);
                 let item_pos = Position {
                     x: item_pos.x + cp_delta.x,
@@ -83,7 +88,7 @@ pub(crate) fn player_interaction_system(
                 }
             }
             if let Some(entity) = selected_entity {
-                for (entity, item_pos, _, behavior, _) in
+                for (entity, item_pos, interactive, behavior, _) in
                     interactables.iter().filter(|(e, _, _, _, _)| *e == entity)
                 {
                     if behavior.is_npc()
@@ -91,29 +96,37 @@ pub(crate) fn player_interaction_system(
                     {
                         ev.write(NpcHelpEvent::new(entity));
                     }
-                    ev_interaction.write(ExecuteInteractionEvent {
-                        entity,
-                        ietype: InteractionExecutionType::ChangeState,
-                        force_tuid: None,
-                    });
-                    let bpos = item_pos.to_board_position();
-                    let bpos_arr = [bpos.x as i32, bpos.y as i32, bpos.z as i32];
-                    if authority.is_some() {
-                        // On the host (authority), signal the network layer to
-                        // broadcast this interaction to all connected join clients.
-                        ev_host_interact.write(HostInteractionOccurred {
-                            position: bpos_arr,
-                            ietype: InteractionExecutionType::ChangeState,
-                            force_tuid: None,
-                        });
+                    if behavior.is_van_entry() {
+                        game_next_state.set(GameState::Truck);
+                        if let Some(interactive) = interactive {
+                            ev_sound.write(SoundEvent {
+                                sound_file: interactive.sound_for_moving_into_state(behavior),
+                                volume: 1.0,
+                                position: Some(*item_pos),
+                                broadcast: false,
+                            });
+                        }
                     } else {
-                        // On join clients, forward the request to the server so
-                        // it is validated and then broadcast to other clients.
-                        ev_interaction_req.write(InteractionRequestMessage {
-                            position: bpos_arr,
-                            ietype: InteractionExecutionType::ChangeState,
-                            force_tuid: None,
-                        });
+                        let bpos = item_pos.to_board_position();
+                        let bpos_arr = [bpos.x as i32, bpos.y as i32, bpos.z as i32];
+                        if authority.is_some() {
+                            // On the host (authority), fire the event locally. bevy_replicon then
+                            // replicates the resulting Behavior change to all connected join clients.
+                            ev_interaction.write(ExecuteInteractionEvent {
+                                entity,
+                                ietype: InteractionExecutionType::ChangeState,
+                                force_tuid: None,
+                            });
+                        } else {
+                            // On join clients, forward the request to the server so
+                            // it is validated and then broadcast to all clients.
+                            // Do NOT fire the event locally; wait for the server's response.
+                            ev_interaction_req.write(InteractionRequestMessage {
+                                position: bpos_arr,
+                                ietype: InteractionExecutionType::ChangeState,
+                                force_tuid: None,
+                            });
+                        }
                     }
                 }
             }
@@ -140,7 +153,6 @@ pub(crate) fn player_movement_system(
         &mut Position,
         &mut Direction,
         &mut PlayerSprite,
-        &mut AnimationTimer,
         &PlayerGear,
         &PlayerInput,
         Option<&Hiding>,
@@ -179,7 +191,6 @@ pub(crate) fn player_movement_system(
         mut pos,
         mut dir,
         mut player,
-        mut anim,
         player_gear,
         player_input,
         hiding,
@@ -245,7 +256,11 @@ pub(crate) fn player_movement_system(
         let col_dotp = (d.dx * col_delta_n.x + d.dy * col_delta_n.y).clamp(0.0, 1.0);
         d.dx -= col_delta_n.x * col_dotp;
         d.dy -= col_delta_n.y * col_dotp;
-        let delta = d / 0.1 + dir.normalized() / DIR_MAG2 / 1000.0;
+
+        // Store raw normalized input velocity for animation replication.
+        // Zero when not moving, unit vector when moving — the animation system
+        // reads this to reconstruct the original delta formula correctly.
+        player.velocity = Vec2::new(d.dx, d.dy);
 
         if is_spectating {
             let spectate_speed = PLAYER_SPEED * difficulty.0.player_speed * 2.0;
@@ -266,8 +281,6 @@ pub(crate) fn player_movement_system(
                 dir.dz = 0.0;
             }
 
-            let dscreen = perspective::direction_to_screen_coord(delta);
-            anim.set_range(CharacterAnimation::from_dir(dscreen.x, dscreen.y * 2.0).to_vec());
             continue;
         }
 
@@ -306,10 +319,6 @@ pub(crate) fn player_movement_system(
 
         // Check if Player is Hiding
         if hiding.is_some() {
-            let dscreen = perspective::direction_to_screen_coord(delta);
-            anim.set_range(
-                CharacterAnimation::from_dir(dscreen.x / 2000.0, dscreen.y / 1000.0).to_vec(),
-            );
             continue;
         }
 
@@ -328,17 +337,6 @@ pub(crate) fn player_movement_system(
             pos.x += pdx;
             pos.y += pdy;
         }
-
-        // Update player animation - make animations faster when running
-        let animation_speed_factor = if run_multiplier > 1.0 { 1.5 } else { 1.0 };
-        let dscreen = perspective::direction_to_screen_coord(delta);
-        anim.set_range(
-            CharacterAnimation::from_dir(
-                dscreen.x * animation_speed_factor,
-                dscreen.y * 2.0 * animation_speed_factor,
-            )
-            .to_vec(),
-        );
 
         if is_main_player
             && mouse_visibility
@@ -360,5 +358,51 @@ pub(crate) fn player_movement_system(
                 dir.dy /= DIR_RED;
             }
         }
+    }
+}
+
+/// System that drives sprite animation for all player entities from replicated state.
+///
+/// Runs on all clients (including join clients) for every player with an `AnimationTimer`,
+/// using only replicated components so remote players animate correctly without needing
+/// client-side `PlayerInput`.
+pub(crate) fn player_animation_system(
+    mut players: Query<(
+        &PlayerSprite,
+        &Direction,
+        &Stamina,
+        &mut AnimationTimer,
+        Option<&Hiding>,
+        Option<&InTruck>,
+    )>,
+) {
+    for (player, dir, stamina, mut anim, hiding, in_truck) in players.iter_mut() {
+        if in_truck.is_some() {
+            continue;
+        }
+
+        if hiding.is_some() {
+            // When hiding the player is stationary; keep the Standing animation.
+            anim.set_range(CharacterAnimation::from_dir(0.0, 0.0).to_vec());
+            continue;
+        }
+
+        // Reconstruct `delta` exactly as player_movement_system originally did:
+        //   delta = d / 0.1 + dir.normalized() / DIR_MAG2 / 1000.0
+        // where `d` was the raw normalized input direction.
+        // `PlayerSprite.velocity` carries `d` and is replicated to join clients via
+        // ExportStateMessage → server → Replicon, so remote players animate correctly.
+        // When velocity is zero (not moving), delta is tiny → Standing with correct facing.
+        // When velocity is non-zero (moving), delta magnitude ≈ 10 → Walking.
+        let delta = Direction::from(player.velocity) / 0.1 + dir.normalized() / DIR_MAG2 / 1000.0;
+        let animation_speed_factor = if stamina.running { 1.5 } else { 1.0 };
+        let dscreen = perspective::direction_to_screen_coord(delta);
+        anim.set_range(
+            CharacterAnimation::from_dir(
+                dscreen.x * animation_speed_factor,
+                dscreen.y * 2.0 * animation_speed_factor,
+            )
+            .to_vec(),
+        );
     }
 }

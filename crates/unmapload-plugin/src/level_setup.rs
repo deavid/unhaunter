@@ -6,6 +6,7 @@
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy_platform::collections::HashMap;
+use bevy_replicon::prelude::Remote;
 use ndarray::Array3;
 use unbehavior::roomdb::{RoomStateMap, RoomTopology};
 use unboard_core::resources::board_topology::{
@@ -17,6 +18,7 @@ use unmapload_core::events::loadlevel::{LevelLoadedEvent, MapGeometryInitialized
 use unrender_std::board::spritedb::SpriteDB;
 use unrender_std::components::game::{GameSound, GameSprite};
 use unrender_std::materials::CustomMaterial1;
+use unspatial_core::position::Position;
 use untiled_core::tiled::MapTileSetDb;
 use untiled_core::tiledmap::map::MapLayerType;
 use untypes_core::states::{AppState, SimulationState};
@@ -34,7 +36,7 @@ use crate::tile_spawning;
 ///
 /// Using this as a system parameter simplifies function signatures throughout the level loading process.
 #[derive(SystemParam)]
-pub(crate) struct LoadLevelSystemParam<'w> {
+pub(crate) struct LoadLevelSystemParam<'w, 's> {
     pub bf: ResMut<'w, BoardTopology>,
     pub bef: ResMut<'w, BoardEntityField>,
     pub bcf: ResMut<'w, BoardCollisionField>,
@@ -48,6 +50,8 @@ pub(crate) struct LoadLevelSystemParam<'w> {
     pub loading_status: ResMut<'w, LevelLoadingStatus>,
     pub cli: Res<'w, untypes_core::cli::CliOptions>,
     pub authority: Option<Res<'w, untypes_core::roles::AuthorityRole>>,
+    pub existing_tmx_entities:
+        Query<'w, 's, (Entity, &'static unbehavior::components::TmxEntityId)>,
 }
 
 /// Loads a new level based on the `LevelLoadedEvent`.
@@ -67,7 +71,8 @@ pub(crate) struct LoadLevelSystemParam<'w> {
 fn load_level_handler(
     mut ev: MessageReader<LevelLoadedEvent>,
     mut commands: Commands,
-    qgs: Query<Entity, Or<(With<GameSprite>, With<GameSound>)>>,
+    qgs: Query<Entity, (Or<(With<GameSprite>, With<GameSound>)>, Without<Remote>)>,
+    q_positions: Query<&Position>,
     mut p: LoadLevelSystemParam,
     mut ev_geometry_init: MessageWriter<MapGeometryInitializedEvent>,
     time: Res<Time>,
@@ -83,7 +88,7 @@ fn load_level_handler(
     *p.loading_status = LevelLoadingStatus::JustStarted;
 
     // --- 1. Cleanup & Reset ---
-    // Despawn existing game entities
+    // Despawn existing game entities (except remotely replicated!)
     for entity in &qgs {
         commands.entity(entity).despawn();
     }
@@ -159,6 +164,12 @@ fn load_level_handler(
     sprite_db::populate_sprite_db(&mut p, &mut mesh_tileset);
 
     // --- 5. Entity Spawning ---
+    let existing_tmx_map: HashMap<_, _> = p
+        .existing_tmx_entities
+        .iter()
+        .map(|(e, id)| (id.clone(), e))
+        .collect();
+
     let mut depth_counter = 0.0;
     for (layer_idx, (maptiles, layer)) in tile_layers_iter().enumerate() {
         // Get floor z-index from the layer's floor_mapping
@@ -180,6 +191,8 @@ fn load_level_handler(
                 &mut p,
                 &mut commands,
                 &mut depth_counter,
+                &existing_tmx_map,
+                &q_positions,
             );
         }
     }

@@ -6,6 +6,7 @@ use unghost_core::types::ghost::types::GhostType;
 
 use crate::network_id::NetworkId;
 use unfoundation_core::types::gear::Hand;
+use ungear_core::components::playergear::HeldObject;
 use ungear_core::types::gear::kind::GearKind;
 
 /// Sent by the (room-owner) client to request a map change.
@@ -37,24 +38,60 @@ pub struct RequestStartMission {
     pub map_seed: u64,
 }
 
+/// Sent by the (room-owner) client to abort a mission that has been started.
+///
+/// On the server this arrives as `FromClient<RequestAbortMission>`.
+/// The server validates ownership then despawns the `SelectedMission` entity.
+#[derive(Debug, Clone, Serialize, Deserialize, Message)]
+pub struct RequestAbortMission;
+
 // ---------------------------------------------------------------------------
 // Phase 3: Players, Movement, and Interactions
 // ---------------------------------------------------------------------------
 
 /// Message sent by a client to report its owned entity state.
-#[derive(Debug, Clone, Serialize, Deserialize, Message, Reflect, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Message, Reflect)]
 #[reflect(Default)]
 pub struct ExportStateMessage {
     pub x: f32,
     pub y: f32,
     pub z: f32,
+    pub direction_dx: f32,
+    pub direction_dy: f32,
+    pub direction_dz: f32,
     pub is_running: bool,
     pub frame: u16,
     pub is_hiding: bool,
+    pub in_truck: bool,
     pub stamina: f32,
     pub health: f32,
     pub sanity: f32,
+    pub movement_dx: f32,
+    pub movement_dy: f32,
     pub is_spectating: bool,
+}
+
+impl Default for ExportStateMessage {
+    fn default() -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            direction_dx: 0.0,
+            direction_dy: 0.0,
+            direction_dz: 0.0,
+            is_running: false,
+            frame: 0,
+            is_hiding: false,
+            in_truck: false,
+            stamina: 0.0,
+            health: 0.0,
+            sanity: 0.0,
+            movement_dx: 0.0,
+            movement_dy: 0.0,
+            is_spectating: false,
+        }
+    }
 }
 
 /// Message sent by the server to grant ownership of an entity to a client.
@@ -78,14 +115,41 @@ impl bevy::ecs::entity::MapEntities for OwnershipGranted {
     }
 }
 
+/// Message sent by the client to report hand/inventory entity assignments.
+#[derive(Debug, Clone, Serialize, Deserialize, Message, Reflect, Default)]
+#[reflect(Default)]
+pub struct ExportPlayerGearMessage {
+    pub left_hand: Option<Entity>,
+    pub right_hand: Option<Entity>,
+    pub inventory: Vec<Entity>,
+    pub held_item: Option<HeldObject>,
+}
+
+impl bevy::ecs::entity::MapEntities for ExportPlayerGearMessage {
+    fn map_entities<M: bevy::ecs::entity::EntityMapper>(&mut self, mapper: &mut M) {
+        if let Some(left_hand) = self.left_hand.as_mut() {
+            *left_hand = mapper.get_mapped(*left_hand);
+        }
+        if let Some(right_hand) = self.right_hand.as_mut() {
+            *right_hand = mapper.get_mapped(*right_hand);
+        }
+        for gear_entity in &mut self.inventory {
+            *gear_entity = mapper.get_mapped(*gear_entity);
+        }
+        if let Some(held_item) = self.held_item.as_mut() {
+            held_item.entity = mapper.get_mapped(held_item.entity);
+        }
+    }
+}
+
 /// Message sent by a client to request picking up a gear entity.
 #[derive(Debug, Clone, Serialize, Deserialize, Message, Reflect)]
 #[reflect(Default)]
-pub struct RequestPickupGear {
+pub struct RequestGrab {
     pub entity: Entity,
 }
 
-impl Default for RequestPickupGear {
+impl Default for RequestGrab {
     fn default() -> Self {
         Self {
             entity: Entity::PLACEHOLDER,
@@ -93,10 +157,30 @@ impl Default for RequestPickupGear {
     }
 }
 
-impl bevy::ecs::entity::MapEntities for RequestPickupGear {
+impl bevy::ecs::entity::MapEntities for RequestGrab {
     fn map_entities<M: bevy::ecs::entity::EntityMapper>(&mut self, mapper: &mut M) {
         self.entity = mapper.get_mapped(self.entity);
     }
+}
+
+use ungearitems_core::components::flashlight::FlashlightStatus;
+
+#[derive(Debug, Clone, Serialize, Deserialize, Reflect)]
+pub enum GearSkeletonState {
+    Flashlight(FlashlightStatus),
+    UVTorch(bool),
+    RedTorch(bool),
+    RepellentFlask {
+        qty: i32,
+        liquid_content: Option<GhostType>,
+    },
+    Salt(u8),
+    Sage {
+        is_active: bool,
+        consumed: bool,
+    },
+    Quartz(u8),
+    Toggleable(bool),
 }
 
 /// Message sent by the client to the server to report its owned gear state.
@@ -104,18 +188,14 @@ impl bevy::ecs::entity::MapEntities for RequestPickupGear {
 #[reflect(Default)]
 pub struct ExportGearStateMessage {
     pub entity: Entity,
-    pub is_on: bool,
-    pub battery: f32,
-    pub temperature: f32,
+    pub state: GearSkeletonState,
 }
 
 impl Default for ExportGearStateMessage {
     fn default() -> Self {
         Self {
             entity: Entity::PLACEHOLDER,
-            is_on: false,
-            battery: 100.0,
-            temperature: 20.0,
+            state: GearSkeletonState::Toggleable(false),
         }
     }
 }
@@ -129,19 +209,23 @@ impl bevy::ecs::entity::MapEntities for ExportGearStateMessage {
 /// Message sent by the client to the server to release ownership.
 #[derive(Debug, Clone, Serialize, Deserialize, Message, Reflect)]
 #[reflect(Default)]
-pub struct OwnershipReleased {
+pub struct RequestDrop {
     pub entity: Entity,
+    pub position: [f32; 3],
+    pub direction: [f32; 3],
 }
 
-impl Default for OwnershipReleased {
+impl Default for RequestDrop {
     fn default() -> Self {
         Self {
             entity: Entity::PLACEHOLDER,
+            position: [0.0, 0.0, 0.0],
+            direction: [0.0, 0.0, 0.0],
         }
     }
 }
 
-impl bevy::ecs::entity::MapEntities for OwnershipReleased {
+impl bevy::ecs::entity::MapEntities for RequestDrop {
     fn map_entities<M: bevy::ecs::entity::EntityMapper>(&mut self, mapper: &mut M) {
         self.entity = mapper.get_mapped(self.entity);
     }
@@ -180,21 +264,6 @@ pub struct InteractionRequestMessage {
     pub force_tuid: Option<u32>,
 }
 
-/// Broadcast by the server to all join clients (excluding the originator) to
-/// notify them of a remote player's interaction with an interactive map object.
-///
-/// Registered as a server → client message via `app.add_server_message`.
-/// Clients receive this and fire `ExecuteInteractionEvent` on the matching local
-/// entity, keeping door/switch state in sync across all nodes.
-#[derive(Debug, Clone, Serialize, Deserialize, Message)]
-pub struct RemoteInteractionBroadcast {
-    /// Board-space position of the interactive entity (same coordinate system
-    /// as `InteractionRequestMessage::position`).
-    pub position: [i32; 3],
-    pub ietype: InteractionExecutionType,
-    pub force_tuid: Option<u32>,
-}
-
 /// One loadout action a join client can request from the server during the truck phase.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum TruckLoadoutAction {
@@ -217,20 +286,6 @@ pub struct TruckLoadoutMessage {
     pub action: TruckLoadoutAction,
 }
 
-/// Local-only Bevy event fired by `player_interaction_system` on the authority
-/// (listen-server host) when the host player interacts with an object.
-///
-/// This event never travels over the network — it is a signal from
-/// `unplayer-plugin` to `unreplicon-plugin` so the network layer can broadcast
-/// the change to all connected join clients via `RemoteInteractionBroadcast`.
-#[derive(Debug, Clone, Message)]
-pub struct HostInteractionOccurred {
-    /// Board-space position of the interactive entity.
-    pub position: [i32; 3],
-    pub ietype: InteractionExecutionType,
-    pub force_tuid: Option<u32>,
-}
-
 /// Local-only Bevy event fired by `watch_tween_insertions` on the authority
 /// whenever a `Tween` component is added to any map entity.
 ///
@@ -239,9 +294,8 @@ pub struct HostInteractionOccurred {
 /// can replay the same animation locally.
 #[derive(Debug, Clone, Message)]
 pub struct HostMovableMotionEvent {
-    /// Board-space original spawn position of the entity
-    /// (from `NetworkOriginalMapPosition`), used for entity lookup on clients.
-    pub map_bpos: [i32; 3],
+    /// The entity that is moving.
+    pub entity: Entity,
     /// World-space start position `[x, y, z, visual_priority]`.
     pub start: [f32; 4],
     /// World-space end position `[x, y, z, visual_priority]`.
@@ -257,8 +311,8 @@ pub struct HostMovableMotionEvent {
 /// animation locally to keep visual state in sync.
 #[derive(Debug, Clone, Serialize, Deserialize, Message)]
 pub struct MovableMotionBroadcast {
-    /// Board-space original spawn position of the entity.
-    pub map_bpos: [i32; 3],
+    /// The entity that is moving.
+    pub entity: Entity,
     /// World-space start position `[x, y, z, visual_priority]`.
     pub start: [f32; 4],
     /// World-space end position `[x, y, z, visual_priority]`.
@@ -267,6 +321,24 @@ pub struct MovableMotionBroadcast {
     pub duration: f32,
     /// Ease function: 0 = Linear, 1 = ParabolicArc, 2 = SineEaseOut.
     pub ease: u8,
+}
+
+impl Default for MovableMotionBroadcast {
+    fn default() -> Self {
+        Self {
+            entity: Entity::PLACEHOLDER,
+            start: [0.0; 4],
+            end: [0.0; 4],
+            duration: 0.0,
+            ease: 0,
+        }
+    }
+}
+
+impl bevy::ecs::entity::MapEntities for MovableMotionBroadcast {
+    fn map_entities<M: bevy::ecs::entity::EntityMapper>(&mut self, mapper: &mut M) {
+        self.entity = mapper.get_mapped(self.entity);
+    }
 }
 
 /// Local-only Bevy event fired by `drop_object` on the authority (listen-server host)
@@ -294,6 +366,17 @@ pub struct HostFloorGearDroppedEvent {
 pub struct HostFloorGearPickedUpEvent {
     /// World-space position `[x, y, z]` from which the gear was picked up.
     pub pos: [f32; 3],
+}
+
+/// Sent by a join client to notify the authority that the player dropped a salt pile.
+///
+/// On the authority this arrives as `FromClient<SaltDroppedMessage>`.
+/// The authority spawns a `Replicated` `SaltPile` entity at the given position,
+/// which bevy_replicon then replicates to all connected clients.
+#[derive(Debug, Clone, Serialize, Deserialize, Message)]
+pub struct SaltDroppedMessage {
+    /// World-space position `[x, y, z, visual_priority]` where the salt was dropped.
+    pub pos: [f32; 4],
 }
 
 /// Broadcast by the server to all join clients when a gear item is placed on the floor.
@@ -341,6 +424,7 @@ pub struct SpawnParticleNetEvent {
 #[derive(Debug, Clone, Serialize, Deserialize, Message)]
 pub struct RequestJournalEvidenceToggle {
     pub evidence: Evidence,
+    pub discard: bool,
     pub mark_as_found: bool,
 }
 
@@ -349,6 +433,7 @@ pub struct RequestJournalEvidenceToggle {
 /// `ghost_type = None` means "clear the current guess".
 #[derive(Debug, Clone, Serialize, Deserialize, Message)]
 pub struct RequestJournalGhostToggle {
+    pub discard: bool,
     pub ghost_type: Option<GhostType>,
 }
 

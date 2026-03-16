@@ -7171,6 +7171,7 @@ version = "0.3.2-dev"
 dependencies = [
  "bevy",
  "bevy_asset_loader",
+ "bevy_replicon",
  "unassets-core",
  "unbehavior",
  "unboard-core",
@@ -7527,6 +7528,7 @@ name = "uninteraction-core"
 version = "0.3.2-dev"
 dependencies = [
  "bevy",
+ "serde",
  "unevents-core",
  "unspatial-core",
 ]
@@ -7590,6 +7592,7 @@ dependencies = [
  "unmetrics-core",
  "unplayer-core",
  "unrender-std",
+ "unreplicon-core",
  "unsettings-core",
  "unspatial-core",
  "untypes-core",
@@ -7610,6 +7613,7 @@ dependencies = [
  "unmapload-core",
  "unmenu-core",
  "unprofile-core",
+ "unrender-std",
  "unreplicon-core",
  "untypes-core",
  "unui-core",
@@ -7751,6 +7755,7 @@ dependencies = [
  "bevy",
  "ordered-float",
  "unmetrics-core",
+ "unreplicon-core",
  "untypes-core",
 ]
 
@@ -7948,6 +7953,7 @@ dependencies = [
  "bevy_platform",
  "enum-iterator",
  "ndarray",
+ "serde",
  "unbehavior",
  "unboard-core",
  "unfoundation-core",
@@ -7963,9 +7969,11 @@ version = "0.3.2-dev"
 dependencies = [
  "bevy",
  "serde",
+ "unbehavior",
  "unevents-core",
  "unfoundation-core",
  "ungear-core",
+ "ungearitems-core",
  "unghost-core",
  "uuid",
 ]
@@ -7984,6 +7992,7 @@ dependencies = [
  "unbehavior",
  "unboard-core",
  "undifficulty-core",
+ "unevents-core",
  "unfoundation-core",
  "ungear-core",
  "ungearitems-core",
@@ -7999,6 +8008,7 @@ dependencies = [
  "unspatial-core",
  "unsummary-core",
  "untags-core",
+ "untruck-core",
  "untypes-core",
  "uuid",
 ]
@@ -8168,6 +8178,7 @@ version = "0.3.2-dev"
 dependencies = [
  "bevy",
  "bevy_asset_loader",
+ "serde",
  "unfoundation-core",
  "unghost-core",
 ]
@@ -8180,6 +8191,7 @@ dependencies = [
  "bevy-persistent",
  "bevy_asset_loader",
  "bevy_platform",
+ "bevy_replicon",
  "unbehavior",
  "undifficulty-core",
  "unevents-core",

@@ -13,12 +13,13 @@ use unmenu_core::components::MenuMouseTracker;
 use unmenu_core::events::{MenuEscapeEvent, MenuItemClicked};
 use unmenu_core::templates;
 use unprofile_core::profile::PlayerProfileData;
+use unrender_std::components::visuals::AlphaModulator;
 use unreplicon_core::components::{LobbyInfo, SelectedMission};
-use unreplicon_core::messages::RequestStartMission;
-use unreplicon_core::resources::{CurrentMapSeed, LocalPlayer};
+use unreplicon_core::messages::{RequestAbortMission, RequestStartMission};
+use unreplicon_core::resources::{CurrentMapSeed, LocalPlayer, MissionAutoJoinArmed};
 use untypes_core::difficulty::Difficulty;
 use untypes_core::roles::{AuthorityRole, LocalPlayerRole};
-use untypes_core::states::{AppState, LobbyScreen};
+use untypes_core::states::{AppState, LobbyScreen, SimulationState};
 use unui_core::assets::UiAssets;
 
 #[derive(Component)]
@@ -39,11 +40,18 @@ pub(crate) struct LobbyPlayerList;
 #[derive(Component)]
 pub(crate) struct LobbyRoomCode;
 
+#[derive(Component)]
+pub(crate) struct DeploymentStatusText;
+
+#[derive(Component)]
+pub(crate) struct MissionLaunchControl;
+
 #[derive(Clone, Copy, Component, Debug, PartialEq, Eq)]
 pub(crate) enum LobbyMenuAction {
     SelectMap,
     SelectDifficulty,
     StartMission,
+    AbortMission,
     ExitLobby,
 }
 
@@ -119,21 +127,48 @@ pub(crate) fn setup_ui(
                 (LobbyMenuAction::SelectMap, "Select Map"),
                 (LobbyMenuAction::SelectDifficulty, "Select Difficulty"),
                 (LobbyMenuAction::StartMission, "Start Mission"),
+                (LobbyMenuAction::AbortMission, "Abort Mission"),
                 (LobbyMenuAction::ExitLobby, "Exit Lobby"),
             ];
 
             let mut menu_idx = 0;
             for (action, label) in items {
-                // Always create StartMission for everyone (visiblity controlled in update_display)
+                // Always create StartMission and AbortMission for everyone (visibility controlled in update_display)
                 if is_room_owner
                     || action == LobbyMenuAction::ExitLobby
                     || action == LobbyMenuAction::StartMission
+                    || action == LobbyMenuAction::AbortMission
                 {
-                    templates::create_menu_item(s, label, menu_idx, false, &ui_assets)
-                        .insert(action);
+                    let mut menu_item =
+                        templates::create_menu_item(s, label, menu_idx, false, &ui_assets);
+                    menu_item.insert(action);
+                    if action == LobbyMenuAction::StartMission {
+                        menu_item.insert(MissionLaunchControl);
+                    }
                     menu_idx += 1;
                 }
             }
+
+            s.spawn((
+                Text::new("INITIALIZING DEPLOYMENT..."),
+                TextFont {
+                    font: ui_assets.font_londrina_light.clone(),
+                    font_size: 38.0 * FONT_SCALE,
+                    ..default()
+                },
+                TextColor(colors::MENU_ITEM_COLOR_ON),
+                Node {
+                    padding: UiRect::all(Val::Px(10.0 * UI_SCALE)),
+                    margin: UiRect::vertical(Val::Px(5.0 * UI_SCALE)),
+                    ..default()
+                },
+                Visibility::Hidden,
+                DeploymentStatusText,
+                AlphaModulator {
+                    amplitude: 0.5,
+                    frequency: 3.0,
+                },
+            ));
         });
 
         // Right content area - Informational only (no MenuRoot here)
@@ -261,8 +296,6 @@ pub(crate) fn handle_clicks(
         &LobbyMenuAction,
     )>,
     q_lobby: Query<&LobbyInfo>,
-    authority_role: Option<Res<AuthorityRole>>,
-    local_player_role: Option<Res<LocalPlayerRole>>,
     time: Res<Time>,
     entry_timer: Res<StateEntryTimer>,
     local_player: Res<LocalPlayer>,
@@ -270,12 +303,12 @@ pub(crate) fn handle_clicks(
     mut current_map_seed: ResMut<CurrentMapSeed>,
     mut current_difficulty: ResMut<CurrentDifficulty>,
     mut ev_start: MessageWriter<RequestStartMission>,
+    mut ev_abort: MessageWriter<RequestAbortMission>,
     mut ev_load: MessageWriter<LoadLevelEvent>,
 ) {
     let lobby_info = q_lobby.single().ok();
     let is_room_owner = match (local_player.0, lobby_info) {
         (Some(lp), Some(li)) => li.leader_uuid == Some(lp),
-        (Some(_), None) => authority_role.is_some() && local_player_role.is_some(),
         _ => false,
     };
 
@@ -315,8 +348,8 @@ pub(crate) fn handle_clicks(
             Some(LobbyMenuAction::StartMission) => {
                 let host_in_mission = !q_selected_mission.is_empty();
 
-                if host_in_mission && !is_room_owner {
-                    // Non-owner: join an already-running mission.
+                if host_in_mission {
+                    // Everyone (including owner) joins the confirmed mission.
                     if let Ok(mission) = q_selected_mission.single() {
                         current_map_seed.0 = mission.map_seed;
                         if let Ok(diff) = Difficulty::from_str(&mission.difficulty_id) {
@@ -327,41 +360,32 @@ pub(crate) fn handle_clicks(
                                 mission.difficulty_id
                             );
                         }
-                        info!("Non-owner joining mission: map={}", mission.map_path);
+                        info!("Joining mission: map={}", mission.map_path);
                         ev_load.write(LoadLevelEvent {
                             map_filepath: mission.map_path.clone(),
                         });
                         next_app_state.set(AppState::MissionLoading);
                     }
-                } else if !host_in_mission && is_room_owner {
-                    // Owner: start a new mission.
+                } else if is_room_owner {
+                    // Owner: request the server to start a new mission.
+                    // The Leader stays in Lobby and must click "Join Mission" once the server confirms.
                     let selected_map = lobby_info.and_then(|li| li.selected_map.clone());
-                    let selected_difficulty = lobby_info
-                        .map(|li| li.selected_difficulty.clone())
-                        .unwrap_or_default();
                     match selected_map {
                         Some(map_filepath) if !map_filepath.is_empty() => {
                             let map_seed = unfoundation_core::random_seed::heavy_rng_seed();
                             info!("Room owner requesting mission start: map={}", map_filepath);
                             ev_start.write(RequestStartMission { map_seed });
-                            current_map_seed.0 = map_seed;
-                            if let Ok(diff) = Difficulty::from_str(&selected_difficulty) {
-                                *current_difficulty = CurrentDifficulty::new(diff);
-                            } else {
-                                warn!(
-                                    "Unknown difficulty '{}'; keeping current",
-                                    selected_difficulty
-                                );
-                            }
-                            next_app_state.set(AppState::MissionLoading);
-                            // SimulationState::Ready observer will transition to InGame once simulation is ready.
                         }
                         _ => {
                             warn!("Cannot start mission: no map selected");
                         }
                     }
-                } else if host_in_mission && is_room_owner {
-                    warn!("Owner clicked Start Mission while mission already in progress; ignored");
+                }
+            }
+            Some(LobbyMenuAction::AbortMission) => {
+                if is_room_owner && !q_selected_mission.is_empty() {
+                    info!("Room owner requesting mission abort");
+                    ev_abort.write(RequestAbortMission);
                 }
             }
             Some(LobbyMenuAction::ExitLobby) => {
@@ -410,40 +434,60 @@ pub(crate) fn update_display(
 
     // Update Menu Items (Start/Join Mission)
     for (action, mut vis, children) in q_menu_items.iter_mut() {
-        if *action == LobbyMenuAction::StartMission {
-            if is_room_owner {
-                *vis = Visibility::Inherited;
-            } else if host_in_mission {
-                *vis = Visibility::Inherited;
-                for child in children {
-                    if let Some(mut text) = q_text
-                        .get_mut(*child)
-                        .ok()
-                        .filter(|t| t.as_str() != "Join Mission")
-                    {
-                        **text = "Join Mission".to_string();
+        match action {
+            LobbyMenuAction::StartMission => {
+                if host_in_mission {
+                    // Server has confirmed the mission; everyone (including the owner) sees "Join Mission".
+                    *vis = Visibility::Inherited;
+                    for child in children {
+                        if let Some(mut text) = q_text
+                            .get_mut(*child)
+                            .ok()
+                            .filter(|t| t.as_str() != "Join Mission")
+                        {
+                            **text = "Join Mission".to_string();
+                        }
                     }
-                }
-            } else {
-                *vis = Visibility::Hidden;
-                for child in children {
-                    if let Some(mut text) = q_text
-                        .get_mut(*child)
-                        .ok()
-                        .filter(|t| t.as_str() != "Start Mission")
-                    {
-                        **text = "Start Mission".to_string();
+                } else if is_room_owner {
+                    // No mission yet; owner sees "Start Mission".
+                    *vis = Visibility::Inherited;
+                    for child in children {
+                        if let Some(mut text) = q_text
+                            .get_mut(*child)
+                            .ok()
+                            .filter(|t| t.as_str() != "Start Mission")
+                        {
+                            **text = "Start Mission".to_string();
+                        }
+                    }
+                } else {
+                    *vis = Visibility::Hidden;
+                    for child in children {
+                        if let Some(mut text) = q_text
+                            .get_mut(*child)
+                            .ok()
+                            .filter(|t| t.as_str() != "Start Mission")
+                        {
+                            **text = "Start Mission".to_string();
+                        }
                     }
                 }
             }
-        } else if *action == LobbyMenuAction::SelectMap
-            || *action == LobbyMenuAction::SelectDifficulty
-        {
-            if host_in_mission {
-                *vis = Visibility::Hidden;
-            } else {
-                *vis = Visibility::Inherited;
+            LobbyMenuAction::AbortMission => {
+                if is_room_owner && host_in_mission {
+                    *vis = Visibility::Inherited;
+                } else {
+                    *vis = Visibility::Hidden;
+                }
             }
+            LobbyMenuAction::SelectMap | LobbyMenuAction::SelectDifficulty => {
+                if host_in_mission {
+                    *vis = Visibility::Hidden;
+                } else {
+                    *vis = Visibility::Inherited;
+                }
+            }
+            _ => {}
         }
     }
 
@@ -593,5 +637,55 @@ pub(crate) fn update_display(
                 });
             }
         });
+    }
+}
+
+pub(crate) fn update_deployment_status_ui(
+    q_mission: Query<&SelectedMission>,
+    mut q_buttons: Query<
+        &mut Visibility,
+        (With<MissionLaunchControl>, Without<DeploymentStatusText>),
+    >,
+    mut q_status: Query<
+        (&mut Visibility, &mut Text, &mut TextColor, &AlphaModulator),
+        (With<DeploymentStatusText>, Without<MissionLaunchControl>),
+    >,
+    auto_join_armed: Option<Res<MissionAutoJoinArmed>>,
+    sim_state: Res<State<SimulationState>>,
+    time: Res<Time>,
+) {
+    let should_show_status = !q_mission.is_empty() && auto_join_armed.is_some_and(|r| r.0);
+    if !should_show_status {
+        for mut visibility in q_buttons.iter_mut() {
+            *visibility = Visibility::Inherited;
+        }
+        for (mut visibility, _, mut text_color, _) in q_status.iter_mut() {
+            *visibility = Visibility::Hidden;
+            text_color.0.set_alpha(1.0);
+        }
+        return;
+    }
+
+    for mut visibility in q_buttons.iter_mut() {
+        *visibility = Visibility::Hidden;
+    }
+
+    let status_text = if *sim_state.get() == SimulationState::Ready {
+        "SYNCING TELEMETRY..."
+    } else {
+        "INITIALIZING DEPLOYMENT..."
+    };
+
+    for (mut visibility, mut text, mut text_color, alpha_mod) in q_status.iter_mut() {
+        *visibility = Visibility::Inherited;
+        if text.as_str() != status_text {
+            text.0 = status_text.to_string();
+        }
+        let phase = (time.elapsed_secs() * alpha_mod.frequency).fract();
+        let pulse = 1.0 - ((2.0 * phase) - 1.0).abs();
+        // Make the pulse much more legible in UI text than world-space alpha flicker.
+        let min_alpha = (1.0 - (alpha_mod.amplitude * 1.8)).clamp(0.08, 0.95);
+        let alpha = min_alpha + (1.0 - min_alpha) * pulse;
+        text_color.0.set_alpha(alpha.clamp(0.05, 1.0));
     }
 }
