@@ -1,22 +1,26 @@
 use bevy::prelude::*;
+use bevy_replicon::prelude::Replicated;
 use rand::prelude::*;
-use unfoundation_core::random_seed;
+use unaudiospatial_core::emitter::AudioEmitter;
+use uncommon_app_core::random_seed;
 use ungear_core::components::core::{Battery, Electronic};
 use ungear_core::components::playergear::PlayerGear;
-use ungearitems_core::gear_details::GearDetails;
+use ungear_core::resources::spawner::GearSpawnerRegistry;
+use ungear_core::types::gear::kind::GearKind;
+use ungearitems_core::components::repellentflask::RepellentFlask;
+use ungearitems_core::events::RequestCraftRepellent;
 use unghost_core::resources::haunt_state::HauntState;
-use uninteraction_core::interaction::{Toggleable, Triggered};
+use uninteraction_core::interaction::Toggleable;
 use unmetrics_core::metrics::SendMetric;
-use unplayer_core::components::{MainPlayer, PlayerInput};
-use unsound_core::emitter::SoundEmitter;
+use unplayer_core::components::MainPlayer;
+use unreplicon_core::network_id::NetworkId;
+use unreplicon_core::ownership::{LocallyOwned, Owner, OwnerId};
 use unspatial_core::position::Position;
 
-use crate::components::flashlight::Flashlight;
-use crate::components::repellentflask::RepellentFlask;
 use crate::metrics;
 
 pub(crate) fn system_electronic_interference(
-    gs_audio: SoundEmitter,
+    gs_audio: AudioEmitter,
     haunt_state: Res<HauntState>,
     mut q_electronic: Query<(&Position, &mut Electronic, &Toggleable)>,
 ) {
@@ -76,89 +80,209 @@ pub(crate) fn system_battery_drain(
     measure.end_ms();
 }
 
-/// Applies gear state from `PlayerInput.target_*_hand` to gear components.
-/// Only runs for non-MainPlayer entities (remote players on the host).
-/// The client sends its gear state every frame; the host copies it here.
-pub(crate) fn system_apply_gear_intent_from_input(
-    mut commands: Commands,
-    q_players: Query<(&PlayerGear, &PlayerInput), Without<MainPlayer>>,
-    mut q_toggleable: Query<&mut Toggleable>,
-    mut q_flashlight: Query<(&mut Flashlight, &Battery)>,
-    mut q_sage: Query<&mut ungearitems_core::components::sage::SageBundleData>,
+/// Authority-side handler for `RequestCraftRepellent` emitted by `untruck-plugin`.
+///
+/// Finds or creates a `RepellentFlask` in the local player's gear and fills it with the
+/// requested ghost type's repellent. Mirrors the logic previously in
+/// `untruck-plugin::craft_repellent`.
+pub(crate) fn handle_craft_repellent_request(
+    mut ev_craft: MessageReader<RequestCraftRepellent>,
+    mut q_gear: Query<&mut PlayerGear, With<MainPlayer>>,
+    q_player_gear_entities: Query<(Entity, Has<MainPlayer>, Option<&Owner>), With<PlayerGear>>,
+    gear_registry: Res<GearSpawnerRegistry>,
     mut q_repellent: Query<&mut RepellentFlask>,
+    q_gearkind: Query<&GearKind>,
+    mut commands: Commands,
 ) {
-    for (pg, pi) in q_players.iter() {
-        // Right hand — apply full state (not just on click)
-        if let Some((on, details)) = &pi.target_right_hand
-            && let Some(entity) = pg.right_hand
-        {
-            if let Ok(mut toggle) = q_toggleable.get_mut(entity) {
-                toggle.is_on = *on;
-            }
-            match details {
-                GearDetails::Flashlight(status) => {
-                    if let Ok((mut flashlight, battery)) = q_flashlight.get_mut(entity) {
-                        if flashlight.can_enable_status(status.clone(), battery.level) {
-                            flashlight.status = status.clone();
-                        } else {
-                            flashlight.status =
-                                ungearitems_core::components::flashlight::FlashlightStatus::Off;
-                        }
-                        commands.entity(entity).remove::<Triggered>();
-                    }
+    let events: Vec<RequestCraftRepellent> = ev_craft.read().cloned().collect();
+    if events.is_empty() {
+        return;
+    }
+
+    debug!(
+        "REPELLENT: authority craft handler received {} request(s)",
+        events.len()
+    );
+
+    let Ok(mut p_gear) = q_gear.single_mut() else {
+        let candidates: Vec<(Entity, bool, Option<OwnerId>)> = q_player_gear_entities
+            .iter()
+            .map(|(entity, is_main_player, owner)| {
+                (entity, is_main_player, owner.map(|owner| owner.0))
+            })
+            .collect();
+        warn!(
+            "REPELLENT: craft handler received {} request(s) but could not resolve a unique MainPlayer PlayerGear; candidates={:?}",
+            events.len(),
+            candidates
+        );
+        return;
+    };
+
+    for ev in events {
+        let ghost_type = ev.ghost_type;
+
+        debug!(
+            "REPELLENT: processing craft request ghost_type={:?} with gear state left={:?} right={:?} inventory={:?}",
+            ghost_type, p_gear.left_hand, p_gear.right_hand, p_gear.inventory
+        );
+
+        // 1) Find an existing RepellentFlask in any slot.
+        let mut flask_entity: Option<Entity> = None;
+
+        if let Some(e) = p_gear.right_hand {
+            match q_gearkind.get(e) {
+                Ok(kind) if *kind == GearKind::RepellentFlask => {
+                    debug!(
+                        "REPELLENT: found existing flask in right hand entity {:?}",
+                        e
+                    );
+                    flask_entity = Some(e);
                 }
-                GearDetails::Sage { is_active, .. } => {
-                    if let Ok(mut sage) = q_sage.get_mut(entity) {
-                        if *is_active && !sage.is_active && !sage.consumed {
-                            sage.is_active = true;
-                        }
-                        commands.entity(entity).remove::<Triggered>();
-                    }
+                Ok(kind) => {
+                    debug!(
+                        "REPELLENT: right hand entity {:?} is {:?}, not RepellentFlask",
+                        e, kind
+                    );
                 }
-                GearDetails::RepellentFlask { active, .. } => {
-                    if let Ok(mut repellent) = q_repellent.get_mut(entity) {
-                        repellent.active = *active;
-                        commands.entity(entity).remove::<Triggered>();
-                    }
+                Err(err) => {
+                    warn!(
+                        "REPELLENT: failed to read GearKind for right hand entity {:?}: {}",
+                        e, err
+                    );
                 }
-                _ => {}
-            }
-        }
-        // Left hand — apply full state (not just on click)
-        if let Some((on, details)) = &pi.target_left_hand
-            && let Some(entity) = pg.left_hand
-        {
-            if let Ok(mut toggle) = q_toggleable.get_mut(entity) {
-                toggle.is_on = *on;
-            }
-            match details {
-                GearDetails::Flashlight(status) => {
-                    if let Ok((mut flashlight, battery)) = q_flashlight.get_mut(entity) {
-                        if flashlight.can_enable_status(status.clone(), battery.level) {
-                            flashlight.status = status.clone();
-                        } else {
-                            flashlight.status =
-                                ungearitems_core::components::flashlight::FlashlightStatus::Off;
-                        }
-                        commands.entity(entity).remove::<Triggered>();
-                    }
-                }
-                GearDetails::Sage { is_active, .. } => {
-                    if let Ok(mut sage) = q_sage.get_mut(entity) {
-                        if *is_active && !sage.is_active && !sage.consumed {
-                            sage.is_active = true;
-                        }
-                        commands.entity(entity).remove::<Triggered>();
-                    }
-                }
-                GearDetails::RepellentFlask { active, .. } => {
-                    if let Ok(mut repellent) = q_repellent.get_mut(entity) {
-                        repellent.active = *active;
-                        commands.entity(entity).remove::<Triggered>();
-                    }
-                }
-                _ => {}
             }
         }
+
+        if flask_entity.is_none()
+            && let Some(e) = p_gear.left_hand
+        {
+            match q_gearkind.get(e) {
+                Ok(kind) if *kind == GearKind::RepellentFlask => {
+                    debug!(
+                        "REPELLENT: found existing flask in left hand entity {:?}",
+                        e
+                    );
+                    flask_entity = Some(e);
+                }
+                Ok(kind) => {
+                    debug!(
+                        "REPELLENT: left hand entity {:?} is {:?}, not RepellentFlask",
+                        e, kind
+                    );
+                }
+                Err(err) => {
+                    warn!(
+                        "REPELLENT: failed to read GearKind for left hand entity {:?}: {}",
+                        e, err
+                    );
+                }
+            }
+        }
+
+        if flask_entity.is_none() {
+            for &e in &p_gear.inventory {
+                match q_gearkind.get(e) {
+                    Ok(kind) if *kind == GearKind::RepellentFlask => {
+                        debug!(
+                            "REPELLENT: found existing flask in inventory entity {:?}",
+                            e
+                        );
+                        flask_entity = Some(e);
+                        break;
+                    }
+                    Ok(kind) => {
+                        debug!(
+                            "REPELLENT: inventory entity {:?} is {:?}, not RepellentFlask",
+                            e, kind
+                        );
+                    }
+                    Err(err) => {
+                        warn!(
+                            "REPELLENT: failed to read GearKind for inventory entity {:?}: {}",
+                            e, err
+                        );
+                    }
+                }
+            }
+        }
+
+        // 2) If none found, spawn a new flask and place it in the right hand.
+        let is_new = flask_entity.is_none();
+        if is_new {
+            let entity = gear_registry.spawn(&mut commands, GearKind::RepellentFlask);
+            let rng_val = random_seed::heavy_rng_seed();
+            let net_id = NetworkId(rng_val.max(1000));
+
+            debug!(
+                "REPELLENT: spawning new RepellentFlask entity {:?} net_id={:?}",
+                entity, net_id
+            );
+
+            commands.entity(entity).insert((
+                net_id,
+                Replicated,
+                Owner(OwnerId::Server),
+                LocallyOwned,
+            ));
+
+            // Put in right hand, moving old item to inventory or despawning if full.
+            if let Some(old_rh) = p_gear.right_hand.take() {
+                if p_gear.inventory.len() < 2 {
+                    debug!(
+                        "REPELLENT: moving existing right hand entity {:?} into inventory to make room for new flask",
+                        old_rh
+                    );
+                    p_gear.inventory.push(old_rh);
+                } else {
+                    warn!(
+                        "REPELLENT: inventory full while crafting; despawning previous right hand entity {:?} to make room for new flask",
+                        old_rh
+                    );
+                    commands.entity(old_rh).despawn();
+                }
+            }
+            p_gear.right_hand = Some(entity);
+            flask_entity = Some(entity);
+        }
+
+        // 3) Fill the flask.
+        let Some(entity) = flask_entity else {
+            error!(
+                "handle_craft_repellent_request: flask_entity is None after search and spawn — should be unreachable"
+            );
+            continue;
+        };
+
+        if is_new {
+            // Insert the desired state directly; the entity is too new for the query.
+            debug!(
+                "REPELLENT: inserting freshly crafted flask state on new entity {:?} ghost_type={:?}",
+                entity, ghost_type
+            );
+            commands.entity(entity).insert(RepellentFlask {
+                liquid_content: Some(ghost_type),
+                qty: RepellentFlask::MAX_QTY,
+                active: false,
+            });
+        } else if let Ok(mut flask) = q_repellent.get_mut(entity) {
+            debug!(
+                "REPELLENT: refilling existing flask entity {:?} with ghost_type={:?}",
+                entity, ghost_type
+            );
+            flask.liquid_content = Some(ghost_type);
+            flask.qty = RepellentFlask::MAX_QTY;
+            flask.active = false;
+        } else {
+            error!(
+                "handle_craft_repellent_request: Failed to get RepellentFlask on entity {:?}",
+                entity
+            );
+        }
+
+        debug!(
+            "REPELLENT: finished craft request ghost_type={:?} resulting gear state left={:?} right={:?} inventory={:?}",
+            ghost_type, p_gear.left_hand, p_gear.right_hand, p_gear.inventory
+        );
     }
 }

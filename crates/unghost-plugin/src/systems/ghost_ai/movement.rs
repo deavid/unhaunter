@@ -1,29 +1,25 @@
-use bevy::color::palettes::css;
 use bevy::prelude::*;
+use bevy_replicon::prelude::Replicated;
 use rand::prelude::*;
-use unbehavior::roomdb::RoomTopology;
-use unboard_core::components::mapcolor::MapColor;
 use unboard_core::resources::board_topology::{BoardCollisionField, BoardTopology};
+use unboard_core::resources::roomdb::RoomTopology;
+use uncommon_app_core::random_seed;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
-use unfoundation_core::random_seed;
-use ungearitems_core::components::salt::{SaltyTrace, SaltyTraceTimer, UVReactive};
-use unghost_core::components::ghost_influence::{GhostInfluence, InfluenceType};
-use unghost_core::components::ghost_sprite::GhostSprite;
+use undifficulty_core::difficulty_settings::DifficultySettings;
+use ungearitems_core::components::salt::SaltyTrace;
+use unghost_core::components::logic::ghost_death::GhostDeathSignal;
+use unghost_core::components::logic::ghost_influence::{GhostInfluence, InfluenceType};
+use unghost_core::components::logic::ghost_sprite::GhostSprite;
 use unghost_core::resources::object_interaction::ObjectInteractionConfig;
 use unmetrics_core::metrics::SendMetric;
-use unplayer_core::components::{
-    Hiding, PlayerDisconnected, PlayerInactive, PlayerSpectating, PlayerSprite,
-};
-use unrender_std::components::game::GameSprite;
-use unrender_std::components::sprite_layer::SpriteLayer;
+use unmission_core::summary::SummaryData;
+use unplayer_core::components::PlayerTag;
+use unplayer_core::components::{Hiding, PlayerDisconnected, PlayerInactive, PlayerSpectating};
 use unspatial_core::boardposition::BoardPosition;
-use unspatial_core::perspective;
 use unspatial_core::position::Position;
-use unsummary_core::summary::SummaryData;
-use untags_core::tags::PlayerTag;
 use untruck_core::components::in_truck::InTruck;
+use unvitals_core::components::PlayerVitals;
 
-use crate::components::fade_out::FadeOut;
 use crate::metrics::GHOST_MOVEMENT;
 
 // Constants for movement penalties
@@ -41,11 +37,11 @@ pub(crate) fn ghost_movement(
         (
             Without<PlayerTag>,
             Without<GhostInfluence>,
-            Without<FadeOut>,
+            Without<GhostDeathSignal>,
         ),
     >,
     qp: Query<
-        (&Position, &PlayerSprite, Option<&Hiding>),
+        (&Position, &PlayerVitals, Option<&Hiding>),
         (
             With<PlayerTag>,
             Without<PlayerSpectating>,
@@ -77,6 +73,7 @@ pub(crate) fn ghost_movement(
 
     let mut rng = random_seed::rng();
     let dt = time.delta_secs() * 60.0;
+    let current_secs = time.elapsed_secs_f64();
     for (mut ghost, mut pos, entity) in q.iter_mut() {
         if let Some(target_point) = ghost.target_point {
             let mut delta = target_point.delta(*pos);
@@ -108,9 +105,9 @@ pub(crate) fn ghost_movement(
                         delta.dy /= (dlen + 1.5) / 4.0;
                         delta.dz /= (dlen + 1.5) / 4.0;
                     }
-                    pos.x += delta.dx / 70.0 * dt * difficulty.0.ghost_hunting_aggression;
-                    pos.y += delta.dy / 70.0 * dt * difficulty.0.ghost_hunting_aggression;
-                    pos.z += delta.dz / 10.0 * dt * difficulty.0.ghost_hunting_aggression;
+                    pos.x += delta.dx / 70.0 * dt * difficulty.0.ghost_hunting_aggression();
+                    pos.y += delta.dy / 70.0 * dt * difficulty.0.ghost_hunting_aggression();
+                    pos.z += delta.dz / 10.0 * dt * difficulty.0.ghost_hunting_aggression();
                     ghost.hunting -= dt / 60.0;
                 }
                 if ghost.hunting < 0.0 {
@@ -125,9 +122,9 @@ pub(crate) fn ghost_movement(
                     info!("Hunt finished");
                 }
             } else {
-                pos.x += delta.dx / 200.0 * dt * difficulty.0.ghost_speed;
-                pos.y += delta.dy / 200.0 * dt * difficulty.0.ghost_speed;
-                pos.z += delta.dz / 20.0 * dt * difficulty.0.ghost_speed;
+                pos.x += delta.dx / 200.0 * dt * difficulty.0.ghost_speed();
+                pos.y += delta.dy / 200.0 * dt * difficulty.0.ghost_speed();
+                pos.z += delta.dz / 20.0 * dt * difficulty.0.ghost_speed();
             }
             pos.z = pos.z.clamp(0.0, (bf.map_size.2 - 1) as f32);
             if dlen < 0.5 {
@@ -169,9 +166,9 @@ pub(crate) fn ghost_movement(
             {
                 let player_pos_l: Vec<(&Position, bool)> = qp
                     .iter()
-                    .filter(|(_, p, _)| p.health > 0.0)
+                    .filter(|(_, v, _)| v.health > 0.0)
                     .map(
-                        |(pos, _, hiding): (&Position, &PlayerSprite, Option<&Hiding>)| {
+                        |(pos, _, hiding): (&Position, &PlayerVitals, Option<&Hiding>)| {
                             (pos, hiding.is_some())
                         },
                     )
@@ -233,7 +230,7 @@ pub(crate) fn ghost_movement(
                     let mut score = 1.0; // Base score
                     score +=
                         calculate_object_influence_score(candidate_dest, &object_query, &config)
-                            / difficulty.0.ghost_attraction_to_breach.max(0.1); // Scale object influence
+                            / difficulty.0.ghost_attraction_to_breach().max(0.1); // Scale object influence
                     let penalty = 1.0
                         + calculate_movement_penalties(
                             candidate_dest,
@@ -303,17 +300,11 @@ pub(crate) fn ghost_movement(
             if let Some(breach) = ghost.breach_id {
                 commands
                     .entity(breach)
-                    .insert(FadeOut::new(5.0))
-                    .insert(MapColor {
-                        color: Color::WHITE.with_alpha(1.0),
-                    });
+                    .insert(GhostDeathSignal::new(current_secs, 5.0));
             }
             commands
                 .entity(entity)
-                .insert(FadeOut::new(5.0))
-                .insert(MapColor {
-                    color: Color::WHITE.with_alpha(1.0),
-                });
+                .insert(GhostDeathSignal::new(current_secs, 5.0));
         }
     }
     measure.end_ms();
@@ -379,35 +370,7 @@ fn calculate_movement_penalties(
     penalty_score
 }
 
-/// Spawns a `SaltyTrace` entity at the given `tile_position`.
-pub(crate) fn spawn_salty_trace(
-    commands: &mut Commands,
-    asset_server: &Res<AssetServer>,
-    tile_position: BoardPosition,
-) {
-    let mut pos = tile_position.to_position();
-    let mut rng = random_seed::rng();
-    pos.x += rng.random_range(-0.2..0.2);
-    pos.y += rng.random_range(-0.2..0.2);
-    pos.z += rng.random_range(-0.05..0.05); // Add small Z variation for traces
-    commands
-        .spawn(Sprite {
-            image: asset_server.load("img/salt_particle.png"),
-            color: css::DARK_GRAY.with_alpha(0.5).into(),
-            custom_size: Some(Vec2::new(8.0, 8.0)),
-            ..default()
-        })
-        .insert(
-            Transform::from_translation(perspective::to_screen_coord(pos))
-                .with_scale(Vec3::new(0.5, 0.5, 0.5)),
-        )
-        .insert(pos)
-        .insert(SaltyTrace)
-        .insert(UVReactive(1.0))
-        .insert(SaltyTraceTimer(Timer::from_seconds(600.0, TimerMode::Once)))
-        .insert(MapColor {
-            color: css::DARK_GRAY.with_alpha(0.5).into(),
-        })
-        .insert(GameSprite)
-        .insert(SpriteLayer::default());
+/// Spawns a shared salty-trace skeleton at the given tile.
+pub(crate) fn spawn_salty_trace(commands: &mut Commands, tile_position: BoardPosition) {
+    commands.spawn((SaltyTrace, tile_position.to_position(), Replicated));
 }

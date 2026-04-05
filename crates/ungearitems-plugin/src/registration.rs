@@ -1,24 +1,28 @@
 use bevy::prelude::*;
-use unbehavior::components::{Collision, InteractableByGhost};
-use unfoundation_core::types::gear::EquipmentPosition;
-use unfoundation_core::types::light::LightType;
+use bevy_replicon::prelude::AppMarkerExt;
+use bevy_replicon::prelude::AppRuleExt;
+use unbehavior_core::components::{Collision, InteractableByGhost};
 use ungear_core::components::core::{
     Battery, Electronic, EvidenceSensor, GearSprite, Handheld, ItemDescription, ItemName,
     PerceivedClarity, StatusText,
 };
 use ungear_core::resources::spawner::{GearMetadata, GearSpawnerRegistry};
+use ungear_core::types::gear::equipment::EquipmentPosition;
 use ungear_core::types::gear::kind::GearKind;
 use ungear_core::types::gear::sprite_id::GearSpriteID;
 use ungearitems_core::components::flashlight::{Flashlight, FlashlightSkin};
 use ungearitems_core::components::quartz::{QuartzStoneData, QuartzStoneSkin};
 use ungearitems_core::components::recorder::Recorder;
 use ungearitems_core::components::sage::{SageBundleData, SageBundleSkin};
-use ungearitems_core::components::salt::SaltData;
+use ungearitems_core::components::salt::{SaltData, SaltPile, SaltyTrace};
 use ungearitems_core::components::thermometer::Thermometer;
-use unghost_core::types::evidence::Evidence;
 use uninteraction_core::interaction::Toggleable;
-use unrender_std::components::light::LightEmitter;
-use untypes_core::roles::AuthorityRole;
+use uninvestigation_core::evidence::Evidence;
+use unlight_core::components::LightEmitter;
+use unlight_core::types::light_type::LightType;
+use unreplicon_core::noop::{noop_remove, noop_write};
+use unreplicon_core::ownership::LocallyOwned;
+use unreplicon_core::resources::AuthorityRole;
 
 use crate::components::compass::Compass;
 use crate::components::emfmeter::EMFMeter;
@@ -35,6 +39,23 @@ use crate::components::uvtorch::{UVTorch, UVTorchSkin};
 use crate::components::videocam::Videocam;
 
 pub(crate) fn register_all(app: &mut App) {
+    app.replicate::<Flashlight>();
+    app.replicate::<UVTorch>();
+    app.replicate::<RedTorch>();
+    app.replicate::<RepellentFlask>();
+    app.replicate::<SaltData>();
+    app.replicate::<SaltPile>();
+    app.replicate::<SaltyTrace>();
+    app.replicate::<SageBundleData>();
+    app.replicate::<QuartzStoneData>();
+    app.set_marker_fns::<LocallyOwned, Flashlight>(noop_write::<Flashlight>, noop_remove);
+    app.set_marker_fns::<LocallyOwned, UVTorch>(noop_write::<UVTorch>, noop_remove);
+    app.set_marker_fns::<LocallyOwned, RedTorch>(noop_write::<RedTorch>, noop_remove);
+    app.set_marker_fns::<LocallyOwned, RepellentFlask>(noop_write::<RepellentFlask>, noop_remove);
+    app.set_marker_fns::<LocallyOwned, SaltData>(noop_write::<SaltData>, noop_remove);
+    app.set_marker_fns::<LocallyOwned, SageBundleData>(noop_write::<SageBundleData>, noop_remove);
+    app.set_marker_fns::<LocallyOwned, QuartzStoneData>(noop_write::<QuartzStoneData>, noop_remove);
+
     let is_authority = app.world().get_resource::<AuthorityRole>().is_some();
     let mut registry = app.world_mut().resource_mut::<GearSpawnerRegistry>();
 
@@ -70,7 +91,7 @@ pub(crate) fn register_all(app: &mut App) {
             cmd.insert(EquipmentPosition::Stowed);
             cmd.insert(InteractableByGhost);
             cmd.insert(Collision);
-            cmd.insert(Flashlight::default());
+            cmd.insert_if_new(Flashlight::default());
             if !is_authority {
                 cmd.insert(FlashlightSkin::default());
             }
@@ -256,7 +277,7 @@ pub(crate) fn register_all(app: &mut App) {
             cmd.insert(EquipmentPosition::Stowed);
             cmd.insert(InteractableByGhost);
             cmd.insert(Collision);
-            cmd.insert(UVTorch::default());
+            cmd.insert_if_new(UVTorch::default());
             if !is_authority {
                 cmd.insert(UVTorchSkin::default());
             }
@@ -391,7 +412,7 @@ pub(crate) fn register_all(app: &mut App) {
             cmd.insert(EquipmentPosition::Stowed);
             cmd.insert(InteractableByGhost);
             cmd.insert(Collision);
-            cmd.insert(RedTorch::default());
+            cmd.insert_if_new(RedTorch::default());
             if !is_authority {
                 cmd.insert(RedTorchSkin::default());
             }
@@ -574,7 +595,7 @@ pub(crate) fn register_all(app: &mut App) {
             cmd.insert(EquipmentPosition::Stowed);
             cmd.insert(InteractableByGhost);
             cmd.insert(Collision);
-            cmd.insert(RepellentFlask::default());
+            cmd.insert_if_new(RepellentFlask::default());
         },
     );
 
@@ -594,7 +615,7 @@ pub(crate) fn register_all(app: &mut App) {
             cmd.insert(EquipmentPosition::Stowed);
             cmd.insert(InteractableByGhost);
             cmd.insert(Collision);
-            cmd.insert(QuartzStoneData::default());
+            cmd.insert_if_new(QuartzStoneData::default());
             if !is_authority {
                 cmd.insert(QuartzStoneSkin::default());
             }
@@ -617,7 +638,7 @@ pub(crate) fn register_all(app: &mut App) {
             cmd.insert(EquipmentPosition::Stowed);
             cmd.insert(InteractableByGhost);
             cmd.insert(Collision);
-            cmd.insert(SaltData::default());
+            cmd.insert_if_new(SaltData::default());
         },
     );
 
@@ -637,7 +658,7 @@ pub(crate) fn register_all(app: &mut App) {
             cmd.insert(EquipmentPosition::Stowed);
             cmd.insert(InteractableByGhost);
             cmd.insert(Collision);
-            cmd.insert(SageBundleData::default());
+            cmd.insert_if_new(SageBundleData::default());
             if !is_authority {
                 cmd.insert(SageBundleSkin::new());
             }

@@ -1,4 +1,4 @@
 pub(crate) mod animation;
-pub(crate) mod board_sync;
-pub(crate) mod hydration;
 pub(crate) mod lerp;
+pub(crate) mod pre_mesh_hydration;
+pub(crate) mod tile_visual_hydration;

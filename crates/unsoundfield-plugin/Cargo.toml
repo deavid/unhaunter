@@ -1,0 +1,23 @@
+[package]
+name = "unsoundfield-plugin"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+repository.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+uncommon-states-core = { workspace = true }
+unsoundfield-core = { workspace = true }
+unspatial-core = { workspace = true }
+uncommon-app-core = { workspace = true }
+unboard-core = { workspace = true }
+unmetrics-core = { workspace = true }
+unmission-core = { workspace = true }
+
+bevy = { workspace = true }
+rand = { workspace = true }

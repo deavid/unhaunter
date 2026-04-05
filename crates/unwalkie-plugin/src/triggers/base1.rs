@@ -1,12 +1,12 @@
 use bevy::{prelude::*, time::Stopwatch};
-use unbehavior::roomdb::RoomTopology;
+use unboard_core::resources::roomdb::RoomTopology;
+use uncommon_states_core::UIContextState;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use ungear_core::components::playergear::PlayerGear;
 use ungear_core::types::gear::kind::GearKind;
-use unghost_core::components::ghost_sprite::GhostSprite;
+use unghost_core::resources::signals::GhostHuntSignals;
 use unplayer_core::components::MainPlayer;
 use unspatial_core::position::Position;
-use untypes_core::states::{AppState, GameState};
 use unwalkie_core::events::walkie_types::WalkieEvent;
 use unwalkie_core::resources::WalkiePlay;
 
@@ -18,11 +18,10 @@ fn player_forgot_equipment(
     qp: Query<(&Position, &PlayerGear), With<MainPlayer>>,
     room_topology: Res<RoomTopology>,
     mut stopwatch: Local<Stopwatch>,
-    app_state: Res<State<AppState>>,
-    _game_state: Res<State<GameState>>,
+    app_state: Res<State<UIContextState>>,
     time: Res<Time>,
 ) {
-    if app_state.get() != &AppState::InGame {
+    if app_state.get() != &UIContextState::InGame {
         // We want to play this only when the player is in the game.
         stopwatch.reset();
         return;
@@ -72,11 +71,11 @@ fn ghost_near_hunt(
     qp: Query<(&Position, &PlayerGear), With<MainPlayer>>,
     room_topology: Res<RoomTopology>,
     difficulty: Res<CurrentDifficulty>,
-    q_ghost: Query<&GhostSprite>,
+    hunt_signals: Res<GhostHuntSignals>,
     q_gear: Query<&GearKind>,
     time: Res<Time>,
 ) {
-    if difficulty.0.tutorial_chapter.is_none() {
+    if !difficulty.0.is_tutorial_difficulty() {
         // Not in tutorial mode, no need to tell the player.
         return;
     }
@@ -105,14 +104,9 @@ fn ghost_near_hunt(
             // Player is not inside the location, no need to tell them.
             continue;
         }
-        for ghost in q_ghost.iter() {
-            if (ghost.rage > ghost.rage_limit * 0.8)
-                && !ghost.hunt_warning_active
-                && !ghost.hunt_target
-            {
-                walkie_play.set(WalkieEvent::GhostNearHunt, time.elapsed_secs_f64());
-                return;
-            }
+        if hunt_signals.any_near_hunt_without_warning {
+            walkie_play.set(WalkieEvent::GhostNearHunt, time.elapsed_secs_f64());
+            return;
         }
     }
 }

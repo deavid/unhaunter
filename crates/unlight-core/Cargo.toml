@@ -11,9 +11,9 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
-unfoundation-core = { path = "../unfoundation-core" }
-unspatial-core = { path = "../unspatial-core" }
-unbehavior = { path = "../unbehavior" }
+unspatial-core = { workspace = true }
+unbehavior-core = { workspace = true }
 bevy = { workspace = true }
 bevy_platform = { workspace = true }
 ndarray = { workspace = true }
+serde = { workspace = true }

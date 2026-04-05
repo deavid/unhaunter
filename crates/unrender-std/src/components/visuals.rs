@@ -1,86 +1,4 @@
 use bevy::prelude::*;
-use serde::{Deserialize, Serialize};
-use unreplicon_core::network_id::NetworkId;
-
-/// Component that controls how an entity reacts to general lighting and exposure.
-#[derive(Component, Debug, Clone, Copy)]
-pub struct LightSensitive {
-    /// Multiplier for the calculated relative exposure (default: 1.0).
-    pub exposure_factor: f32,
-    /// Constant bias added to exposure (default: 0.0).
-    pub bias: f32,
-}
-
-impl Default for LightSensitive {
-    fn default() -> Self {
-        Self {
-            exposure_factor: 1.0,
-            bias: 0.0,
-        }
-    }
-}
-
-/// Component that stores the upscale factor of the asset (e.g., 3.0 for zoom03x).
-/// Used to downscale the Transform so the object maintains its intended size.
-#[derive(Component, Debug, Clone, Copy, Reflect)]
-pub struct ResolutionFactor(pub f32);
-
-impl Default for ResolutionFactor {
-    fn default() -> Self {
-        Self(1.0)
-    }
-}
-
-impl ResolutionFactor {
-    pub fn ratio(&self) -> f32 {
-        1.0 / self.0
-    }
-}
-
-/// Component that gives the renderer information about how to render the ghost implementation.
-#[derive(Component, Debug, Clone, Copy, Reflect, Default, Serialize, Deserialize)]
-#[reflect(Component, Default)]
-pub struct SpectralClarity {
-    pub uv: f32,
-    pub rl: f32,
-    pub alpha: f32,
-}
-
-/// Component for entities that react to Ultraviolet light (evidence/fluorescence).
-#[derive(Component, Debug, Clone, Copy)]
-pub struct UltravioletSensitive {
-    /// How much the UV light affects the brightness (fluorescence).
-    pub intensity: f32,
-    /// How much the UV light shifts the color towards a specific tint.
-    pub color_shift: f32,
-}
-
-impl Default for UltravioletSensitive {
-    fn default() -> Self {
-        Self {
-            intensity: 1.0,
-            color_shift: 0.0,
-        }
-    }
-}
-
-/// Component for entities that react to Infrared light (Ghost Orbs, NVG).
-#[derive(Component, Debug, Clone, Copy)]
-pub struct InfraredSensitive {
-    /// Multiplier for infrared light reception.
-    pub intensity: f32,
-    /// If true, the entity is only visible via infrared/NVG.
-    pub thresholds: Option<f32>,
-}
-
-impl Default for InfraredSensitive {
-    fn default() -> Self {
-        Self {
-            intensity: 1.0,
-            thresholds: None,
-        }
-    }
-}
 
 /// Component for entities that should oscillate or flicker their alpha/brightness.
 #[derive(Component, Debug, Clone, Copy)]
@@ -148,10 +66,10 @@ pub struct Ethereal {
     pub warning_active: bool,
     /// Intensity of the warning effect (0.0 to 1.0).
     pub warning_intensity: f32,
-    /// True if the entity is currently targeting something.
-    pub hunt_target: bool,
-    /// Recovery or calm time remaining.
-    pub calm_time_secs: f32,
+    /// True if the entity should render its full threat state.
+    pub threat_active: bool,
+    /// Presentation-only blending factor for threat coloring.
+    pub threat_calm_mix: f32,
     /// Visual impact from being "hit" by something (e.g., repellent).
     pub hit_delta: f32,
     /// Visual impact from a "miss" check.
@@ -166,50 +84,12 @@ impl Default for Ethereal {
             stability: 1.0,
             warning_active: false,
             warning_intensity: 0.0,
-            hunt_target: false,
-            calm_time_secs: 0.0,
+            threat_active: false,
+            threat_calm_mix: 0.0,
             hit_delta: 0.0,
             miss_delta: 0.0,
         }
     }
-}
-
-/// Component that identifies an entity as a light viewer (usually the player's eyes).
-#[derive(Component, Clone, Copy, Debug, Reflect)]
-pub struct Viewer {
-    pub id: NetworkId,
-    pub health: f32,
-    pub sanity: f32,
-}
-
-impl Default for Viewer {
-    fn default() -> Self {
-        Self {
-            id: NetworkId(0),
-            health: 100.0,
-            sanity: 100.0,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Reflect, Default)]
-pub enum SpectralInfluenceType {
-    #[default]
-    Attractive,
-    Repulsive,
-}
-
-/// Component for entities that have a "spectral signature" that reacts to non-visible light (UV/IR).
-#[derive(Component, Debug, Clone, Copy, PartialEq, Default, Reflect)]
-pub struct SpectralInfluence {
-    pub influence_type: SpectralInfluenceType,
-    pub charge_value: f32,
-    /// Persistence of UV light exposure (0.0 to 1.0+)
-    pub uv_charge: f32,
-    /// Persistence of Red light exposure (0.0 to 1.0+)
-    pub red_charge: f32,
-    /// Persistence of Infrared light exposure (0.0 to 1.0+)
-    pub ir_charge: f32,
 }
 
 /// Component for solid entities that should cast shadows or have standard responsive lighting.

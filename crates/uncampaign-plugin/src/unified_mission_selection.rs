@@ -14,18 +14,22 @@
 //!   * Custom: Main Menu -> Difficulty Selection -> Mission Selection -> Game
 //! - Proper UI mapping between list items and the original maps collection
 
+use crate::assets::CampaignAssets;
 use crate::badge_utils::BadgeUtils;
 use bevy::picking::Pickable;
 use bevy::prelude::*;
 use bevy::ui::ComputedNode;
 use bevy::ui::ScrollPosition;
 use bevy_persistent::Persistent;
-use unassets_core::resources::maps::Maps;
+use uncommon_app_core::platform::plt::FONT_SCALE;
+use uncommon_states_core::UIContextState;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use undifficulty_core::difficulty_settings::DifficultySettings;
-use unfoundation_core::colors;
-use unfoundation_core::platform::plt::FONT_SCALE;
+use unmaphub_core::states::MapHubState;
 use unmapload_core::events::loadlevel::LoadLevelEvent;
+use unmenu_core::assets::MenuAssets;
+use unmenu_core::colors as foundation_colors;
+use unmenu_core::colors;
 use unmenu_core::components::MenuMouseTracker;
 use unmenu_core::events::KeyboardNavigate;
 use unmenu_core::mission_select::{CurrentMissionSelectMode, MissionSelectMode};
@@ -36,8 +40,7 @@ use unmenu_core::{
     events::{MenuEscapeEvent, MenuItemClicked},
     scrollbar, templates,
 };
-use untypes_core::states::{AppState, MapHubState};
-use unui_core::assets::UiAssets;
+use untmxmap_core::resources::maps::Maps;
 
 /// Marker component for the unified Mission Select UI root node
 #[derive(Component)]
@@ -71,8 +74,8 @@ pub(crate) struct InitialScrollTarget(Option<usize>);
 pub(crate) fn app_setup(app: &mut App) {
     app.init_resource::<UIMissionMapping>()
         .init_resource::<InitialScrollTarget>()
-        .add_systems(OnEnter(AppState::MissionSelect), setup_ui)
-        .add_systems(OnExit(AppState::MissionSelect), cleanup_ui)
+        .add_systems(OnEnter(UIContextState::MissionSelect), setup_ui)
+        .add_systems(OnExit(UIContextState::MissionSelect), cleanup_ui)
         .add_systems(
             Update,
             (
@@ -81,7 +84,7 @@ pub(crate) fn app_setup(app: &mut App) {
                 trigger_initial_scroll_if_needed,
             )
                 .chain()
-                .run_if(in_state(AppState::MissionSelect)),
+                .run_if(in_state(UIContextState::MissionSelect)),
         );
 }
 
@@ -111,7 +114,7 @@ fn handle_selection_input(
     mission_select_mode: Res<CurrentMissionSelectMode>,
     mut difficulty_resource: ResMut<CurrentDifficulty>,
     mut ev_load_level: MessageWriter<LoadLevelEvent>,
-    mut next_app_state: ResMut<NextState<AppState>>,
+    mut next_app_state: ResMut<NextState<UIContextState>>,
     mut next_map_hub_state: ResMut<NextState<MapHubState>>,
     mut player_profile: ResMut<Persistent<unprofile_core::profile::PlayerProfileData>>,
     mut q_desc_text: Query<&mut Text, With<MissionDescriptionText>>,
@@ -119,7 +122,7 @@ fn handle_selection_input(
     let mut selected_identifier: Option<usize> = None;
 
     if let Some(click_ev) = ev_menu_clicks.read().last() {
-        if click_ev.state != AppState::MissionSelect {
+        if click_ev.state != UIContextState::MissionSelect {
             warn!(
                 "MenuItemClicked event received in state: {:?}",
                 click_ev.state
@@ -155,7 +158,7 @@ fn handle_selection_input(
 
                 match mission_select_mode.0 {
                     MissionSelectMode::Campaign => {
-                        difficulty_resource.0 = mission_data.difficulty.as_struct();
+                        difficulty_resource.0 = mission_data.difficulty;
                         info!(
                             "Setting difficulty for mission: {:?} (Mode: Campaign)",
                             mission_data.difficulty
@@ -164,7 +167,7 @@ fn handle_selection_input(
                     MissionSelectMode::Custom => {
                         info!(
                             "Using pre-selected difficulty for mission: {:?} (Mode: Custom)",
-                            difficulty_resource.0.difficulty_name
+                            difficulty_resource.0.difficulty_name()
                         );
                     }
                 }
@@ -189,7 +192,7 @@ fn handle_selection_input(
                     map_filepath: mission_data.map_filepath.clone(),
                 });
                 // SP-5: exit to InGame is handled by SimulationState observer in unreplicon-plugin.
-                next_app_state.set(AppState::MissionLoading);
+                next_app_state.set(UIContextState::MissionLoading);
                 return;
             }
             _ => {}
@@ -199,11 +202,11 @@ fn handle_selection_input(
     if go_back {
         match mission_select_mode.0 {
             MissionSelectMode::Campaign => {
-                next_app_state.set(AppState::MainMenu);
+                next_app_state.set(UIContextState::MainMenu);
                 info!("Returning to MainMenu from mission selection.");
             }
             MissionSelectMode::Custom => {
-                next_app_state.set(AppState::MapHub);
+                next_app_state.set(UIContextState::MapHub);
                 next_map_hub_state.set(MapHubState::DifficultySelection);
                 info!("Returning to DifficultySelection from mission selection.");
             }
@@ -212,22 +215,19 @@ fn handle_selection_input(
 }
 
 fn format_mission_details(
-    m: &unassets_core::types::mission_data::MissionData,
+    m: &untmxmap_core::types::mission_data::TmxMissionData,
     mode: MissionSelectMode,
     dif: &CurrentDifficulty,
 ) -> (String, String) {
     let (dname, dmult, prefix) = match mode {
-        MissionSelectMode::Campaign => {
-            let d = m.difficulty.as_struct();
-            (
-                d.difficulty_name,
-                d.difficulty_score_multiplier,
-                "Difficulty",
-            )
-        }
+        MissionSelectMode::Campaign => (
+            m.difficulty.difficulty_name().to_string(),
+            m.difficulty.difficulty_score_multiplier(),
+            "Difficulty",
+        ),
         MissionSelectMode::Custom => (
-            dif.0.difficulty_name.clone(),
-            dif.0.difficulty_score_multiplier,
+            dif.0.difficulty_name().to_string(),
+            dif.0.difficulty_score_multiplier(),
             "Challenge",
         ),
     };
@@ -286,8 +286,8 @@ pub(crate) fn update_mission_selection(
 }
 
 fn sort_maps(
-    a: &(usize, &unassets_core::types::root::map::Map),
-    b: &(usize, &unassets_core::types::root::map::Map),
+    a: &(usize, &untmxmap_core::types::root::map::Map),
+    b: &(usize, &untmxmap_core::types::root::map::Map),
 ) -> std::cmp::Ordering {
     a.1.mission_data
         .order
@@ -302,7 +302,7 @@ fn sort_maps(
 }
 
 fn get_most_advanced_affordable_mission_idx(
-    sorted_available_maps: &[(usize, &unassets_core::types::root::map::Map)],
+    sorted_available_maps: &[(usize, &untmxmap_core::types::root::map::Map)],
     player_profile: &unprofile_core::profile::PlayerProfileData,
 ) -> usize {
     sorted_available_maps
@@ -321,7 +321,8 @@ fn get_most_advanced_affordable_mission_idx(
 /// System to set up the unified mission selection UI
 pub(crate) fn setup_ui(
     mut commands: Commands,
-    ui_assets: Res<UiAssets>,
+    menu_assets: Res<MenuAssets>,
+    campaign_assets: Res<CampaignAssets>,
     asset_server: Res<AssetServer>,
     player_profile_resource: Res<Persistent<unprofile_core::profile::PlayerProfileData>>,
     maps_resource: Res<Maps>,
@@ -337,7 +338,7 @@ pub(crate) fn setup_ui(
     commands.spawn(Camera2d).insert(MissionSelectCamera);
 
     let player_level = player_profile_resource.progression.player_level;
-    let mut filtered_maps: Vec<(usize, &unassets_core::types::root::map::Map)> = maps_resource
+    let mut filtered_maps: Vec<(usize, &untmxmap_core::types::root::map::Map)> = maps_resource
         .maps
         .iter()
         .enumerate()
@@ -386,13 +387,13 @@ pub(crate) fn setup_ui(
                 )))
                 .insert((
                     TextFont {
-                        font: ui_assets.font_londrina_light.clone(),
+                        font: menu_assets.font_londrina_light.clone(),
                         font_size: 24.0 * FONT_SCALE,
                         ..default()
                     },
                     TextColor(colors::MENU_ITEM_COLOR_OFF),
                 ));
-                templates::create_content_item(p, "Go Back", 0, true, &ui_assets).insert((
+                templates::create_content_item(p, "Go Back", 0, true, &menu_assets).insert((
                     MenuItemInteractive {
                         identifier: 0,
                         selected: true,
@@ -436,16 +437,19 @@ pub(crate) fn setup_ui(
     let subtitle = match mission_select_mode.0 {
         MissionSelectMode::Campaign => "Select Mission".to_string(),
         MissionSelectMode::Custom => {
-            format!("Select Map\n  ({})", difficulty_resource.0.difficulty_name)
+            format!(
+                "Select Map\n  ({})",
+                difficulty_resource.0.difficulty_name()
+            )
         }
     };
 
     commands.entity(root_entity).with_children(|p| {
-        templates::create_background(p, &ui_assets);
-        templates::create_logo(p, &ui_assets);
-        templates::create_breadcrumb_navigation(p, &ui_assets, title, &subtitle);
+        templates::create_background(p, &menu_assets);
+        templates::create_logo(p, &menu_assets);
+        templates::create_breadcrumb_navigation(p, &menu_assets, title, &subtitle);
 
-        let mut content_area = templates::create_selectable_content_area(p, &ui_assets, default_sel);
+        let mut content_area = templates::create_selectable_content_area(p, &menu_assets, default_sel);
         content_area.insert(MenuMouseTracker::default()).with_children(|c| {
             // Mission List Pane
             c.spawn(Node { width: Val::Percent(50.0), height: Val::Percent(100.0), flex_direction: FlexDirection::Row, ..default() })
@@ -465,7 +469,7 @@ pub(crate) fn setup_ui(
                         let mut curr_ui_idx = 0;
                         for (idx, (orig_idx, map)) in available_maps.iter().enumerate() {
                             ui_mapping.ui_to_map_index.push(*orig_idx);
-                            create_mission_list_item(list, &ui_assets, map, &player_profile_resource, curr_ui_idx, idx == default_sel, &mission_select_mode, &difficulty_resource);
+                            create_mission_list_item(list, &menu_assets, &campaign_assets, map, &player_profile_resource, curr_ui_idx, idx == default_sel, &mission_select_mode, &difficulty_resource);
                             curr_ui_idx += 1;
                         }
                         if !available_maps.is_empty() && !locked_maps.is_empty() {
@@ -477,27 +481,27 @@ pub(crate) fn setup_ui(
                                 .with_children(|li| {
                                     li.spawn(Node { width: Val::Percent(100.0), flex_direction: FlexDirection::Row, justify_content: JustifyContent::SpaceBetween, ..default() })
                                         .with_children(|row| {
-                                            row.spawn((Text::new(format!("Unlock Level {} for more", map.mission_data.min_player_level)), TextFont { font: ui_assets.font_titillium_regular.clone(), font_size: 24.0 * FONT_SCALE, ..default() }, TextColor(Color::srgba(0.5, 0.5, 0.5, 0.5)), unmenu_core::components::PrincipalMenuText));
-                                            row.spawn((Text::new("🔒"), TextFont { font: ui_assets.font_titillium_regular.clone(), font_size: 24.0 * FONT_SCALE, ..default() }, TextColor(Color::srgba(0.5, 0.5, 0.5, 0.5))));
+                                            row.spawn((Text::new(format!("Unlock Level {} for more", map.mission_data.min_player_level)), TextFont { font: menu_assets.font_titillium_regular.clone(), font_size: 24.0 * FONT_SCALE, ..default() }, TextColor(Color::srgba(0.5, 0.5, 0.5, 0.5)), unmenu_core::components::PrincipalMenuText));
+                                            row.spawn((Text::new("🔒"), TextFont { font: menu_assets.font_titillium_regular.clone(), font_size: 24.0 * FONT_SCALE, ..default() }, TextColor(Color::srgba(0.5, 0.5, 0.5, 0.5))));
                                         });
                                 });
                         }
                         if !locked_maps.is_empty() {
                             list.spawn(Node { min_height: Val::Px(16.0), ..default() }).insert(Pickable::default());
                         }
-                        templates::create_content_item(list, "Go Back", curr_ui_idx, false, &ui_assets).insert(MenuItemInteractive { identifier: curr_ui_idx, selected: false });
+                        templates::create_content_item(list, "Go Back", curr_ui_idx, false, &menu_assets).insert(MenuItemInteractive { identifier: curr_ui_idx, selected: false });
                         list.spawn(Node { width: Val::Percent(100.0), min_height: Val::Px(64.0), ..default() }).insert(Pickable::default());
                     });
-                    scrollbar::build_scrollbar_ui(lp, &ui_assets);
+                    scrollbar::build_scrollbar_ui(lp, &menu_assets);
                 });
 
             // Mission Detail Pane
             c.spawn(Node { width: Val::Percent(50.0), height: Val::Percent(100.0), flex_direction: FlexDirection::Column, padding: UiRect::left(Val::Px(15.0)), justify_content: JustifyContent::Center, ..default() })
                 .with_children(|dp| {
-                    dp.spawn((Node { width: Val::Percent(80.0), aspect_ratio: Some(16.0/9.0), margin: UiRect::bottom(Val::Px(10.0)), border: UiRect::all(Val::Px(1.0)), ..default() }, ImageNode { image: asset_server.load(initial_img), ..default() }, BorderColor::all(colors::TRUCKUI_ACCENT2_COLOR), MissionPreviewImage));
-                    dp.spawn((Node { width: Val::Percent(100.0), padding: UiRect::all(Val::Px(10.0)), ..default() }, BackgroundColor(colors::PANEL_BGCOLOR.with_alpha(0.95))))
+                    dp.spawn((Node { width: Val::Percent(80.0), aspect_ratio: Some(16.0/9.0), margin: UiRect::bottom(Val::Px(10.0)), border: UiRect::all(Val::Px(1.0)), ..default() }, ImageNode { image: asset_server.load(initial_img), ..default() }, BorderColor::all(Color::srgba(0.290, 0.596, 0.706, 0.2)), MissionPreviewImage));
+                    dp.spawn((Node { width: Val::Percent(100.0), padding: UiRect::all(Val::Px(10.0)), ..default() }, BackgroundColor(foundation_colors::PANEL_BGCOLOR.with_alpha(0.95))))
                         .with_children(|tc| {
-                            tc.spawn((Text::new(initial_desc), TextFont { font: ui_assets.font_titillium_light.clone(), font_size: 19.0 * FONT_SCALE, ..default() }, TextColor(colors::MENU_DESC_TEXT_COLOR), MissionDescriptionText));
+                            tc.spawn((Text::new(initial_desc), TextFont { font: menu_assets.font_titillium_light.clone(), font_size: 19.0 * FONT_SCALE, ..default() }, TextColor(colors::MENU_DESC_TEXT_COLOR), MissionDescriptionText));
                         });
                 });
         });
@@ -506,8 +510,8 @@ pub(crate) fn setup_ui(
             MissionSelectMode::Campaign => "Select a mission    |    [Up]/[Down]: Change    |    [Enter]: Start Mission    |    [ESC]: Go Back",
             MissionSelectMode::Custom => "Select a map    |    [Up]/[Down]: Change    |    [Enter]: Start Mission    |    [ESC]: Back to Difficulty Selection",
         };
-        templates::create_help_text(p, &ui_assets, Some(help.to_string()));
-        templates::create_player_status_bar(p, &ui_assets, &player_profile_resource);
+        templates::create_help_text(p, &menu_assets, Some(help.to_string()));
+        templates::create_player_status_bar(p, &menu_assets, &player_profile_resource);
     });
 
     initial_scroll_target.0 = (!available_maps.is_empty()).then_some(default_sel);
@@ -516,8 +520,9 @@ pub(crate) fn setup_ui(
 /// Helper function to create a mission list item in the UI
 fn create_mission_list_item(
     mission_list: &mut ChildSpawnerCommands,
-    ui_assets: &UiAssets,
-    map: &unassets_core::types::root::map::Map,
+    menu_assets: &MenuAssets,
+    campaign_assets: &CampaignAssets,
+    map: &untmxmap_core::types::root::map::Map,
     player_profile: &unprofile_core::profile::PlayerProfileData,
     ui_index: usize,
     is_selected: bool,
@@ -561,7 +566,7 @@ fn create_mission_list_item(
                 row.spawn((
                     Text::new(m.display_name.clone()),
                     TextFont {
-                        font: ui_assets.font_titillium_regular.clone(),
+                        font: menu_assets.font_titillium_regular.clone(),
                         font_size: 24.0 * FONT_SCALE,
                         ..default()
                     },
@@ -575,11 +580,11 @@ fn create_mission_list_item(
                 ));
                 let tdif = match mode.0 {
                     MissionSelectMode::Campaign => m.difficulty,
-                    MissionSelectMode::Custom => dif.0.difficulty,
+                    MissionSelectMode::Custom => dif.0,
                 };
                 BadgeUtils::create_badge(
                     row,
-                    ui_assets,
+                    campaign_assets,
                     player_profile.get_map_grade(&map.path, &tdif),
                     32.0,
                     false,

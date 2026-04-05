@@ -1,7 +1,7 @@
-use crate::components::ghost_sprite::GhostBehaviorDynamics;
-use crate::types::evidence::Evidence;
+use crate::components::logic::ghost_sprite::GhostBehaviorDynamics;
 use bevy::prelude::*;
 use bevy_platform::collections::HashSet;
+use uninvestigation_core::evidence::Evidence;
 use unspatial_core::position::Position;
 
 /// Represents the status of the current haunting (narrative/gameplay).

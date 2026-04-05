@@ -13,8 +13,8 @@ workspace = true
 
 [dependencies]
 
-unfoundation-core = { path = "../unfoundation-core" }
-untypes-core = { path = "../untypes-core" }
-unmenu-core = { path = "../unmenu-core" }
+uncommon-states-core = { workspace = true }
+unmenu-core = { workspace = true }
 
 bevy = { workspace = true }
+bevy_asset_loader = { workspace = true }

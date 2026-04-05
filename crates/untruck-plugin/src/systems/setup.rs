@@ -1,9 +1,8 @@
 use bevy::app::App;
 
-use crate::systems::journal_blinking_system;
-use crate::systems::truck_ui_systems;
+use crate::systems::{client_in_truck_manager, truck_ui_systems};
 
 pub(crate) fn app_setup(app: &mut App) {
-    journal_blinking_system::app_setup(app);
+    client_in_truck_manager::app_setup(app);
     truck_ui_systems::app_setup(app);
 }

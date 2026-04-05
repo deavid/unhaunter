@@ -1,0 +1,15 @@
+[package]
+name = "uninput-core"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+repository.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+unsettings-core = { workspace = true }
+bevy = { workspace = true }

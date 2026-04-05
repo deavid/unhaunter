@@ -1,7 +1,9 @@
 use bevy_persistent::Persistent;
+use unaudiospatial_core::emitter::AudioEmitter;
+use uncommon_app_core::random_seed;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
+use undifficulty_core::difficulty_settings::DifficultySettings;
 use unfog_core::miasma::MiasmaGrid;
-use unfoundation_core::random_seed;
 use ungear_core::components::core::{
     Battery, Electronic, GearSprite, ItemName, PerceivedClarity, StatusText,
 };
@@ -9,22 +11,21 @@ use unghost_core::resources::haunt_state::HauntState;
 use uninteraction_core::interaction::Toggleable;
 use unmetrics_core::metrics::SendMetric;
 use unprofile_core::profile::PlayerProfileData;
-use unsound_core::emitter::SoundEmitter;
-use unsound_core::resources::SoundGrid;
+use unsoundfield_core::resources::SoundGrid;
 use unthermal_core::resources::ThermalGrid;
 
 use crate::metrics;
 
-use unghost_core::types::evidence::Evidence;
+use uninvestigation_core::evidence::Evidence;
 use unspatial_core::position::Position;
 
 use bevy::prelude::*;
-use untypes_core::roles::LocalPlayerRole;
 use rand::RngExt;
-use unfoundation_core::types::gear::EquipmentPosition;
+use ungear_core::types::gear::equipment::EquipmentPosition;
 use ungear_core::types::gear::sprite_id::GearSpriteID;
 use ungear_core::types::gear::utils::on_off;
 pub(crate) use ungearitems_core::components::emfmeter::{EMFLevel, EMFMeter};
+use unreplicon_core::resources::LocalPlayerRole;
 
 pub(crate) fn update_emfmeter(
     mut q_emf: Query<(
@@ -39,14 +40,14 @@ pub(crate) fn update_emfmeter(
         &EquipmentPosition,
         &mut PerceivedClarity,
     )>,
-    mut gs_audio: SoundEmitter,
+    mut gs_audio: AudioEmitter,
     miasma: If<Res<MiasmaGrid>>,
     tg: If<Res<ThermalGrid>>,
     sg: If<Res<SoundGrid>>,
     difficulty: Res<CurrentDifficulty>,
     haunt_state: Res<HauntState>,
     player_profile: If<Res<Persistent<PlayerProfileData>>>,
-    authority: Option<Res<untypes_core::roles::AuthorityRole>>,
+    authority: Option<Res<unreplicon_core::resources::AuthorityRole>>,
 ) {
     let measure = metrics::EMF_UPDATE.time_measure();
     let is_authority = authority.is_some();
@@ -120,7 +121,7 @@ pub(crate) fn update_emfmeter(
                 let sound = sg.sound_field.get(&bpos).cloned().unwrap_or_default();
                 let sound_reading = sound.iter().sum::<Vec2>().length() * 100.0;
                 let temp_reading = temperature / 10.0 + sound_reading;
-                let air_mass: f32 = 5.0 / difficulty.0.equipment_sensitivity;
+                let air_mass: f32 = 5.0 / difficulty.0.equipment_sensitivity();
                 if emf.temp_l2.len() < 2 {
                     emf.temp_l2.push(temp_reading);
                 }
@@ -139,8 +140,8 @@ pub(crate) fn update_emfmeter(
                     let sum_temp: f32 = emf.temp_l2.iter().sum();
                     let avg_temp: f32 = sum_temp / emf.temp_l2.len() as f32;
                     let mut new_emf = (avg_temp - emf.temp_l1).abs() * 3.0;
-                    emf.emf -= 0.2 * difficulty.0.equipment_sensitivity;
-                    emf.emf /= 1.4_f32.powf(difficulty.0.equipment_sensitivity);
+                    emf.emf -= 0.2 * difficulty.0.equipment_sensitivity();
+                    emf.emf /= 1.4_f32.powf(difficulty.0.equipment_sensitivity());
 
                     if haunt_state.evidences.contains(&Evidence::EMFLevel5) {
                         let emf5_evidence = haunt_state.ghost_dynamics.emf_level5_clarity.max(-0.2);
@@ -241,5 +242,8 @@ pub(crate) fn update_emfmeter(
 }
 
 pub(crate) fn app_setup(app: &mut App) {
-    app.add_systems(Update, update_emfmeter.run_if(resource_exists::<LocalPlayerRole>));
+    app.add_systems(
+        Update,
+        update_emfmeter.run_if(resource_exists::<LocalPlayerRole>),
+    );
 }

@@ -1,17 +1,15 @@
 use bevy::prelude::*;
-use bevy_persistent::Persistent;
 use unboard_core::resources::board_topology::BoardTopology;
-use unevents_core::events::mission::MissionEvent;
-use unprofile_core::profile::PlayerProfileData;
+use unmission_core::events::MissionCompletedEvent;
+use unmission_core::summary::SummaryData;
+use unmission_core::types::MissionEvent;
+use unmission_core::types::SimulationState;
 use unreplicon_core::components::{LobbyInfo, ServerGamePhase};
-use unsummary_core::summary::SummaryData;
-use untypes_core::states::{GameState, SimulationState};
 
 pub(crate) fn handle_mission_events(
     mut ev_mission: MessageReader<MissionEvent>,
+    mut ev_mission_completed: MessageWriter<MissionCompletedEvent>,
     mut next_sim_state: ResMut<NextState<SimulationState>>,
-    mut game_next_state: ResMut<NextState<GameState>>,
-    mut o_player_profile: Option<ResMut<Persistent<PlayerProfileData>>>,
     mut summary_data: Option<ResMut<SummaryData>>,
     board_topology: Res<BoardTopology>,
     mut q_server_phase: Query<(&mut ServerGamePhase, &mut LobbyInfo)>,
@@ -23,24 +21,13 @@ pub(crate) fn handle_mission_events(
                     "[MissionEvent::End] Current board_topology.map_path: '{}'",
                     board_topology.map_path
                 );
-                let mut initial_deposit_held = 0;
-                if let Some(player_profile) = o_player_profile.as_mut() {
-                    initial_deposit_held = player_profile.progression.insurance_deposit;
-
-                    player_profile.progression.bank += initial_deposit_held;
-                    player_profile.progression.insurance_deposit = 0;
-
-                    if let Err(e) = player_profile.persist() {
-                        warn!("Failed to persist PlayerProfileData: {:?}", e);
-                    }
-                }
 
                 if let Some(summary_data) = summary_data.as_mut() {
                     // Set summary_data.current_mission_id from board_topology.map_path
                     summary_data.map_path = board_topology.map_path.clone();
 
-                    summary_data.deposit_originally_held = initial_deposit_held;
-                    summary_data.deposit_returned_to_bank = initial_deposit_held;
+                    summary_data.deposit_originally_held = 0;
+                    summary_data.deposit_returned_to_bank = 0;
                     summary_data.costs_deducted_from_deposit = 0;
                     summary_data.money_earned = 0;
 
@@ -50,14 +37,19 @@ pub(crate) fn handle_mission_events(
                     } else {
                         summary_data.mission_successful = false;
                     }
+
+                    ev_mission_completed.write(MissionCompletedEvent {
+                        summary: summary_data.clone(),
+                    });
                 }
 
-                game_next_state.set(GameState::Running);
                 next_sim_state.set(SimulationState::TearingDown);
 
                 for (mut phase, mut lobby) in q_server_phase.iter_mut() {
-                    *phase = ServerGamePhase::Concluding;
-                    lobby.set_changed();
+                    if *phase != ServerGamePhase::Concluding {
+                        *phase = ServerGamePhase::Concluding;
+                        lobby.set_changed();
+                    }
                 }
             }
         }

@@ -1,19 +1,15 @@
 use crate::metrics;
 use bevy::prelude::*;
-use untypes_core::roles::LocalPlayerRole;
+use ungearitems_core::events::RequestCraftRepellent;
+use unreplicon_core::resources::{AuthorityRole, LocalPlayerRole};
 
 pub struct UnhaunterGearItemsCorePlugin;
 
 impl Plugin for UnhaunterGearItemsCorePlugin {
     fn build(&self, app: &mut App) {
         crate::registration::register_all(app);
-
-        app.add_systems(
-            Update,
-            (crate::systems::system_apply_gear_intent_from_input
-                .after(unplayer_core::PlayerInputSet),)
-                .run_if(in_state(untypes_core::states::AppState::InGame)),
-        );
+        crate::net_state::app_setup(app);
+        app.add_message::<RequestCraftRepellent>();
     }
 }
 
@@ -43,11 +39,18 @@ impl Plugin for UnhaunterGearItemsPlugin {
 
         app.add_systems(
             Update,
+            crate::systems::handle_craft_repellent_request
+                .run_if(resource_exists::<AuthorityRole>)
+                .run_if(in_state(uncommon_states_core::UIContextState::InGame)),
+        );
+
+        app.add_systems(
+            Update,
             (
                 crate::systems::system_electronic_interference,
                 crate::systems::system_battery_drain,
             )
-                .run_if(in_state(untypes_core::states::AppState::InGame))
+                .run_if(in_state(uncommon_states_core::UIContextState::InGame))
                 .run_if(resource_exists::<LocalPlayerRole>),
         );
 

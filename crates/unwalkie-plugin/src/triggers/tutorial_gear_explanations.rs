@@ -1,11 +1,11 @@
 use bevy::prelude::*;
 
+use uncommon_states_core::UIContextState;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use ungear_core::components::playergear::PlayerGear;
 use ungear_core::types::gear::kind::GearKind;
 use uninteraction_core::interaction::Toggleable;
 use unplayer_core::components::{MainPlayer, PlayerSprite};
-use untypes_core::states::AppState;
 use unwalkie_core::events::walkie_types::WalkieEvent;
 use unwalkie_core::resources::WalkiePlay;
 
@@ -19,7 +19,7 @@ impl Plugin for TutorialGearExplanationsTriggerPlugin {
                 trigger_evidence_gear_explanations,
                 trigger_support_item_explanations,
             )
-                .run_if(in_state(AppState::InGame)),
+                .run_if(in_state(UIContextState::InGame)),
         );
     }
 }
@@ -37,7 +37,7 @@ fn trigger_evidence_gear_explanations(
     q_toggle: Query<&Toggleable>,
 ) {
     let difficulty_info = &current_difficulty_res.0;
-    if !difficulty_info.difficulty.is_tutorial_difficulty() {
+    if !difficulty_info.is_tutorial_difficulty() {
         return;
     }
 
@@ -92,7 +92,7 @@ fn trigger_support_item_explanations(
     q_gear: Query<&GearKind>,
 ) {
     let difficulty_info = &current_difficulty_res.0;
-    if !difficulty_info.difficulty.is_tutorial_difficulty() {
+    if !difficulty_info.is_tutorial_difficulty() {
         return;
     }
 

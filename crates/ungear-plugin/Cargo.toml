@@ -11,19 +11,23 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
-ungear-core = { path = "../ungear-core" }
-unrender-std = { path = "../unrender-std" }
-unspatial-core = { path = "../unspatial-core" }
-unfoundation-core = { path = "../unfoundation-core" }
-unevents-core = { path = "../unevents-core" }
-untypes-core = { path = "../untypes-core" }
-unboard-core = { path = "../unboard-core" }
-unplayer-core = { path = "../unplayer-core" }
-unsettings-core = { path = "../unsettings-core" }
-untags-core = { path = "../untags-core" }
-untruck-core = { path = "../untruck-core" }
-unmetrics-core = { path = "../unmetrics-core" }
+uncommon-states-core = { workspace = true }
+ungear-core = { workspace = true }
+unrender-std = { workspace = true }
+unspatial-core = { workspace = true }
+uncommon-app-core = { workspace = true }
+unboard-core = { workspace = true }
+unplayer-core = { workspace = true }
+untruck-core = { workspace = true }
+unmetrics-core = { workspace = true }
+unreplicon-core = { workspace = true }
+undifficulty-core = { workspace = true }
+unmission-core = { workspace = true }
+unbehavior-core = { workspace = true }
+ungearitems-core = { workspace = true }
+unvitals-core = { workspace = true }
+unlight-core = { workspace = true }
 
 bevy = { workspace = true }
+bevy_replicon = { workspace = true }
 bevy_asset_loader = { workspace = true }
-bevy-persistent = { workspace = true }

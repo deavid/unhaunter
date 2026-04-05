@@ -1,12 +1,14 @@
 use bevy::prelude::*;
-use unboard_core::components::physics::{FluidEmitter, SoundEmitter, ThermalEmitter};
+use unboard_core::components::physics::{FluidEmitter, ThermalEmitter};
 use undifficulty_core::current_difficulty::CurrentDifficulty;
-use unghost_core::components::ghost_breach::GhostBreach;
-use unghost_core::components::ghost_sprite::{GhostBehaviorDynamics, GhostSprite};
+use undifficulty_core::difficulty_settings::DifficultySettings;
+use unghost_core::components::logic::ghost_breach::GhostBreach;
+use unghost_core::components::logic::ghost_sprite::{GhostBehaviorDynamics, GhostSprite};
 use unghost_core::resources::haunt_state::HauntState;
-use unghost_core::types::evidence::Evidence;
+use uninvestigation_core::evidence::Evidence;
 use unmetrics_core::metrics::SendMetric;
 use unnoise_core::perlin::{LONG_TERM_NOISE_FREQ, PerlinNoise, SHORT_TERM_NOISE_FREQ};
+use unsoundfield_core::components::SoundFieldSource;
 
 use crate::metrics;
 
@@ -44,7 +46,7 @@ fn update_ghost_behavior_dynamics_system(
 ) {
     let measure = metrics::GHOST_BEHAVIOR_DYNAMICS.time_measure();
     let elapsed_seconds = time.elapsed_secs();
-    let evidence_visibility_recip = difficulty.0.evidence_visibility.recip();
+    let evidence_visibility_recip = difficulty.0.evidence_visibility().recip();
     *report_time += time.delta_secs();
     for (ghost_sprite, mut dynamics) in query.iter_mut() {
         // Iterate through all 8 actual Evidence enum variants
@@ -118,12 +120,12 @@ fn update_ghost_behavior_dynamics_system(
     measure.end_ms();
 }
 
-fn sync_ghost_emitters(
+fn sync_ghost_field_sources(
     haunt_state: Res<HauntState>,
     mut q_emitters: Query<(
         &mut ThermalEmitter,
         &mut FluidEmitter,
-        &mut SoundEmitter,
+        &mut SoundFieldSource,
         Option<&GhostSprite>,
         Option<&GhostBreach>,
     )>,
@@ -131,7 +133,7 @@ fn sync_ghost_emitters(
     let measure = metrics::GHOST_EMITTER_SYNC.time_measure();
     let freezing = haunt_state.ghost_dynamics.freezing_temp_clarity;
     let ghost_target_temp =
-        unfoundation_core::utils::temperature::celsius_to_kelvin(1.0 - 4.0 * freezing);
+        uncommon_app_core::utils::temperature::celsius_to_kelvin(1.0 - 4.0 * freezing);
     let power = freezing * 0.5 + 0.5;
 
     const GHOST_MAX_POWER: f32 = 0.01;
@@ -163,8 +165,8 @@ pub(crate) fn app_setup(app: &mut bevy::prelude::App) {
         bevy::prelude::Update,
         (
             update_ghost_behavior_dynamics_system
-                .run_if(resource_exists::<untypes_core::roles::AuthorityRole>),
-            sync_ghost_emitters,
+                .run_if(resource_exists::<unreplicon_core::resources::AuthorityRole>),
+            sync_ghost_field_sources,
         )
             .chain(),
     );

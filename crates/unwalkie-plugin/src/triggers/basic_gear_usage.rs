@@ -1,20 +1,20 @@
 // In unwalkie/src/triggers/basic_gear_usage.rs
 
 use bevy::prelude::*;
-use unbehavior::roomdb::RoomTopology;
+use unboard_core::resources::roomdb::RoomTopology;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
-use undifficulty_core::manual_types::ManualChapterIndex;
 use ungear_core::components::core::Battery;
 use ungear_core::components::playergear::PlayerGear;
 use ungear_core::types::gear::kind::GearKind;
-use unghost_core::components::ghost_sprite::GhostSprite;
 use unghost_core::resources::haunt_state::HauntState;
-use unghost_core::types::evidence::Evidence;
+use unghost_core::resources::signals::GhostHuntSignals;
+use uninput_core::components::PlayerInputMapping;
 use uninteraction_core::interaction::Toggleable;
-use unplayer_core::components::{MainPlayer, PlayerInputMapping, PlayerSprite};
+use uninvestigation_core::evidence::Evidence;
+use unplayer_core::components::{MainPlayer, PlayerSprite};
 
+use uncommon_states_core::UIContextState;
 use unspatial_core::position::Position;
-use untypes_core::states::{AppState, GameState};
 use unwalkie_core::events::walkie_types::WalkieEvent;
 use unwalkie_core::resources::WalkiePlay; // Core walkie types
 
@@ -27,8 +27,7 @@ struct RightHandGearStateTracker {
 
 fn trigger_gear_selected_not_activated_system(
     time: Res<Time>,
-    app_state: Res<State<AppState>>,
-    _game_state: Res<State<GameState>>,
+    app_state: Res<State<UIContextState>>,
     room_topology: Res<RoomTopology>,
     keyboard_input: Res<ButtonInput<KeyCode>>,
     mut walkie_play: ResMut<WalkiePlay>,
@@ -38,7 +37,7 @@ fn trigger_gear_selected_not_activated_system(
     mut r_triggered: Local<i32>,
 ) {
     // 1. Check Global Conditions (InGame, Player inside location)
-    if *app_state.get() != AppState::InGame {
+    if *app_state.get() != UIContextState::InGame {
         if tracker.is_some() {
             // Only reset if there was a tracker
             *tracker = None;
@@ -165,11 +164,10 @@ struct IneffectiveToolInHotspotTracker {
 
 fn trigger_did_not_switch_starting_gear_in_hotspot_system(
     time: Res<Time>,
-    app_state: Res<State<AppState>>,
-    _game_state: Res<State<GameState>>,
+    app_state: Res<State<UIContextState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     player_query: Query<(&PlayerSprite, &PlayerGear, &Position), With<MainPlayer>>,
-    ghost_query: Query<(&GhostSprite, &Position)>, // GhostSprite for breach_pos, Position for live pos
+    hunt_signals: Res<GhostHuntSignals>,
     haunt_state: Res<HauntState>, // For actual ghost evidences & fallback breach_pos
     room_topology: Res<RoomTopology>,
     difficulty: Res<CurrentDifficulty>,
@@ -177,18 +175,14 @@ fn trigger_did_not_switch_starting_gear_in_hotspot_system(
     mut tracker: Local<Option<IneffectiveToolInHotspotTracker>>,
 ) {
     // 1. System Run Condition & Chapter Check
-    if *app_state.get() != AppState::InGame {
+    if *app_state.get() != UIContextState::InGame {
         if tracker.is_some() {
             *tracker = None;
         }
         return;
     }
-    let current_chapter_index = difficulty
-        .0
-        .tutorial_chapter
-        .map(|c| c.index())
-        .unwrap_or(usize::MAX);
-    if current_chapter_index > ManualChapterIndex::Chapter2.index() {
+    let current_chapter_index = difficulty.0.index();
+    if current_chapter_index > undifficulty_core::difficulty::Difficulty::TutorialChapter2.index() {
         // Only for Chapter 1 & 2 (or non-tutorial)
         if tracker.is_some() {
             *tracker = None;
@@ -199,8 +193,8 @@ fn trigger_did_not_switch_starting_gear_in_hotspot_system(
     // 2. Get Ghost Info
     // Ghost's current position (if available) and its definitive spawn_point (breach)
     let mut ghost_targets = vec![];
-    for (gs, g_pos) in ghost_query.iter() {
-        ghost_targets.push((gs.spawn_point.clone(), Some(*g_pos)));
+    if let Some(primary) = hunt_signals.primary.clone() {
+        ghost_targets.push((primary.spawn_point, Some(primary.position)));
     }
     if ghost_targets.is_empty() {
         ghost_targets.push((haunt_state.breach_pos.to_board_position(), None));
@@ -223,7 +217,10 @@ fn trigger_did_not_switch_starting_gear_in_hotspot_system(
                     in_hotspot = true;
                 }
                 if let Some(ghost_live_pos) = current_ghost_live_pos_opt
-                    && player_room == room_topology.room_tiles.get(&ghost_live_pos.to_board_position())
+                    && player_room
+                        == room_topology
+                            .room_tiles
+                            .get(&ghost_live_pos.to_board_position())
                 {
                     // In live ghost's current room
                     in_hotspot = true;
@@ -354,7 +351,7 @@ fn trigger_did_not_switch_starting_gear_in_hotspot_system(
     }
 }
 
-const MIN_CHAPTER_FOR_CYCLE_HINT: ManualChapterIndex = ManualChapterIndex::Chapter2;
+const MIN_CHAPTER_FOR_CYCLE_HINT: usize = 1; // TutorialChapter2 is at index 1
 const TOOL_ACTIVE_THRESHOLD_SECONDS: f32 = 90.0;
 const Q_PRESS_INACTIVITY_THRESHOLD_SECONDS: f32 = 75.0;
 
@@ -367,28 +364,23 @@ struct GearCycleUsageTracker {
 
 fn trigger_did_not_cycle_to_other_gear_system(
     time: Res<Time>,
-    app_state: Res<State<AppState>>,
-    _game_state: Res<State<GameState>>,
+    app_state: Res<State<UIContextState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     player_query: Query<(&PlayerInputMapping, &PlayerGear, &Position), With<MainPlayer>>,
     room_topology: Res<RoomTopology>,
     keyboard_input: Res<ButtonInput<KeyCode>>,
     difficulty: Res<CurrentDifficulty>,
-    ghost_query: Query<&GhostSprite>, // Add ghost query to check hunting state
+    hunt_signals: Res<GhostHuntSignals>,
     q_gear: Query<(&GearKind, &Toggleable, Option<&Battery>)>,
     mut tracker: Local<GearCycleUsageTracker>, // No Option, always track
 ) {
     // 1. System Run Condition & Chapter Check
-    if *app_state.get() != AppState::InGame {
+    if *app_state.get() != UIContextState::InGame {
         *tracker = GearCycleUsageTracker::default(); // Reset on state change
         return;
     }
-    let current_chapter_index = difficulty
-        .0
-        .tutorial_chapter
-        .map(|c| c.index())
-        .unwrap_or(usize::MAX);
-    if current_chapter_index < MIN_CHAPTER_FOR_CYCLE_HINT.index() {
+    let current_chapter_index = difficulty.0.index();
+    if current_chapter_index < MIN_CHAPTER_FOR_CYCLE_HINT {
         *tracker = GearCycleUsageTracker::default();
         return;
     }
@@ -417,8 +409,7 @@ fn trigger_did_not_cycle_to_other_gear_system(
     let (input_mapping, player_gear) = matched_player_info.unwrap();
 
     // Check if any ghost is currently hunting - pause tracking if so
-    let ghost_hunting = ghost_query.iter().any(|g| g.hunting > 0.0);
-    if ghost_hunting {
+    if hunt_signals.any_hunting {
         // Don't reset tracker, just return and pause tracking while ghost is hunting
         return;
     }

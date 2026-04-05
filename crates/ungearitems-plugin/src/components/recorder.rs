@@ -1,21 +1,22 @@
 use bevy_persistent::Persistent;
+use unaudiospatial_core::emitter::AudioEmitter;
+use uncommon_app_core::random_seed;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
-use unfoundation_core::random_seed;
+use undifficulty_core::difficulty_settings::DifficultySettings;
 use ungear_core::components::core::{GearSprite, ItemName, PerceivedClarity, StatusText};
 use unghost_core::resources::haunt_state::HauntState;
 use uninteraction_core::interaction::Toggleable;
 use unprofile_core::profile::PlayerProfileData;
-use unsound_core::emitter::SoundEmitter;
-use unsound_core::resources::SoundGrid;
+use unsoundfield_core::resources::SoundGrid;
 
 use bevy::prelude::*;
-use untypes_core::roles::LocalPlayerRole;
 use rand::RngExt;
 use ungear_core::types::gear::sprite_id::GearSpriteID;
 use ungear_core::types::gear::utils::on_off;
 use ungearitems_core::components::recorder::Recorder;
-use unghost_core::types::evidence::Evidence;
+use uninvestigation_core::evidence::Evidence;
 use unmetrics_core::metrics::SendMetric;
+use unreplicon_core::resources::LocalPlayerRole;
 use unspatial_core::position::Position;
 
 use crate::metrics;
@@ -30,7 +31,7 @@ pub(crate) fn update_recorder(
         &ItemName,
         &mut PerceivedClarity,
     )>,
-    mut gs_audio: SoundEmitter,
+    mut gs_audio: AudioEmitter,
     sg: If<Res<SoundGrid>>,
     haunt_state: Res<HauntState>,
     difficulty: Res<CurrentDifficulty>,
@@ -132,7 +133,7 @@ pub(crate) fn update_recorder(
 
             if evp_recorded {
                 let clarity = haunt_state.ghost_dynamics.evp_recording_clarity.max(0.0);
-                recorder.amt_recorded += dt * difficulty.0.equipment_sensitivity * 2.1 * clarity;
+                recorder.amt_recorded += dt * difficulty.0.equipment_sensitivity() * 2.1 * clarity;
             } else {
                 recorder.amt_recorded -= dt * 0.1;
             }
@@ -249,5 +250,8 @@ pub(crate) fn update_recorder(
 }
 
 pub(crate) fn app_setup(app: &mut App) {
-    app.add_systems(Update, update_recorder.run_if(resource_exists::<LocalPlayerRole>));
+    app.add_systems(
+        Update,
+        update_recorder.run_if(resource_exists::<LocalPlayerRole>),
+    );
 }

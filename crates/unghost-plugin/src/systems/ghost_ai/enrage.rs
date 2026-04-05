@@ -1,24 +1,23 @@
 use super::movement::spawn_salty_trace;
 use super::roar::{RoarDecision, RoarReason, RoarType, execute_roar_decision};
-use crate::components::fade_out::FadeOut;
 use crate::metrics::GHOST_ENRAGE;
+use crate::utils::{mean::MeanValue, time::PrintingTimer};
 use bevy::prelude::*;
 use rand::RngExt;
-use unbehavior::roomdb::RoomTopology;
+use unaudiobg_core::events::AmbientSoundMuteEvent;
+use unaudiospatial_core::emitter::AudioEmitter;
 use unboard_core::resources::board_topology::BoardCollisionField;
+use unboard_core::resources::roomdb::RoomTopology;
+use uncommon_app_core::random_seed;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
-use unevents_core::events::ambient_sound_mute::AmbientSoundMuteEvent;
-use unfoundation_core::random_seed;
-use unfoundation_core::utils::mean::MeanValue;
-use unfoundation_core::utils::time::PrintingTimer;
-use unghost_core::components::ghost_sprite::{GhostBehaviorDynamics, GhostSprite};
+use undifficulty_core::difficulty_settings::DifficultySettings;
+use unghost_core::components::logic::ghost_death::GhostDeathSignal;
+use unghost_core::components::logic::ghost_sprite::{GhostBehaviorDynamics, GhostSprite};
 use unmetrics_core::metrics::SendMetric;
-use unplayer_core::components::{
-    Hiding, PlayerDisconnected, PlayerInactive, PlayerSpectating, PlayerSprite,
-};
-use unsound_core::emitter::SoundEmitter;
+use unplayer_core::components::{Hiding, PlayerDisconnected, PlayerInactive, PlayerSpectating};
 use unspatial_core::position::Position;
 use untruck_core::components::in_truck::InTruck;
+use unvitals_core::components::PlayerVitals;
 
 /// Enables/disables debug logs for hunting behavior.
 const DEBUG_HUNTS: bool = true;
@@ -40,9 +39,9 @@ pub(crate) struct RageUpdateResult {
 pub(crate) fn ghost_enrage(
     mut timer: Local<PrintingTimer>,
     mut avg_angry: Local<MeanValue>,
-    mut qg: Query<(&mut GhostSprite, &Position, &GhostBehaviorDynamics), Without<FadeOut>>,
+    mut qg: Query<(&mut GhostSprite, &Position, &GhostBehaviorDynamics), Without<GhostDeathSignal>>,
     q_player: Query<
-        (&PlayerSprite, &Position, Option<&Hiding>),
+        (&PlayerVitals, &Position, Option<&Hiding>),
         (
             Without<PlayerSpectating>,
             Without<PlayerDisconnected>,
@@ -50,7 +49,7 @@ pub(crate) fn ghost_enrage(
             Without<InTruck>,
         ),
     >,
-    mut gs_audio: SoundEmitter,
+    mut gs_audio: AudioEmitter,
     mut commands: Commands,
     board_collision: Res<BoardCollisionField>,
     mut last_roar: Local<f32>,
@@ -73,7 +72,6 @@ pub(crate) fn ghost_enrage(
             &mut ghost,
             ghost_position,
             &mut commands,
-            &gs_audio.asset_server,
             &board_collision,
         );
 
@@ -157,16 +155,17 @@ pub(crate) fn ghost_enrage(
 // Helper functions for simplified ghost behavior processing
 
 /// Updates basic ghost timers
-fn update_ghost_timers_simple(ghost: &mut GhostSprite, dt: f32, time: &Res<Time>) {
+fn update_ghost_timers_simple(ghost: &mut GhostSprite, dt: f32, _time: &Res<Time>) {
     // Update calm time
     if ghost.calm_time_secs > 0.0 {
         ghost.calm_time_secs -= dt.min(ghost.calm_time_secs);
     }
 
     // Update salty effect timers if active
-    if !ghost.salty_effect_timer.is_finished() && ghost.hunting <= 0.1 {
-        ghost.salty_effect_timer.tick(time.delta());
-        ghost.salty_trace_spawn_timer.tick(time.delta());
+    if ghost.salty_effect_remaining_secs > 0.0 && ghost.hunting <= 0.1 {
+        ghost.salty_effect_remaining_secs -= dt;
+        ghost.salty_effect_remaining_secs = ghost.salty_effect_remaining_secs.max(0.0);
+        ghost.salty_trace_spawn_countdown_secs -= dt;
     }
 }
 
@@ -175,12 +174,11 @@ fn handle_salty_trace_spawning_simple(
     ghost: &mut GhostSprite,
     ghost_position: &Position,
     commands: &mut Commands,
-    asset_server: &Res<AssetServer>,
     board_collision: &BoardCollisionField,
 ) {
-    if !ghost.salty_effect_timer.is_finished()
+    if ghost.salty_effect_remaining_secs > 0.0
         && ghost.hunting <= 0.1
-        && ghost.salty_trace_spawn_timer.just_finished()
+        && ghost.salty_trace_spawn_countdown_secs <= 0.0
     {
         if random_seed::rng().random_bool(0.5) {
             // Find valid floor tile
@@ -195,10 +193,10 @@ fn handle_salty_trace_spawning_simple(
             }
 
             if let Some(tile_position) = valid_tile {
-                spawn_salty_trace(commands, asset_server, tile_position);
+                spawn_salty_trace(commands, tile_position);
             }
         }
-        ghost.salty_trace_spawn_timer.reset();
+        ghost.salty_trace_spawn_countdown_secs = 0.3;
     }
 }
 
@@ -207,7 +205,7 @@ fn handle_salty_trace_spawning_simple(
 fn calculate_min_player_distance(
     ghost_position: &Position,
     q_player: &Query<
-        (&PlayerSprite, &Position, Option<&Hiding>),
+        (&PlayerVitals, &Position, Option<&Hiding>),
         (
             Without<PlayerSpectating>,
             Without<PlayerDisconnected>,
@@ -218,9 +216,9 @@ fn calculate_min_player_distance(
 ) -> f32 {
     q_player
         .iter()
-        .filter(|(p, _, _)| p.health > 0.0)
-        .map(|(_, pos, _)| calculate_weighted_distance(ghost_position, pos))
-        .min_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
+        .filter(|(v, _, _)| v.health > 0.0)
+        .map(|(_, pos, _)| ghost_position.weighted_distance(pos))
+        .min_by(|a: &f32, b: &f32| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
         .unwrap_or(1000.0)
         .clamp(1.0, 1000.0)
 }
@@ -338,7 +336,7 @@ pub(crate) fn calculate_rage_update(
     ghost: &mut GhostSprite,
     ghost_position: &Position,
     q_player: &Query<
-        (&PlayerSprite, &Position, Option<&Hiding>),
+        (&PlayerVitals, &Position, Option<&Hiding>),
         (
             Without<PlayerSpectating>,
             Without<PlayerDisconnected>,
@@ -357,25 +355,28 @@ pub(crate) fn calculate_rage_update(
     let mut player_in_room = false;
     let mut total_inv_sanity = 0.0;
 
-    for (player_sprite, player_pos, _) in q_player.iter() {
-        let sanity = player_sprite.sanity;
+    for (player_vitals, player_pos, _) in q_player.iter() {
+        let sanity = player_vitals.sanity;
         let inv_sanity = (120.0 - sanity) / 100.0;
 
-        let dist2 = calculate_weighted_distance_squared(ghost_position, player_pos)
-            / difficulty.0.hunt_provocation_radius
+        let dist2 = ghost_position.weighted_distance_squared(player_pos)
+            / difficulty.0.hunt_provocation_radius()
             * (0.01 + sanity)
             + 0.1
             + sanity / 100.0;
 
         let angry2 = dist2.recip() * 1000000.0 / sanity
-            * player_sprite.mean_sound
-            * (player_sprite.health / 100.0).clamp(0.0, 1.0);
+            * player_vitals.mean_sound
+            * (player_vitals.health / 100.0).clamp(0.0, 1.0);
 
         total_angry2 +=
-            angry2 * inv_sanity + player_sprite.mean_sound.sqrt() * inv_sanity * dt * 3000.1;
+            angry2 * inv_sanity + player_vitals.mean_sound.sqrt() * inv_sanity * dt * 3000.1;
 
         let player_board_position = player_pos.to_board_position();
-        if room_topology.room_tiles.contains_key(&player_board_position) {
+        if room_topology
+            .room_tiles
+            .contains_key(&player_board_position)
+        {
             player_in_room = true;
             total_inv_sanity += inv_sanity;
         }
@@ -393,13 +394,13 @@ pub(crate) fn calculate_rage_update(
 
     // Apply rage increases
     if player_in_room {
-        ghost.rage += dt * difficulty.0.ghost_rage_likelihood * 5.2 * total_inv_sanity;
+        ghost.rage += dt * difficulty.0.ghost_rage_likelihood() * 5.2 * total_inv_sanity;
     }
     ghost.rage +=
-        angry * dt / 10.0 / (1.0 + ghost.calm_time_secs) * difficulty.0.ghost_rage_likelihood;
+        angry * dt / 10.0 / (1.0 + ghost.calm_time_secs) * difficulty.0.ghost_rage_likelihood();
 
     // Update hunting decay
-    ghost.hunting -= dt * 0.2 / difficulty.0.ghost_hunt_duration;
+    ghost.hunting -= dt * 0.2 / difficulty.0.ghost_hunt_duration();
     if ghost.hunting < 0.0 {
         ghost.hunting = 0.0;
     }
@@ -408,7 +409,7 @@ pub(crate) fn calculate_rage_update(
 
     // Calculate rage limit
     let rage_limit =
-        400.0 * difficulty.0.ghost_rage_likelihood.sqrt() * ghost.rage_limit_multiplier
+        400.0 * difficulty.0.ghost_rage_likelihood().sqrt() * ghost.rage_limit_multiplier
             / (dynamics.rage_tendency_multiplier + 1.01);
     ghost.rage_limit = rage_limit;
 
@@ -441,7 +442,7 @@ pub(crate) fn trigger_hunt_start(
     ghost.rage_limit_multiplier *= 1.3;
 
     let prev_rage = ghost.rage;
-    ghost.rage /= 1.0 + difficulty.0.ghost_hunt_cooldown;
+    ghost.rage /= 1.0 + difficulty.0.ghost_hunt_cooldown();
     ghost.hunting += prev_rage / 50.0 + 5.0;
     ghost.hunt_warning_active = false;
 
@@ -516,46 +517,4 @@ pub(crate) fn debug_log_ghost_state(
         ghost.hunt_warning_timer,
         roar_decision.reason
     );
-}
-
-/// Calculate distance with Z component multiplied by 10 if on different floors
-/// This makes the ghost less effective at damaging players across floors
-pub(crate) fn calculate_weighted_distance(ghost_pos: &Position, player_pos: &Position) -> f32 {
-    let dx = player_pos.x - ghost_pos.x;
-    let dy = player_pos.y - ghost_pos.y;
-
-    // Check if they're on different floors by comparing rounded Z values
-    let ghost_floor = ghost_pos.z.round();
-    let player_floor = player_pos.z.round();
-
-    let dz = if ghost_floor != player_floor {
-        // Multiply Z component by 10 when on different floors
-        (player_pos.z - ghost_pos.z) * 10.0
-    } else {
-        player_pos.z - ghost_pos.z
-    };
-
-    (dx * dx + dy * dy + dz * dz).sqrt()
-}
-
-/// Calculate squared distance with Z component multiplied by 10 if on different floors
-pub(crate) fn calculate_weighted_distance_squared(
-    ghost_pos: &Position,
-    player_pos: &Position,
-) -> f32 {
-    let dx = player_pos.x - ghost_pos.x;
-    let dy = player_pos.y - ghost_pos.y;
-
-    // Check if they're on different floors by comparing rounded Z values
-    let ghost_floor = ghost_pos.z.round();
-    let player_floor = player_pos.z.round();
-
-    let dz = if ghost_floor != player_floor {
-        // Multiply Z component by 10 when on different floors
-        (player_pos.z - ghost_pos.z) * 10.0
-    } else {
-        player_pos.z - ghost_pos.z
-    };
-
-    dx * dx + dy * dy + dz * dz
 }

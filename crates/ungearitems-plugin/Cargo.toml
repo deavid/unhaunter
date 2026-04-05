@@ -12,32 +12,33 @@ workspace = true
 
 [dependencies]
 
-unspatial-core = { path = "../unspatial-core" }
-unbehavior = { path = "../unbehavior" }
-undifficulty-core = { path = "../undifficulty-core" }
-unfoundation-core = { path = "../unfoundation-core" }
-unboard-core = { path = "../unboard-core" }
-unlight-core = { path = "../unlight-core" }
-unrender-std = { path = "../unrender-std" }
-uninteraction-core = { path = "../uninteraction-core" }
-unmetrics-core = { path = "../unmetrics-core" }
-ungear-core = { path = "../ungear-core" }
-untags-core = { path = "../untags-core" }
-unghost-core = { path = "../unghost-core" }
-unplayer-core = { path = "../unplayer-core" }
-untypes-core = { path = "../untypes-core" }
-unfog-core = { path = "../unfog-core" }
-unsound-core = { path = "../unsound-core" }
-unsummary-core = { path = "../unsummary-core" }
-unthermal-core = { path = "../unthermal-core" }
-unprofile-core = { path = "../unprofile-core" }
+unspatial-core = { workspace = true }
+unbehavior-core = { workspace = true }
+undifficulty-core = { workspace = true }
+uncommon-app-core = { workspace = true }
+unboard-core = { workspace = true }
+unlight-core = { workspace = true }
+unrender-std = { workspace = true }
+uninteraction-core = { workspace = true }
+unmetrics-core = { workspace = true }
+ungear-core = { workspace = true }
+unghost-core = { workspace = true }
+uninvestigation-core = { workspace = true }
+unfog-core = { workspace = true }
+unaudiospatial-core = { workspace = true }
+unsoundfield-core = { workspace = true }
+unmission-core = { workspace = true }
+unthermal-core = { workspace = true }
+unprofile-core = { workspace = true }
+unplayer-core = { workspace = true }
+
+uncommon-states-core = { workspace = true }
 
 unreplicon-core = { workspace = true }
-
 bevy = { workspace = true }
 bevy-persistent = { workspace = true }
 bevy_replicon = { workspace = true }
 rand = { workspace = true }
 ndarray = { workspace = true }
 enum-iterator = { workspace = true }
-ungearitems-core = { path = "../ungearitems-core" }
+ungearitems-core = { workspace = true }

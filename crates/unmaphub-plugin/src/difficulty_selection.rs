@@ -1,21 +1,18 @@
 use bevy::prelude::*;
-use bevy_platform::time::Instant;
+use uncommon_app_core::platform::plt::{FONT_SCALE, UI_SCALE};
+use uncommon_states_core::UIContextState;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
+use undifficulty_core::difficulty::Difficulty;
 use undifficulty_core::difficulty_settings::DifficultySettings;
-use undifficulty_core::difficulty_state::DifficultySelectionState;
-use unevents_core::events::map_selected::MapSelectedEvent;
-use unfoundation_core::colors;
-use unfoundation_core::platform::plt::{FONT_SCALE, UI_SCALE};
+use unmaphub_core::states::MapHubState;
+use unmenu_core::assets::MenuAssets;
+use unmenu_core::colors;
 use unmenu_core::mission_select::{CurrentMissionSelectMode, MissionSelectMode};
 use unmenu_core::{
     components::*,
     events::{MenuEscapeEvent, MenuItemClicked, MenuItemSelected},
     templates,
 };
-use untypes_core::difficulty::Difficulty;
-use untypes_core::states::AppState;
-use untypes_core::states::MapHubState;
-use unui_core::assets::UiAssets;
 
 /// UI component marker for the difficulty selection screen
 #[derive(Component, Debug)]
@@ -46,42 +43,23 @@ pub(crate) fn app_setup(app: &mut App) {
         );
 }
 
-/// Sets up the difficulty selection screen UI and initializes the difficulty state
+/// Sets up the difficulty selection screen UI
 pub(crate) fn setup_systems(
     mut commands: Commands,
-    ui_assets: Res<UiAssets>,
-    mut map_selected_events: MessageReader<MapSelectedEvent>,
+    menu_assets: Res<MenuAssets>,
+    mut ev_menu_clicks: MessageReader<MenuItemClicked>,
+    mut ev_menu_selection: MessageReader<MenuItemSelected>,
 ) {
+    // Clear event readers to prevent phantom inputs on state entry
+    ev_menu_clicks.clear();
+    ev_menu_selection.clear();
+
     // Filter for non-tutorial difficulties to display
     let available_difficulties: Vec<Difficulty> = Difficulty::all()
         .filter(|d| !d.is_tutorial_difficulty())
         .collect();
 
-    setup_ui(&mut commands, &ui_assets, &available_difficulties);
-
-    // Default to the first *non-tutorial* difficulty, or a sensible fallback
-    let default_difficulty = available_difficulties
-        .first()
-        .copied()
-        .unwrap_or_else(|| {
-            // Fallback if no non-tutorial difficulties are enabled for some reason
-            // This shouldn't happen if is_enabled() is set up correctly
-            warn!("No non-tutorial difficulties found for Custom Mission. Defaulting to StandardChallenge.");
-            Difficulty::StandardChallenge
-        });
-
-    // Get the selected map index from the most recent MapSelectedEvent
-    let selected_map_idx = map_selected_events
-        .read()
-        .last()
-        .map(|event| event.map_idx)
-        .unwrap_or(0);
-
-    commands.insert_resource(DifficultySelectionState {
-        selected_difficulty: default_difficulty,
-        selected_map_idx,
-        state_entered_at: Instant::now(),
-    });
+    setup_ui(&mut commands, &menu_assets, &available_difficulties);
 }
 
 /// Cleans up the difficulty selection screen UI
@@ -99,21 +77,10 @@ pub(crate) fn handle_difficulty_click(
     mut ev_menu_clicks: MessageReader<MenuItemClicked>,
     mut next_hub_state: ResMut<NextState<MapHubState>>,
     mut difficulty_resource: ResMut<CurrentDifficulty>,
-    difficulty_selection_state: Res<DifficultySelectionState>,
-    mut next_app_state: ResMut<NextState<AppState>>,
+    mut next_app_state: ResMut<NextState<UIContextState>>,
     q_items: Query<(&DifficultySelectionItem, &MenuItemInteractive)>,
     mut mission_select_mode: ResMut<CurrentMissionSelectMode>,
 ) {
-    if difficulty_selection_state
-        .state_entered_at
-        .elapsed()
-        .as_secs_f32()
-        < 0.1
-    {
-        ev_menu_clicks.clear();
-        return;
-    }
-
     // Get the list of non-tutorial difficulties actually displayed in the UI
     let displayed_difficulties: Vec<Difficulty> = Difficulty::all()
         .filter(|d| !d.is_tutorial_difficulty())
@@ -121,7 +88,7 @@ pub(crate) fn handle_difficulty_click(
 
     for ev in ev_menu_clicks.read() {
         let total_displayed_difficulties = displayed_difficulties.len();
-        if ev.state != AppState::MapHub {
+        if ev.state != UIContextState::MapHub {
             warn!("MenuItemClicked event received in state: {:?}", ev.state);
             continue;
         }
@@ -132,13 +99,13 @@ pub(crate) fn handle_difficulty_click(
             // Ensure the clicked item is a non-tutorial difficulty
             if !item_data.difficulty.is_tutorial_difficulty() {
                 // Set the difficulty based on selection
-                difficulty_resource.0 = item_data.difficulty.as_struct();
+                difficulty_resource.0 = item_data.difficulty;
 
                 // Set the mission select mode to Custom
                 mission_select_mode.0 = MissionSelectMode::Custom;
 
                 // Instead of loading directly, transition to the unified mission selection screen
-                next_app_state.set(AppState::MissionSelect);
+                next_app_state.set(UIContextState::MissionSelect);
                 next_hub_state.set(MapHubState::None);
 
                 info!(
@@ -153,7 +120,7 @@ pub(crate) fn handle_difficulty_click(
             break;
         } else if ev.pos == total_displayed_difficulties {
             // This is the "Go Back" item
-            next_app_state.set(AppState::MainMenu);
+            next_app_state.set(UIContextState::MainMenu);
             next_hub_state.set(MapHubState::None);
             break;
         }
@@ -163,20 +130,9 @@ pub(crate) fn handle_difficulty_click(
 /// Updates the description text when a different difficulty is selected
 pub(crate) fn update_difficulty_description(
     mut ev_menu_selection: MessageReader<MenuItemSelected>,
-    mut difficulty_selection_state: ResMut<DifficultySelectionState>,
     mut q_desc_text: Query<(&mut Text, &mut TextColor), With<DifficultyDescriptionUI>>,
     q_items: Query<(&DifficultySelectionItem, &MenuItemInteractive)>,
 ) {
-    if difficulty_selection_state
-        .state_entered_at
-        .elapsed()
-        .as_secs_f32()
-        < 0.1
-    {
-        ev_menu_selection.clear();
-        return;
-    }
-
     // Get the list of non-tutorial difficulties actually displayed in the UI
     let displayed_difficulties: Vec<Difficulty> = Difficulty::all()
         .filter(|d| !d.is_tutorial_difficulty())
@@ -189,9 +145,6 @@ pub(crate) fn update_difficulty_description(
             if ev.0 == total_displayed_difficulties {
                 text.0 = "Select a challenge level for your custom mission.".to_string();
                 text_color.0 = colors::MENU_ITEM_COLOR_OFF;
-                // Reset selected_difficulty to a default non-tutorial one or keep the last valid one
-                difficulty_selection_state.selected_difficulty =
-                    displayed_difficulties.first().copied().unwrap_or_default();
                 continue;
             }
 
@@ -202,18 +155,16 @@ pub(crate) fn update_difficulty_description(
                 // Ensure the selected item is a non-tutorial difficulty
                 if !item_data.difficulty.is_tutorial_difficulty() {
                     let selected_difficulty = item_data.difficulty;
-                    let dif_struct = selected_difficulty.as_struct();
 
                     let new_text = format!(
-                        "Challenge: <{}>:\n{}\n\nScore Bonus: {:.2}x", // Changed "Difficulty" to "Challenge"
-                        dif_struct.difficulty_name,
-                        dif_struct.difficulty_description,
-                        dif_struct.difficulty_score_multiplier
+                        "Challenge: <{}>:\n{}\n\nScore Bonus: {:.2}x",
+                        selected_difficulty.difficulty_name(),
+                        selected_difficulty.difficulty_description(),
+                        selected_difficulty.difficulty_score_multiplier()
                     );
 
                     text.0 = new_text;
                     text_color.0 = colors::MENU_ITEM_COLOR_OFF;
-                    difficulty_selection_state.selected_difficulty = selected_difficulty;
                 }
             }
         }
@@ -224,11 +175,11 @@ pub(crate) fn update_difficulty_description(
 pub(crate) fn handle_difficulty_escape(
     mut ev_escape: MessageReader<MenuEscapeEvent>,
     mut next_hub_state: ResMut<NextState<MapHubState>>,
-    mut next_app_state: ResMut<NextState<AppState>>,
+    mut next_app_state: ResMut<NextState<UIContextState>>,
 ) {
     if ev_escape.read().next().is_some() {
         // Go back to main menu since map selection no longer exists
-        next_app_state.set(AppState::MainMenu);
+        next_app_state.set(UIContextState::MainMenu);
         next_hub_state.set(MapHubState::None);
     }
 }
@@ -237,7 +188,7 @@ pub(crate) fn handle_difficulty_escape(
 /// This now takes a Vec<Difficulty> containing only non-tutorial difficulties.
 pub(crate) fn setup_ui(
     commands: &mut Commands,
-    ui_assets: &UiAssets,
+    menu_assets: &MenuAssets,
     available_difficulties: &[Difficulty],
 ) {
     // Use the first available non-tutorial difficulty for initial description
@@ -246,12 +197,12 @@ pub(crate) fn setup_ui(
         Difficulty::StandardChallenge // Fallback
     });
 
-    let initial_dif_struct = initial_difficulty.as_struct();
+    let initial_dif_struct = initial_difficulty;
     let initial_desc = format!(
-        "Challenge: <{}>:\n{}\n\nScore Bonus: {:.2}x", // Changed "Difficulty" to "Challenge"
-        initial_dif_struct.difficulty_name,
-        initial_dif_struct.difficulty_description,
-        initial_dif_struct.difficulty_score_multiplier
+        "Challenge: <{}>:\n{}\n\nScore Bonus: {:.2}x",
+        initial_dif_struct.difficulty_name(),
+        initial_dif_struct.difficulty_description(),
+        initial_dif_struct.difficulty_score_multiplier()
     );
 
     commands
@@ -263,16 +214,17 @@ pub(crate) fn setup_ui(
         })
         .insert(DifficultySelectionUI)
         .with_children(|parent| {
-            templates::create_background(parent, ui_assets);
-            templates::create_logo(parent, ui_assets);
+            templates::create_background(parent, menu_assets);
+            templates::create_logo(parent, menu_assets);
             templates::create_breadcrumb_navigation(
                 parent,
-                ui_assets,
+                menu_assets,
                 "Custom Mission", // Changed from "New Game"
                 "Select Difficulty",
             );
 
-            let mut content_area = templates::create_selectable_content_area(parent, ui_assets, 0);
+            let mut content_area =
+                templates::create_selectable_content_area(parent, menu_assets, 0);
             content_area.insert(MenuMouseTracker::default());
 
             content_area.with_children(|content| {
@@ -295,7 +247,7 @@ pub(crate) fn setup_ui(
                                 difficulty.difficulty_name(),
                                 idx,
                                 idx == 0,
-                                ui_assets,
+                                menu_assets,
                             )
                             .insert(DifficultySelectionItem {
                                 difficulty: *difficulty,
@@ -312,7 +264,7 @@ pub(crate) fn setup_ui(
                             "Go Back",
                             available_difficulties.len(), // Index for "Go Back" is after all difficulties
                             false,
-                            ui_assets,
+                            menu_assets,
                         )
                         .insert(MenuItemInteractive {
                             // Ensure MenuItemInteractive uses the correct index
@@ -333,7 +285,7 @@ pub(crate) fn setup_ui(
                         desc_column.spawn((
                             Text::new(initial_desc),
                             TextFont {
-                                font: ui_assets.font_titillium_light.clone(),
+                                font: menu_assets.font_titillium_light.clone(),
                                 font_size: 19.0 * FONT_SCALE,
                                 ..default()
                             },
@@ -349,7 +301,7 @@ pub(crate) fn setup_ui(
 
             templates::create_help_text(
                 parent,
-                ui_assets,
+                menu_assets,
                 Some(
                     "[Up]/[Down]: Change Difficulty    |    [Enter]: Select    |    [ESC]: Go Back"
                         .to_string(),

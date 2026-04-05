@@ -1,15 +1,15 @@
 use bevy::prelude::*;
 use rand::RngExt;
-use unfoundation_core::random_seed;
+use unaudiospatial_core::emitter::AudioEmitter;
+use uncommon_app_core::random_seed;
 use ungear_core::components::core::{Battery, Electronic, GearSprite, ItemName, StatusText};
 use ungear_core::types::gear::sprite_id::GearSpriteID;
 use ungear_core::types::gear::utils::on_off;
 pub(crate) use ungearitems_core::components::redtorch::{RedTorch, RedTorchSkin};
 use uninteraction_core::interaction::Toggleable;
+use unlight_core::components::LightEmitter;
 use unmetrics_core::metrics::SendMetric;
-use unrender_std::components::light::LightEmitter;
 use unreplicon_core::ownership::LocallyOwned;
-use unsound_core::emitter::SoundEmitter;
 use unspatial_core::position::Position;
 
 use crate::metrics;
@@ -25,7 +25,7 @@ pub(crate) fn update_redtorch_skeleton(
         ),
         With<LocallyOwned>,
     >,
-    mut ga: SoundEmitter,
+    mut ga: AudioEmitter,
 ) {
     let measure = metrics::REDTORCH_UPDATE.time_measure();
     for (mut redtorch, mut battery, toggle, electronic, pos) in q_redtorch.iter_mut() {
@@ -146,11 +146,11 @@ pub(crate) fn app_setup(app: &mut App) {
         Update,
         update_redtorch_skeleton
             .before(ungearitems_core::GearStateExportSet)
-            .run_if(resource_exists::<untypes_core::roles::LocalPlayerRole>),
+            .run_if(resource_exists::<unreplicon_core::resources::LocalPlayerRole>),
     );
     app.add_systems(
         Update,
         (hydrate_redtorch_skin, update_redtorch_skin)
-            .run_if(resource_exists::<untypes_core::roles::LocalPlayerRole>),
+            .run_if(resource_exists::<unreplicon_core::resources::LocalPlayerRole>),
     );
 }

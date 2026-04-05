@@ -12,6 +12,5 @@ workspace = true
 
 [dependencies]
 bevy = { workspace = true }
-unspatial-core = { path = "../unspatial-core" }
-unboard-core = { path = "../unboard-core" }
-unrender-std = { path = "../unrender-std" }
+unspatial-core = { workspace = true }
+unboard-core = { workspace = true }

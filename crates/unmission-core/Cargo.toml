@@ -1,0 +1,19 @@
+[package]
+name = "unmission-core"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+repository.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+uncareer-core = { workspace = true }
+uninvestigation-core = { workspace = true }
+undifficulty-core = { workspace = true }
+
+bevy = { workspace = true }
+serde = { workspace = true }

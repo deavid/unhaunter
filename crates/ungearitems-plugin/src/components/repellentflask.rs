@@ -1,24 +1,26 @@
 use ndarray::Array3;
+use unaudiospatial_core::emitter::AudioEmitter;
 use unboard_core::components::mapcolor::MapColor;
+use unboard_core::entity::GameSprite;
 use unboard_core::resources::board_topology::{BoardCollisionField, BoardTopology};
+use uncommon_app_core::random_seed;
+use uncommon_states_core::UIContextState;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
-use unfoundation_core::random_seed;
-use unfoundation_core::types::gear::EquipmentPosition;
+use undifficulty_core::difficulty_settings::DifficultySettings;
 use ungear_core::components::core::{GearSprite, StatusText};
-use unghost_core::components::ghost_sprite::GhostSprite;
-use unghost_core::components::repellent_particle::RepellentParticle;
+use ungear_core::types::gear::equipment::EquipmentPosition;
+use ungearitems_core::events::RepellentHitNetMessage;
+use unghost_core::components::logic::ghost_sprite::GhostSprite;
+use unghost_core::components::presentation::repellent_particle::RepellentParticle;
 use uninteraction_core::interaction::Triggered;
 use unmetrics_core::metrics::SendMetric;
-use unrender_std::components::game::GameSprite;
+use unmission_core::summary::SummaryData;
 use unrender_std::components::sprite_layer::SpriteLayer;
 use unrender_std::components::visuals::Emissive;
 use unreplicon_core::ownership::LocallyOwned;
-use unsound_core::emitter::SoundEmitter;
+use unreplicon_core::resources::{AuthorityRole, LocalPlayerRole};
 use unspatial_core::direction::Direction;
 use unspatial_core::position::Position;
-use unsummary_core::summary::SummaryData;
-use untypes_core::roles::LocalPlayerRole;
-use untypes_core::states::AppState;
 
 use crate::metrics;
 
@@ -38,7 +40,7 @@ pub(crate) fn update_repellentflask_skeleton(
     q_triggered: Query<&Triggered>,
     mut summary: ResMut<SummaryData>,
     mut commands: Commands,
-    mut gs_audio: SoundEmitter,
+    mut gs_audio: AudioEmitter,
 ) {
     for (entity, mut repellent) in q_repellent.iter_mut() {
         if q_triggered.get(entity).is_ok()
@@ -170,6 +172,8 @@ fn repellent_update(
     bf: Res<BoardTopology>,
     bcf: Res<BoardCollisionField>,
     difficulty: Res<CurrentDifficulty>,
+    authority: Option<Res<AuthorityRole>>,
+    mut hit_writer: MessageWriter<RepellentHitNetMessage>,
     mut positions: Local<Array3<Vec<Vec3>>>,
     mut positions_dirty: Local<Vec<(usize, usize, usize)>>,
     time: Res<Time>,
@@ -204,6 +208,11 @@ fn repellent_update(
             positions_dirty.push(nidx);
         }
     }
+
+    // On a pure join client we cannot write to the server-authoritative GhostSprite.
+    // Instead we accumulate hits/misses and send them to the server each frame.
+    let mut frame_hits: f32 = 0.0;
+    let mut frame_misses: f32 = 0.0;
 
     for (mut r_pos, mut rep, mut mapcolor, entity, mut o_emissive) in &mut qrp {
         rep.life -= dt;
@@ -303,49 +312,75 @@ fn repellent_update(
             if dist2 < 4.5 {
                 let dist2b = (dist2 + 1.0) * 2.0;
                 if ghost.class == rep.class {
-                    ghost.repellent_hits_frame += dt * 180.2 / dist2b;
-                    // Correct repellent - turn electric blue
+                    // Correct repellent: turn particle electric blue.
                     rep.hit_correct = true;
+                    if authority.is_some() {
+                        // Authority: mutate the local (authoritative) GhostSprite directly.
+                        ghost.repellent_hits_frame += dt * 180.2 / dist2b;
+                    } else {
+                        // Pure client: accumulate and send to the server.
+                        frame_hits += dt * 180.2 / dist2b;
+                    }
                 } else {
-                    // Incorrect repellent - turn bright red
-                    ghost.repellent_misses_frame += dt * 120.2 / dist2b;
+                    // Incorrect repellent: turn particle bright red.
                     rep.hit_incorrect = true;
+                    if authority.is_some() {
+                        ghost.repellent_misses_frame += dt * 120.2 / dist2b;
+                    } else {
+                        frame_misses += dt * 120.2 / dist2b;
+                    }
                 }
                 rep.life -= 20.0 * dt / dist2b;
                 // cmd.entity(entity).despawn();
             }
         }
     }
-    for (_pos, mut ghost) in &mut qgs {
-        if ghost.repellent_hits_frame >= 1.0 {
-            while ghost.repellent_hits_frame >= 1.0 {
-                ghost.repellent_hits += 1;
-                ghost.repellent_hits_frame -= 1.0;
-                ghost.rage += 0.6 * difficulty.0.ghost_rage_likelihood;
+
+    // Pure join client: send accumulated hit data to the server.
+    // The server applies it to the authoritative GhostSprite and replicates
+    // the result (including squish/stretch deltas) back to all clients.
+    if authority.is_none() && (frame_hits > 0.0 || frame_misses > 0.0) {
+        hit_writer.write(RepellentHitNetMessage {
+            hits_this_frame: frame_hits,
+            misses_this_frame: frame_misses,
+        });
+    }
+
+    // Delta accumulation and decay: only on authority (single-player or mesh host).
+    // Dedicated-server path is handled by handle_repellent_hits / repellent_ghost_delta_tick
+    // in net_state.rs so that the ghost's delta fields replicate correctly.
+    if authority.is_some() {
+        for (_pos, mut ghost) in &mut qgs {
+            if ghost.repellent_hits_frame >= 1.0 {
+                while ghost.repellent_hits_frame >= 1.0 {
+                    ghost.repellent_hits += 1;
+                    ghost.repellent_hits_frame -= 1.0;
+                    ghost.rage += 0.6 * difficulty.0.ghost_rage_likelihood();
+                }
+                ghost.repellent_hits_delta = 1.0;
+            } else {
+                ghost.repellent_hits_frame = (ghost.repellent_hits_frame - dt).max(0.0);
+                ghost.repellent_hits_delta -= dt;
+                ghost.repellent_hits_delta = ghost
+                    .repellent_hits_delta
+                    .clamp(0.0, 1.0)
+                    .max(ghost.repellent_hits_frame);
             }
-            ghost.repellent_hits_delta = 1.0;
-        } else {
-            ghost.repellent_hits_frame = (ghost.repellent_hits_frame - dt).max(0.0);
-            ghost.repellent_hits_delta -= dt;
-            ghost.repellent_hits_delta = ghost
-                .repellent_hits_delta
-                .clamp(0.0, 1.0)
-                .max(ghost.repellent_hits_frame);
-        }
-        if ghost.repellent_misses_frame >= 1.0 {
-            while ghost.repellent_misses_frame >= 1.0 {
-                ghost.repellent_misses += 1;
-                ghost.repellent_misses_frame -= 1.0;
-                ghost.rage += 0.6 * difficulty.0.ghost_rage_likelihood;
+            if ghost.repellent_misses_frame >= 1.0 {
+                while ghost.repellent_misses_frame >= 1.0 {
+                    ghost.repellent_misses += 1;
+                    ghost.repellent_misses_frame -= 1.0;
+                    ghost.rage += 0.6 * difficulty.0.ghost_rage_likelihood();
+                }
+                ghost.repellent_misses_delta = 1.0;
+            } else {
+                ghost.repellent_misses_frame = (ghost.repellent_misses_frame - dt).max(0.0);
+                ghost.repellent_misses_delta -= dt;
+                ghost.repellent_misses_delta = ghost
+                    .repellent_misses_delta
+                    .clamp(0.0, 1.0)
+                    .max(ghost.repellent_misses_frame);
             }
-            ghost.repellent_misses_delta = 1.0;
-        } else {
-            ghost.repellent_misses_frame = (ghost.repellent_misses_frame - dt).max(0.0);
-            ghost.repellent_misses_delta -= dt;
-            ghost.repellent_misses_delta = ghost
-                .repellent_misses_delta
-                .clamp(0.0, 1.0)
-                .max(ghost.repellent_misses_frame);
         }
     }
 
@@ -357,7 +392,7 @@ pub(crate) fn app_setup(app: &mut App) {
     app.add_systems(
         Update,
         (update_repellentflask_skin, repellent_update)
-            .run_if(in_state(AppState::InGame))
+            .run_if(in_state(UIContextState::InGame))
             .run_if(resource_exists::<LocalPlayerRole>),
     );
 }

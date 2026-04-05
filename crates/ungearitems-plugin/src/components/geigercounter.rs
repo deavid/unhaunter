@@ -1,27 +1,28 @@
 use bevy_persistent::Persistent;
+use unaudiospatial_core::emitter::AudioEmitter;
+use uncommon_app_core::random_seed;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
-use unfoundation_core::random_seed;
+use undifficulty_core::difficulty_settings::DifficultySettings;
 use unghost_core::resources::haunt_state::HauntState;
-use unghost_core::types::evidence::Evidence;
+use uninvestigation_core::evidence::Evidence;
 use unmetrics_core::metrics::SendMetric;
 use unprofile_core::profile::PlayerProfileData;
-use unsound_core::emitter::SoundEmitter;
-use unsound_core::resources::SoundGrid;
+use unsoundfield_core::resources::SoundGrid;
 use unspatial_core::position::Position;
 
 use crate::metrics;
 
 use bevy::prelude::*;
-use untypes_core::roles::LocalPlayerRole;
 use rand::RngExt;
-use unfoundation_core::types::gear::EquipmentPosition;
 use ungear_core::components::core::{
     Battery, Electronic, GearSprite, PerceivedClarity, StatusText,
 };
+use ungear_core::types::gear::equipment::EquipmentPosition;
 use ungear_core::types::gear::sprite_id::GearSpriteID;
 use ungear_core::types::gear::utils::on_off;
 pub(crate) use ungearitems_core::components::geigercounter::GeigerCounter;
 use uninteraction_core::interaction::Toggleable;
+use unreplicon_core::resources::LocalPlayerRole;
 
 pub(crate) trait GeigerCounterExt {
     fn calculate_output_sound(&self, haunt_state: &HauntState) -> f32;
@@ -49,7 +50,7 @@ pub(crate) fn update_geigercounter(
         &EquipmentPosition,
         &mut PerceivedClarity,
     )>,
-    mut gs_audio: SoundEmitter,
+    mut gs_audio: AudioEmitter,
     sg: If<Res<SoundGrid>>,
     difficulty: Res<CurrentDifficulty>,
     haunt_state: Res<HauntState>,
@@ -93,16 +94,16 @@ pub(crate) fn update_geigercounter(
                 geiger.sound_l.push(sound_reading);
             }
             let n = (geiger.frame_counter as usize + i) % geiger.sound_l.len();
-            geiger.sound_l[n] /= 4.0 * difficulty.0.equipment_sensitivity;
+            geiger.sound_l[n] /= 4.0 * difficulty.0.equipment_sensitivity();
             if toggle.is_on {
                 geiger.sound_l[n] +=
-                    sound_reading * 40.0 + breach_energy * difficulty.0.equipment_sensitivity;
+                    sound_reading * 40.0 + breach_energy * difficulty.0.equipment_sensitivity();
             }
         }
 
         geiger.sound_l.iter_mut().for_each(|x| *x /= 1.06);
 
-        let mass: f32 = 8.0 * difficulty.0.equipment_sensitivity;
+        let mass: f32 = 8.0 * difficulty.0.equipment_sensitivity();
         if toggle.is_on {
             // Calculate the *current* output sound.
             let current_output_sound = geiger.calculate_output_sound(&haunt_state);
@@ -228,5 +229,8 @@ pub(crate) fn update_geigercounter(
 }
 
 pub(crate) fn app_setup(app: &mut App) {
-    app.add_systems(Update, update_geigercounter.run_if(resource_exists::<LocalPlayerRole>));
+    app.add_systems(
+        Update,
+        update_geigercounter.run_if(resource_exists::<LocalPlayerRole>),
+    );
 }

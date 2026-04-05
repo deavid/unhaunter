@@ -1,20 +1,21 @@
+use crate::assets::SummaryAssets;
+use crate::components::{SCamera, SummaryUI, SummaryUIType};
 use bevy::{color::palettes::css, prelude::*};
-use bevy_persistent::Persistent;
-
-use unassets_core::resources::maps::Maps;
+use unboard_core::resources::board_topology::BoardTopology;
+use uncareer_core::grade::Grade;
+use uncommon_app_core::platform::plt::{FONT_SCALE, UI_SCALE};
+use uncommon_app_core::utils::time::format_time;
+use uncommon_states_core::UIContextState;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
-use unfoundation_core::platform::plt::{FONT_SCALE, UI_SCALE};
-use unfoundation_core::types::grade::Grade;
-use unfoundation_core::utils::time::format_time;
-use unghost_core::types::ghost::types::GhostType;
+use undifficulty_core::difficulty_settings::DifficultySettings;
+use uninvestigation_core::ghost::GhostType;
+use unmission_core::summary::{ActiveMissionEvaluator, SummaryData};
 use unplayer_core::components::PlayerSprite;
-use unprofile_core::profile::PlayerProfileData;
-use unsummary_core::summary::{ActiveMissionEvaluator, SummaryData};
-use untypes_core::roles::LobbyPresenceRole;
-use untypes_core::states::AppState;
-use untypes_core::states::GameState;
-use unui_core::assets::UiAssets;
-use unui_core::components::summary_ui::{SCamera, SummaryUI, SummaryUIType};
+use unreplicon_core::resources::LobbyPresenceRole;
+use unreplicon_core::resources::LocalPlayer;
+use untmxmap_core::resources::maps::Maps;
+use unvitals_core::components::PlayerVitals;
+use unvitals_core::events::PlayerDiedEvent;
 
 pub(crate) fn setup(mut commands: Commands) {
     // ui camera
@@ -44,18 +45,20 @@ pub(crate) fn cleanup(
 pub(crate) fn update_time(
     time: Res<Time>,
     mut sd: ResMut<SummaryData>,
-    _game_state: Res<State<GameState>>,
-    mut app_next_state: ResMut<NextState<AppState>>,
-    mut game_next_state: ResMut<NextState<GameState>>,
-    qp: Query<&PlayerSprite>,
+    mut app_next_state: ResMut<NextState<UIContextState>>,
+    qp: Query<(&PlayerSprite, &PlayerVitals)>,
     difficulty: Res<CurrentDifficulty>,
     mut death_timer: Local<Option<f32>>,
 ) {
-    sd.difficulty = difficulty.clone();
+    // TODO: Consider moving mission stat-tracking (time_taken_secs, player_count, alive_count, average_sanity)
+    // and mission-end evaluation (all_dead logic) to unmission-plugin. This function currently mixes
+    // summary presentation concerns with mission lifecycle concerns — ideally unmission-plugin would own
+    // the end-of-mission evaluation, and unsummary-plugin would receive the snapshot via SummaryData.
+    sd.difficulty = *difficulty;
     sd.time_taken_secs += time.delta_secs();
-    let total_sanity: f32 = qp.iter().map(|x| x.sanity).sum();
+    let total_sanity: f32 = qp.iter().map(|(_, v)| v.sanity).sum();
     let player_count = qp.iter().count();
-    let alive_count = qp.iter().filter(|x| x.health > 0.0).count();
+    let alive_count = qp.iter().filter(|(_, v)| v.health > 0.0).count();
     sd.player_count = player_count;
     sd.alive_count = alive_count;
     if player_count > 0 {
@@ -66,8 +69,7 @@ pub(crate) fn update_time(
         let now = time.elapsed_secs();
         let start = death_timer.get_or_insert(now);
         if now - *start > 1.0 {
-            app_next_state.set(AppState::Summary);
-            game_next_state.set(GameState::Running);
+            app_next_state.set(UIContextState::Summary);
         }
     } else {
         *death_timer = None;
@@ -75,13 +77,12 @@ pub(crate) fn update_time(
 }
 
 pub(crate) fn keyboard(
-    app_state: Res<State<AppState>>,
-    mut app_next_state: ResMut<NextState<AppState>>,
-    mut game_next_state: ResMut<NextState<GameState>>,
+    app_state: Res<State<UIContextState>>,
+    mut app_next_state: ResMut<NextState<UIContextState>>,
     keyboard_input: Res<ButtonInput<KeyCode>>,
     lobby_presence: Option<Res<LobbyPresenceRole>>,
 ) {
-    if *app_state.get() != AppState::Summary {
+    if *app_state.get() != UIContextState::Summary {
         return;
     }
     if keyboard_input.just_pressed(KeyCode::Escape)
@@ -89,11 +90,10 @@ pub(crate) fn keyboard(
         | keyboard_input.just_pressed(KeyCode::Enter)
     {
         if lobby_presence.is_some() {
-            app_next_state.set(AppState::Lobby);
+            app_next_state.set(UIContextState::Lobby);
         } else {
-            app_next_state.set(AppState::MissionSelect);
+            app_next_state.set(UIContextState::MissionSelect);
         }
-        game_next_state.set(GameState::Running);
     }
 }
 
@@ -109,8 +109,7 @@ pub(crate) fn afk_timeout(
     mut timer: ResMut<SummaryAfkTimer>,
     keyboard_input: Res<ButtonInput<KeyCode>>,
     lobby_presence: Option<Res<LobbyPresenceRole>>,
-    mut app_next_state: ResMut<NextState<AppState>>,
-    mut game_next_state: ResMut<NextState<GameState>>,
+    mut app_next_state: ResMut<NextState<UIContextState>>,
     time: Res<Time>,
 ) {
     if keyboard_input.get_just_pressed().next().is_some() {
@@ -120,18 +119,16 @@ pub(crate) fn afk_timeout(
     timer.0.tick(time.delta());
     if timer.0.is_finished() {
         if lobby_presence.is_some() {
-            app_next_state.set(AppState::Lobby);
+            app_next_state.set(UIContextState::Lobby);
         } else {
-            app_next_state.set(AppState::MissionSelect);
+            app_next_state.set(UIContextState::MissionSelect);
         }
-        game_next_state.set(GameState::Running);
     }
 }
 pub(crate) fn setup_ui(
     mut commands: Commands,
-    ui_assets: Res<UiAssets>,
+    ui_assets: Res<SummaryAssets>,
     rsd: Res<SummaryData>,
-    player_profile: Res<Persistent<PlayerProfileData>>,
 ) {
     let main_color = Color::Srgba(Srgba {
         red: 0.2,
@@ -143,8 +140,7 @@ pub(crate) fn setup_ui(
     // Calculate net change to bank
     let net_change = rsd.money_earned + rsd.deposit_returned_to_bank - rsd.deposit_originally_held;
 
-    // Calculate projected final bank total
-    let final_bank = player_profile.progression.bank + net_change;
+    let final_bank = rsd.final_bank_total;
 
     commands
         .spawn(Node {
@@ -285,6 +281,36 @@ pub(crate) fn setup_ui(
                         .insert(TextColor(css::GRAY.into()))
                         .insert(SummaryUIType::PlayersAlive);
 
+                    parent
+                        .spawn(Text::new("Ghosts unhaunted: 0/0"))
+                        .insert(TextFont {
+                            font: ui_assets.font_londrina_light.clone(),
+                            font_size: 24.0 * FONT_SCALE,
+                            ..default()
+                        })
+                        .insert(TextColor(css::GRAY.into()))
+                        .insert(SummaryUIType::GhostUnhaunted);
+
+                    parent
+                        .spawn(Text::new("Average Sanity: 0.0%"))
+                        .insert(TextFont {
+                            font: ui_assets.font_londrina_light.clone(),
+                            font_size: 24.0 * FONT_SCALE,
+                            ..default()
+                        })
+                        .insert(TextColor(css::GRAY.into()))
+                        .insert(SummaryUIType::AvgSanity);
+
+                    parent
+                        .spawn(Text::new("Repellent charges used: 0"))
+                        .insert(TextFont {
+                            font: ui_assets.font_londrina_light.clone(),
+                            font_size: 24.0 * FONT_SCALE,
+                            ..default()
+                        })
+                        .insert(TextColor(css::GRAY.into()))
+                        .insert(SummaryUIType::RepellentUsed);
+
                     // Separator
                     parent
                         .spawn(Node {
@@ -314,7 +340,8 @@ pub(crate) fn setup_ui(
                             grid_column: GridPlacement::span(2),
                             ..default()
                         })
-                        .insert(TextColor(Color::WHITE));
+                        .insert(TextColor(Color::WHITE))
+                        .insert(SummaryUIType::GradeAchieved);
 
                     parent
                         .spawn(Text::new(format!(
@@ -413,7 +440,8 @@ pub(crate) fn setup_ui(
                             font_size: 22.0 * FONT_SCALE,
                             ..default()
                         })
-                        .insert(TextColor(css::GRAY.into()));
+                        .insert(TextColor(css::GRAY.into()))
+                        .insert(SummaryUIType::InsuranceDepositHeld);
 
                     parent
                         .spawn(Text::new(format!(
@@ -425,7 +453,8 @@ pub(crate) fn setup_ui(
                             font_size: 22.0 * FONT_SCALE,
                             ..default()
                         })
-                        .insert(TextColor(css::GRAY.into()));
+                        .insert(TextColor(css::GRAY.into()))
+                        .insert(SummaryUIType::CostsDeducted);
 
                     parent
                         .spawn(Text::new(format!(
@@ -437,7 +466,8 @@ pub(crate) fn setup_ui(
                             font_size: 22.0 * FONT_SCALE,
                             ..default()
                         })
-                        .insert(TextColor(css::GRAY.into()));
+                        .insert(TextColor(css::GRAY.into()))
+                        .insert(SummaryUIType::DepositReturned);
 
                     // Separator
                     parent
@@ -467,7 +497,8 @@ pub(crate) fn setup_ui(
                             grid_column: GridPlacement::span(2),
                             ..default()
                         })
-                        .insert(TextColor(Color::WHITE));
+                        .insert(TextColor(Color::WHITE))
+                        .insert(SummaryUIType::NetChange);
 
                     parent
                         .spawn(Text::new(format!("Final Money in Bank: ${}", final_bank)))
@@ -476,7 +507,8 @@ pub(crate) fn setup_ui(
                             font_size: 26.0 * FONT_SCALE,
                             ..default()
                         })
-                        .insert(TextColor(Color::WHITE));
+                        .insert(TextColor(Color::WHITE))
+                        .insert(SummaryUIType::FinalBankTotal);
 
                     // Press enter prompt
                     parent.spawn(Node {
@@ -503,7 +535,6 @@ pub(crate) fn setup_ui(
 pub(crate) fn update_ui(
     mut qui: Query<(&SummaryUIType, &mut Text)>,
     rsd: Res<SummaryData>,
-    player_profile: Res<Persistent<PlayerProfileData>>,
     maps: Res<Maps>,
 ) {
     for (sui, mut text) in &mut qui {
@@ -540,7 +571,7 @@ pub(crate) fn update_ui(
                 text.0 = format!("Map: {}", map_name);
             }
             SummaryUIType::DifficultyName => {
-                text.0 = format!("Difficulty: {}", rsd.difficulty.0.difficulty_name);
+                text.0 = format!("Difficulty: {}", rsd.difficulty.0.difficulty_name());
             }
             SummaryUIType::PlayersAlive => {
                 text.0 = format!("Players Alive: {}/{}", rsd.alive_count, rsd.player_count)
@@ -589,10 +620,7 @@ pub(crate) fn update_ui(
                 text.0 = format!("Net Change to Bank: ${}", net_change);
             }
             SummaryUIType::FinalBankTotal => {
-                let net_change =
-                    rsd.money_earned + rsd.deposit_returned_to_bank - rsd.deposit_originally_held;
-                let final_bank = player_profile.progression.bank + net_change;
-                text.0 = format!("Final Bank Total: ${}", final_bank);
+                text.0 = format!("Final Money in Bank: ${}", rsd.final_bank_total);
             }
         }
     }
@@ -600,10 +628,10 @@ pub(crate) fn update_ui(
 
 pub(crate) fn update_score(
     mut sd: ResMut<SummaryData>,
-    app_state: Res<State<AppState>>,
+    app_state: Res<State<UIContextState>>,
     evaluator: Option<Res<ActiveMissionEvaluator>>,
 ) {
-    if *app_state != AppState::Summary {
+    if *app_state != UIContextState::Summary {
         return;
     }
     let Some(evaluator) = evaluator else {
@@ -615,174 +643,7 @@ pub(crate) fn update_score(
     sd.animated_final_score += delta;
 }
 
-pub(crate) fn calculate_rewards_and_grades(
-    mut sd: ResMut<SummaryData>,
-    maps: Res<Maps>,
-    evaluator: Option<Res<ActiveMissionEvaluator>>,
-) {
-    let Some(evaluator) = evaluator else {
-        return;
-    };
-
-    // Debug: Log current state of SummaryData
-    info!(
-        "Calculating rewards and grades. Initial SummaryData: {:?}",
-        *sd
-    );
-
-    // Ensure we have calculated the base score before proceeding
-    if sd.base_score == 0 && sd.mission_successful {
-        // Only calculate if not already done and mission was potentially successful
-        sd.calculate_score(evaluator.0.as_ref());
-        info!(
-            "Calculated score before grading. New base_score: {}",
-            sd.base_score
-        );
-    }
-
-    // Initialize grade and base reward assuming failure or N/A case first
-    // sd.mission_reward_base is defaulted to 0 from SummaryData, which is fine for these cases.
-    sd.grade_achieved = Grade::NA;
-
-    if sd.mission_successful {
-        if let Some(map) = maps.maps.iter().find(|map| map.path == sd.map_path) {
-            // Use mission_data from the map instead of TmxMap properties directly
-            let mission_data = &map.mission_data;
-            let base_score = sd.base_score;
-
-            // Determine grade for successful mission using mission data
-            // NOTE: We are still using map-based thresholds here for now,
-            // but we could also use evaluator.0.evaluate_grade(base_score)
-            // if we want to bypass map-based thresholds.
-            sd.grade_achieved = Grade::from_score(
-                base_score,
-                mission_data.grade_a_score_threshold,
-                mission_data.grade_b_score_threshold,
-                mission_data.grade_c_score_threshold,
-                mission_data.grade_d_score_threshold,
-            );
-
-            // Set base reward only if mission was successful and mission data found
-            sd.mission_reward_base = mission_data.mission_reward_base;
-
-            info!(
-                "Mission successful path: Base score {}, Determined grade {}. Base reward ${}",
-                sd.base_score, sd.grade_achieved, sd.mission_reward_base
-            );
-        } else {
-            warn!(
-                "Map not found for mission ID: {}. Grade remains NA.",
-                sd.map_path
-            );
-        }
-    } else {
-        info!(
-            "Mission not successful. Grade remains NA. Base score: {}",
-            sd.base_score
-        );
-    }
-
-    // Consistently set grade_multiplier from the determined grade_achieved
-    sd.grade_multiplier = sd.grade_achieved.multiplier();
-
-    // Calculate money_earned based on the final grade, mission success, and base reward
-    if sd.mission_successful && sd.grade_achieved != Grade::NA {
-        // Only earn money if mission was successful AND a valid grade (not NA) was achieved
-        // (which implies map data and mission data were found, and mission_reward_base was set)
-        sd.money_earned = (sd.mission_reward_base as f64 * sd.grade_multiplier)
-            .round()
-            .max(0.0) as i64;
-    } else {
-        sd.money_earned = 0; // No earnings if mission failed or grade is NA (multiplier would be 0)
-    }
-
-    info!(
-        "Finalized grade: {}, multiplier: {:.1}, money_earned: ${}, base_reward_used: ${}",
-        sd.grade_achieved, sd.grade_multiplier, sd.money_earned, sd.mission_reward_base
-    );
-}
-
-pub(crate) fn finalize_profile_update(
-    sd: Res<SummaryData>,
-    mut player_profile: ResMut<Persistent<PlayerProfileData>>,
-    app_state: Res<State<AppState>>,
-    maps: Res<Maps>,
-) {
-    if *app_state != AppState::Summary {
-        return;
-    }
-
-    if sd.money_earned > 0 {
-        player_profile.progression.bank += sd.money_earned;
-    }
-
-    // Always use the actual played difficulty from SummaryData (which is sourced from CurrentDifficulty)
-    // as the key for map statistics. This ensures custom difficulty settings are respected.
-    let difficulty_to_save_stats_under = sd.difficulty.0.difficulty;
-
-    // Log if the map definition wasn't found in the Maps resource,
-    // but this doesn't prevent saving stats under the played difficulty.
-    if !maps.maps.iter().any(|map_def| map_def.path == sd.map_path) {
-        warn!(
-            "Map definition not found in Maps resource for mission path: '{}'. \\
-            Statistics will still be saved under the played difficulty ({:?}).",
-            sd.map_path, difficulty_to_save_stats_under
-        );
-    }
-
-    // Update map statistics for this particular map and difficulty
-    let map_path_key = sd.map_path.clone();
-    let map_stats = player_profile
-        .map_statistics
-        .entry(map_path_key)
-        .or_default()
-        .entry(difficulty_to_save_stats_under) // Use the actual played difficulty as the second key
-        .or_default();
-
-    // Update mission completion stats
-    map_stats.total_play_time_seconds += sd.time_taken_secs as f64;
-
-    // If mission was successful, update completion time
-    if sd.mission_successful {
-        map_stats.total_missions_completed += 1;
-        map_stats.total_mission_completed_time_seconds += sd.time_taken_secs as f64;
-    }
-
-    // Update best score and grade
-    map_stats.best_score = map_stats.best_score.max(sd.full_score);
-    map_stats.best_grade = map_stats.best_grade.max(sd.grade_achieved);
-
-    if sd.mission_successful {
-        // Update global statistics
-        player_profile.statistics.total_missions_completed += 1;
-
-        // If mission was successful AND ghost was expelled, increment evidence acknowledgment
-        if sd.ghosts_unhaunted > 0 {
-            for ghost in &sd.ghost_types {
-                for evidence in ghost.evidences() {
-                    let count_entry = player_profile
-                        .times_evidence_acknowledged_on_gear
-                        .entry(evidence)
-                        .or_insert(0);
-
-                    *count_entry += 1;
-                }
-            }
-        }
-    }
-
-    player_profile.statistics.total_play_time_seconds += sd.time_taken_secs as f64;
-
-    // Add final score to player XP
-    player_profile.progression.player_xp += sd.full_score;
-
-    // Update player level
-    player_profile.progression.update_level();
-
-    if let Err(e) = player_profile.persist() {
-        error!("Failed to persist player profile: {:?}", e);
-    }
-}
+// calculate_rewards_and_grades and finalize_profile_update have been moved to uncareer-plugin.
 
 // Add a new system to ensure the mission ID is preserved and correctly set
 pub(crate) fn store_mission_id(
@@ -819,5 +680,32 @@ pub(crate) fn store_mission_id(
         }
     } else {
         info!("Using existing mission ID: {}", sd.map_path);
+    }
+}
+
+pub(crate) fn record_death_to_summary(
+    mut ev_death: MessageReader<PlayerDiedEvent>,
+    mut summary_data: ResMut<SummaryData>,
+    local_player: Res<LocalPlayer>,
+    q_players: Query<&PlayerSprite>,
+    board_topology: Res<BoardTopology>,
+) {
+    for ev in ev_death.read() {
+        let player_uuid = q_players
+            .iter()
+            .find(|p| p.network_id == ev.id)
+            .map(|p| p.id);
+
+        if local_player.0 == player_uuid && player_uuid.is_some() {
+            // It's us! Update summary with death-related information
+            let map_path_str = board_topology.map_path.clone();
+
+            summary_data.map_path = map_path_str;
+            summary_data.deposit_originally_held = 0;
+            summary_data.deposit_returned_to_bank = 0;
+            summary_data.costs_deducted_from_deposit = 0;
+            summary_data.money_earned = 0;
+            summary_data.grade_achieved = Grade::NA;
+        }
     }
 }

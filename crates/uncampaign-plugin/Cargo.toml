@@ -13,14 +13,16 @@ workspace = true
 
 [dependencies]
 
-undifficulty-core = { path = "../undifficulty-core" }
-unfoundation-core = { path = "../unfoundation-core" }
-unui-core = { path = "../unui-core" }
-unassets-core = { path = "../unassets-core" }
-unmapload-core = { path = "../unmapload-core" }
-untypes-core = { path = "../untypes-core" }
-unmenu-core = { path = "../unmenu-core" }
-unprofile-core = { path = "../unprofile-core" }
+uncommon-states-core = { workspace = true }
+undifficulty-core = { workspace = true }
+uncommon-app-core = { workspace = true }
+untmxmap-core = { workspace = true }
+unmapload-core = { workspace = true }
+unmenu-core = { workspace = true }
+unprofile-core = { workspace = true }
+uncareer-core = { workspace = true }
+unmaphub-core = { workspace = true }
 
 bevy = { workspace = true }
+bevy_asset_loader = { workspace = true }
 bevy-persistent = { workspace = true }

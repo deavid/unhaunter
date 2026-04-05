@@ -1,7 +1,6 @@
 use bevy::prelude::*;
-use unevents_core::events::map_selected::MapSelectedEvent;
-use untypes_core::states::AppState;
-use untypes_core::states::MapHubState;
+use uncommon_states_core::UIContextState;
+use unmaphub_core::states::MapHubState;
 
 use crate::difficulty_selection;
 
@@ -9,8 +8,7 @@ pub struct UnhaunterMapHubPlugin;
 
 impl Plugin for UnhaunterMapHubPlugin {
     fn build(&self, app: &mut App) {
-        app.init_state::<MapHubState>()
-            .add_message::<MapSelectedEvent>();
+        app.init_state::<MapHubState>();
         app_setup_local(app);
         difficulty_selection::app_setup(app);
     }
@@ -20,8 +18,8 @@ impl Plugin for UnhaunterMapHubPlugin {
 struct MapHubCamera;
 
 pub(crate) fn app_setup_local(app: &mut App) {
-    app.add_systems(OnEnter(AppState::MapHub), setup_systems)
-        .add_systems(OnExit(AppState::MapHub), cleanup_systems);
+    app.add_systems(OnEnter(UIContextState::MapHub), setup_systems)
+        .add_systems(OnExit(UIContextState::MapHub), cleanup_systems);
 }
 
 fn setup_systems(mut commands: Commands, mut next_state: ResMut<NextState<MapHubState>>) {

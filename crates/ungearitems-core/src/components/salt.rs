@@ -19,6 +19,14 @@ impl Default for SaltData {
 #[reflect(Component, Default)]
 pub struct SaltPile;
 
+/// Marker inserted once a salt pile is eligible to affect ghosts.
+#[derive(Component, Debug, Default)]
+pub struct SaltPileArmed;
+
+/// Short grace-period timer that prevents immediate same-frame salt pile consumption.
+#[derive(Component, Debug)]
+pub struct SaltPileArmingTimer(pub Timer);
+
 /// Marker component for salt particle entities.
 #[derive(Component)]
 pub struct SaltParticle;
@@ -28,7 +36,8 @@ pub struct SaltParticle;
 pub struct SaltParticleTimer(pub Timer);
 
 /// Marker component for salt trace entities.
-#[derive(Component)]
+#[derive(Component, Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
+#[reflect(Component, Default)]
 pub struct SaltyTrace;
 
 /// Component to store the intensity of the green UV glow for SaltyTrace entities.

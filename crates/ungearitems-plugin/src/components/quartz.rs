@@ -1,16 +1,17 @@
 use bevy::prelude::*;
+use unaudiospatial_core::emitter::AudioEmitter;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
-use unfoundation_core::types::gear::EquipmentPosition;
+use undifficulty_core::difficulty_settings::DifficultySettings;
 use ungear_core::components::core::{GearSprite, StatusText};
+use ungear_core::types::gear::equipment::EquipmentPosition;
 use ungear_core::types::gear::sprite_id::GearSpriteID;
 use ungearitems_core::components::quartz::{QuartzStoneData, QuartzStoneSkin};
-use unghost_core::components::ghost_sprite::GhostSprite;
+use unghost_core::components::logic::ghost_sprite::GhostSprite;
+use unghost_core::tags::GhostTag;
 use unmetrics_core::metrics::SendMetric;
 use unreplicon_core::ownership::LocallyOwned;
-use unsound_core::emitter::SoundEmitter;
+use unreplicon_core::resources::LocalPlayerRole;
 use unspatial_core::position::Position;
-use untags_core::tags::GhostTag;
-use untypes_core::roles::LocalPlayerRole;
 
 use crate::metrics;
 
@@ -68,7 +69,7 @@ impl QuartzStoneDataExt for QuartzStoneData {
 }
 
 pub(crate) fn update_quartz_skeleton(
-    mut gs_audio: SoundEmitter,
+    mut gs_audio: AudioEmitter,
     difficulty: Res<CurrentDifficulty>,
     mut q_quartz: Query<
         (
@@ -85,7 +86,7 @@ pub(crate) fn update_quartz_skeleton(
     let dt = gs_audio.time.delta_secs();
     for (mut quartz, mut skin, pos, _ep) in q_quartz.iter_mut() {
         // Update logic
-        if skin.energy_absorbed > 10.0 * difficulty.0.ghost_hunt_duration.sqrt()
+        if skin.energy_absorbed > 10.0 * difficulty.0.ghost_hunt_duration().sqrt()
             && quartz.cracks <= MAX_CRACKS
         {
             skin.energy_absorbed = 0.0;

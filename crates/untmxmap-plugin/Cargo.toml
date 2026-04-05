@@ -12,13 +12,13 @@ workspace = true
 
 [dependencies]
 
-unboard-core = { path = "../unboard-core" }
-unassets-core = { path = "../unassets-core" }
-unmapload-core = { path = "../unmapload-core" }
-untypes-core = { path = "../untypes-core" }
-untiled-core = { path = "../untiled-core" }
-unrender-std = { path = "../unrender-std" }
-unsettings-core = { path = "../unsettings-core" }
+unboard-core = { workspace = true }
+undifficulty-core = { workspace = true }
+untmxmap-core = { workspace = true }
+unmapload-core = { workspace = true }
+unreplicon-core = { workspace = true }
+unrender-std = { workspace = true }
+unsettings-core = { workspace = true }
 
 bevy = { workspace = true }
 bevy-persistent = { workspace = true }

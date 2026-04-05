@@ -1,0 +1,25 @@
+[package]
+name = "unnavigation-plugin"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+repository.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+uncommon-states-core = { workspace = true }
+bevy = { workspace = true }
+unclassic-mode-core = { workspace = true }
+unbehavior-core = { workspace = true }
+unboard-core = { workspace = true }
+uninput-core = { workspace = true }
+unnavigation-core = { workspace = true }
+unnpc-core = { workspace = true }
+unplayer-core = { workspace = true }
+unspatial-core = { workspace = true }
+untruck-core = { workspace = true }
+unreplicon-core = { workspace = true }

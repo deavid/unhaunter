@@ -1,54 +1,98 @@
+use crate::app_args::AppArgs;
 use bevy::ecs::schedule::ExecutorKind;
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
 use bevy::{app::ScheduleRunnerPlugin, diagnostic::FrameTimeDiagnosticsPlugin};
 use std::time::Duration;
+use uncommon_app_core::platform::plt;
+
+// Core & Logic Plugins
+use unboard_plugin::plugin::UnhaunterBoardPlugin;
 use uncampaign_plugin::plugin::UnhaunterCampaignPlugin;
-use unclassic_mode_plugin::plugin::{ClassicModePlugin, UnhaunterClassicModeCorePlugin};
 use undifficulty_plugin::plugin::UnhaunterDifficultyPlugin;
-use unengine_plugin::plugin::{UnhaunterEngineCorePlugin, UnhaunterEnginePlugin};
-use unfog_plugin::plugin::{UnhaunterFogCorePlugin, UnhaunterFogPlugin};
-use unfps_plugin::plugin::UnhaunterFpsPlugin;
+use unhub_plugin::plugin::{UnhaunterHubCorePlugin, UnhaunterHubPlugin};
+use uninteraction_plugin::plugin::{
+    UnhaunterInteractionClientPlugin, UnhaunterInteractionCorePlugin,
+};
+use unmapload_plugin::plugin::{UnhaunterMapLoadCorePlugin, UnhaunterMapLoadPlugin};
+use unmission_plugin::plugin::UnhaunterMissionPlugin;
+use unreplicon_plugin::plugin::UnrepliconPlugin;
+use unsettings_plugin::plugin::UnhaunterSettingsPlugin;
+use unsoundfield_plugin::plugin::UnhaunterSoundFieldPlugin;
+use untmxmap_plugin::plugin::UnhaunterTmxMapPlugin;
+
+// Domain Logic (Common for all modes)
 use ungear_plugin::plugin::{UnhaunterGearCorePlugin, UnhaunterGearPlugin};
 use ungearitems_plugin::plugin::{UnhaunterGearItemsCorePlugin, UnhaunterGearItemsPlugin};
-use unghost_plugin::plugin::{UnhaunterGhostCorePlugin, UnhaunterGhostPlugin};
-use unhub_plugin::plugin::UnhaunterHubPlugin;
-use uninteraction_plugin::plugin::UnhaunterInteractionCorePlugin;
-use unlight_plugin::plugin::{UnhaunterLightCorePlugin, UnhaunterLightPlugin};
+use unghost_logic::plugin::UnhaunterGhostLogicPlugin;
+use unghost_presentation::plugin::GhostPresentationPlugin;
+use uninventory_plugin::plugin::UnhaunterInventoryPlugin;
+use unlight_plugin::plugin::UnhaunterLightCorePlugin;
+use unlight_presentation::plugin::UnlightPresentationPlugin;
+use unlocomotion_plugin::plugin::UnhaunterLocomotionPlugin;
+use unnavigation_plugin::plugin::{UnhaunterNavigationClientPlugin, UnhaunterNavigationPlugin};
+use unnpc_plugin::plugin::{UnhaunterNPCCorePlugin, UnhaunterNPCPlugin};
+use unplayer_plugin::plugin::{UnhaunterPlayerCorePlugin, UnhaunterPlayerPlugin};
+use untruck_plugin::plugin::{UnhaunterTruckCorePlugin, UnhaunterTruckPlugin};
+use untruckui_plugin::plugin::UnhaunterTruckUIPlugin;
+use unvitals_plugin::plugin::UnhaunterVitalsPlugin;
+
+// Rendering & Graphics
+use unfog_plugin::plugin::{UnhaunterFogCorePlugin, UnhaunterFogPlugin};
+use unpicking_plugin::plugin::CustomSpritePickingPlugin;
+use unrender_plugin::plugin::{UnhaunterRenderCorePlugin, UnhaunterRenderPlugin};
+use unspatial_plugin::plugin::UnhaunterSpatialPlugin;
+use unthermal_plugin::plugin::UnhaunterThermalPlugin;
+
+// Audio & Spatial
+use unaudiobg_plugin::plugin::UnhaunterAudioBgPlugin;
+use unaudiospatial_plugin::plugin::UnhaunterSpatialAudioPlugin;
+use unwalkie_plugin::plugin::{UnhaunterWalkieCorePlugin, UnhaunterWalkiePlugin};
+
+// UI & Menu Systems
 use unlobby_plugin::plugin::UnhaunterLobbyPlugin;
 use unmainmenu_plugin::plugin::UnhaunterMenuPlugin;
 use unmanual_plugin::plugin::UnhaunterManualPlugin;
-use unmaphub_plugin::plugin::UnhaunterMapHubPlugin;
-use unmapload_plugin::plugin::UnhaunterMapLoadPlugin;
 use unmenu_plugin::plugin::UnhaunterCoreMenuPlugin;
 use unmenusettings_plugin::plugin::UnhaunterMenuSettingsPlugin;
-use unmetrics_plugin::plugin::UnhaunterMetricsPlugin;
-use unmission_plugin::plugin::UnhaunterMissionPlugin;
-use unnpc_plugin::plugin::{UnhaunterNPCCorePlugin, UnhaunterNPCPlugin};
-use unpicking_plugin::plugin::CustomSpritePickingPlugin;
-use unplayer_plugin::plugin::{UnhaunterPlayerCorePlugin, UnhaunterPlayerPlugin};
-use unprofile_plugin::plugin::UnhaunterProfilePlugin;
-use unrender_plugin::plugin::{UnhaunterRenderCorePlugin, UnhaunterRenderPlugin};
-use unreplicon_plugin::plugin::UnrepliconPlugin;
-use unsettings_plugin::plugin::UnhaunterSettingsPlugin;
-use unsound_plugin::plugin::UnhaunterSoundPlugin;
+use unpause_plugin::plugin::UnpausePlugin;
 use unsummary_plugin::plugin::{UnhaunterSummaryCorePlugin, UnhaunterSummaryPlugin};
-use unthermal_plugin::plugin::UnhaunterThermalPlugin;
-use untmxmap_plugin::plugin::UnhaunterTmxMapPlugin;
-use untruck_plugin::plugin::{UnhaunterTruckCorePlugin, UnhaunterTruckPlugin};
-use untypes_core::cli::CliOptions;
-use untypes_core::platform::plt;
-use unui_plugin::plugin::UnhaunterUiPlugin;
-use unwalkie_plugin::plugin::{UnhaunterWalkieCorePlugin, UnhaunterWalkiePlugin};
 
-pub fn app_run(cli_options: CliOptions) {
+// Input & Interaction
+use uninput_plugin::plugin::UnhaunterInputPlugin;
+
+// Gameplay Modes
+use unclassic_mode_gameplay_plugin::plugin::ClassicModeGameplayPlugin;
+use unclassic_mode_orchestrator_plugin::plugin::ClassicModeOrchestratorPlugin;
+use unclassic_mode_render_plugin::plugin::ClassicModeRenderPlugin;
+use unclassic_mode_ui_plugin::plugin::ClassicModeUiPlugin;
+
+// Utilities & Diagnostics
+use uncareer_plugin::plugin::UnhaunterCareerPlugin;
+use unfps_plugin::plugin::UnhaunterFpsPlugin;
+use unmaphub_plugin::plugin::UnhaunterMapHubPlugin;
+use unmetrics_plugin::plugin::UnhaunterMetricsPlugin;
+use unprofile_plugin::plugin::UnhaunterProfilePlugin;
+
+use uncommon_states_core::{BootState, UIContextState};
+use unmission_core::types::SimulationState;
+
+pub fn app_run(args: AppArgs) {
+    let AppArgs {
+        verbose,
+        mute,
+        include_draft_maps,
+        net_mode,
+        installation_id_file,
+        dedicated,
+        procman_channel,
+        hub_url,
+    } = args;
     let mut app = App::new();
 
-    let filter = crate::log_filter::build_log_filter(cli_options.verbose);
+    let filter = crate::log_filter::build_log_filter(verbose);
 
-    app.insert_resource(cli_options.clone());
-
-    if cli_options.dedicated {
+    if dedicated {
         app.add_plugins((
             MinimalPlugins
                 .set(ScheduleRunnerPlugin::run_loop(Duration::from_micros(
@@ -114,7 +158,7 @@ pub fn app_run(cli_options: CliOptions) {
             ..default()
         });
 
-        if cli_options.mute {
+        if mute {
             info!("Audio muted via command line flag.");
             default_plugins = default_plugins.set(bevy::audio::AudioPlugin {
                 global_volume: bevy::audio::GlobalVolume {
@@ -137,70 +181,144 @@ pub fn app_run(cli_options: CliOptions) {
     }
 
     app.insert_resource(ClearColor(Color::srgb(0.04, 0.08, 0.14)))
+        .init_state::<UIContextState>()
+        .init_state::<BootState>()
+        .init_state::<SimulationState>()
         .insert_resource(Time::<Fixed>::from_duration(Duration::from_secs_f32(
             1.0 / 15.0,
         )));
 
-    // Common plugins (Logic, Core, Hardware-agnostic)
+    // == CORE & FOUNDATION ==
     app.add_plugins((
         UnhaunterSettingsPlugin,
         UnhaunterDifficultyPlugin,
-        UnhaunterEngineCorePlugin,
-        UnhaunterSummaryCorePlugin,
-        UnhaunterMetricsPlugin,
-        UnhaunterRenderCorePlugin,
-        UnhaunterGearCorePlugin,
-        UnhaunterInteractionCorePlugin,
-        UnhaunterMissionPlugin,
-        UnhaunterHubPlugin,
-    ));
-    app.add_plugins((
-        UnhaunterTruckCorePlugin,
-        UnhaunterPlayerCorePlugin,
-        UnhaunterGhostCorePlugin,
-        UnhaunterLightCorePlugin,
-        UnhaunterNPCCorePlugin,
-        UnrepliconPlugin,
+        UnhaunterBoardPlugin,
+        UnrepliconPlugin {
+            role_config: unreplicon_plugin::systems::roles::RoleConfig {
+                dedicated,
+                intent: match &net_mode {
+                    crate::app_args::CliNetMode::Offline => {
+                        unreplicon_plugin::systems::roles::NetworkRoleIntent::Standalone
+                    }
+                    crate::app_args::CliNetMode::PeerHost { .. } => {
+                        unreplicon_plugin::systems::roles::NetworkRoleIntent::Host
+                    }
+                    crate::app_args::CliNetMode::Join { .. } => {
+                        unreplicon_plugin::systems::roles::NetworkRoleIntent::Client
+                    }
+                },
+            },
+            transport_config: match net_mode.clone() {
+                crate::app_args::CliNetMode::Offline => {
+                    unreplicon_transport::resources::TransportConfig::Offline
+                }
+                crate::app_args::CliNetMode::PeerHost {
+                    port,
+                    bind_addresses,
+                } => unreplicon_transport::resources::TransportConfig::PeerHost {
+                    port,
+                    bind_addresses,
+                },
+                crate::app_args::CliNetMode::Join { address, ticket } => {
+                    unreplicon_transport::resources::TransportConfig::Join { address, ticket }
+                }
+            },
+            procman_config: unreplicon_transport::resources::ProcManConfig {
+                procman_channel: procman_channel.clone(),
+                port: match &net_mode {
+                    crate::app_args::CliNetMode::PeerHost { port, .. } => *port,
+                    _ => 0,
+                },
+            },
+        },
         UnhaunterLobbyPlugin,
-        UnhaunterTmxMapPlugin,
-        UnhaunterMapLoadPlugin,
-        UnhaunterClassicModeCorePlugin,
-        UnhaunterGearItemsCorePlugin,
+        UnhaunterTmxMapPlugin { include_draft_maps },
+        UnhaunterMapLoadCorePlugin,
+        UnhaunterMissionPlugin,
+        UnhaunterHubCorePlugin,
+        UnhaunterSoundFieldPlugin,
+        UnhaunterMetricsPlugin,
+        UnhaunterSummaryCorePlugin,
     ));
 
-    // Client-side only plugins (UI, Graphics, Sound, Input)
-    if !cli_options.dedicated {
+    // == DOMAIN LOGIC (Part 1: Player & Movement) ==
+    app.add_plugins((
+        UnhaunterPlayerCorePlugin,
+        UnhaunterLocomotionPlugin,
+        UnhaunterNavigationPlugin,
+        UnhaunterVitalsPlugin,
+        UnhaunterInventoryPlugin,
+        UnhaunterGearCorePlugin,
+        UnhaunterGearItemsCorePlugin,
+        UnhaunterGhostLogicPlugin,
+        UnhaunterNPCCorePlugin,
+        UnhaunterTruckCorePlugin,
+        UnhaunterLightCorePlugin,
+        UnhaunterInteractionCorePlugin,
+        UnhaunterRenderCorePlugin,
+    ));
+
+    // == CAREER & ECONOMY ==
+    app.add_plugins(UnhaunterCareerPlugin);
+
+    // == DOMAIN LOGIC (Part 2: Gameplay Modes) ==
+    app.add_plugins((ClassicModeOrchestratorPlugin, ClassicModeGameplayPlugin));
+    app.add_plugins(UnhaunterSpatialAudioPlugin { enable: !dedicated });
+    // == CLIENT-ONLY PLUGINS ==
+    if !dedicated {
+        // Input & Foundation
         app.add_plugins((
-            UnhaunterGearItemsPlugin,
-            UnhaunterFpsPlugin,
-            UnhaunterThermalPlugin,
-            UnhaunterFogCorePlugin,
-            UnhaunterWalkieCorePlugin,
-            UnhaunterProfilePlugin,
-        ));
-        app.add_plugins((
-            UnhaunterUiPlugin,
+            UnhaunterInputPlugin,
+            UnhaunterInteractionClientPlugin,
+            UnhaunterNavigationClientPlugin,
+            UnpausePlugin,
+            UnhaunterPlayerPlugin,
+            UnhaunterMenuPlugin,
+            UnhaunterCoreMenuPlugin,
+            UnhaunterMenuSettingsPlugin,
             UnhaunterManualPlugin,
             UnhaunterSummaryPlugin,
-            UnhaunterPlayerPlugin,
-            UnhaunterEnginePlugin,
-            UnhaunterMenuPlugin,
             UnhaunterTruckPlugin,
-            UnhaunterWalkiePlugin,
+            UnhaunterTruckUIPlugin,
+            UnhaunterHubPlugin {
+                hub_url: hub_url.clone(),
+            },
             UnhaunterNPCPlugin,
-            UnhaunterMenuSettingsPlugin,
-            UnhaunterCoreMenuPlugin,
-            ClassicModePlugin,
+            UnhaunterWalkiePlugin,
         ));
+
+        // Graphics & Rendering
         app.add_plugins((
-            UnhaunterGhostPlugin,
-            UnhaunterSoundPlugin,
-            UnhaunterLightPlugin,
+            GhostPresentationPlugin,
+            UnhaunterThermalPlugin,
+            UnlightPresentationPlugin,
             UnhaunterFogPlugin,
+            UnhaunterFogCorePlugin,
+            UnhaunterSpatialPlugin,
             UnhaunterRenderPlugin,
             UnhaunterGearPlugin,
+            UnhaunterGearItemsPlugin,
+        ));
+
+        // Audio
+        app.add_plugins((UnhaunterAudioBgPlugin, UnhaunterWalkieCorePlugin));
+
+        // Map & Campaign
+        app.add_plugins((
             UnhaunterMapHubPlugin,
             UnhaunterCampaignPlugin,
+            UnhaunterMapLoadPlugin,
+        ));
+
+        // UI for Gameplay Modes
+        app.add_plugins((ClassicModeRenderPlugin, ClassicModeUiPlugin));
+
+        // Diagnostics
+        app.add_plugins((
+            UnhaunterFpsPlugin,
+            UnhaunterProfilePlugin {
+                installation_id_file: installation_id_file.clone(),
+            },
         ));
     }
 

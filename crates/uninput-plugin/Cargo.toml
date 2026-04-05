@@ -1,0 +1,24 @@
+[package]
+name = "uninput-plugin"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+repository.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+uncommon-states-core = { workspace = true }
+bevy = { workspace = true }
+uninput-core = { workspace = true }
+unclassic-mode-core = { workspace = true }
+unplayer-core = { workspace = true }
+unsettings-core = { workspace = true }
+unspatial-core = { workspace = true }
+unnavigation-core = { workspace = true }
+untruck-core = { workspace = true }
+unmission-core = { workspace = true }
+bevy-persistent = { workspace = true }

@@ -4,16 +4,18 @@
 //! It converts tile data from Tiled into game entities with appropriate components and behaviors.
 
 use bevy::prelude::*;
+use bevy_platform::collections::HashSet;
 use bevy_replicon::prelude::Replicated;
-use unbehavior::behavior::Util;
-use unbehavior::components::TmxEntityId;
+use unbehavior_core::behavior::Util;
+use unbehavior_core::components::PendingProperties;
+use unbehavior_core::components::TmxEntityId;
 use unboard_core::components::spawning::VanEntryPoint;
-use unmapload_core::components::PendingTiledLayerProperties;
-use unrender_std::components::game::{GameSprite, MapTileSprite};
+use unboard_core::entity::{GameSprite, MapTileSprite};
+use unmapload_core::components::TileVisualRef;
+use unmapload_core::hydration::HydrationStage;
 use unspatial_core::boardposition::MapEntityFieldBPos;
 use unspatial_core::position::Position;
-use untiled_core::tiledmap::map::{MapLayer, MapTile};
-use untypes_core::hydration::HydrationStage;
+use untmxmap_core::types::map::{MapLayer, MapTile};
 
 use crate::level_setup::LoadLevelSystemParam;
 
@@ -47,7 +49,9 @@ pub(crate) fn process_and_spawn_tile(
     commands: &mut Commands,
     c: &mut f32,
     existing_tmx_map: &bevy_platform::collections::HashMap<TmxEntityId, Entity>,
+    scheduled_for_despawn: &HashSet<Entity>,
     q_positions: &Query<&Position>,
+    map_filepath: &str,
 ) {
     // Get the map tile components from the SpriteDB
     let mt = p
@@ -60,16 +64,14 @@ pub(crate) fn process_and_spawn_tile(
     // When a client joins, server-replicated dynamic entities (doors, switches, etc.)
     // arrive before the map loads. Instead of spawning a duplicate, we attach components
     // to the existing entity using insert_if_new to preserve server-authoritative state.
-    let stitch_entity = {
-        let tmx_id = TmxEntityId {
-            layer_idx,
-            x: tile.pos.x,
-            y: tile.pos.y,
-        };
-        existing_tmx_map.get(&tmx_id).copied()
+    let stitch_tmx_id = TmxEntityId {
+        layer_idx,
+        x: tile.pos.x,
+        y: tile.pos.y,
     };
 
-    let mut b = mt.bundle.clone();
+    let stitch_entity = existing_tmx_map.get(&stitch_tmx_id).copied();
+
     let mut beh = mt.behavior.clone();
 
     // Calculate position on the map
@@ -98,47 +100,66 @@ pub(crate) fn process_and_spawn_tile(
         commands.spawn((new_pos, VanEntryPoint, GameSprite));
     }
 
-    // Spawn the base entity, or reuse existing replicated entity for stitch.
-    let mut entity_commands = if let Some(existing) = stitch_entity {
-        if let Ok(server_pos) = q_positions.get(existing) {
-            pos = *server_pos;
+    // Helper to determine what we do with the stitch entity
+    let (should_reuse, existing_to_reuse) = stitch_entity.map_or((false, None), |existing| {
+        if scheduled_for_despawn.contains(&existing) {
+            (false, Some(existing)) // Conflict: skip reuse, but keep around for logging
+        } else {
+            (true, Some(existing)) // Clean reuse
         }
-        warn!(
-            "Existing entity: {existing:?} - {}",
+    });
+
+    // Spawn the base entity, or reuse existing replicated entity for stitch.
+    let mut entity_commands = if should_reuse {
+        let existing = existing_to_reuse.unwrap();
+        trace!(
+            "TILE_STITCH_REUSE: map={} entity={:?} tmx_id={:?} behavior={}",
+            map_filepath,
+            existing,
+            stitch_tmx_id,
             beh.key_cvo().to_key_string()
         );
+        if let Ok(server_pos) = q_positions.get(existing) {
+            pos = *server_pos;
+        } else {
+            warn!(
+                "TILE_STITCH_MISSING_POSITION: map={} entity={:?} tmx_id={:?} behavior={} has no Position at stitch time",
+                map_filepath,
+                existing,
+                stitch_tmx_id,
+                beh.key_cvo().to_key_string()
+            );
+        }
         commands.entity(existing)
     } else {
+        if let Some(existing) = existing_to_reuse {
+            warn!(
+                "TILE_STITCH_CONFLICT_AVOIDED: map={} entity={:?} tmx_id={:?} behavior={} was scheduled for despawn. Spawning new entity instead to avoid panic.",
+                map_filepath,
+                existing,
+                stitch_tmx_id,
+                beh.key_cvo().to_key_string()
+            );
+        }
         commands.spawn_empty()
     };
 
-    let rf = b.resolution_factor.ratio();
-    b.transform.scale = Vec3::new(rf, rf, 1.0);
-
-    // Handle sprite flipping
+    // Adjust the light receiving offset for flipped sprites.
     if tile.flip_x {
-        b.transform.scale.x = -rf;
-        // Adjust the light receiving offset for flipped sprites
         let (ox, oy) = beh.p.display.light_recv_offset;
         beh.p.display.light_recv_offset = (ox, -oy);
     }
 
-    // Create transparent material initially (will fade in later)
-    if !p.cli.is_headless() {
-        let mut mat = p
-            .materials1
-            .get(&b.material)
-            .expect("Material not found in tile_spawning")
-            .clone();
-        mat.data.color.alpha = 0.0;
-        let mat = p.materials1.add(mat);
-        b.material = MeshMaterial2d(mat);
-    }
-
     entity_commands
-        .insert(b)
+        .insert(TileVisualRef {
+            tileset: tile.tileset.clone(),
+            tileuid: tile.tileuid,
+            flip_x: tile.flip_x,
+        })
         .insert(HydrationStage::<1>)
-        .insert(PendingTiledLayerProperties(layer.user_properties.clone()));
+        .insert(PendingProperties(
+            unbehavior::behavior::behavior_properties_from_layer(&layer.user_properties),
+        ));
 
     // Validate position is within bounds
     assert!(
@@ -179,12 +200,7 @@ pub(crate) fn process_and_spawn_tile(
     entity_commands.insert_if_new(MapEntityFieldBPos(pos.to_board_position()));
 
     // Add standard components to all tile entities
-    let mut transform = Transform::from_xyz(pos.x, pos.y, pos.visual_priority);
-    let rf = mt.bundle.resolution_factor.ratio();
-    transform.scale = Vec3::new(rf, rf, 1.0);
-    if tile.flip_x {
-        transform.scale.x = -rf;
-    }
+    let transform = Transform::from_xyz(pos.x, pos.y, pos.visual_priority);
 
     // TODO: This is inserting Behavior which eventually we should replicate, when we do, we need to consider that
     // .. this code considers the map-loaded behavior to be authoritative, and that might be wrong.

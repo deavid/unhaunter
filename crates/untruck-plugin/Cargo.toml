@@ -11,26 +11,20 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
-untruck-core = { path = "../untruck-core" }
-undifficulty-core = { path = "../undifficulty-core" }
-unfoundation-core = { path = "../unfoundation-core" }
-unevents-core = { path = "../unevents-core" }
-untypes-core = { path = "../untypes-core" }
-unui-core = { path = "../unui-core" }
-unplayer-core = { path = "../unplayer-core" }
-unrender-std = { path = "../unrender-std" }
-ungear-core = { path = "../ungear-core" }
-ungearitems-core = { path = "../ungearitems-core" }
-unsettings-core = { path = "../unsettings-core" }
-unprofile-core = { path = "../unprofile-core" }
-unreplicon-core = { path = "../unreplicon-core" }
-unwalkie-core = { path = "../unwalkie-core" }
-unghost-core = { path = "../unghost-core" }
-unbehavior = { path = "../unbehavior" }
-unmapload-core = { path = "../unmapload-core" }
+uncommon-states-core = { workspace = true }
+untruck-core = { workspace = true }
+uninput-core = { workspace = true }
+undifficulty-core = { workspace = true }
+unmission-core = { workspace = true }
+unreplicon-core = { workspace = true }
+unplayer-core = { workspace = true }
+unbehavior-core = { workspace = true }
+ungear-core = { workspace = true }
+ungearitems-core = { workspace = true }
+unsettings-core = { workspace = true }
+uninvestigation-core = { workspace = true }
+unmapload-core = { workspace = true }
 
 bevy = { workspace = true }
-bevy_replicon = { workspace = true }
 bevy_asset_loader = { workspace = true }
-bevy_platform = { workspace = true }
 bevy-persistent = { workspace = true }

@@ -11,12 +11,17 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
-uninteraction-core = { path = "../uninteraction-core" }
-unevents-core = { path = "../unevents-core" }
-unspatial-core = { path = "../unspatial-core" }
-untypes-core = { path = "../untypes-core" }
-unbehavior = { path = "../unbehavior" }
-unrender-std = { path = "../unrender-std" }
+uncommon-states-core = { workspace = true }
+uninteraction-core = { workspace = true }
+unspatial-core = { workspace = true }
+unreplicon-core = { workspace = true }
+unmission-core = { workspace = true }
+unboard-core = { workspace = true }
+unbehavior-core = { workspace = true }
+unmapload-core = { workspace = true }
+unaudiospatial-core = { workspace = true }
+unplayer-core = { workspace = true }
 
 
 bevy = { workspace = true }
+bevy_replicon = { workspace = true }

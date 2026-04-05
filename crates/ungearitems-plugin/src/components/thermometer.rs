@@ -1,21 +1,22 @@
 use bevy::prelude::*;
 use bevy_persistent::Persistent;
 use rand::RngExt;
-use untypes_core::roles::LocalPlayerRole;
+use unaudiospatial_core::emitter::AudioEmitter;
+use uncommon_app_core::random_seed;
+use uncommon_app_core::utils::temperature::kelvin_to_celsius;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
-use unfoundation_core::random_seed;
-use unfoundation_core::utils::temperature::kelvin_to_celsius;
+use undifficulty_core::difficulty_settings::DifficultySettings;
 use ungear_core::components::core::{
     Battery, Electronic, GearSprite, ItemName, PerceivedClarity, StatusText,
 };
 use ungear_core::types::gear::sprite_id::GearSpriteID;
 use ungear_core::types::gear::utils::on_off;
 use ungearitems_core::components::thermometer::Thermometer;
-use unghost_core::types::evidence::Evidence;
 use uninteraction_core::interaction::Toggleable;
+use uninvestigation_core::evidence::Evidence;
 use unmetrics_core::metrics::SendMetric;
 use unprofile_core::profile::PlayerProfileData;
-use unsound_core::emitter::SoundEmitter;
+use unreplicon_core::resources::LocalPlayerRole;
 use unspatial_core::position::Position;
 use unthermal_core::resources::ThermalGrid;
 
@@ -33,11 +34,11 @@ pub(crate) fn update_thermometer(
         &ItemName,
         &mut PerceivedClarity,
     )>,
-    mut gs_audio: SoundEmitter,
+    mut gs_audio: AudioEmitter,
     tg: If<Res<ThermalGrid>>,
     difficulty: Res<CurrentDifficulty>,
     player_profile: Res<Persistent<PlayerProfileData>>,
-    authority: Option<Res<untypes_core::roles::AuthorityRole>>,
+    authority: Option<Res<unreplicon_core::resources::AuthorityRole>>,
 ) {
     let measure = metrics::TEMPERATURE_UPDATE.time_measure();
     let is_authority = authority.is_some();
@@ -82,7 +83,7 @@ pub(crate) fn update_thermometer(
             let bpos = pos.to_board_position();
             let temperature = tg.temperature_field[bpos.ndidx()];
             let temp_reading = temperature;
-            let air_mass: f32 = 5.0 / difficulty.0.equipment_sensitivity;
+            let air_mass: f32 = 5.0 / difficulty.0.equipment_sensitivity();
 
             // Double noise reduction to remove any noise from measurement.
             let n = thermometer.frame_counter as usize % thermometer.temp_l2.len();
@@ -172,5 +173,8 @@ pub(crate) fn update_thermometer(
 }
 
 pub(crate) fn app_setup(app: &mut App) {
-    app.add_systems(Update, update_thermometer.run_if(resource_exists::<LocalPlayerRole>));
+    app.add_systems(
+        Update,
+        update_thermometer.run_if(resource_exists::<LocalPlayerRole>),
+    );
 }

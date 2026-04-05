@@ -17,8 +17,6 @@ bevy-persistent = { workspace = true }
 strum = { workspace = true }
 
 
-unui-core = { path = "../unui-core" }
-unfoundation-core = { path = "../unfoundation-core" }
-untypes-core = { path = "../untypes-core" }
-unsettings-core = { path = "../unsettings-core" }
-unmenu-core = { path = "../unmenu-core" }
+uncommon-states-core = { workspace = true }
+unsettings-core = { workspace = true }
+unmenu-core = { workspace = true }

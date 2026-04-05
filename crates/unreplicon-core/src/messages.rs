@@ -1,12 +1,5 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
-use unevents_core::events::roomchanged::InteractionExecutionType;
-use unghost_core::types::evidence::Evidence;
-use unghost_core::types::ghost::types::GhostType;
-
-use crate::network_id::NetworkId;
-use unfoundation_core::types::gear::Hand;
-use ungear_core::components::playergear::HeldObject;
 use ungear_core::types::gear::kind::GearKind;
 
 /// Sent by the (room-owner) client to request a map change.
@@ -49,49 +42,17 @@ pub struct RequestAbortMission;
 // Phase 3: Players, Movement, and Interactions
 // ---------------------------------------------------------------------------
 
-/// Message sent by a client to report its owned entity state.
-#[derive(Debug, Clone, Serialize, Deserialize, Message, Reflect)]
-#[reflect(Default)]
-pub struct ExportStateMessage {
-    pub x: f32,
-    pub y: f32,
-    pub z: f32,
-    pub direction_dx: f32,
-    pub direction_dy: f32,
-    pub direction_dz: f32,
-    pub is_running: bool,
-    pub frame: u16,
+/// Sent by a client each frame to report its boolean player-state markers.
+///
+/// Replaces the boolean fields from the former `ExportStateMessage`.
+/// Markers are insert/remove components rather than always-present value
+/// components, so a dedicated message is used instead of
+/// `ExportClientComponent<T>`.
+#[derive(Debug, Clone, Serialize, Deserialize, Message)]
+pub struct ExportPlayerMarkersMessage {
     pub is_hiding: bool,
     pub in_truck: bool,
-    pub stamina: f32,
-    pub health: f32,
-    pub sanity: f32,
-    pub movement_dx: f32,
-    pub movement_dy: f32,
     pub is_spectating: bool,
-}
-
-impl Default for ExportStateMessage {
-    fn default() -> Self {
-        Self {
-            x: 0.0,
-            y: 0.0,
-            z: 0.0,
-            direction_dx: 0.0,
-            direction_dy: 0.0,
-            direction_dz: 0.0,
-            is_running: false,
-            frame: 0,
-            is_hiding: false,
-            in_truck: false,
-            stamina: 0.0,
-            health: 0.0,
-            sanity: 0.0,
-            movement_dx: 0.0,
-            movement_dy: 0.0,
-            is_spectating: false,
-        }
-    }
 }
 
 /// Message sent by the server to grant ownership of an entity to a client.
@@ -115,30 +76,25 @@ impl bevy::ecs::entity::MapEntities for OwnershipGranted {
     }
 }
 
-/// Message sent by the client to report hand/inventory entity assignments.
-#[derive(Debug, Clone, Serialize, Deserialize, Message, Reflect, Default)]
+/// Message sent by the server to revoke ownership of an entity from a client.
+/// The receiving client must remove `LocallyOwned` from the entity.
+#[derive(Debug, Clone, Serialize, Deserialize, Message, Reflect)]
 #[reflect(Default)]
-pub struct ExportPlayerGearMessage {
-    pub left_hand: Option<Entity>,
-    pub right_hand: Option<Entity>,
-    pub inventory: Vec<Entity>,
-    pub held_item: Option<HeldObject>,
+pub struct OwnershipRevoked {
+    pub entity: Entity,
 }
 
-impl bevy::ecs::entity::MapEntities for ExportPlayerGearMessage {
+impl Default for OwnershipRevoked {
+    fn default() -> Self {
+        Self {
+            entity: Entity::PLACEHOLDER,
+        }
+    }
+}
+
+impl bevy::ecs::entity::MapEntities for OwnershipRevoked {
     fn map_entities<M: bevy::ecs::entity::EntityMapper>(&mut self, mapper: &mut M) {
-        if let Some(left_hand) = self.left_hand.as_mut() {
-            *left_hand = mapper.get_mapped(*left_hand);
-        }
-        if let Some(right_hand) = self.right_hand.as_mut() {
-            *right_hand = mapper.get_mapped(*right_hand);
-        }
-        for gear_entity in &mut self.inventory {
-            *gear_entity = mapper.get_mapped(*gear_entity);
-        }
-        if let Some(held_item) = self.held_item.as_mut() {
-            held_item.entity = mapper.get_mapped(held_item.entity);
-        }
+        self.entity = mapper.get_mapped(self.entity);
     }
 }
 
@@ -158,49 +114,6 @@ impl Default for RequestGrab {
 }
 
 impl bevy::ecs::entity::MapEntities for RequestGrab {
-    fn map_entities<M: bevy::ecs::entity::EntityMapper>(&mut self, mapper: &mut M) {
-        self.entity = mapper.get_mapped(self.entity);
-    }
-}
-
-use ungearitems_core::components::flashlight::FlashlightStatus;
-
-#[derive(Debug, Clone, Serialize, Deserialize, Reflect)]
-pub enum GearSkeletonState {
-    Flashlight(FlashlightStatus),
-    UVTorch(bool),
-    RedTorch(bool),
-    RepellentFlask {
-        qty: i32,
-        liquid_content: Option<GhostType>,
-    },
-    Salt(u8),
-    Sage {
-        is_active: bool,
-        consumed: bool,
-    },
-    Quartz(u8),
-    Toggleable(bool),
-}
-
-/// Message sent by the client to the server to report its owned gear state.
-#[derive(Debug, Clone, Serialize, Deserialize, Message, Reflect)]
-#[reflect(Default)]
-pub struct ExportGearStateMessage {
-    pub entity: Entity,
-    pub state: GearSkeletonState,
-}
-
-impl Default for ExportGearStateMessage {
-    fn default() -> Self {
-        Self {
-            entity: Entity::PLACEHOLDER,
-            state: GearSkeletonState::Toggleable(false),
-        }
-    }
-}
-
-impl bevy::ecs::entity::MapEntities for ExportGearStateMessage {
     fn map_entities<M: bevy::ecs::entity::EntityMapper>(&mut self, mapper: &mut M) {
         self.entity = mapper.get_mapped(self.entity);
     }
@@ -226,116 +139,6 @@ impl Default for RequestDrop {
 }
 
 impl bevy::ecs::entity::MapEntities for RequestDrop {
-    fn map_entities<M: bevy::ecs::entity::EntityMapper>(&mut self, mapper: &mut M) {
-        self.entity = mapper.get_mapped(self.entity);
-    }
-}
-
-/// Sent each frame by a non-host client to report its current position and state.
-///
-/// Sent over `Channel::Unreliable` (best-effort, unordered).
-#[derive(Debug, Clone, Serialize, Deserialize, Message)]
-pub struct PlayerMoveMessage {
-    pub x: f32,
-    pub y: f32,
-    pub z: f32,
-    pub is_running: bool,
-    /// Current animation frame index (for remote character animation sync).
-    pub frame: u16,
-    pub is_hiding: bool,
-    pub stamina: f32,
-    pub health: f32,
-    pub sanity: f32,
-}
-
-/// Sent by a client to request an interactive-object state change.
-///
-/// Uses board-space integer coordinates to identify the target entity in a
-/// map-stable way (all clients load the same map from the same seed).
-/// The server finds the entity at `position`, validates the request, and fires
-/// `ExecuteInteractionEvent` locally.
-#[derive(Debug, Clone, Serialize, Deserialize, Message)]
-pub struct InteractionRequestMessage {
-    /// Board-space position (`[x, y, z]`) of the interactive entity.
-    pub position: [i32; 3],
-    /// Whether to change state or only read the current room state.
-    pub ietype: InteractionExecutionType,
-    /// If `Some`, force the interaction to transition to this specific tile UID.
-    pub force_tuid: Option<u32>,
-}
-
-/// One loadout action a join client can request from the server during the truck phase.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub enum TruckLoadoutAction {
-    /// Equip a gear item from the van inventory into the first free slot.
-    AddGear(GearKind),
-    /// Unequip the item currently held in the given hand.
-    ClearHand(Hand),
-    /// Unequip the backpack item at the given index.
-    ClearInventorySlot(usize),
-}
-
-/// Sent by a join client to request a loadout change during the truck phase.
-///
-/// The server processes each action and applies the same spawn/despawn logic
-/// as the host-local `button_clicked` handler, ensuring the server's copy of
-/// the player's `PlayerGear` reflects the chosen loadout.
-/// Transmitted on `Channel::Ordered` for reliability.
-#[derive(Debug, Clone, Serialize, Deserialize, Message)]
-pub struct TruckLoadoutMessage {
-    pub action: TruckLoadoutAction,
-}
-
-/// Local-only Bevy event fired by `watch_tween_insertions` on the authority
-/// whenever a `Tween` component is added to any map entity.
-///
-/// Never travels over the network. `unreplicon-plugin` reads this and
-/// broadcasts `MovableMotionBroadcast` to all connected join clients so they
-/// can replay the same animation locally.
-#[derive(Debug, Clone, Message)]
-pub struct HostMovableMotionEvent {
-    /// The entity that is moving.
-    pub entity: Entity,
-    /// World-space start position `[x, y, z, visual_priority]`.
-    pub start: [f32; 4],
-    /// World-space end position `[x, y, z, visual_priority]`.
-    pub end: [f32; 4],
-    /// Animation duration in seconds.
-    pub duration: f32,
-    /// Ease function: 0 = Linear, 1 = ParabolicArc, 2 = SineEaseOut.
-    pub ease: u8,
-}
-
-/// Broadcast by the server to all join clients when a ghost interaction moves
-/// a map object (throw, nudge, haunted-move). Clients replay the same tween
-/// animation locally to keep visual state in sync.
-#[derive(Debug, Clone, Serialize, Deserialize, Message)]
-pub struct MovableMotionBroadcast {
-    /// The entity that is moving.
-    pub entity: Entity,
-    /// World-space start position `[x, y, z, visual_priority]`.
-    pub start: [f32; 4],
-    /// World-space end position `[x, y, z, visual_priority]`.
-    pub end: [f32; 4],
-    /// Animation duration in seconds.
-    pub duration: f32,
-    /// Ease function: 0 = Linear, 1 = ParabolicArc, 2 = SineEaseOut.
-    pub ease: u8,
-}
-
-impl Default for MovableMotionBroadcast {
-    fn default() -> Self {
-        Self {
-            entity: Entity::PLACEHOLDER,
-            start: [0.0; 4],
-            end: [0.0; 4],
-            duration: 0.0,
-            ease: 0,
-        }
-    }
-}
-
-impl bevy::ecs::entity::MapEntities for MovableMotionBroadcast {
     fn map_entities<M: bevy::ecs::entity::EntityMapper>(&mut self, mapper: &mut M) {
         self.entity = mapper.get_mapped(self.entity);
     }
@@ -417,35 +220,6 @@ pub struct SpawnParticleNetEvent {
     pub position: [f32; 3],
 }
 
-/// Sent by a client to toggle evidence in the shared journal.
-///
-/// The server validates this, updates `GhostGuess`, and the change propagates
-/// to all clients via replication.
-#[derive(Debug, Clone, Serialize, Deserialize, Message)]
-pub struct RequestJournalEvidenceToggle {
-    pub evidence: Evidence,
-    pub discard: bool,
-    pub mark_as_found: bool,
-}
-
-/// Sent by a client to update the ghost-type guess in the shared journal.
-///
-/// `ghost_type = None` means "clear the current guess".
-#[derive(Debug, Clone, Serialize, Deserialize, Message)]
-pub struct RequestJournalGhostToggle {
-    pub discard: bool,
-    pub ghost_type: Option<GhostType>,
-}
-
-/// Local event fired when a player dies (server-authoritative).
-///
-/// Written by the health / sanity system when a player's HP reaches zero.
-/// Read by death-handling systems (e.g. spectator mode activation).
-#[derive(Debug, Clone, Serialize, Deserialize, Message)]
-pub struct PlayerDiedEvent {
-    pub id: NetworkId,
-}
-
 /// Sent by the Authority when the ghost-talk RNG fires in `sound_update`
 /// (the `gn == 0` block). All pure clients receive this and inject a
 /// sound-field pulse into their local `SoundGrid` at the same time as the
@@ -459,4 +233,17 @@ pub struct PlayerDiedEvent {
 pub struct GhostSoundFieldBroadcast {
     /// World-space position of the emitter entity (breach or ghost).
     pub position: [f32; 3],
+}
+
+/// Local-only Bevy event emitted by the Hub UI layer when a room connection
+/// is requested from the server. This event is listened to by the transport layer
+/// (unreplicon-plugin) to handle the actual connection setup and mutation of
+/// network state, rather than having the UI layer mutate global config directly.
+///
+/// This maintains the "Tell, Don't Ask" pattern: the UI layer (domain) emits
+/// a signal; the transport layer (infrastructure) receives and acts on it.
+#[derive(Debug, Clone, Message)]
+pub struct HubConnectionRequested {
+    pub address: String,
+    pub ticket: Option<String>,
 }

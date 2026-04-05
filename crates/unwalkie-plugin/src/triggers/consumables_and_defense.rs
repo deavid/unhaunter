@@ -1,16 +1,16 @@
 use bevy::prelude::*;
-use unbehavior::roomdb::RoomTopology;
+use unboard_core::resources::roomdb::RoomTopology;
+use uncommon_states_core::UIContextState;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
-use undifficulty_core::manual_types::ManualChapterIndex;
 use ungear_core::components::playergear::PlayerGear;
 use ungear_core::types::gear::kind::GearKind;
 use ungearitems_core::components::quartz::QuartzStoneData;
 use ungearitems_core::components::sage::SageBundleData;
-use unghost_core::components::ghost_sprite::GhostSprite;
+use unghost_core::components::logic::ghost_sprite::GhostSprite;
+use unghost_core::resources::signals::GhostHuntSignals;
 use unplayer_core::components::{MainPlayer, PlayerSprite};
 use unspatial_core::position::Position;
 use untruck_core::truckgear::TruckGear;
-use untypes_core::states::{AppState, GameState};
 use unwalkie_core::events::walkie_types::WalkieEvent;
 use unwalkie_core::resources::WalkiePlay;
 
@@ -20,12 +20,11 @@ fn quartz_cracked_feedback(
     qp: Query<(&PlayerSprite, &Position, &PlayerGear)>,
     q_quartz: Query<&QuartzStoneData>,
     room_topology: Res<RoomTopology>,
-    app_state: Res<State<AppState>>,
-    _game_state: Res<State<GameState>>,
+    app_state: Res<State<UIContextState>>,
     time: Res<Time>,
     mut last_cracks: Local<Option<u8>>,
 ) {
-    if app_state.get() != &AppState::InGame {
+    if app_state.get() != &UIContextState::InGame {
         *last_cracks = None;
         return;
     }
@@ -63,12 +62,11 @@ fn quartz_shattered_feedback(
     qp: Query<(&PlayerSprite, &Position, &PlayerGear)>,
     q_quartz: Query<&QuartzStoneData>,
     room_topology: Res<RoomTopology>,
-    app_state: Res<State<AppState>>,
-    _game_state: Res<State<GameState>>,
+    app_state: Res<State<UIContextState>>,
     time: Res<Time>,
     mut shattered: Local<bool>,
 ) {
-    if app_state.get() != &AppState::InGame {
+    if app_state.get() != &UIContextState::InGame {
         *shattered = false;
         return;
     }
@@ -103,47 +101,34 @@ fn quartz_shattered_feedback(
 
 fn trigger_quartz_unused_in_relevant_situation_system(
     time: Res<Time>,
-    app_state: Res<State<AppState>>,
-    _game_state: Res<State<GameState>>,
+    app_state: Res<State<UIContextState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     player_query: Query<(&PlayerGear, &Position), (With<PlayerSprite>, With<MainPlayer>)>,
-    ghost_query: Query<&GhostSprite>,
+    hunt_signals: Res<GhostHuntSignals>,
     difficulty: Res<CurrentDifficulty>,
     truck_gear: Option<Res<TruckGear>>,
     room_topology: Res<RoomTopology>,
     q_gear: Query<&GearKind>,
 ) {
     // 1. System Run Condition Checks
-    if *app_state.get() != AppState::InGame {
+    if *app_state.get() != UIContextState::InGame {
         return;
     }
 
     // 2. Chapter Check: Only trigger for Chapter 5 or non-tutorial difficulties
-    let current_chapter_index = difficulty
-        .0
-        .tutorial_chapter
-        .map(|c| c.index())
-        .unwrap_or(usize::MAX); // usize::MAX if not tutorial
-    if current_chapter_index < ManualChapterIndex::Chapter5.index() {
+    let current_chapter_index = difficulty.0.index();
+    if current_chapter_index < undifficulty_core::difficulty::Difficulty::TutorialChapter5.index() {
         // If it's a tutorial chapter AND it's before Chapter 5, exit.
         // Non-tutorial difficulties (where tutorial_chapter is None, so current_chapter_index is usize::MAX) will pass this.
         return;
     }
 
+    if !hunt_signals.any_hunted_this_mission || !hunt_signals.any_hunt_likely {
+        return;
+    }
+
     for (player_gear, player_pos) in player_query.iter() {
-        for ghost_sprite in ghost_query.iter() {
-            // 4. First Hunt Check
-            if ghost_sprite.times_hunted_this_mission == 0 {
-                continue; // Hint is for after experiencing at least one hunt
-            }
-
-            // 5. Relevant Situation Check (Hunt Likely)
-            let is_hunt_likely = ghost_sprite.hunt_warning_active
-                || (ghost_sprite.rage > ghost_sprite.rage_limit * 0.70); // 70% rage threshold
-            if !is_hunt_likely {
-                continue;
-            }
-
+        {
             // 6. Check Player Inventory for Quartz
             let check_gear = |entity: Entity| -> bool {
                 if let Ok(kind) = q_gear.get(entity) {
@@ -191,11 +176,10 @@ fn trigger_quartz_unused_in_relevant_situation_system(
 
 fn trigger_sage_unused_in_relevant_situation_system(
     time: Res<Time>,
-    app_state: Res<State<AppState>>,
-    _game_state: Res<State<GameState>>,
+    app_state: Res<State<UIContextState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     player_query: Query<(&PlayerGear, &Position), (With<PlayerSprite>, With<MainPlayer>)>,
-    ghost_query: Query<&GhostSprite>,
+    hunt_signals: Res<GhostHuntSignals>,
     difficulty: Res<CurrentDifficulty>,
     truck_gear: Option<Res<TruckGear>>,
     room_topology: Res<RoomTopology>,
@@ -203,34 +187,24 @@ fn trigger_sage_unused_in_relevant_situation_system(
     q_sage: Query<&SageBundleData>,
 ) {
     // 1. System Run Condition Checks
-    if *app_state.get() != AppState::InGame {
+    if *app_state.get() != UIContextState::InGame {
         return;
     }
 
     // 2. Chapter Check: Only trigger for Chapter 5 or non-tutorial difficulties
-    let current_chapter_index = difficulty
-        .0
-        .tutorial_chapter
-        .map(|c| c.index())
-        .unwrap_or(usize::MAX);
-    if current_chapter_index < ManualChapterIndex::Chapter5.index() {
+    let current_chapter_index = difficulty.0.index();
+    if current_chapter_index < 4 {
+        // If it's a tutorial chapter AND it's before Chapter 5 (index 4), exit.
+        // Non-tutorial difficulties (index 5+) will pass this.
+        return;
+    }
+
+    if !hunt_signals.any_hunted_this_mission || !hunt_signals.any_hunt_likely {
         return;
     }
 
     for (player_gear, player_pos) in player_query.iter() {
-        for ghost_sprite in ghost_query.iter() {
-            // 4. First Hunt Check
-            if ghost_sprite.times_hunted_this_mission == 0 {
-                continue;
-            }
-
-            // 5. Relevant Situation Check (Hunt Likely)
-            let is_hunt_likely = ghost_sprite.hunt_warning_active
-                || (ghost_sprite.rage > ghost_sprite.rage_limit * 0.70);
-            if !is_hunt_likely {
-                continue;
-            }
-
+        {
             // 6. Check Player Inventory for Sage
             let mut player_has_unlit_sage = false;
             let mut player_has_active_sage = false;
@@ -326,8 +300,7 @@ struct SageEffectivenessTracker {
 
 fn trigger_sage_activated_ineffectively_system(
     time: Res<Time>,
-    app_state: Res<State<AppState>>,
-    _game_state: Res<State<GameState>>,
+    app_state: Res<State<UIContextState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     player_query: Query<(Entity, &PlayerGear), (With<PlayerSprite>, With<MainPlayer>)>, // Added Entity to ID player
     ghost_query: Query<&GhostSprite>,
@@ -337,18 +310,14 @@ fn trigger_sage_activated_ineffectively_system(
     q_sage: Query<&SageBundleData>,
 ) {
     // 1. System Run Condition & Chapter Check & Reset conditions
-    if *app_state.get() != AppState::InGame {
+    if *app_state.get() != UIContextState::InGame {
         if tracker.is_tracking_this_sage_burn {
             *tracker = SageEffectivenessTracker::default();
         }
         return;
     }
-    let current_chapter_index = difficulty
-        .0
-        .tutorial_chapter
-        .map(|c| c.index())
-        .unwrap_or(usize::MAX);
-    if current_chapter_index < ManualChapterIndex::Chapter5.index() {
+    let current_chapter_index = difficulty.0.index();
+    if current_chapter_index < 4 {
         if tracker.is_tracking_this_sage_burn {
             *tracker = SageEffectivenessTracker::default();
         }
@@ -460,16 +429,16 @@ struct HuntSageUsageTracker {
 // System to reset the tracker when a new mission starts or player leaves InGame
 fn reset_hunt_sage_tracker_on_mission_change(
     mut tracker: ResMut<HuntSageUsageTracker>,
-    app_state: Res<State<AppState>>,
-    mut last_app_state: Local<Option<AppState>>, // Track previous app state
+    app_state: Res<State<UIContextState>>,
+    mut last_app_state: Local<Option<UIContextState>>, // Track previous app state
 ) {
     let current_app_state = *app_state.get();
     if *last_app_state != Some(current_app_state) {
         // If app state changed or it's the first run
-        if current_app_state != AppState::InGame
+        if current_app_state != UIContextState::InGame
             || (last_app_state.is_some()
-                && last_app_state.unwrap() != AppState::InGame
-                && current_app_state == AppState::InGame)
+                && last_app_state.unwrap() != UIContextState::InGame
+                && current_app_state == UIContextState::InGame)
         {
             // If we are NOT in game, OR if we JUST entered InGame (new mission)
             if !matches!(tracker.phase, HuntPhaseForSageCheck::NotInHunt) {
@@ -483,53 +452,76 @@ fn reset_hunt_sage_tracker_on_mission_change(
 
 fn trigger_sage_unused_defensively_during_hunt_system(
     time: Res<Time>,
-    app_state: Res<State<AppState>>,
-    _game_state: Res<State<GameState>>,
+    app_state: Res<State<UIContextState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     player_query: Query<&PlayerGear, (With<PlayerSprite>, With<MainPlayer>)>,
-    ghost_query: Query<&GhostSprite>,
+    hunt_signals: Res<GhostHuntSignals>,
     difficulty: Res<CurrentDifficulty>,
     mut tracker: ResMut<HuntSageUsageTracker>, // Use ResMut for the tracker
     q_gear: Query<&GearKind>,
     q_sage: Query<&SageBundleData>,
 ) {
     // 1. System Run Condition & Chapter Check
-    if *app_state.get() != AppState::InGame {
+    if *app_state.get() != UIContextState::InGame {
         // Tracker reset is handled by `reset_hunt_sage_tracker_on_mission_change`
         return;
     }
-    let current_chapter_index = difficulty
-        .0
-        .tutorial_chapter
-        .map(|c| c.index())
-        .unwrap_or(usize::MAX);
-    if current_chapter_index < ManualChapterIndex::Chapter5.index() {
+    let current_chapter_index = difficulty.0.index();
+    if current_chapter_index < 4 {
         return;
     }
 
     // 2. Get Player & Ghost Info
     for player_gear in player_query.iter() {
-        for ghost_sprite in ghost_query.iter() {
-            // 4. Monitor Hunt State & Sage Usage
-            let current_ghost_is_hunting = ghost_sprite.hunting > 0.1; // Threshold for "actively hunting"
+        let current_ghost_is_hunting = hunt_signals.any_hunting;
 
-            match &mut tracker.phase {
-                HuntPhaseForSageCheck::NotInHunt => {
-                    if current_ghost_is_hunting {
-                        // Hunt just started
-                        tracker.phase = HuntPhaseForSageCheck::InHunt {
-                            sage_was_activated_during_this_hunt: false,
-                        };
-                        // info!("Hunt started. Tracking sage usage.");
-                    }
+        match &mut tracker.phase {
+            HuntPhaseForSageCheck::NotInHunt => {
+                if current_ghost_is_hunting {
+                    // Hunt just started
+                    tracker.phase = HuntPhaseForSageCheck::InHunt {
+                        sage_was_activated_during_this_hunt: false,
+                    };
+                    // info!("Hunt started. Tracking sage usage.");
                 }
-                HuntPhaseForSageCheck::InHunt {
-                    sage_was_activated_during_this_hunt,
-                } => {
-                    if !current_ghost_is_hunting {
-                        // Hunt just ended
-                        // info!("Hunt ended. Sage activated during this hunt: {}", *sage_was_activated_during_this_hunt);
-                        let mut player_has_unconsumed_sage_now = false;
+            }
+            HuntPhaseForSageCheck::InHunt {
+                sage_was_activated_during_this_hunt,
+            } => {
+                if !current_ghost_is_hunting {
+                    // Hunt just ended
+                    // info!("Hunt ended. Sage activated during this hunt: {}", *sage_was_activated_during_this_hunt);
+                    let mut player_has_unconsumed_sage_now = false;
+                    let gear_iter = player_gear
+                        .left_hand
+                        .iter()
+                        .chain(player_gear.right_hand.iter())
+                        .chain(player_gear.inventory.iter());
+
+                    for entity in gear_iter {
+                        if let Ok(kind) = q_gear.get(*entity)
+                            && *kind == GearKind::SageBundle
+                            && let Ok(sage_data) = q_sage.get(*entity)
+                            && !sage_data.consumed
+                        {
+                            player_has_unconsumed_sage_now = true;
+                            break;
+                        }
+                    }
+
+                    if player_has_unconsumed_sage_now && !*sage_was_activated_during_this_hunt {
+                        // FIXME: Verification needed: Not sure if this trigger actually fires. Don't recall it having fired in testing.
+                        walkie_play.set(
+                            WalkieEvent::SageUnusedDefensivelyDuringHunt,
+                            time.elapsed_secs_f64(),
+                        );
+                    }
+                    // Reset tracker for the next hunt
+                    *tracker = HuntSageUsageTracker::default();
+                } else {
+                    // Still hunting, check if player activates sage
+                    if !*sage_was_activated_during_this_hunt {
+                        // Only check if not already flagged
                         let gear_iter = player_gear
                             .left_hand
                             .iter()
@@ -540,42 +532,11 @@ fn trigger_sage_unused_defensively_during_hunt_system(
                             if let Ok(kind) = q_gear.get(*entity)
                                 && *kind == GearKind::SageBundle
                                 && let Ok(sage_data) = q_sage.get(*entity)
-                                && !sage_data.consumed
+                                && sage_data.is_active
                             {
-                                player_has_unconsumed_sage_now = true;
+                                *sage_was_activated_during_this_hunt = true;
+                                // info!("Sage activated by player during current hunt.");
                                 break;
-                            }
-                        }
-
-                        if player_has_unconsumed_sage_now && !*sage_was_activated_during_this_hunt {
-                            // FIXME: Verification needed: Not sure if this trigger actually fires. Don't recall it having fired in testing.
-                            walkie_play.set(
-                                WalkieEvent::SageUnusedDefensivelyDuringHunt,
-                                time.elapsed_secs_f64(),
-                            );
-                        }
-                        // Reset tracker for the next hunt
-                        *tracker = HuntSageUsageTracker::default();
-                    } else {
-                        // Still hunting, check if player activates sage
-                        if !*sage_was_activated_during_this_hunt {
-                            // Only check if not already flagged
-                            let gear_iter = player_gear
-                                .left_hand
-                                .iter()
-                                .chain(player_gear.right_hand.iter())
-                                .chain(player_gear.inventory.iter());
-
-                            for entity in gear_iter {
-                                if let Ok(kind) = q_gear.get(*entity)
-                                    && *kind == GearKind::SageBundle
-                                    && let Ok(sage_data) = q_sage.get(*entity)
-                                    && sage_data.is_active
-                                {
-                                    *sage_was_activated_during_this_hunt = true;
-                                    // info!("Sage activated by player during current hunt.");
-                                    break;
-                                }
                             }
                         }
                     }

@@ -1,0 +1,31 @@
+[package]
+name = "unlocomotion-plugin"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+repository.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+uncommon-states-core = { workspace = true }
+bevy = { workspace = true }
+bevy_replicon = { workspace = true }
+unreplicon-core = { workspace = true }
+uninput-core = { workspace = true }
+unlocomotion-core = { workspace = true }
+unplayer-core = { workspace = true }
+unvitals-core = { workspace = true }
+unspatial-core = { workspace = true }
+unbehavior-core = { workspace = true }
+unnavigation-core = { workspace = true }
+unaudiospatial-core = { workspace = true }
+undifficulty-core = { workspace = true }
+unfog-core = { workspace = true }
+ungear-core = { workspace = true }
+uninteraction-core = { workspace = true }
+unnpc-core = { workspace = true }
+untruck-core = { workspace = true }

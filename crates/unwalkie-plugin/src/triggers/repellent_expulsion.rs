@@ -1,16 +1,17 @@
 use bevy::prelude::*;
 use bevy_platform::collections::HashSet;
-use unbehavior::roomdb::RoomTopology;
+use unboard_core::resources::roomdb::RoomTopology;
+use uncommon_states_core::UIContextState;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use ungear_core::components::playergear::PlayerGear;
 use ungear_core::types::gear::kind::GearKind;
 use ungearitems_core::components::repellentflask::RepellentFlask;
-use unghost_core::components::ghost_sprite::GhostSprite;
-use unghost_core::components::repellent_particle::RepellentParticle;
-use unghost_core::types::ghost::types::GhostType;
+use unghost_core::components::logic::ghost_sprite::GhostSprite;
+use unghost_core::components::presentation::repellent_particle::RepellentParticle;
+use unghost_core::resources::signals::GhostHuntSignals;
+use uninvestigation_core::ghost::GhostType;
 use unplayer_core::components::{MainPlayer, PlayerSprite};
 use unspatial_core::position::Position;
-use untypes_core::states::{AppState, GameState};
 use unwalkie_core::events::walkie_types::WalkieEvent;
 use unwalkie_core::resources::WalkiePlay;
 
@@ -19,16 +20,15 @@ const LINGER_THRESHOLD_SECONDS: f64 = 10.0;
 
 fn trigger_ghost_expelled_player_lingers_system(
     time: Res<Time>,
-    app_state: Res<State<AppState>>,
-    _game_state: Res<State<GameState>>,
+    app_state: Res<State<UIContextState>>,
     mut walkie_play: ResMut<WalkiePlay>,
-    ghost_query: Query<Entity, With<GhostSprite>>,
+    hunt_signals: Res<GhostHuntSignals>,
     player_query: Query<&Position, (With<PlayerSprite>, With<MainPlayer>)>, // Assuming only one player for now
     room_topology: Res<RoomTopology>,
     mut ghost_gone_and_player_in_location_timestamp: Local<Option<f64>>,
 ) {
     // 1. System Run Condition Checks
-    if *app_state.get() != AppState::InGame {
+    if *app_state.get() != UIContextState::InGame {
         // If not in the right state, reset the timer and do nothing
         if ghost_gone_and_player_in_location_timestamp.is_some() {
             *ghost_gone_and_player_in_location_timestamp = None;
@@ -37,7 +37,7 @@ fn trigger_ghost_expelled_player_lingers_system(
     }
 
     // 2. Check Ghost Presence
-    let ghost_is_present = !ghost_query.is_empty();
+    let ghost_is_present = hunt_signals.any_present;
 
     // 3. Check Player Location - iterate all players (First Responder)
     for player_pos in player_query.iter() {
@@ -76,8 +76,7 @@ fn trigger_ghost_expelled_player_lingers_system(
 
 fn trigger_has_repellent_enters_location_system(
     time: Res<Time>,
-    app_state: Res<State<AppState>>,
-    _game_state: Res<State<GameState>>,
+    app_state: Res<State<UIContextState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     player_query: Query<(&PlayerGear, &Position), (With<PlayerSprite>, With<MainPlayer>)>,
     room_topology: Res<RoomTopology>,
@@ -85,7 +84,7 @@ fn trigger_has_repellent_enters_location_system(
     q_repellent: Query<&RepellentFlask>,
 ) {
     // 1. System Run Condition Checks
-    if *app_state.get() != AppState::InGame {
+    if *app_state.get() != UIContextState::InGame {
         return;
     }
 
@@ -134,69 +133,68 @@ struct PrevRepellentState {
 
 fn trigger_repellent_used_too_far_system(
     time: Res<Time>,
-    app_state: Res<State<AppState>>,
-    _game_state: Res<State<GameState>>,
+    app_state: Res<State<UIContextState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     player_query: Query<(&PlayerGear, &Position), (With<PlayerSprite>, With<MainPlayer>)>,
-    ghost_query: Query<(&Position, &GhostSprite), Without<PlayerSprite>>,
+    hunt_signals: Res<GhostHuntSignals>,
     mut prev_repellent_state: Local<PrevRepellentState>,
     q_gear: Query<&GearKind>,
     q_repellent: Query<&RepellentFlask>,
 ) {
     // 1. System Run Condition Checks
-    if *app_state.get() != AppState::InGame {
+    if *app_state.get() != UIContextState::InGame {
         prev_repellent_state.was_active = false; // Reset on state change
         return;
     }
 
     // Iterate all players and ghosts (Simulation pattern - multi-entity)
     for (player_gear, player_pos) in player_query.iter() {
-        for (ghost_pos, ghost_sprite) in ghost_query.iter() {
-            // 2. Check current repellent state
-            let mut current_repellent_is_active = false;
-            let check_repellent = |entity: Entity| -> bool {
-                if let Ok(kind) = q_gear.get(entity)
-                    && *kind == GearKind::RepellentFlask
-                    && let Ok(repellent) = q_repellent.get(entity)
-                {
-                    return repellent.active && repellent.qty > 0;
-                }
-                false
+        let mut current_repellent_is_active = false;
+        let check_repellent = |entity: Entity| -> bool {
+            if let Ok(kind) = q_gear.get(entity)
+                && *kind == GearKind::RepellentFlask
+                && let Ok(repellent) = q_repellent.get(entity)
+            {
+                return repellent.active && repellent.qty > 0;
+            }
+            false
+        };
+
+        if player_gear.left_hand.map(check_repellent).unwrap_or(false)
+            || player_gear.right_hand.map(check_repellent).unwrap_or(false)
+            || player_gear.inventory.iter().any(|&e| check_repellent(e))
+        {
+            current_repellent_is_active = true;
+        }
+
+        // 3. Check if repellent is active and player is too far
+        if current_repellent_is_active {
+            let Some(primary) = hunt_signals.primary.clone() else {
+                prev_repellent_state.too_far_started = None;
+                continue;
             };
 
-            if player_gear.left_hand.map(check_repellent).unwrap_or(false)
-                || player_gear.right_hand.map(check_repellent).unwrap_or(false)
-                || player_gear.inventory.iter().any(|&e| check_repellent(e))
-            {
-                current_repellent_is_active = true;
+            if primary.health < 0.5 {
+                // Don't warn on this if the ghost is about to die.
+                continue;
             }
+            let distance = player_pos.distance(&primary.position);
+            let is_too_far = distance > EFFECTIVE_REPELLENT_RANGE;
 
-            // 3. Check if repellent is active and player is too far
-            if current_repellent_is_active {
-                let target_pos: Position = *ghost_pos;
-
-                if ghost_sprite.get_health() < 0.5 {
-                    // Don't warn on this if the ghost is about to die.
-                    continue;
-                }
-                let distance = player_pos.distance(&target_pos);
-                let is_too_far = distance > EFFECTIVE_REPELLENT_RANGE;
-
-                if is_too_far {
-                    if prev_repellent_state.too_far_started.is_none() {
-                        prev_repellent_state.too_far_started = Some(time.elapsed_secs_f64());
-                    } else if let Some(start_time) = prev_repellent_state.too_far_started
-                        && time.elapsed_secs_f64() - start_time >= TOO_FAR_DURATION_SECONDS
-                    {
-                        walkie_play.set(WalkieEvent::RepellentUsedTooFar, time.elapsed_secs_f64());
-                        prev_repellent_state.too_far_started = None; // Reset after triggering
-                    }
-                } else {
-                    prev_repellent_state.too_far_started = None; // Reset if not too far
+            if is_too_far {
+                if prev_repellent_state.too_far_started.is_none() {
+                    prev_repellent_state.too_far_started = Some(time.elapsed_secs_f64());
+                } else if let Some(start_time) = prev_repellent_state.too_far_started
+                    && time.elapsed_secs_f64() - start_time >= TOO_FAR_DURATION_SECONDS
+                {
+                    walkie_play.set(WalkieEvent::RepellentUsedTooFar, time.elapsed_secs_f64());
+                    prev_repellent_state.too_far_started = None; // Reset after triggering
                 }
             } else {
-                prev_repellent_state.too_far_started = None; // Reset if repellent not active
+                prev_repellent_state.too_far_started = None; // Reset if not too far
             }
+        } else {
+            prev_repellent_state.too_far_started = None; // Reset if repellent not active
         }
     }
 }
@@ -219,11 +217,10 @@ struct PrevRepellentActiveState {
 
 fn trigger_repellent_provokes_strong_reaction_system(
     time: Res<Time>,
-    app_state: Res<State<AppState>>,
-    _game_state: Res<State<GameState>>,
+    app_state: Res<State<UIContextState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     player_query: Query<(&PlayerGear, &Position), (With<PlayerSprite>, With<MainPlayer>)>,
-    mut ghost_query: Query<(&GhostSprite, &Position)>,
+    hunt_signals: Res<GhostHuntSignals>,
     repellent_particle_query: Query<&Position, With<RepellentParticle>>,
     mut tracker: Local<Option<RepellentReactionTracker>>,
     mut prev_rep_active_state: Local<PrevRepellentActiveState>,
@@ -232,12 +229,12 @@ fn trigger_repellent_provokes_strong_reaction_system(
     q_repellent: Query<&RepellentFlask>,
 ) {
     let difficulty_info = &current_difficulty_res.0;
-    if !difficulty_info.difficulty.is_tutorial_difficulty() {
+    if !difficulty_info.is_tutorial_difficulty() {
         return;
     }
 
     // 1. System Run Condition Checks
-    if *app_state.get() != AppState::InGame {
+    if *app_state.get() != UIContextState::InGame {
         *tracker = None;
         prev_rep_active_state.was_active = false;
         return;
@@ -245,64 +242,66 @@ fn trigger_repellent_provokes_strong_reaction_system(
 
     // Iterate all players and ghosts (Simulation pattern)
     for (player_gear, _player_pos) in player_query.iter() {
-        for (ghost_sprite, ghost_pos) in ghost_query.iter_mut() {
-            // 2. Detect Player Repellent Activation
-            let mut current_repellent_is_active_and_has_qty = false;
-            let check_repellent = |entity: Entity| -> bool {
-                if let Ok(kind) = q_gear.get(entity)
-                    && *kind == GearKind::RepellentFlask
-                    && let Ok(repellent) = q_repellent.get(entity)
-                {
-                    return repellent.active && repellent.qty > 0;
-                }
-                false
-            };
-
-            if player_gear.left_hand.map(check_repellent).unwrap_or(false)
-                || player_gear.right_hand.map(check_repellent).unwrap_or(false)
-                || player_gear.inventory.iter().any(|&e| check_repellent(e))
+        let mut current_repellent_is_active_and_has_qty = false;
+        let check_repellent = |entity: Entity| -> bool {
+            if let Ok(kind) = q_gear.get(entity)
+                && *kind == GearKind::RepellentFlask
+                && let Ok(repellent) = q_repellent.get(entity)
             {
-                current_repellent_is_active_and_has_qty = true;
+                return repellent.active && repellent.qty > 0;
             }
+            false
+        };
 
-            if current_repellent_is_active_and_has_qty && !prev_rep_active_state.was_active {
-                // Repellent was just activated this frame by the player
-                *tracker = Some(RepellentReactionTracker {
-                    repellent_activated_time: time.elapsed_secs(),
-                    initial_ghost_hunting_state: ghost_sprite.hunting,
-                });
-            }
+        if player_gear.left_hand.map(check_repellent).unwrap_or(false)
+            || player_gear.right_hand.map(check_repellent).unwrap_or(false)
+            || player_gear.inventory.iter().any(|&e| check_repellent(e))
+        {
+            current_repellent_is_active_and_has_qty = true;
+        }
+
+        let Some(primary) = hunt_signals.primary.clone() else {
+            *tracker = None;
             prev_rep_active_state.was_active = current_repellent_is_active_and_has_qty;
+            continue;
+        };
 
-            // 3. Monitor Ghost Reaction (if tracker is active)
-            if let Some(tracker_data) = tracker.as_ref() {
-                let time_since_activation =
-                    time.elapsed_secs() - tracker_data.repellent_activated_time;
+        if current_repellent_is_active_and_has_qty && !prev_rep_active_state.was_active {
+            // Repellent was just activated this frame by the player
+            *tracker = Some(RepellentReactionTracker {
+                repellent_activated_time: time.elapsed_secs(),
+                initial_ghost_hunting_state: primary.hunting,
+            });
+        }
+        prev_rep_active_state.was_active = current_repellent_is_active_and_has_qty;
 
-                if time_since_activation <= REACTION_WINDOW_SECONDS {
-                    let hunt_just_started = ghost_sprite.hunting > 0.0
-                        && tracker_data.initial_ghost_hunting_state == 0.0;
-                    // Also consider if hunt_warning_active just became true, if initial_ghost_hunting_state was low and warning was false
-                    let warning_just_started = ghost_sprite.hunt_warning_active
-                        && ghost_sprite.hunting < 1.0
-                        && tracker_data.initial_ghost_hunting_state < 1.0;
+        // 3. Monitor Ghost Reaction (if tracker is active)
+        if let Some(tracker_data) = tracker.as_ref() {
+            let time_since_activation = time.elapsed_secs() - tracker_data.repellent_activated_time;
 
-                    let particles_nearby = repellent_particle_query.iter().any(|particle_pos| {
-                        ghost_pos.distance(particle_pos) < PARTICLE_NEARBY_THRESHOLD
-                    });
-                    if (hunt_just_started || warning_just_started)
-                        && particles_nearby
-                        && walkie_play.set(
-                            WalkieEvent::RepellentUsedGhostEnragesPlayerFlees,
-                            time.elapsed_secs_f64(),
-                        )
-                    {
-                        *tracker = None; // Reset tracker after successful trigger
-                    }
-                } else {
-                    // Window has passed
-                    *tracker = None;
+            if time_since_activation <= REACTION_WINDOW_SECONDS {
+                let hunt_just_started =
+                    primary.hunting > 0.0 && tracker_data.initial_ghost_hunting_state == 0.0;
+                // Also consider if hunt_warning_active just became true, if initial_ghost_hunting_state was low and warning was false
+                let warning_just_started = primary.hunt_warning_active
+                    && primary.hunting < 1.0
+                    && tracker_data.initial_ghost_hunting_state < 1.0;
+
+                let particles_nearby = repellent_particle_query.iter().any(|particle_pos| {
+                    primary.position.distance(particle_pos) < PARTICLE_NEARBY_THRESHOLD
+                });
+                if (hunt_just_started || warning_just_started)
+                    && particles_nearby
+                    && walkie_play.set(
+                        WalkieEvent::RepellentUsedGhostEnragesPlayerFlees,
+                        time.elapsed_secs_f64(),
+                    )
+                {
+                    *tracker = None; // Reset tracker after successful trigger
                 }
+            } else {
+                // Window has passed
+                *tracker = None;
             }
         }
     }
@@ -325,8 +324,7 @@ const MAX_PARTICLE_CLEAR_WAIT_SECONDS: f32 = 10.0; // Max time to wait for parti
 
 fn trigger_repellent_exhausted_correct_type_system(
     time: Res<Time>,
-    app_state: Res<State<AppState>>,
-    _game_state: Res<State<GameState>>,
+    app_state: Res<State<UIContextState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     player_query: Query<&PlayerGear, (With<PlayerSprite>, With<MainPlayer>)>,
     ghost_query: Query<&GhostSprite>,
@@ -337,12 +335,12 @@ fn trigger_repellent_exhausted_correct_type_system(
     q_repellent: Query<&RepellentFlask>,
 ) {
     let difficulty_info = &current_difficulty_res.0;
-    if !difficulty_info.difficulty.is_tutorial_difficulty() {
+    if !difficulty_info.is_tutorial_difficulty() {
         return;
     }
 
     // 1. System Run Condition Checks & Reset
-    if *app_state.get() != AppState::InGame {
+    if *app_state.get() != UIContextState::InGame {
         *check_state = RepellentExhaustedCheckState::default(); // Reset on state change
         return;
     }
@@ -425,16 +423,16 @@ struct ProcessedMissedExpulsionGhosts(HashSet<Entity>);
 // or loading, to ensure it's fresh for each mission.
 fn reset_processed_missed_expulsion_ghosts_on_new_mission(
     mut processed_ghosts: ResMut<ProcessedMissedExpulsionGhosts>,
-    app_state: Res<State<AppState>>, // For detecting transitions away from InGame
-    mut last_app_state: Local<Option<AppState>>,
+    app_state: Res<State<UIContextState>>, // For detecting transitions away from InGame
+    mut last_app_state: Local<Option<UIContextState>>,
 ) {
     let current_app_state = *app_state.get();
     if *last_app_state != Some(current_app_state) {
         // If app state changed (e.g., to MainMenu, Summary, or back to Loading/InGame for a new mission)
         // or if it's the first run, clear the set.
-        if current_app_state != AppState::InGame
+        if current_app_state != UIContextState::InGame
             || last_app_state.is_some_and(|prev| {
-                prev != AppState::InGame && current_app_state == AppState::InGame
+                prev != UIContextState::InGame && current_app_state == UIContextState::InGame
             })
         {
             // Clear if we are no longer in game, OR if we just entered InGame (new mission)
@@ -449,10 +447,7 @@ fn reset_processed_missed_expulsion_ghosts_on_new_mission(
 
 fn trigger_ghost_expelled_player_missed_simplified_system(
     time: Res<Time>,
-    app_state: Res<State<AppState>>,
-    // GameState isn't strictly needed if we trigger even if player is in truck,
-    // as long as they were outside when the ghost was despawned.
-    // mut game_state: Res<State<GameState>>,
+    app_state: Res<State<UIContextState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut removed_ghost_query: RemovedComponents<GhostSprite>, // Reacts to GhostSprite removal
     player_query: Query<&Position, (With<PlayerSprite>, With<MainPlayer>)>,
@@ -460,7 +455,7 @@ fn trigger_ghost_expelled_player_missed_simplified_system(
     mut processed_ghosts: ResMut<ProcessedMissedExpulsionGhosts>,
 ) {
     // 1. System Run Condition Check (Primarily AppState::InGame)
-    if *app_state.get() != AppState::InGame {
+    if *app_state.get() != UIContextState::InGame {
         return;
     }
 

@@ -5,23 +5,27 @@
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy_platform::collections::HashMap;
+use bevy_platform::collections::{HashMap, HashSet};
 use bevy_replicon::prelude::Remote;
 use ndarray::Array3;
-use unbehavior::roomdb::{RoomStateMap, RoomTopology};
+use unboard_core::entity::GameSprite;
 use unboard_core::resources::board_topology::{
     BoardCollisionField, BoardEntityField, BoardTopology,
 };
+use unboard_core::resources::roomdb::{RoomStateMap, RoomTopology};
 use unboard_core::types::fielddata::CollisionFieldData;
+use uncommon_states_core::UIContextState;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
-use unmapload_core::events::loadlevel::{LevelLoadedEvent, MapGeometryInitializedEvent};
-use unrender_std::board::spritedb::SpriteDB;
-use unrender_std::components::game::{GameSound, GameSprite};
-use unrender_std::materials::CustomMaterial1;
+use undifficulty_core::difficulty_settings::DifficultySettings;
+use unmapload_core::events::loadlevel::LevelLoadedEvent;
+use unmapload_core::resources::SpriteDB;
+use unmission_core::events::MapGeometryInitializedEvent;
+use unmission_core::types::SimulationState;
+use unreplicon_core::resources::AuthorityRole;
 use unspatial_core::position::Position;
-use untiled_core::tiled::MapTileSetDb;
-use untiled_core::tiledmap::map::MapLayerType;
-use untypes_core::states::{AppState, SimulationState};
+use untmxmap_core::events::LevelDataEvent;
+use untmxmap_core::tiled::MapTileSetDb;
+use untmxmap_core::types::map::MapLayerType;
 
 use crate::resources::LevelLoadingStatus;
 use crate::sprite_db;
@@ -40,18 +44,15 @@ pub(crate) struct LoadLevelSystemParam<'w, 's> {
     pub bf: ResMut<'w, BoardTopology>,
     pub bef: ResMut<'w, BoardEntityField>,
     pub bcf: ResMut<'w, BoardCollisionField>,
-    pub materials1: ResMut<'w, Assets<CustomMaterial1>>,
-    pub meshes: ResMut<'w, Assets<Mesh>>,
     pub tilesetdb: Res<'w, MapTileSetDb>,
     pub sdb: ResMut<'w, SpriteDB>,
     pub roomtopo: ResMut<'w, RoomTopology>,
     pub roomstate: ResMut<'w, RoomStateMap>,
     pub difficulty: Res<'w, CurrentDifficulty>,
     pub loading_status: ResMut<'w, LevelLoadingStatus>,
-    pub cli: Res<'w, untypes_core::cli::CliOptions>,
-    pub authority: Option<Res<'w, untypes_core::roles::AuthorityRole>>,
+    pub authority: Option<Res<'w, AuthorityRole>>,
     pub existing_tmx_entities:
-        Query<'w, 's, (Entity, &'static unbehavior::components::TmxEntityId)>,
+        Query<'w, 's, (Entity, &'static unbehavior_core::components::TmxEntityId)>,
 }
 
 /// Loads a new level based on the `LevelLoadedEvent`.
@@ -60,35 +61,84 @@ pub(crate) struct LoadLevelSystemParam<'w, 's> {
 /// - Cleans up existing game entities
 /// - Processes map data to determine size and floor levels
 /// - Initializes field data (temperature, collision, lighting, etc.)
-/// - Spawns all tile entities, special entities, and ambient sounds
+/// - Spawns all tile entities and special entities
 ///
 /// # Arguments
 /// * `ev` - Event reader for LevelLoadedEvent
 /// * `commands` - Command buffer for entity operations
-/// * `qgs` - Query for existing game sprites and sounds to despawn
+/// * `qgs` - Query for existing game sprites to despawn
 /// * `p` - Level system parameters containing all needed resources
 /// * `ev_geometry_init` - Event writer to signal when level geometry is ready
 fn load_level_handler(
-    mut ev: MessageReader<LevelLoadedEvent>,
+    mut ev: MessageReader<LevelDataEvent>,
     mut commands: Commands,
-    qgs: Query<Entity, (Or<(With<GameSprite>, With<GameSound>)>, Without<Remote>)>,
+    qgs: Query<Entity, (With<GameSprite>, Without<Remote>)>,
+    q_remote_tmx: Query<Entity, (With<unbehavior_core::components::TmxEntityId>, With<Remote>)>,
     q_positions: Query<&Position>,
     mut p: LoadLevelSystemParam,
     mut ev_geometry_init: MessageWriter<MapGeometryInitializedEvent>,
+    mut ev_level_loaded: MessageWriter<LevelLoadedEvent>,
     time: Res<Time>,
     mut next_sim_state: ResMut<NextState<SimulationState>>,
+    ui_state: Res<State<UIContextState>>,
+    sim_state: Res<State<SimulationState>>,
 ) {
     // Get the loaded event or return early if none
     let Some(loaded_event) = ev.read().next() else {
         return;
     };
 
+    let local_gamesprites = qgs.iter().count();
+    let remote_tmx_entities = q_remote_tmx.iter().count();
+    let existing_tmx_count = p.existing_tmx_entities.iter().count();
+    let is_authority = p.authority.is_some();
+
+    // Log WHO is loading, WHEN (state), and WHAT entities exist at load start.
+    // This distinguishes: dedicated server vs client, first vs second mission,
+    // and whether zombie entities survived from a previous load.
+    if local_gamesprites > 0 {
+        warn!(
+            "LOAD_HANDLER_CONTEXT: map={} ui_state={:?} sim_state={:?} authority={} local_gamesprites={} remote_tmx={} existing_tmx={} — local GameSprites exist at load start, expected 0",
+            loaded_event.map_filepath,
+            ui_state.get(),
+            sim_state.get(),
+            is_authority,
+            local_gamesprites,
+            remote_tmx_entities,
+            existing_tmx_count
+        );
+    } else {
+        info!(
+            "LOAD_HANDLER_CONTEXT: map={} ui_state={:?} sim_state={:?} authority={} local_gamesprites=0 remote_tmx={} existing_tmx={}",
+            loaded_event.map_filepath,
+            ui_state.get(),
+            sim_state.get(),
+            is_authority,
+            remote_tmx_entities,
+            existing_tmx_count
+        );
+    }
+
     info!("Starting level load: {}", loaded_event.map_filepath);
+
     next_sim_state.set(SimulationState::Loading);
     *p.loading_status = LevelLoadingStatus::JustStarted;
 
     // --- 1. Cleanup & Reset ---
     // Despawn existing game entities (except remotely replicated!)
+    let scheduled_for_despawn: HashSet<Entity> = qgs.iter().collect();
+    if scheduled_for_despawn.is_empty() {
+        debug!(
+            "LEVEL_LOAD_CLEANUP_BEGIN: map={} scheduled_game_sprite_despawns=0 existing_tmx_entities_before_cleanup={}",
+            loaded_event.map_filepath, existing_tmx_count
+        );
+    } else {
+        warn!(
+            "LEVEL_LOAD_ZOMBIE_GAMESPRITES: map={} {} local GameSprite entities scheduled for despawn at load start",
+            loaded_event.map_filepath,
+            scheduled_for_despawn.len()
+        );
+    }
     for entity in &qgs {
         commands.entity(entity).despawn();
     }
@@ -145,7 +195,7 @@ fn load_level_handler(
         bf.map_size = map_size;
         bf.origin = origin;
         bf.map_path = loaded_event.map_filepath.clone();
-        bf.ambient_temp = p.difficulty.0.ambient_temperature;
+        bf.ambient_temp = p.difficulty.0.ambient_temperature();
         bf.level_ready_time = time.elapsed_secs();
         bf.floor_z_map = loaded_event.floor_mapping.floor_to_z.clone();
         bf.z_floor_map = loaded_event.floor_mapping.z_to_floor.clone();
@@ -160,8 +210,7 @@ fn load_level_handler(
     ev_geometry_init.write(MapGeometryInitializedEvent { map_size, origin });
 
     // --- 4. Asset Preparation ---
-    let mut mesh_tileset = HashMap::new();
-    sprite_db::populate_sprite_db(&mut p, &mut mesh_tileset);
+    sprite_db::populate_sprite_db(&mut p);
 
     // --- 5. Entity Spawning ---
     let existing_tmx_map: HashMap<_, _> = p
@@ -169,6 +218,36 @@ fn load_level_handler(
         .iter()
         .map(|(e, id)| (id.clone(), e))
         .collect();
+
+    let stale_stitch_candidates: Vec<_> = existing_tmx_map
+        .iter()
+        .filter_map(|(tmx_id, entity)| {
+            scheduled_for_despawn
+                .contains(entity)
+                .then_some((tmx_id.clone(), *entity))
+        })
+        .collect();
+
+    if stale_stitch_candidates.is_empty() {
+        debug!(
+            "LEVEL_LOAD_STITCH_SCAN: map={} existing_tmx_entities={} stale_candidates=0",
+            loaded_event.map_filepath,
+            existing_tmx_map.len()
+        );
+    } else {
+        warn!(
+            "LEVEL_LOAD_STITCH_SCAN: map={} existing_tmx_entities={} stale_candidates={} entities scheduled for despawn are still available for Tmx stitching in this load",
+            loaded_event.map_filepath,
+            existing_tmx_map.len(),
+            stale_stitch_candidates.len()
+        );
+        for (tmx_id, entity) in stale_stitch_candidates.iter().take(12) {
+            warn!(
+                "LEVEL_LOAD_STALE_STITCH_CANDIDATE: map={} entity={:?} tmx_id={:?}",
+                loaded_event.map_filepath, entity, tmx_id
+            );
+        }
+    }
 
     let mut depth_counter = 0.0;
     for (layer_idx, (maptiles, layer)) in tile_layers_iter().enumerate() {
@@ -192,12 +271,15 @@ fn load_level_handler(
                 &mut commands,
                 &mut depth_counter,
                 &existing_tmx_map,
+                &scheduled_for_despawn,
                 &q_positions,
+                &loaded_event.map_filepath,
             );
         }
     }
 
     debug!("Map spawning complete: {}", loaded_event.map_filepath);
+    ev_level_loaded.write(LevelLoadedEvent);
 }
 
 pub(crate) fn reset_level_resources(
@@ -210,10 +292,30 @@ pub(crate) fn reset_level_resources(
     sdb.clear();
 }
 
+/// Logs how many local GameSprite entities are still alive when InGame is exited.
+/// On a dedicated server, ClassicModeRenderPlugin is absent so its cleanup_game system
+/// never runs. This log proves whether entities survive into the next mission.
+fn observe_cleanup_gap(qgs: Query<Entity, (With<GameSprite>, Without<Remote>)>) {
+    let count = qgs.iter().count();
+    if count > 0 {
+        warn!(
+            "INGAGE_EXIT_CLEANUP_GAP: {} local GameSprite entities still alive at OnExit(InGame). No cleanup_game system is registered here — these will become zombie entities for the next mission load.",
+            count
+        );
+    } else {
+        debug!(
+            "INGAGE_EXIT_CLEANUP_GAP: 0 local GameSprite entities at OnExit(InGame) — entities were already cleaned up."
+        );
+    }
+}
+
 pub(crate) fn app_setup(app: &mut App) {
-    app.add_systems(OnExit(AppState::InGame), reset_level_resources);
+    app.add_systems(
+        OnExit(UIContextState::InGame),
+        (observe_cleanup_gap, reset_level_resources).chain(),
+    );
     app.add_systems(
         PostUpdate,
-        load_level_handler.run_if(bevy::prelude::on_message::<LevelLoadedEvent>),
+        load_level_handler.run_if(bevy::prelude::on_message::<LevelDataEvent>),
     );
 }

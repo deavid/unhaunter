@@ -1,14 +1,14 @@
 use bevy::prelude::*;
-use bevy_persistent::Persistent;
 use crossbeam_channel::{Receiver, Sender};
-use rand::Rng;
-use unhub_client::generate_codename;
 use unhub_client::protocol::{
     ChallengeRequest, ChallengeResponse, CreateRoomRequest, CreateRoomResponse, JoinRoomRequest,
     JoinRoomResponse,
 };
-use unprofile_core::profile::PlayerProfileData;
-use untypes_core::cli::CliOptions;
+
+#[derive(Resource, Debug, Clone, Default)]
+pub struct HubConfig {
+    pub hub_url: Option<String>,
+}
 
 #[derive(Resource)]
 pub struct HubClient {
@@ -39,11 +39,11 @@ pub struct HubStatus {
     pub is_pending: bool,
 }
 
-pub fn setup_hub_client(mut commands: Commands, cli: Res<CliOptions>) {
+pub fn setup_hub_client(mut commands: Commands, hub_config: Res<HubConfig>) {
     let (tx_to_worker, rx_from_bevy) = crossbeam_channel::unbounded::<HubRequest>();
     let (tx_to_bevy, rx_from_worker) = crossbeam_channel::unbounded::<HubResponse>();
 
-    let hub_url = if let Some(url) = &cli.hub_url {
+    let hub_url = if let Some(url) = &hub_config.hub_url {
         url.clone()
     } else {
         warn!("Hub URL not configured, using default localhost:3000");
@@ -176,16 +176,5 @@ pub fn update_hub_status(mut status: ResMut<HubStatus>, client: Res<HubClient>) 
     while let Ok(resp) = client.rx.try_recv() {
         status.last_response = Some(resp);
         status.is_pending = false;
-    }
-}
-
-pub fn initialize_nickname(mut profile: ResMut<Persistent<PlayerProfileData>>) {
-    if profile.nickname_letter.is_none() {
-        let mut rng = rand::rng();
-        let letter = (b'A' + (rng.next_u32() % 26) as u8) as char;
-        profile.nickname_letter = Some(letter);
-        profile.nickname_attempt = 0;
-        let _ = profile.persist();
-        info!("Initialized nickname to {}", generate_codename(letter, 0));
     }
 }

@@ -1,5 +1,6 @@
 use bevy::prelude::*;
-use untypes_core::states::{AppState, SimulationState};
+use uncommon_states_core::UIContextState;
+use unmission_core::types::SimulationState;
 
 use crate::metrics;
 use unfog_core::resources::MiasmaConfig;
@@ -14,16 +15,17 @@ impl Plugin for UnhaunterFogCorePlugin {
         app.add_systems(
             Update,
             crate::systems::initialize_miasma
-                .run_if(
-                    bevy::prelude::on_message::<unmapload_core::events::loadlevel::LevelReadyEvent>,
-                )
+                .run_if(bevy::prelude::on_message::<unmission_core::events::LevelReadyEvent>)
                 .after(crate::systems::init_miasma_grid),
         );
         app.add_systems(
             Update,
             crate::systems::update_miasma.run_if(in_state(SimulationState::Ready)),
         );
-        app.add_systems(OnExit(AppState::InGame), crate::systems::reset_miasma_grid);
+        app.add_systems(
+            OnExit(UIContextState::InGame),
+            crate::systems::reset_miasma_grid,
+        );
 
         metrics::register_all(app);
     }
@@ -39,7 +41,7 @@ impl Plugin for UnhaunterFogPlugin {
                 crate::systems::spawn_miasma,
                 crate::systems::animate_miasma_sprites,
             )
-                .run_if(in_state(AppState::InGame)),
+                .run_if(in_state(UIContextState::InGame)),
         );
     }
 }

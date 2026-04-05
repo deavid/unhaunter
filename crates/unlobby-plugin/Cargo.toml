@@ -11,17 +11,18 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
+uncommon-states-core = { workspace = true }
 bevy = { workspace = true }
 enum-iterator = { workspace = true }
-unfoundation-core = { path = "../unfoundation-core" }
-unengine-core = { path = "../unengine-core" }
-unui-core = { path = "../unui-core" }
-untypes-core = { path = "../untypes-core" }
-unmenu-core = { path = "../unmenu-core" }
 unreplicon-core = { workspace = true }
-unassets-core = { path = "../unassets-core" }
-unmapload-core = { path = "../unmapload-core" }
-undifficulty-core = { path = "../undifficulty-core" }
-unprofile-core = { path = "../unprofile-core" }
-unrender-std = { path = "../unrender-std" }
+unmission-core = { workspace = true }
+uncommon-app-core = { workspace = true }
+untmxmap-core = { workspace = true }
+unmenu-core = { workspace = true }
+unmapload-core = { workspace = true }
+undifficulty-core = { workspace = true }
+unprofile-core = { workspace = true }
+unrender-std = { workspace = true }
 bevy-persistent = { workspace = true }
+unlobby-core = { workspace = true }
+unplayer-core = { workspace = true }

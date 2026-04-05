@@ -1,10 +1,9 @@
 use bevy::asset::AssetEvent;
 use bevy::audio::AudioSource;
 use bevy::prelude::*;
-use unassets_core::assets::index::AssetIdx;
-use unassets_core::assets::tmxmap::TmxMap;
-use unassets_core::assets::tsxsheet::TsxSheet;
-use unrender_std::materials::CustomMaterial1;
+use untmxmap_core::assets::index::AssetIdx;
+use untmxmap_core::assets::tmxmap::TmxMap;
+use untmxmap_core::assets::tsxsheet::TsxSheet;
 
 fn log_asset_events<T: Asset>(
     mut events: MessageReader<AssetEvent<T>>,
@@ -40,15 +39,6 @@ pub(crate) fn app_setup(app: &mut App) {
     if !cfg!(debug_assertions) {
         return;
     }
-    let is_headless = app
-        .world()
-        .get_resource::<untypes_core::cli::CliOptions>()
-        .map(|cli| cli.dedicated)
-        .unwrap_or(false);
-
-    if is_headless {
-        return;
-    }
 
     app.add_systems(
         Update,
@@ -58,10 +48,10 @@ pub(crate) fn app_setup(app: &mut App) {
             log_asset_events::<Font>,
             log_asset_events::<TextureAtlasLayout>,
             log_asset_events::<Mesh>,
-            log_asset_events::<CustomMaterial1>,
             log_asset_events::<AssetIdx>,
             log_asset_events::<TmxMap>,
             log_asset_events::<TsxSheet>,
-        ),
+        )
+            .run_if(resource_exists::<unreplicon_core::resources::LocalPlayerRole>),
     );
 }

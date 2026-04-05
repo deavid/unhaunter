@@ -5,20 +5,22 @@ use bevy_replicon::prelude::{
 };
 use std::str::FromStr;
 use std::time::{SystemTime, UNIX_EPOCH};
+use uncommon_states_core::{BootState, UIContextState};
 use undifficulty_core::current_difficulty::CurrentDifficulty;
+use undifficulty_core::difficulty::Difficulty;
 use unmapload_core::events::loadlevel::LoadLevelEvent;
-use unprofile_core::profile::RuntimeInstallationId;
+use unmission_core::types::SimulationState;
 use unreplicon_core::components::{LobbyInfo, LobbyPlayerInfo, SelectedMission, ServerGamePhase};
+use unreplicon_core::events::{PlayerNetworkDisconnected, PlayerNetworkReconnected};
 use unreplicon_core::messages::{
     RequestAbortMission, RequestSelectDifficulty, RequestSelectMap, RequestStartMission,
 };
 use unreplicon_core::ownership::{Owner, OwnerId};
+use unreplicon_core::resources::{AuthorityRole, DisconnectRequest, LocalPlayerRole};
 use unreplicon_core::resources::{
     ClientUuidMap, CurrentMapSeed, HostGone, LocalPlayer, MissionAutoJoinArmed,
 };
-use untypes_core::difficulty::Difficulty;
-use untypes_core::roles::{AuthorityRole, LocalPlayerRole};
-use untypes_core::states::{AppState, BootState, GameState, SimulationState};
+use untmxmap_core::resources::maps::Maps;
 use uuid::Uuid;
 
 const AUTO_JOIN_BUFFER_SECS: f32 = 2.0;
@@ -38,7 +40,9 @@ pub(super) fn app_setup(app: &mut App) {
     app.replicate::<SelectedMission>();
 
     // Register local UI messages
-    app.add_message::<untypes_core::roles::DisconnectRequest>();
+    app.add_message::<DisconnectRequest>();
+    app.add_message::<PlayerNetworkDisconnected>();
+    app.add_message::<PlayerNetworkReconnected>();
 
     // Initialize resources that are referenced by lobby UI systems.
     app.init_resource::<ClientUuidMap>();
@@ -71,7 +75,7 @@ pub(super) fn app_setup(app: &mut App) {
         auto_start_headless_lobby.run_if(
             (in_state(ServerState::Running).or(resource_exists::<AuthorityRole>))
                 .and(in_state(BootState::Ready))
-                .and(in_state(AppState::MainMenu)),
+                .and(in_state(UIContextState::MainMenu)),
         ),
     );
 
@@ -81,13 +85,13 @@ pub(super) fn app_setup(app: &mut App) {
         spawn_lobby_entity_if_missing.run_if(resource_exists::<AuthorityRole>),
     );
     app.add_systems(
-        OnEnter(AppState::Lobby),
+        OnEnter(UIContextState::Lobby),
         reset_lobby_entity_on_reenter.run_if(resource_exists::<AuthorityRole>),
     );
 
-    // Server-side: broadcast InGame state to clients when the mission starts.
+    // Server-side: broadcast the in-progress server phase when mission simulation is ready.
     app.add_systems(
-        OnEnter(untypes_core::states::SimulationState::Ready),
+        OnEnter(SimulationState::Ready),
         set_server_state_ingame.run_if(resource_exists::<AuthorityRole>),
     );
 
@@ -103,12 +107,6 @@ pub(super) fn app_setup(app: &mut App) {
             .run_if(resource_exists::<AuthorityRole>),
     );
 
-    // Observe SimulationState::Ready to transition MissionLoading → InGame
-    app.add_systems(
-        Update,
-        observe_simulation_ready_to_enter_game.run_if(in_state(AppState::MissionLoading)),
-    );
-
     app.add_systems(Update, process_auto_join);
 }
 
@@ -117,12 +115,12 @@ fn process_auto_join(
     q_server_phase: Query<&ServerGamePhase>,
     local_player: Option<Res<LocalPlayerRole>>,
     authority: Option<Res<AuthorityRole>>,
-    app_state: Res<State<AppState>>,
+    app_state: Res<State<UIContextState>>,
     sim_state: Res<State<SimulationState>>,
     mut current_map_seed: ResMut<CurrentMapSeed>,
     mut current_difficulty: ResMut<CurrentDifficulty>,
     mut ev_load: MessageWriter<LoadLevelEvent>,
-    mut next_app_state: ResMut<NextState<AppState>>,
+    mut next_app_state: ResMut<NextState<UIContextState>>,
     mut auto_join_armed: ResMut<MissionAutoJoinArmed>,
     time: Res<Time>,
     mut sync_timer: Local<Option<f32>>,
@@ -134,7 +132,7 @@ fn process_auto_join(
         auto_join_armed.0 = false;
         return;
     }
-    if *app_state.get() != AppState::Lobby {
+    if *app_state.get() != UIContextState::Lobby {
         auto_join_armed.0 = false;
         *sync_timer = None;
         *lobby_wait_started_at = None;
@@ -146,6 +144,14 @@ fn process_auto_join(
     let now = time.elapsed_secs();
     if lobby_wait_started_at.is_none() {
         *lobby_wait_started_at = Some(now);
+    }
+
+    let mission_count = q_mission.iter().count();
+    if mission_count > 1 {
+        warn!(
+            "process_auto_join: found {} SelectedMission entities; expected exactly 1 while syncing client mission state",
+            mission_count
+        );
     }
 
     let Some(mission) = q_mission.iter().next() else {
@@ -173,6 +179,15 @@ fn process_auto_join(
             .unwrap_or(false);
 
         *tracked_mission_joinable = waited_in_lobby_long_enough && mission_age_ok;
+        info!(
+            "MULTIPLAYER_MISSION_AUTO_JOIN_TRACK: map='{}' seed={} difficulty='{}' waited_in_lobby_long_enough={} mission_age_ok={} current_difficulty={:?}",
+            mission.map_path,
+            mission.map_seed,
+            mission.difficulty_id,
+            waited_in_lobby_long_enough,
+            mission_age_ok,
+            current_difficulty.0
+        );
     }
 
     if !*tracked_mission_joinable {
@@ -198,6 +213,10 @@ fn process_auto_join(
 
     current_map_seed.0 = mission.map_seed;
     if let Ok(diff) = Difficulty::from_str(&mission.difficulty_id) {
+        info!(
+            "MULTIPLAYER_MISSION_AUTO_JOIN_APPLY: map='{}' seed={} mission_difficulty={:?} previous_current_difficulty={:?}",
+            mission.map_path, mission.map_seed, diff, current_difficulty.0
+        );
         *current_difficulty = CurrentDifficulty::new(diff);
     } else {
         warn!(
@@ -208,7 +227,7 @@ fn process_auto_join(
     ev_load.write(LoadLevelEvent {
         map_filepath: mission.map_path.clone(),
     });
-    next_app_state.set(AppState::MissionLoading);
+    next_app_state.set(UIContextState::MissionLoading);
     auto_join_armed.0 = false;
     *sync_timer = None;
 }
@@ -218,6 +237,42 @@ fn current_unix_time_secs() -> Option<f64> {
         .duration_since(UNIX_EPOCH)
         .ok()
         .map(|d| d.as_secs_f64())
+}
+
+fn parse_difficulty_id(context: &str, difficulty_id: &str) -> Option<Difficulty> {
+    let Ok(parsed_difficulty) = Difficulty::from_str(difficulty_id) else {
+        warn!(
+            "{}: difficulty '{}' could not be parsed",
+            context, difficulty_id
+        );
+        return None;
+    };
+
+    Some(parsed_difficulty)
+}
+
+fn resolve_mission_difficulty(
+    map_filepath: &str,
+    lobby_selected_difficulty: &str,
+    maps: &Maps,
+) -> Option<Difficulty> {
+    let map = maps.maps.iter().find(|map| map.path == map_filepath);
+
+    if let Some(map) = map {
+        if map.mission_data.is_campaign_mission {
+            return Some(map.mission_data.difficulty);
+        }
+    } else {
+        warn!(
+            "resolve_mission_difficulty: selected map '{}' was not found in Maps resource; falling back to lobby-selected difficulty",
+            map_filepath
+        );
+    }
+
+    parse_difficulty_id(
+        "resolve_mission_difficulty/lobby_fallback",
+        lobby_selected_difficulty,
+    )
 }
 
 /// Helper to get UUID for a Replicon ClientId
@@ -239,13 +294,12 @@ fn to_owner_id(client_id: ClientId) -> OwnerId {
 
 /// Server: In hub-less dedicated mode, transition to Lobby immediately.
 fn auto_start_headless_lobby(
-    procman: Option<Res<crate::systems::procman::ProcManChannel>>,
-    mut next_state: ResMut<NextState<AppState>>,
+    procman: Option<Res<unreplicon_transport::resources::ProcManChannel>>,
+    mut next_state: ResMut<NextState<UIContextState>>,
     authority: Option<Res<AuthorityRole>>,
     local_player: Option<Res<LocalPlayerRole>>,
-    cli: Res<untypes_core::cli::CliOptions>,
 ) {
-    let is_dedicated = cli.dedicated;
+    let is_dedicated = local_player.is_none();
     let is_authority = authority.is_some();
     let is_local_player = local_player.is_some();
     let has_procman = procman.is_some();
@@ -257,7 +311,7 @@ fn auto_start_headless_lobby(
         );
         // We set both states for better compatibility, although dedicated servers
         // usually only care about AppState.
-        next_state.set(AppState::Lobby);
+        next_state.set(UIContextState::Lobby);
     }
 }
 
@@ -266,8 +320,9 @@ fn spawn_lobby_entity_if_missing(
     q_lobby: Query<(), With<LobbyInfo>>,
     mut commands: Commands,
     local_player: Option<Res<LocalPlayerRole>>,
-    runtime_id: Option<Res<RuntimeInstallationId>>,
+    local_player_res: Option<Res<LocalPlayer>>,
     mut uuid_map: ResMut<ClientUuidMap>,
+    current_difficulty: Res<CurrentDifficulty>,
 ) {
     if !q_lobby.is_empty() {
         return;
@@ -278,9 +333,9 @@ fn spawn_lobby_entity_if_missing(
     let mut leader_uuid = None;
 
     if local_player.is_some()
-        && let Some(id) = runtime_id
+        && let Some(lp) = local_player_res
+        && let Some(uuid) = lp.0
     {
-        let uuid = id.0;
         players.push(LobbyPlayerInfo {
             player_uuid: uuid,
             current_socket: None, // Local host player
@@ -292,12 +347,24 @@ fn spawn_lobby_entity_if_missing(
         uuid_map.0.insert(OwnerId::Server, uuid);
     }
 
+    let selected_difficulty = "standard-challenge".to_string();
+
+    if let Some(lobby_difficulty) = parse_difficulty_id(
+        "AUTHORITY_LOBBY_BOOTSTRAP_DIFFICULTY_STATE",
+        &selected_difficulty,
+    ) {
+        info!(
+            "AUTHORITY_LOBBY_BOOTSTRAP_DIFFICULTY_STATE: selected_difficulty={:?} authoritative_current_difficulty={:?} leader={:?}",
+            lobby_difficulty, current_difficulty.0, leader_uuid
+        );
+    }
+
     commands.spawn((
         Replicated,
         LobbyInfo {
             players,
             selected_map: None,
-            selected_difficulty: "standard-challenge".to_string(),
+            selected_difficulty: selected_difficulty.clone(),
             leader_uuid,
         },
         ServerGamePhase::Lobby,
@@ -310,12 +377,22 @@ fn reset_lobby_entity_on_reenter(
     mut q_existing: Query<(&mut LobbyInfo, &mut ServerGamePhase)>,
     q_selected_mission: Query<Entity, With<SelectedMission>>,
     mut commands: Commands,
+    current_difficulty: Res<CurrentDifficulty>,
 ) {
     if let Ok((mut lobby, mut game_phase)) = q_existing.single_mut() {
         // Re-entering Lobby after a mission: reset selection, signal state change.
         *game_phase = ServerGamePhase::Lobby;
         lobby.selected_map = None;
         lobby.set_changed();
+        if let Some(lobby_difficulty) = parse_difficulty_id(
+            "AUTHORITY_LOBBY_REENTER_DIFFICULTY_STATE",
+            &lobby.selected_difficulty,
+        ) {
+            info!(
+                "AUTHORITY_LOBBY_REENTER_DIFFICULTY_STATE: selected_difficulty={:?} authoritative_current_difficulty={:?}",
+                lobby_difficulty, current_difficulty.0
+            );
+        }
         info!("Lobby entity reset for new session (phase set to Lobby)");
     } else {
         warn!("reset_lobby_entity_on_reenter: Lobby entity not found!");
@@ -327,31 +404,14 @@ fn reset_lobby_entity_on_reenter(
     }
 }
 
-/// Server: write `ServerGamePhase::InProgress` on the lobby entity when the server
-/// enters `AppState::InGame`.
+/// Server: write `ServerGamePhase::InProgress` on the lobby entity when mission
+/// simulation becomes ready.
 fn set_server_state_ingame(mut q: Query<(&mut ServerGamePhase, &mut LobbyInfo)>) {
     for (mut phase, mut lobby) in q.iter_mut() {
         *phase = ServerGamePhase::InProgress;
         lobby.set_changed();
     }
     info!("ServerGamePhase set to InProgress");
-}
-
-/// Observe `SimulationState::Ready` and transition `AppState::MissionLoading → AppState::InGame`.
-fn observe_simulation_ready_to_enter_game(
-    sim_state: Res<State<untypes_core::states::SimulationState>>,
-    mut next_app_state: ResMut<NextState<AppState>>,
-    mut frame: Local<u32>,
-) {
-    if *sim_state == untypes_core::states::SimulationState::Ready {
-        info!("Simulation ready; transitioning MissionLoading -> InGame");
-        next_app_state.set(AppState::InGame);
-    } else {
-        *frame += 1;
-        if frame.is_multiple_of(120) {
-            debug!("Waiting for simulation to be ready - current state: {sim_state:?}");
-        }
-    }
 }
 
 /// System: triggered every frame on the server to handle clients that have connected
@@ -430,23 +490,22 @@ fn process_newly_connected_clients(
     }
 }
 
-/// Server: while a mission is running, reconcile ownership of already-spawned player and gear
+/// Server: while a mission is running, reconcile ownership of already-spawned player
 /// entities after a reconnect.
 ///
 /// Reconnects can change the underlying socket owner from `Client(...v0)` to `Client(...v1)`.
-/// If avatar/gear entities keep the old `Owner`, state exports from the reconnected client are
-/// rejected as sender mismatches.
+/// If avatar entities keep the old `Owner`, state exports from the reconnected client are
+/// rejected as sender mismatches. Gear ownership is reconciled in ungear-plugin.
 fn reconcile_reconnected_player_ownership(
     q_lobby: Query<&LobbyInfo>,
     q_players: Query<(
         Entity,
         &unplayer_core::components::PlayerSprite,
-        &ungear_core::components::playergear::PlayerGear,
         &Owner,
         Has<unplayer_core::components::PlayerDisconnected>,
     )>,
-    q_owned: Query<&Owner>,
     mut commands: Commands,
+    mut ev_reconnected: MessageWriter<PlayerNetworkReconnected>,
 ) {
     let Ok(lobby) = q_lobby.single() else {
         return;
@@ -461,11 +520,9 @@ fn reconcile_reconnected_player_ownership(
             continue;
         };
 
-        let Some((player_entity, _sprite, player_gear, owner, is_disconnected)) = q_players
+        let Some((player_entity, _sprite, owner, is_disconnected)) = q_players
             .iter()
-            .find(|(_entity, sprite, _gear, _owner, _disconnected)| {
-                sprite.id == lobby_player.player_uuid
-            })
+            .find(|(_entity, sprite, _owner, _disconnected)| sprite.id == lobby_player.player_uuid)
         else {
             continue;
         };
@@ -477,26 +534,11 @@ fn reconcile_reconnected_player_ownership(
             changed = true;
         }
 
-        for gear_entity in player_gear
-            .left_hand
-            .into_iter()
-            .chain(player_gear.right_hand)
-            .chain(player_gear.inventory.iter().copied())
-        {
-            let Ok(gear_owner) = q_owned.get(gear_entity) else {
-                continue;
-            };
-
-            if gear_owner.0 != expected_owner {
-                commands.entity(gear_entity).insert(Owner(expected_owner));
-                changed = true;
-            }
-        }
-
-        if is_disconnected {
-            commands
-                .entity(player_entity)
-                .remove::<unplayer_core::components::PlayerDisconnected>();
+        if is_disconnected || owner.0 != expected_owner {
+            ev_reconnected.write(PlayerNetworkReconnected {
+                player_uuid: lobby_player.player_uuid,
+                new_owner_id: expected_owner,
+            });
             changed = true;
         }
 
@@ -513,15 +555,19 @@ fn on_client_disconnected(
     trigger: On<Remove, ConnectedClient>,
     mut q_lobby: Query<(&mut LobbyInfo, &ServerGamePhase)>,
     uuid_map: Res<ClientUuidMap>,
-    mut commands: Commands,
-    q_sprites: Query<(Entity, &unplayer_core::components::PlayerSprite)>,
+    mut ev_disconnected: MessageWriter<PlayerNetworkDisconnected>,
 ) {
     let client_id = ClientId::Client(trigger.entity);
     let Some(uuid) = client_uuid(client_id, &uuid_map) else {
+        warn!(
+            "on_client_disconnected: missing UUID mapping for disconnected client {:?}",
+            client_id
+        );
         return;
     };
 
     for (mut lobby, phase) in q_lobby.iter_mut() {
+        let connected_before = lobby.players.iter().filter(|p| p.connected).count();
         if *phase == ServerGamePhase::Lobby {
             // Hard remove
             lobby.players.retain(|p| p.player_uuid != uuid);
@@ -536,15 +582,7 @@ fn on_client_disconnected(
                 player.current_socket = None;
                 info!("Player {} soft-disconnected (phase={:?})", uuid, phase);
             }
-            if let Some((entity, _)) = q_sprites.iter().find(|(_, s)| s.id == uuid) {
-                commands
-                    .entity(entity)
-                    .insert(unplayer_core::components::PlayerDisconnected);
-                info!(
-                    "Inserted PlayerDisconnected on avatar entity for player {}",
-                    uuid
-                );
-            }
+            ev_disconnected.write(PlayerNetworkDisconnected { player_uuid: uuid });
         }
 
         // If the leader left, assign leadership to the next connected player.
@@ -557,6 +595,18 @@ fn on_client_disconnected(
             info!(
                 "Leader disconnected; new leader_uuid={:?}",
                 lobby.leader_uuid
+            );
+        }
+
+        let connected_after = lobby.players.iter().filter(|p| p.connected).count();
+        debug!(
+            "LOBBY_DISCONNECT_STATE: phase={:?} disconnected_uuid={} connected_before={} connected_after={} leader_uuid={:?}",
+            phase, uuid, connected_before, connected_after, lobby.leader_uuid
+        );
+        if *phase != ServerGamePhase::Lobby && connected_after == 0 {
+            warn!(
+                "LOBBY_DISCONNECT_LAST_PLAYER: last connected player left during phase {:?}; mission-end fallback logic should take over",
+                phase
             );
         }
     }
@@ -589,6 +639,7 @@ fn handle_request_select_difficulty(
     mut reader: MessageReader<FromClient<RequestSelectDifficulty>>,
     mut q_lobby: Query<&mut LobbyInfo>,
     uuid_map: Res<ClientUuidMap>,
+    current_difficulty: Res<CurrentDifficulty>,
 ) {
     for msg in reader.read() {
         trace!(
@@ -609,6 +660,20 @@ fn handle_request_select_difficulty(
                 continue;
             }
             info!("Difficulty selected: {}", msg.message.difficulty_id);
+            let Some(requested_difficulty) = parse_difficulty_id(
+                "AUTHORITY_LOBBY_DIFFICULTY_SELECTION_APPLIED",
+                &msg.message.difficulty_id,
+            ) else {
+                warn!(
+                    "RequestSelectDifficulty received unknown difficulty '{}' from leader {:?}; ignoring request",
+                    msg.message.difficulty_id, sender_uuid
+                );
+                continue;
+            };
+            info!(
+                "AUTHORITY_LOBBY_DIFFICULTY_SELECTION_APPLIED: lobby_selected_difficulty={:?} authoritative_current_difficulty={:?}",
+                requested_difficulty, current_difficulty.0
+            );
             lobby.selected_difficulty = msg.message.difficulty_id.clone();
         }
     }
@@ -620,7 +685,9 @@ fn handle_request_start_mission(
     uuid_map: Res<ClientUuidMap>,
     mut ev_load: MessageWriter<LoadLevelEvent>,
     mut commands: Commands,
-    mut next_app_state: ResMut<NextState<AppState>>,
+    mut next_app_state: ResMut<NextState<UIContextState>>,
+    mut current_difficulty: ResMut<CurrentDifficulty>,
+    maps: Res<Maps>,
 ) {
     for msg in reader.read() {
         let Some(sender_uuid) = client_uuid(msg.client_id, &uuid_map) else {
@@ -638,18 +705,50 @@ fn handle_request_start_mission(
                 warn!("RequestStartMission but no map selected; ignored");
                 continue;
             };
+            let previous_current_difficulty = current_difficulty.0;
+            let Some(selected_difficulty) =
+                resolve_mission_difficulty(map_filepath, &lobby.selected_difficulty, &maps)
+            else {
+                warn!(
+                    "MULTIPLAYER_MISSION_START_UNKNOWN_DIFFICULTY: unable to resolve mission difficulty for map '{}' with lobby-selected difficulty '{}'",
+                    map_filepath, lobby.selected_difficulty
+                );
+                continue;
+            };
+            if selected_difficulty != current_difficulty.0 {
+                info!(
+                    "MULTIPLAYER_MISSION_START_DIFFICULTY_SYNC: syncing authoritative CurrentDifficulty from {:?} to resolved mission difficulty {:?}",
+                    current_difficulty.0, selected_difficulty
+                );
+                current_difficulty.0 = selected_difficulty;
+            }
+            info!(
+                "MULTIPLAYER_MISSION_START_SERVER: map='{}' seed={} lobby_selected_difficulty='{}' resolved_mission_difficulty={:?} authoritative_current_difficulty_before={:?} authoritative_current_difficulty_after={:?}",
+                map_filepath,
+                msg.message.map_seed,
+                lobby.selected_difficulty,
+                selected_difficulty,
+                previous_current_difficulty,
+                current_difficulty.0
+            );
+            if selected_difficulty != current_difficulty.0 {
+                warn!(
+                    "MULTIPLAYER_MISSION_START_DIFFICULTY_MISMATCH: mission is starting with lobby difficulty {:?}, but authoritative CurrentDifficulty is {:?} even after sync. Ghost selection and other mission systems will read the resource value.",
+                    selected_difficulty, current_difficulty.0
+                );
+            }
             info!("Starting mission: {}", map_filepath);
             ev_load.write(LoadLevelEvent {
                 map_filepath: map_filepath.clone(),
             });
-            next_app_state.set(AppState::MissionLoading);
+            next_app_state.set(UIContextState::MissionLoading);
             // Replicate mission info to connected clients so they can join.
             commands.spawn((
                 Replicated,
                 SelectedMission {
                     map_path: map_filepath.clone(),
                     map_seed: msg.message.map_seed,
-                    difficulty_id: lobby.selected_difficulty.clone(),
+                    difficulty_id: selected_difficulty.to_string(),
                     started_at_unix_secs: current_unix_time_secs().unwrap_or(0.0),
                 },
             ));
@@ -663,7 +762,6 @@ fn handle_request_abort_mission(
     uuid_map: Res<ClientUuidMap>,
     q_selected_mission: Query<Entity, With<SelectedMission>>,
     mut q_server_phase: Query<&mut ServerGamePhase>,
-    mut next_game_state: ResMut<NextState<GameState>>,
     mut next_sim_state: ResMut<NextState<SimulationState>>,
     mut commands: Commands,
 ) {
@@ -683,10 +781,8 @@ fn handle_request_abort_mission(
             for entity in q_selected_mission.iter() {
                 commands.entity(entity).despawn();
             }
-            // Trigger the same teardown path as MissionEvent::End so that
-            // cleanup_mission_players despawns existing PlayerSprite entities
-            // and server_teardown_grace_period eventually returns to AppState::Lobby.
-            next_game_state.set(GameState::Running);
+            // Trigger the same teardown path as MissionEvent::End so domain-owned
+            // teardown systems can despawn gameplay entities.
             next_sim_state.set(SimulationState::TearingDown);
             for mut phase in q_server_phase.iter_mut() {
                 *phase = ServerGamePhase::Concluding;

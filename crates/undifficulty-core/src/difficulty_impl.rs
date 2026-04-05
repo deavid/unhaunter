@@ -2,13 +2,9 @@
 //!
 //! This module provides all the gameplay settings for each difficulty level.
 
-use crate::difficulty_settings::{DifficultySettings, DifficultyStruct};
-use crate::manual_types::ManualChapterIndex;
-use unfoundation_core::types::truck::TabContents;
-use unfoundation_core::utils::temperature::celsius_to_kelvin;
-use ungear_core::types::gear::kind::{GearKind, PlayerGearKind};
-use unghost_core::types::ghost::definitions::GhostSet;
-use untypes_core::difficulty::Difficulty;
+use crate::difficulty::Difficulty;
+use crate::difficulty_settings::DifficultySettings;
+use uncommon_app_core::utils::temperature::celsius_to_kelvin;
 
 impl DifficultySettings for Difficulty {
     // --- Ghost Behavior ---
@@ -392,100 +388,6 @@ impl DifficultySettings for Difficulty {
         }
     }
 
-    /// Returns the default tab selected in the van UI.
-    fn default_van_tab(&self) -> TabContents {
-        match self {
-            Difficulty::TutorialChapter1 | Difficulty::TutorialChapter2 => TabContents::Journal,
-            _ => TabContents::Loadout,
-        }
-    }
-
-    fn player_gear(&self) -> PlayerGearKind {
-        match self {
-            Difficulty::TutorialChapter1 => PlayerGearKind {
-                left_hand: GearKind::Flashlight,
-                right_hand: GearKind::Thermometer,
-                inventory: vec![GearKind::EMFMeter, GearKind::None],
-            },
-            Difficulty::TutorialChapter2 => PlayerGearKind {
-                left_hand: GearKind::UVTorch,
-                right_hand: GearKind::Thermometer,
-                inventory: vec![GearKind::Videocam, GearKind::EMFMeter],
-            },
-            _ => PlayerGearKind {
-                left_hand: GearKind::Flashlight,
-                right_hand: GearKind::None,
-                inventory: vec![GearKind::None, GearKind::None],
-            },
-        }
-    }
-
-    fn ghost_set(&self) -> GhostSet {
-        match self {
-            Difficulty::TutorialChapter1 => GhostSet::TmpEMF,
-            Difficulty::TutorialChapter2 => GhostSet::TmpEMFUVOrbs,
-            Difficulty::TutorialChapter3 => GhostSet::TmpEMFUVOrbsEVPCPM,
-            Difficulty::TutorialChapter4 => GhostSet::Twenty,
-            _ => GhostSet::All, // TutorialChapter5 and all Challenges use all ghosts
-        }
-    }
-
-    fn truck_gear(&self) -> Vec<GearKind> {
-        use ungear_core::types::gear::kind::GearKind::*;
-        let mut gear = Vec::new();
-
-        match self {
-            Difficulty::TutorialChapter1 => {
-                gear.push(Flashlight);
-                gear.push(Thermometer);
-                gear.push(EMFMeter);
-            }
-            Difficulty::TutorialChapter2 => {
-                gear.extend(Self::TutorialChapter1.truck_gear());
-                gear.push(UVTorch);
-                gear.push(Videocam);
-            }
-            Difficulty::TutorialChapter3 => {
-                gear.extend(Self::TutorialChapter2.truck_gear());
-                gear.push(Recorder);
-                gear.push(GeigerCounter);
-            }
-            Difficulty::TutorialChapter4 => {
-                gear.extend(Self::TutorialChapter3.truck_gear());
-                gear.push(SpiritBox);
-                gear.push(RedTorch);
-            }
-            Difficulty::TutorialChapter5 => {
-                gear.extend(Self::TutorialChapter4.truck_gear());
-                gear.push(Salt);
-                gear.push(QuartzStone);
-                gear.push(SageBundle);
-            }
-            // For StandardChallenge and above, they get all gear from TutorialChapter5
-            Difficulty::StandardChallenge
-            | Difficulty::HardChallenge
-            | Difficulty::ExpertChallenge
-            | Difficulty::MasterChallenge => {
-                gear = Self::TutorialChapter5.truck_gear();
-            }
-        }
-
-        // This is for debugging purposes, to add gear that isn't functional yet.
-        const ENABLE_INCOMPLETE: bool = false;
-        if ENABLE_INCOMPLETE {
-            let mut incomplete: Vec<GearKind> = vec![
-                IonMeter,
-                ThermalImager,
-                Photocam,
-                Compass,
-                EStaticMeter,
-                MotionSensor,
-            ];
-            gear.append(&mut incomplete);
-        }
-        gear
-    }
-
     // --- UI and Scoring ---
     /// Returns the display name for the difficulty level.
     fn difficulty_name(&self) -> &'static str {
@@ -550,59 +452,6 @@ impl DifficultySettings for Difficulty {
             Difficulty::HardChallenge => 20.0,
             Difficulty::ExpertChallenge => 50.0,
             Difficulty::MasterChallenge => 100.0,
-        }
-    }
-
-    fn tutorial_chapter(&self) -> Option<ManualChapterIndex> {
-        match self {
-            Difficulty::TutorialChapter1 => Some(ManualChapterIndex::Chapter1),
-            Difficulty::TutorialChapter2 => Some(ManualChapterIndex::Chapter2),
-            Difficulty::TutorialChapter3 => Some(ManualChapterIndex::Chapter3),
-            Difficulty::TutorialChapter4 => Some(ManualChapterIndex::Chapter4),
-            Difficulty::TutorialChapter5 => Some(ManualChapterIndex::Chapter5),
-            _ => None,
-        }
-    }
-
-    /// Creates a `DifficultyStruct` instance with the settings for the current
-    /// difficulty level.
-    ///
-    /// This method aggregates all the individual parameter settings defined by the
-    /// other methods in this trait implementation.
-    fn as_struct(&self) -> DifficultyStruct {
-        DifficultyStruct {
-            ghost_speed: self.ghost_speed(),
-            ghost_rage_likelihood: self.ghost_rage_likelihood(),
-            ghost_hunting_aggression: self.ghost_hunting_aggression(),
-            ghost_interaction_frequency: self.ghost_interaction_frequency(),
-            ghost_hunt_duration: self.ghost_hunt_duration(),
-            ghost_hunt_cooldown: self.ghost_hunt_cooldown(),
-            ghost_attraction_to_breach: self.ghost_attraction_to_breach(),
-            hunt_provocation_radius: self.hunt_provocation_radius(),
-            attractive_removal_anger_rate: self.attractive_removal_anger_rate(),
-            ambient_temperature: self.ambient_temperature(),
-            temperature_spread_speed: self.temperature_spread_speed(),
-            light_heat: self.light_heat(),
-            darkness_intensity: self.darkness_intensity(),
-            environment_gamma: self.environment_gamma(),
-            max_recoverable_sanity: self.max_recoverable_sanity(),
-            sanity_drain_rate: self.sanity_drain_rate(),
-            health_drain_rate: self.health_drain_rate(),
-            health_recovery_rate: self.health_recovery_rate(),
-            player_speed: self.player_speed(),
-            evidence_visibility: self.evidence_visibility(),
-            equipment_sensitivity: self.equipment_sensitivity(),
-            van_auto_open: self.van_auto_open(),
-            default_van_tab: self.default_van_tab(),
-            repellent_craft_limit: self.repellent_craft_limit(),
-            player_gear: self.player_gear(),
-            ghost_set: self.ghost_set(),
-            difficulty: *self,
-            difficulty_name: self.difficulty_name().to_string(),
-            difficulty_description: self.difficulty_description().to_owned(),
-            difficulty_score_multiplier: self.difficulty_score_multiplier(),
-            tutorial_chapter: self.tutorial_chapter(),
-            truck_gear: self.truck_gear(),
         }
     }
 }

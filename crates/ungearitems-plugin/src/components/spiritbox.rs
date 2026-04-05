@@ -1,9 +1,9 @@
-use unfoundation_core::random_seed;
+use unaudiospatial_core::emitter::AudioEmitter;
+use uncommon_app_core::random_seed;
 use ungear_core::components::core::{
     Battery, Electronic, GearSprite, ItemName, PerceivedClarity, StatusText,
 };
-use unsound_core::emitter::SoundEmitter;
-use unsound_core::resources::SoundGrid;
+use unsoundfield_core::resources::SoundGrid;
 use unthermal_core::resources::ThermalGrid;
 
 #[derive(Component, Debug, Clone, Reflect, Default)]
@@ -15,18 +15,18 @@ pub(crate) struct SpiritBoxInternal {
 use uninteraction_core::interaction::Toggleable;
 
 use bevy::prelude::*;
-use untypes_core::roles::LocalPlayerRole;
 use bevy_persistent::Persistent;
 use rand::RngExt;
-use unfoundation_core::utils::temperature::kelvin_to_celsius;
+use uncommon_app_core::utils::temperature::kelvin_to_celsius;
 use ungear_core::types::gear::sprite_id::GearSpriteID;
 use ungear_core::types::gear::utils::on_off;
 pub(crate) use ungearitems_core::components::spiritbox::SpiritBox;
-use unghost_core::components::ghost_sprite::{GhostBehaviorDynamics, GhostSprite};
-use unghost_core::types::evidence::Evidence;
+use unghost_core::components::logic::ghost_sprite::{GhostBehaviorDynamics, GhostSprite};
+use uninvestigation_core::evidence::Evidence;
 use unlight_core::resources::light_grid::LightGrid;
 use unmetrics_core::metrics::SendMetric;
 use unprofile_core::profile::PlayerProfileData;
+use unreplicon_core::resources::LocalPlayerRole;
 use unspatial_core::position::Position;
 
 use crate::metrics;
@@ -45,7 +45,7 @@ pub(crate) fn update_spiritbox(
         &mut PerceivedClarity,
         Option<&mut SpiritBoxInternal>,
     )>,
-    mut gs_audio: SoundEmitter,
+    mut gs_audio: AudioEmitter,
     tg: If<Res<ThermalGrid>>,
     sg: If<Res<SoundGrid>>,
     q_ghost: Query<(&GhostSprite, &Position, &GhostBehaviorDynamics)>,
@@ -269,5 +269,8 @@ pub(crate) fn update_spiritbox(
 }
 
 pub(crate) fn app_setup(app: &mut App) {
-    app.add_systems(Update, update_spiritbox.run_if(resource_exists::<LocalPlayerRole>));
+    app.add_systems(
+        Update,
+        update_spiritbox.run_if(resource_exists::<LocalPlayerRole>),
+    );
 }

@@ -5,27 +5,31 @@ use bevy_persistent::Persistent;
 use bevy_platform::collections::HashMap;
 use ndarray::{Array3, s};
 use rand::prelude::*;
-use unbehavior::behavior::Behavior;
-use unbehavior::roomdb::RoomTopology;
+use unbehavior_core::behavior::Behavior;
 use unboard_core::components::chunk::{CellIterator, ChunkIterator};
 use unboard_core::components::physics::FluidEmitter;
+use unboard_core::entity::GameSprite;
 use unboard_core::resources::board_topology::{BoardCollisionField, BoardTopology};
+use unboard_core::resources::roomdb::RoomTopology;
+use unboard_core::resources::visibility_data::VisibilityData;
+use unboard_core::utils::rebuild_collision_data;
+use uncommon_app_core::random_seed;
 use unfog_core::components::MiasmaSprite;
 use unfog_core::miasma::MiasmaGrid;
 use unfog_core::resources::MiasmaConfig;
-use unfoundation_core::random_seed;
-use unmapload_core::events::loadlevel::{LevelReadyEvent, MapGeometryInitializedEvent};
+use unlight_core::components::LightSensitive;
 use unmetrics_core::metrics::SendMetric;
+use unmission_core::events::{LevelReadyEvent, MapGeometryInitializedEvent};
 use unnoise_core::perlin::PerlinNoise;
 use unplayer_core::components::MainPlayer;
-use unrender_std::components::game::GameSprite;
 use unrender_std::components::sprite_layer::SpriteLayer;
-use unrender_std::components::visuals::LightSensitive;
-use unrender_std::resources::visibility_data::VisibilityData;
-use unrender_std::utils::collision::rebuild_collision_data;
 use unsettings_core::video::VideoSettings;
 use unspatial_core::boardposition::BoardPosition;
 use unspatial_core::position::Position;
+
+// FIXME: Copied from unmapload-core::assets::GRID_1X1_ANCHOR to remove upward T3 dependency.
+// Fog sprite spawning via HydrationStage is being phased out; verify and remove when complete.
+const MIASMA_SPRITE_ANCHOR: Vec2 = Vec2::new(0.0, -0.2045455); // calc(18, 31, 36, 44)
 
 pub(crate) fn init_miasma_grid(
     mut commands: Commands,
@@ -218,7 +222,7 @@ pub(crate) fn spawn_miasma(
                     color: Color::linear_rgba(1.0, 1.0, 1.0, 0.0),
                     ..default()
                 })
-                .insert(Anchor(unmapload_core::assets::GRID_1X1_ANCHOR))
+                .insert(Anchor(MIASMA_SPRITE_ANCHOR))
                 .insert(MiasmaSprite {
                     base_position: pos,
                     radius: rng.random_range(0.15..0.45), // Small radius

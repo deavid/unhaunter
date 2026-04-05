@@ -1,51 +1,25 @@
 use bevy::prelude::*;
-use bevy_replicon::prelude::{
-    AppRuleExt, Channel, ClientMessageAppExt, FromClient, Replicated, ServerMessageAppExt,
-};
-use unghost_core::components::ghost_breach::GhostBreach;
-use unghost_core::components::ghost_sprite::{GhostBehaviorDynamics, GhostSprite};
-use unghost_core::resources::ghost_guess::GhostGuess;
-use unrender_std::components::visuals::SpectralClarity;
+use bevy_replicon::prelude::{AppRuleExt, Channel, ServerMessageAppExt};
+use uncommon_states_core::UIContextState;
+use uninvestigation_core::resources::ghost_guess::GhostGuess;
+use unmission_core::summary::SummaryData;
+use unmission_core::types::SimulationState;
 use unreplicon_core::components::{
     MissionGoalEntity, RepliconGhostSpawningActive, ServerGamePhase,
 };
-use unreplicon_core::messages::{
-    GhostSoundFieldBroadcast, RequestJournalEvidenceToggle, RequestJournalGhostToggle,
-    SpawnParticleNetEvent,
-};
-use unreplicon_core::resources::MissionConcludingCinematic;
-use unspatial_core::lerp_position::LerpPosition;
-use unspatial_core::position::Position;
-use unsummary_core::summary::SummaryData;
-use untags_core::tags::GhostTag;
-use untypes_core::roles::{AuthorityRole, is_pure_client};
-use untypes_core::states::AppState;
-use untypes_core::states::SimulationState;
+use unreplicon_core::messages::{GhostSoundFieldBroadcast, SpawnParticleNetEvent};
+use unreplicon_core::resources::{AuthorityRole, is_pure_client};
 
 pub(super) fn app_setup(app: &mut App) {
     // Register Phase 2 replicated components.
-    app.replicate::<GhostTag>();
-    app.replicate::<GhostBreach>();
-    app.replicate::<GhostSprite>();
-    app.replicate::<GhostBehaviorDynamics>();
-    app.replicate::<SpectralClarity>();
-    app.replicate::<GhostGuess>();
-    app.replicate::<SummaryData>();
+    // Ghost domain types are now registered in unghost-plugin.
+    // SummaryData is now registered in unmission-plugin.
     app.replicate::<MissionGoalEntity>();
 
     // Register server → client messages.
     app.add_server_message::<SpawnParticleNetEvent>(Channel::Ordered);
     app.add_server_message::<GhostSoundFieldBroadcast>(Channel::Ordered);
 
-    // Register client → server messages.
-    app.add_client_message::<RequestJournalEvidenceToggle>(Channel::Ordered);
-    app.add_client_message::<RequestJournalGhostToggle>(Channel::Ordered);
-
-    // Server: setup and teardown ghost replication entities.
-    app.add_systems(
-        OnEnter(SimulationState::Spawning),
-        setup_ghost_entities.run_if(resource_exists::<AuthorityRole>),
-    );
     app.add_systems(
         OnEnter(SimulationState::Spawning),
         setup_goal_entity.run_if(resource_exists::<AuthorityRole>),
@@ -73,14 +47,6 @@ pub(super) fn app_setup(app: &mut App) {
             .run_if(is_pure_client),
     );
 
-    // Server: journal request handlers.
-    app.add_systems(
-        Update,
-        (handle_journal_evidence_toggle, handle_journal_ghost_toggle)
-            .run_if(resource_exists::<AuthorityRole>)
-            .run_if(in_state(SimulationState::Ready)),
-    );
-
     // Server: mission lifecycle
     app.add_systems(
         Update,
@@ -89,54 +55,20 @@ pub(super) fn app_setup(app: &mut App) {
             .run_if(in_state(SimulationState::TearingDown)),
     );
 
-    // Client: observe ServerGamePhase::Concluding to start cinematic
-    app.add_systems(
-        Update,
-        (on_mission_concluding, tick_mission_concluding)
-            .run_if(resource_exists::<untypes_core::roles::LocalPlayerRole>)
-            .run_if(in_state(AppState::InGame)),
-    );
-
     // Client: if the server returns to Lobby (e.g. after an abort) while we are
     // still InGame, transition back to AppState::Lobby immediately.
     app.add_systems(
         Update,
         on_server_phase_lobby
             .run_if(is_pure_client)
-            .run_if(in_state(AppState::InGame)),
+            .run_if(in_state(UIContextState::InGame)),
     );
-}
-
-fn setup_ghost_entities(
-    q_ghost: Query<(Entity, &Position), With<GhostTag>>,
-    q_breach: Query<Entity, With<GhostBreach>>,
-    mut commands: Commands,
-) {
-    commands.insert_resource(RepliconGhostSpawningActive);
-
-    for (entity, pos) in q_ghost.iter() {
-        commands
-            .entity(entity)
-            .insert((Replicated, LerpPosition::new(*pos)));
-        info!(
-            "setup_ghost_entities: ghost entity {:?} marked Replicated with LerpPosition",
-            entity
-        );
-    }
-
-    for entity in q_breach.iter() {
-        commands.entity(entity).insert(Replicated);
-        info!(
-            "setup_ghost_entities: breach entity {:?} marked Replicated",
-            entity
-        );
-    }
 }
 
 fn setup_goal_entity(mut commands: Commands) {
     // Singleton entity for journal + mission-result replication.
     commands.spawn((
-        Replicated,
+        bevy_replicon::prelude::Replicated,
         MissionGoalEntity,
         GhostGuess::default(),
         SummaryData::default(),
@@ -159,7 +91,20 @@ fn sync_ghost_guess_to_mission_goal(
     if !res.is_changed() {
         return;
     }
+
+    if q_goal.is_empty() {
+        warn!(
+            "sync_ghost_guess_to_mission_goal: GhostGuess changed but MissionGoalEntity is missing; state={:?}",
+            *res
+        );
+        return;
+    }
+
     for mut comp in q_goal.iter_mut() {
+        info!(
+            "GHOST_GUESS_BRIDGE_SERVER: syncing resource to mission goal entity: {:?}",
+            *res
+        );
         *comp = res.clone();
     }
 }
@@ -183,6 +128,10 @@ fn sync_mission_goal_to_ghost_guess(
     mut res: ResMut<GhostGuess>,
 ) {
     for comp in q_goal.iter() {
+        info!(
+            "GHOST_GUESS_BRIDGE_CLIENT: applying replicated mission goal GhostGuess {:?}",
+            *comp
+        );
         *res = comp.clone();
     }
 }
@@ -194,60 +143,6 @@ fn sync_mission_goal_to_summary_data(
 ) {
     for comp in q_goal.iter() {
         *res = comp.clone();
-    }
-}
-
-fn handle_journal_evidence_toggle(
-    mut reader: MessageReader<FromClient<RequestJournalEvidenceToggle>>,
-    mut ghost_guess: Option<ResMut<GhostGuess>>,
-) {
-    let Some(ref mut ghost_guess) = ghost_guess else {
-        return;
-    };
-    for msg in reader.read() {
-        if msg.message.discard {
-            if ghost_guess
-                .evidences_missing
-                .contains(&msg.message.evidence)
-            {
-                ghost_guess.evidences_missing.remove(&msg.message.evidence);
-            } else {
-                ghost_guess.evidences_missing.insert(msg.message.evidence);
-                ghost_guess.evidences_found.remove(&msg.message.evidence);
-            }
-        } else if msg.message.mark_as_found {
-            ghost_guess.evidences_found.insert(msg.message.evidence);
-            ghost_guess.evidences_missing.remove(&msg.message.evidence);
-        } else {
-            ghost_guess.evidences_found.remove(&msg.message.evidence);
-            // Non-discard clear maps to "unset".
-            ghost_guess.evidences_missing.remove(&msg.message.evidence);
-        }
-    }
-}
-
-fn handle_journal_ghost_toggle(
-    mut reader: MessageReader<FromClient<RequestJournalGhostToggle>>,
-    mut ghost_guess: Option<ResMut<GhostGuess>>,
-) {
-    let Some(ref mut ghost_guess) = ghost_guess else {
-        return;
-    };
-    for msg in reader.read() {
-        if msg.message.discard {
-            if let Some(ghost_type) = msg.message.ghost_type {
-                if ghost_guess.ghosts_discarded.contains(&ghost_type) {
-                    ghost_guess.ghosts_discarded.remove(&ghost_type);
-                } else {
-                    ghost_guess.ghosts_discarded.insert(ghost_type);
-                    if ghost_guess.ghost_type == Some(ghost_type) {
-                        ghost_guess.ghost_type = None;
-                    }
-                }
-            }
-        } else {
-            ghost_guess.ghost_type = msg.message.ghost_type;
-        }
     }
 }
 
@@ -267,11 +162,25 @@ fn sync_mission_result_phase(
 fn server_teardown_grace_period(
     mut timer: Local<Option<Timer>>,
     time: Res<Time>,
-    mut next_app_state: ResMut<NextState<AppState>>,
+    mut next_app_state: ResMut<NextState<UIContextState>>,
     mut next_sim_state: ResMut<NextState<SimulationState>>,
     mut q_server_phase: Query<&mut ServerGamePhase>,
+    q_gamesprites: Query<
+        Entity,
+        (
+            With<unboard_core::entity::GameSprite>,
+            Without<bevy_replicon::prelude::Remote>,
+        ),
+    >,
+    ui_state: Res<State<UIContextState>>,
 ) {
     if timer.is_none() {
+        let gs_count = q_gamesprites.iter().count();
+        warn!(
+            "TEARDOWN_GRACE_START: ui_state={:?} local_gamesprites={} — server beginning 5s grace period before returning to Lobby",
+            ui_state.get(),
+            gs_count
+        );
         *timer = Some(Timer::from_seconds(5.0, TimerMode::Once));
     }
 
@@ -283,67 +192,29 @@ fn server_teardown_grace_period(
         return;
     }
 
+    let gs_count = q_gamesprites.iter().count();
+    warn!(
+        "TEARDOWN_GRACE_END: ui_state={:?} local_gamesprites={} — server returning to Lobby. If gamesprites > 0, they will survive into mission 2.",
+        ui_state.get(),
+        gs_count
+    );
+
     for mut phase in q_server_phase.iter_mut() {
         *phase = ServerGamePhase::Lobby;
     }
     next_sim_state.set(SimulationState::Unloaded);
-    next_app_state.set(AppState::Lobby);
+    next_app_state.set(UIContextState::Lobby);
     *timer = None;
 }
 
 fn on_server_phase_lobby(
     q_phase: Query<&ServerGamePhase, Changed<ServerGamePhase>>,
-    mut next_app_state: ResMut<NextState<AppState>>,
+    mut next_app_state: ResMut<NextState<UIContextState>>,
 ) {
     for phase in q_phase.iter() {
         if *phase == ServerGamePhase::Lobby {
             info!("ServerGamePhase::Lobby observed while InGame — returning to lobby");
-            next_app_state.set(AppState::Lobby);
+            next_app_state.set(UIContextState::Lobby);
         }
-    }
-}
-
-fn on_mission_concluding(
-    q_phase: Query<&ServerGamePhase, Changed<ServerGamePhase>>,
-    mut commands: Commands,
-) {
-    for phase in q_phase.iter() {
-        if *phase == ServerGamePhase::Concluding {
-            info!("ServerGamePhase::Concluding observed — starting cinematic");
-            commands.insert_resource(MissionConcludingCinematic {
-                timer: Timer::from_seconds(2.5, TimerMode::Once),
-                inputs_blocked: true,
-            });
-        }
-    }
-}
-
-fn tick_mission_concluding(
-    mut commands: Commands,
-    cinematic: Option<ResMut<MissionConcludingCinematic>>,
-    summary_data: Option<Res<SummaryData>>,
-    authority: Option<Res<AuthorityRole>>,
-    q_goal: Query<&SummaryData, With<MissionGoalEntity>>,
-    mut next_app_state: ResMut<NextState<AppState>>,
-    time: Res<Time>,
-) {
-    let Some(mut cinematic) = cinematic else {
-        return;
-    };
-
-    cinematic.timer.tick(time.delta());
-    if !cinematic.timer.just_finished() {
-        return;
-    }
-
-    // summary_data on authority or summary_data replicated component on client
-    let ready = if authority.is_some() {
-        summary_data.is_some()
-    } else {
-        q_goal.iter().next().is_some()
-    };
-    if ready {
-        next_app_state.set(AppState::Summary);
-        commands.remove_resource::<MissionConcludingCinematic>();
     }
 }

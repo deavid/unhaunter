@@ -1,0 +1,24 @@
+[package]
+name = "unaudiobg-plugin"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+repository.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+unaudiobg-core = { workspace = true }
+unsettings-core = { workspace = true }
+unplayer-core = { workspace = true }
+unvitals-core = { workspace = true }
+unboard-core = { workspace = true }
+unspatial-core = { workspace = true }
+uncommon-states-core = { workspace = true }
+
+bevy = { workspace = true }
+bevy-persistent = { workspace = true }
+ndarray = { workspace = true }

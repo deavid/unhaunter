@@ -1,10 +1,10 @@
 use bevy::prelude::*;
 
+use uncommon_states_core::UIContextState;
+use unlocomotion_core::animation::AnimationTimer;
 use unmetrics_core::metrics::SendMetric;
-use unrender_std::components::animation::AnimationTimer;
-use unrender_std::materials::CustomMaterial1;
+use unrender_std::custom_material1::CustomMaterial1;
 use untruck_core::components::in_truck::InTruck;
-use untypes_core::states::AppState;
 
 use crate::metrics;
 
@@ -40,5 +40,8 @@ fn animate_sprite(
 }
 
 pub(crate) fn app_setup(app: &mut App) {
-    app.add_systems(Update, animate_sprite.run_if(in_state(AppState::InGame)));
+    app.add_systems(
+        Update,
+        animate_sprite.run_if(in_state(UIContextState::InGame)),
+    );
 }

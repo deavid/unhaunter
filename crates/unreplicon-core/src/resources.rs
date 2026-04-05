@@ -1,6 +1,36 @@
 use bevy::prelude::*;
 use std::collections::HashMap;
-pub use uuid::Uuid;
+use uuid::Uuid;
+
+/// Inserted if this process runs authoritative server logic
+/// (Dedicated Server or the server-half of PeerHost).
+#[derive(Resource, Debug, Default)]
+pub struct AuthorityRole;
+
+/// Inserted if this process has a human watching a screen
+/// (pure Client or the client-half of PeerHost).
+#[derive(Resource, Debug, Default)]
+pub struct LocalPlayerRole;
+
+/// Inserted if this session is part of a multiplayer lobby flow
+/// (Client, Dedicated Server, or PeerHost — not Offline single-player).
+#[derive(Resource, Debug, Default)]
+pub struct LobbyPresenceRole;
+
+pub fn is_pure_client(
+    local: Option<Res<LocalPlayerRole>>,
+    authority: Option<Res<AuthorityRole>>,
+) -> bool {
+    local.is_some() && authority.is_none()
+}
+
+/// Sent by the UI when the local player wants to disconnect from the current
+/// multiplayer session and return to single-player offline authority.
+///
+/// Consumed exclusively by `unreplicon-plugin/src/systems/connection.rs`.
+/// The UI must not directly manipulate transport resources; it only writes this message.
+#[derive(bevy::prelude::Message, Debug, Clone)]
+pub struct DisconnectRequest;
 
 /// Server-side mapping from an active OwnerId to the
 /// player's stable installation UUID (extracted from the JWT ticket at
@@ -14,12 +44,6 @@ pub struct ClientUuidMap(pub HashMap<crate::ownership::OwnerId, Uuid>);
 /// before a session starts, or in a dedicated server where there is no local player).
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LocalPlayer(pub Option<Uuid>);
-
-/// Accumulator flag: set to `true` once all players are back in the truck.
-///
-/// Gated by the mission-end logic; the truck UI reads it to enable the "End Mission" button.
-#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MissionEndRequested(pub bool);
 
 /// Set to `true` when the host has disconnected from the game.
 ///
@@ -47,17 +71,6 @@ pub struct MissionAutoJoinArmed(pub bool);
 pub struct RoomIdentification {
     pub code: Option<String>,
     pub secret: Option<String>,
-}
-
-/// Inserted by the client when ServerGamePhase::Concluding is observed.
-/// Tracks the local fade-to-black timer before transitioning to Summary.
-#[derive(Resource)]
-pub struct MissionConcludingCinematic {
-    /// Countdown timer. When finished, the client transitions to AppState::Summary
-    /// provided SummaryData also exists.
-    pub timer: Timer,
-    /// Whether player inputs have been disabled for the duration of this cinematic.
-    pub inputs_blocked: bool,
 }
 
 /// A single floor gear item currently present in the game world.

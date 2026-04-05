@@ -1,12 +1,13 @@
-use crate::components::player::Hiding;
 use bevy::prelude::*;
 use bevy_platform::collections::HashMap;
-use unbehavior::behavior::Behavior;
+use unaudiospatial_core::emitter::AudioEmitter;
+use unbehavior_core::behavior::Behavior;
+use unboard_core::entity::ResolutionFactor;
 use ungear_core::components::playergear::PlayerGear;
-use unplayer_core::components::{MainPlayer, PlayerInputMapping, PlayerSprite};
-use unrender_std::components::animation::AnimationTimer;
-use unrender_std::components::visuals::ResolutionFactor;
-use unsound_core::emitter::SoundEmitter;
+use uninput_core::components::PlayerInput;
+use unlocomotion_core::animation::AnimationTimer;
+use unplayer_core::components::Hiding;
+use unplayer_core::components::{MainPlayer, PlayerSprite};
 use unspatial_core::position::Position;
 
 /// Component to tag the hiding overlay visual, linking it to the player.
@@ -21,26 +22,26 @@ struct HidingOverlay {
 /// valid hiding spot. If so, the player character enters the hiding spot, becoming
 /// partially hidden. A visual overlay is added to the hiding spot to indicate the
 /// player's presence.
-fn hide_player(
+fn enter_hidespot(
     mut commands: Commands,
-    keyboard_input: Res<ButtonInput<KeyCode>>,
     mut players: Query<
-        (Entity, &PlayerInputMapping, &mut Position, &PlayerGear),
+        (Entity, &mut PlayerInput, &mut Position, &PlayerGear),
         (With<MainPlayer>, Without<Hiding>, Without<Behavior>),
     >,
     hiding_spots: Query<
         (Entity, &Position, &Behavior, Option<&ResolutionFactor>),
         Without<PlayerSprite>,
     >,
-    mut ga: SoundEmitter,
+    mut ga: AudioEmitter,
     mut hold_timers: Local<HashMap<Entity, Timer>>,
 ) {
-    for (player_entity, input_mapping, mut player_pos, player_gear) in players.iter_mut() {
+    for (player_entity, mut player_input, mut player_pos, player_gear) in players.iter_mut() {
         // Get the player's hold timer or create a new one
         let timer = hold_timers
             .entry(player_entity)
             .or_insert_with(|| Timer::from_seconds(0.3, TimerMode::Once));
-        if keyboard_input.pressed(input_mapping.controls.activate) {
+
+        if player_input.hide_requested {
             if player_gear.held_item.is_some() {
                 // Player cannot hide while carrying furniture.
                 continue;
@@ -51,13 +52,21 @@ fn hide_player(
                 .iter()
                 // Manually filter for hiding spots
                 .filter(|(_, _, behavior, _)| behavior.p.object.hidingspot)
-                .find(|(_, hiding_spot_pos, _, _)| player_pos.distance(hiding_spot_pos) < 1.3)
+                .find(
+                    |(_, hiding_spot_pos, _, _): &(
+                        Entity,
+                        &Position,
+                        &Behavior,
+                        Option<&ResolutionFactor>,
+                    )| player_pos.distance_zf(hiding_spot_pos, 6.0) < 1.5,
+                )
             {
                 // Key is held down, tick the timer
                 timer.tick(ga.time.delta());
                 if !timer.is_finished() {
                     continue;
                 }
+                player_input.hide_requested = false;
                 timer.reset();
 
                 // Add the Hiding component to the player
@@ -101,16 +110,13 @@ fn hide_player(
 /// This system checks if the player is pressing the 'activate' key and is
 /// currently hiding. If so, the player character exits the hiding spot, their
 /// visibility is restored, and the visual overlay is removed from the hiding spot.
-fn unhide_player(
+fn exit_hidespot(
     mut commands: Commands,
-    keyboard_input: Res<ButtonInput<KeyCode>>,
-    mut players: Query<
-        (Entity, &PlayerInputMapping, &Hiding),
-        (With<MainPlayer>, With<PlayerSprite>),
-    >,
+    mut players: Query<(Entity, &mut PlayerInput, &Hiding), (With<MainPlayer>, With<PlayerSprite>)>,
 ) {
-    for (player_entity, input_mapping, _) in players.iter_mut() {
-        if keyboard_input.just_pressed(input_mapping.controls.activate) {
+    for (player_entity, mut player_input, _) in players.iter_mut() {
+        if player_input.unhide_requested {
+            player_input.unhide_requested = false;
             // Using 'activate' for unhiding Remove the Hiding component
             commands.entity(player_entity).remove::<Hiding>();
 
@@ -128,7 +134,7 @@ fn unhide_player(
 ///
 /// This handles cleaning up visuals regardless of how the player stopped hiding
 /// (input or network sync).
-fn cleanup_hiding_overlays(
+fn despawn_hidespot_overlays(
     mut commands: Commands,
     overlays: Query<(Entity, &HidingOverlay)>,
     players: Query<&Hiding>,
@@ -143,7 +149,7 @@ fn cleanup_hiding_overlays(
 pub(crate) fn app_setup(app: &mut App) {
     app.add_systems(
         Update,
-        (hide_player, unhide_player, cleanup_hiding_overlays)
-            .run_if(in_state(untypes_core::states::GameState::Running)),
+        (enter_hidespot, exit_hidespot, despawn_hidespot_overlays)
+            .after(uninput_core::PlayerInputSet),
     );
 }

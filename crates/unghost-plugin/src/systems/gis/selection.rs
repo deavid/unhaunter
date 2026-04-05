@@ -1,17 +1,19 @@
-use crate::components::interaction::Locked;
 use bevy::prelude::*;
 use rand::Rng;
 use rand::RngExt;
-use unbehavior::behavior::Behavior;
-use unbehavior::components::{Door, InteractableByGhost};
-use unbehavior::state::TileState;
+use unbehavior_core::behavior::Behavior;
+use unbehavior_core::components::{Door, InteractableByGhost};
+use unbehavior_core::state::TileState;
 use unboard_core::resources::board_topology::{BoardCollisionField, BoardTopology};
+use unboard_core::resources::visibility_data::VisibilityData;
+use uncommon_app_core::random_seed;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
-use unevents_core::events::ghost_interaction::{GhostInteractionEvent, GhostInteractionType};
-use unfoundation_core::random_seed;
-use unghost_core::components::ghost_sprite::GhostSprite;
+use undifficulty_core::difficulty_settings::DifficultySettings;
+use unghost_core::components::logic::ghost_sprite::GhostSprite;
+use unghost_core::components::logic::interaction::Locked;
+use unghost_core::events::{GhostInteractionEvent, GhostInteractionType};
+use unghost_core::types::ghost::personality::GhostTypePersonalityExt;
 use unmetrics_core::metrics::SendMetric;
-use unrender_std::resources::visibility_data::VisibilityData;
 use unspatial_core::position::Position;
 
 use crate::metrics;
@@ -24,7 +26,7 @@ pub(crate) fn app_setup(app: &mut App) {
     app.add_systems(
         bevy::prelude::Update,
         ghost_interaction_selection_system
-            .run_if(resource_exists::<untypes_core::roles::AuthorityRole>),
+            .run_if(resource_exists::<unreplicon_core::resources::AuthorityRole>),
     );
 }
 
@@ -61,7 +63,7 @@ fn ghost_interaction_selection_system(
         let rage_ratio = (ghost_sprite.rage / ghost_sprite.rage_limit).clamp(0.0, 1.0);
 
         // Apply difficulty multiplier to interaction frequency
-        let difficulty_multiplier = difficulty.0.ghost_interaction_frequency;
+        let difficulty_multiplier = difficulty.0.ghost_interaction_frequency();
 
         // Check each interaction type for probability
         let interaction_types = [

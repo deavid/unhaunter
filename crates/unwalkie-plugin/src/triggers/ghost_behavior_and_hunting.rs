@@ -1,11 +1,11 @@
 use bevy::{prelude::*, time::Stopwatch};
-use unbehavior::roomdb::RoomTopology;
+use unboard_core::resources::roomdb::RoomTopology;
+use uncommon_states_core::UIContextState;
 use ungear_core::components::playergear::PlayerGear;
 use ungear_core::types::gear::kind::GearKind;
-use unghost_core::components::ghost_sprite::GhostSprite;
+use unghost_core::resources::signals::GhostHuntSignals;
 use unplayer_core::components::{Hiding, MainPlayer, PlayerSprite};
 use unspatial_core::position::Position;
-use untypes_core::states::{AppState, GameState};
 use unwalkie_core::events::walkie_types::WalkieEvent;
 use unwalkie_core::resources::WalkiePlay;
 
@@ -14,21 +14,20 @@ const NO_EVASION_MAX_DISTANCE: f32 = 1.0; // Max distance player can move to sti
 
 fn trigger_hunt_warning_no_player_evasion_system(
     time: Res<Time>,
-    app_state: Res<State<AppState>>,
-    _game_state: Res<State<GameState>>,
+    app_state: Res<State<UIContextState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     q_player: Query<
         (&Position, Option<&Hiding>, &PlayerGear),
         (With<PlayerSprite>, With<MainPlayer>),
     >,
-    q_ghost: Query<&GhostSprite>,
+    hunt_signals: Res<GhostHuntSignals>,
     room_topology: Res<RoomTopology>,
     mut warning_timer: Local<Option<Stopwatch>>,
     mut player_pos_at_warning: Local<Option<Position>>,
     q_gear: Query<&GearKind>,
 ) {
     // 1. System Run Condition Checks
-    if *app_state.get() != AppState::InGame {
+    if *app_state.get() != UIContextState::InGame {
         if warning_timer.is_some() {
             *warning_timer = None;
             *player_pos_at_warning = None;
@@ -69,16 +68,7 @@ fn trigger_hunt_warning_no_player_evasion_system(
         }
 
         let is_player_hiding = maybe_hiding.is_some();
-        let mut is_hunt_warning_active_for_any_ghost = false;
-        for ghost_sprite in q_ghost.iter() {
-            if ghost_sprite.hunt_warning_active {
-                // Only trigger warning if ghost health is above 30%
-                if ghost_sprite.get_health() > 0.3 {
-                    is_hunt_warning_active_for_any_ghost = true;
-                    break;
-                }
-            }
-        }
+        let is_hunt_warning_active_for_any_ghost = hunt_signals.any_warning_active;
 
         // 3. Conditions for starting/resetting the timer
         if is_hunt_warning_active_for_any_ghost && !is_player_hiding {

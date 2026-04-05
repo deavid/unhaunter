@@ -12,10 +12,11 @@ homepage.workspace = true
 workspace = true
 
 [dependencies]
+uncommon-states-core = { workspace = true }
 bevy = { workspace = true }
 bevy-persistent = { workspace = true }
 dirs = { workspace = true }
-unprofile-core = { path = "../unprofile-core" }
-untypes-core = { path = "../untypes-core" }
+unprofile-core = { workspace = true }
 uuid = { workspace = true }
 ron = { workspace = true }
+unreplicon-core = { workspace = true }

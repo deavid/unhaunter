@@ -1,14 +1,15 @@
 use bevy::{prelude::*, time::Stopwatch};
 use bevy_platform::collections::HashSet;
+use uncommon_states_core::UIContextState;
+use undifficulty_core::difficulty_settings::DifficultySettings;
 use ungear_core::components::playergear::PlayerGear;
 use ungear_core::types::gear::kind::GearKind;
-use unghost_core::components::ghost_breach::GhostBreach;
-use unghost_core::components::ghost_sprite::GhostSprite;
-use unghost_core::types::evidence::Evidence;
+use unghost_core::components::logic::ghost_breach::GhostBreach;
+use unghost_core::resources::signals::GhostHuntSignals;
+use uninvestigation_core::evidence::Evidence;
 use unplayer_core::components::MainPlayer;
 use unplayer_core::components::PlayerSprite;
 use untruck_core::components::in_truck::InTruck;
-use untypes_core::states::{AppState, GameState};
 use unwalkie_core::events::walkie_types::WalkieEvent;
 use unwalkie_core::resources::WalkiePlay;
 
@@ -17,21 +18,21 @@ const LINGER_DURATION_SECONDS: f32 = 45.0;
 fn trigger_all_objectives_met_reminder_system(
     mut walkie_play: ResMut<WalkiePlay>,
     time: Res<Time>,
-    app_state: Res<State<AppState>>,
-    q_ghost: Query<Entity, With<GhostSprite>>,
+    app_state: Res<State<UIContextState>>,
+    hunt_signals: Res<GhostHuntSignals>,
     q_breach: Query<Entity, With<GhostBreach>>,
     mut linger_timer: Local<Option<Stopwatch>>,
     qp_in_truck: Query<&InTruck, With<MainPlayer>>,
 ) {
     // System Run Condition Checks
-    if *app_state.get() != AppState::InGame || qp_in_truck.is_empty() {
+    if *app_state.get() != UIContextState::InGame || qp_in_truck.is_empty() {
         if linger_timer.is_some() {
             *linger_timer = None;
         }
         return;
     }
 
-    let ghost_expelled = q_ghost.is_empty();
+    let ghost_expelled = !hunt_signals.any_present;
     let breach_sealed = q_breach.is_empty();
 
     if ghost_expelled && breach_sealed {
@@ -61,9 +62,9 @@ fn trigger_all_objectives_met_reminder_system(
 
 fn trigger_player_leaves_truck_without_changing_loadout_system(
     time: Res<Time>,
-    app_state: Res<State<AppState>>,
-    game_state: Res<State<GameState>>,
-    mut prev_game_state: Local<GameState>,
+    app_state: Res<State<UIContextState>>,
+    q_in_truck: Query<(), (With<MainPlayer>, With<InTruck>)>,
+    mut was_in_truck: Local<bool>,
     mut walkie_play: ResMut<WalkiePlay>,
     difficulty: Res<undifficulty_core::current_difficulty::CurrentDifficulty>,
     player_gear_q: Query<(&PlayerSprite, &PlayerGear), With<MainPlayer>>,
@@ -74,22 +75,22 @@ fn trigger_player_leaves_truck_without_changing_loadout_system(
     mut last_gear_evidences_change_time: Local<Option<f64>>,
     q_gear: Query<&GearKind>,
 ) {
-    if *app_state.get() != AppState::InGame {
+    if *app_state.get() != UIContextState::InGame {
         *exited_truck_time = None;
         return;
     }
 
     // Only trigger if van auto-open is enabled in difficulty settings
-    if !difficulty.0.van_auto_open {
+    if !difficulty.0.van_auto_open() {
         return;
     }
 
-    let current_gs = *game_state.get();
-    let previous_gs = *prev_game_state;
-    *prev_game_state = current_gs;
+    let currently_in_truck = !q_in_truck.is_empty();
+    let previously_in_truck = *was_in_truck;
+    *was_in_truck = currently_in_truck;
 
-    // Player leaves the truck (transitions from Truck to None)
-    if current_gs == GameState::Running && previous_gs == GameState::Truck {
+    // Player leaves the truck
+    if !currently_in_truck && previously_in_truck {
         *exited_truck_time = Some(time.elapsed_secs_f64());
 
         // Check if the current player has empty right hand

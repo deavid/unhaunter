@@ -1,10 +1,11 @@
 use bevy::prelude::*;
 use bevy_persistent::Persistent;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
-use unghost_core::resources::current_evidence_readings::CurrentEvidenceReadings;
-use unghost_core::resources::ghost_guess::GhostGuess;
-use unghost_core::resources::potential_id_timer::{PotentialIDData, PotentialIDTimer};
-use unghost_core::types::evidence::Evidence;
+use unghost_core::difficulty_ext::DifficultyGhostExt;
+use uninvestigation_core::evidence::Evidence;
+use uninvestigation_core::resources::current_evidence_readings::CurrentEvidenceReadings;
+use uninvestigation_core::resources::ghost_guess::GhostGuess;
+use uninvestigation_core::resources::potential_id_timer::{PotentialIDData, PotentialIDTimer};
 use unprofile_core::profile::PlayerProfileData;
 use unwalkie_core::{events::walkie_types::WalkieEvent, resources::WalkiePlay};
 
@@ -20,7 +21,7 @@ fn potential_id_prompt_system(
     time: Res<Time>,
 ) {
     let difficulty_info = &difficulty.0;
-    if !difficulty_info.difficulty.is_tutorial_difficulty() {
+    if !difficulty_info.is_tutorial_difficulty() {
         return;
     }
 
@@ -41,7 +42,7 @@ fn potential_id_prompt_system(
             let mut simulated_found_evidences = ghost_guess.evidences_found.clone();
             simulated_found_evidences.insert(timed_evidence);
             let simulated_missing_evidences = ghost_guess.evidences_missing.clone();
-            let mission_ghosts = difficulty.0.ghost_set.as_vec();
+            let mission_ghosts = difficulty.0.ghost_set().as_vec();
             let mut possible_ghosts_recheck = Vec::new();
 
             for ghost_candidate in mission_ghosts {
@@ -91,7 +92,7 @@ fn potential_id_prompt_system(
                 let mut simulated_found_evidences = ghost_guess.evidences_found.clone();
                 simulated_found_evidences.insert(current_ev_candidate);
                 let simulated_missing_evidences = ghost_guess.evidences_missing.clone();
-                let mission_ghosts = difficulty.0.ghost_set.as_vec();
+                let mission_ghosts = difficulty.0.ghost_set().as_vec();
                 let mut possible_ghosts = Vec::new();
 
                 for ghost_candidate in mission_ghosts {

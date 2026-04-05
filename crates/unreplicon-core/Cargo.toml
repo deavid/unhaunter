@@ -12,11 +12,7 @@ workspace = true
 
 [dependencies]
 bevy = { workspace = true }
+bevy_replicon = { workspace = true }
 serde = { workspace = true }
 uuid = { workspace = true }
-unevents-core = { path = "../unevents-core" }
-ungear-core = { path = "../ungear-core" }
-ungearitems-core = { path = "../ungearitems-core" }
-unfoundation-core = { path = "../unfoundation-core" }
-unghost-core = { path = "../unghost-core" }
-unbehavior = { path = "../unbehavior" }
+ungear-core = { workspace = true }

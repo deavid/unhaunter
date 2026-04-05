@@ -1,14 +1,14 @@
 use bevy::prelude::*;
 use rand::RngExt;
-use unfoundation_core::random_seed;
-use unfoundation_core::types::gear::EquipmentPosition;
+use uncommon_app_core::random_seed;
 use ungear_core::components::core::{Battery, Electronic, GearSprite, StatusText};
+use ungear_core::types::gear::equipment::EquipmentPosition;
 use ungear_core::types::gear::sprite_id::GearSpriteID;
 use ungear_core::types::gear::utils::on_off;
 pub(crate) use ungearitems_core::components::videocam::Videocam;
 use uninteraction_core::interaction::Toggleable;
+use unlight_core::components::LightEmitter;
 use unmetrics_core::metrics::SendMetric;
-use unrender_std::components::light::LightEmitter;
 use unreplicon_core::ownership::LocallyOwned;
 
 use crate::metrics;
@@ -107,10 +107,11 @@ pub(crate) fn update_videocam_skin(
 pub(crate) fn app_setup(app: &mut App) {
     app.add_systems(
         Update,
-        update_videocam_skeleton.run_if(resource_exists::<untypes_core::roles::LocalPlayerRole>),
+        update_videocam_skeleton
+            .run_if(resource_exists::<unreplicon_core::resources::LocalPlayerRole>),
     );
     app.add_systems(
         Update,
-        update_videocam_skin.run_if(resource_exists::<untypes_core::roles::LocalPlayerRole>),
+        update_videocam_skin.run_if(resource_exists::<unreplicon_core::resources::LocalPlayerRole>),
     );
 }

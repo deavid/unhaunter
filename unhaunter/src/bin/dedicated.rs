@@ -1,7 +1,7 @@
 use clap::Parser;
 use std::str::FromStr;
-use untypes_core::cli::CliOptions;
-use untypes_core::difficulty::Difficulty;
+use undifficulty_core::difficulty::Difficulty;
+use unhaunter::app_args::AppArgs;
 
 #[derive(Parser, Debug)]
 #[clap(author, version, about, long_about = None)]
@@ -39,14 +39,14 @@ fn main() {
 
     #[cfg(not(target_arch = "wasm32"))]
     {
-        if let Err(e) = unassets_core::assets::index_updater::update_assetidx_files() {
+        if let Err(e) = untmxmap_core::assets::index_updater::update_assetidx_files() {
             eprintln!("Failed to update assetidx files: {}", e);
         }
     }
 
     let bind_addresses = args.bind.clone();
 
-    let net_mode = untypes_core::cli::CliNetMode::PeerHost {
+    let net_mode = unhaunter::app_args::CliNetMode::PeerHost {
         port: args.host,
         bind_addresses,
     };
@@ -55,37 +55,6 @@ fn main() {
         "Starting Unhaunter Dedicated Server on port {}...",
         args.host
     );
-
-    // --- Validation ---
-    let mut final_map_path = args.map.clone();
-
-    if let Some(map_path) = &args.map {
-        let path = std::path::Path::new(map_path);
-        if path.exists() {
-            if let Some(stripped) = map_path.strip_prefix("assets/") {
-                final_map_path = Some(stripped.to_string());
-            }
-        } else {
-            let alt_path_str = if map_path.starts_with("assets/") {
-                map_path.clone()
-            } else {
-                format!("assets/{}", map_path)
-            };
-
-            let alt_path = std::path::Path::new(&alt_path_str);
-            if alt_path.exists() {
-                if let Some(stripped) = map_path.strip_prefix("assets/") {
-                    final_map_path = Some(stripped.to_string());
-                } else {
-                    final_map_path = Some(map_path.clone());
-                }
-            } else {
-                eprintln!("ERROR: Map file not found: {}", map_path);
-                eprintln!("Checked both '{}' and '{}'", map_path, alt_path_str);
-                std::process::exit(1);
-            }
-        }
-    }
 
     if let Some(diff_str) = args
         .difficulty
@@ -99,14 +68,12 @@ fn main() {
     }
     // ------------------
 
-    unhaunter::app::app_run(CliOptions {
-        include_draft_maps: args.draft_maps,
-        net_mode,
-        map_path: final_map_path,
-        difficulty_id: args.difficulty,
-        installation_id_file: args.installation_id_file,
+    unhaunter::app::app_run(AppArgs {
         verbose: args.verbose,
         mute: true,
+        include_draft_maps: args.draft_maps,
+        net_mode,
+        installation_id_file: args.installation_id_file,
         dedicated: true,
         procman_channel: args.procman_channel,
         hub_url: args.hub_url,

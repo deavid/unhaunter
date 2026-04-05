@@ -2,13 +2,21 @@ use bevy::prelude::*;
 use bevy_persistent::prelude::*;
 use std::path::Path;
 use unprofile_core::profile::{PlayerProfileData, RuntimeInstallationId};
-use untypes_core::cli::CliOptions;
+use unreplicon_core::resources::LocalPlayer;
 use uuid::Uuid;
 
-pub struct UnhaunterProfilePlugin;
+use uncommon_states_core::UIContextState;
+use unprofile_core::events::DepositStakedEvent;
+
+pub struct UnhaunterProfilePlugin {
+    pub installation_id_file: Option<String>,
+}
 
 impl Plugin for UnhaunterProfilePlugin {
     fn build(&self, app: &mut App) {
+        app.insert_resource(unprofile_core::config::ProfileConfig {
+            installation_id_file: self.installation_id_file.clone(),
+        });
         let config_dir_path = dirs::config_dir()
             .map(|native_config_dir| native_config_dir.join("unhaunter-game").join("config"))
             .unwrap_or_else(|| {
@@ -45,21 +53,38 @@ impl Plugin for UnhaunterProfilePlugin {
 }
 
 pub(crate) fn app_setup(app: &mut App) {
+    app.add_message::<DepositStakedEvent>();
+
     app.add_systems(
         Startup,
-        (initialize_installation_id, recover_stuck_insurance_deposit),
-    );
+        (
+            initialize_installation_id,
+            initialize_local_player_identity,
+            recover_stuck_insurance_deposit,
+        )
+            .chain(),
+    )
+    .add_systems(OnEnter(UIContextState::InGame), emit_deposit_stake);
+}
+
+fn emit_deposit_stake(
+    player_profile: Res<Persistent<PlayerProfileData>>,
+    mut ev_stake: MessageWriter<DepositStakedEvent>,
+) {
+    let amount = player_profile.progression.insurance_deposit;
+    ev_stake.write(DepositStakedEvent { amount });
+    info!("Profile: Emitted deposit stake of ${}", amount);
 }
 
 fn initialize_installation_id(
     mut commands: Commands,
     mut player_profile: ResMut<Persistent<PlayerProfileData>>,
-    cli: Res<CliOptions>,
+    profile_config: Res<unprofile_core::config::ProfileConfig>,
 ) {
     let mut installation_id = None;
 
     #[cfg(not(target_arch = "wasm32"))]
-    if let Some(path_str) = &cli.installation_id_file {
+    if let Some(path_str) = &profile_config.installation_id_file {
         let path = Path::new(path_str);
         match std::fs::read_to_string(path) {
             Ok(content) => {
@@ -117,12 +142,18 @@ fn initialize_installation_id(
         }
     }
 
-    #[cfg(target_arch = "wasm32")]
-    if cli.installation_id_file.is_some() {
-        warn!("installation-id-file is not supported on WASM");
-    }
-
     commands.insert_resource(RuntimeInstallationId(installation_id.unwrap()));
+}
+
+fn initialize_local_player_identity(
+    runtime_id: Res<RuntimeInstallationId>,
+    mut commands: Commands,
+) {
+    // TODO: Remove LocalPlayer once installation identity can be read from a lower-tier
+    // resource directly. For now unprofile-plugin writes the T2 wrapper so unreplicon no
+    // longer needs a dedicated bridge system just to copy RuntimeInstallationId.
+    commands.insert_resource(LocalPlayer(Some(runtime_id.0)));
+    info!("LocalPlayer identity set to UUID: {}", runtime_id.0);
 }
 
 fn recover_stuck_insurance_deposit(mut player_profile: ResMut<Persistent<PlayerProfileData>>) {

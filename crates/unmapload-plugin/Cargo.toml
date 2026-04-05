@@ -12,17 +12,18 @@ homepage.workspace = true
 workspace = true
 
 [dependencies]
+uncommon-states-core = { workspace = true }
 bevy_replicon = { workspace = true }
-unspatial-core = { path = "../unspatial-core" }
-unbehavior = { path = "../unbehavior" }
-undifficulty-core = { path = "../undifficulty-core" }
-unboard-core = { path = "../unboard-core" }
-unevents-core = { path = "../unevents-core" }
-untypes-core = { path = "../untypes-core" }
-untiled-core = { path = "../untiled-core" }
-unrender-std = { path = "../unrender-std" }
-unmapload-core = { path = "../unmapload-core" }
-unassets-core = { path = "../unassets-core" }
+unspatial-core = { workspace = true }
+unbehavior = { workspace = true }
+unbehavior-core = { workspace = true }
+undifficulty-core = { workspace = true }
+unboard-core = { workspace = true }
+unreplicon-core = { workspace = true }
+unmetrics-core = { workspace = true }
+untmxmap-core = { workspace = true }
+unmapload-core = { workspace = true }
+unmission-core = { workspace = true }
 
 bevy = { workspace = true }
 bevy_asset_loader = { workspace = true }

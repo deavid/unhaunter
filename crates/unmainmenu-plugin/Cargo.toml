@@ -12,13 +12,12 @@ workspace = true
 
 [dependencies]
 
-unfoundation-core = { path = "../unfoundation-core" }
-unengine-core = { path = "../unengine-core" }
-unui-core = { path = "../unui-core" }
-untypes-core = { path = "../untypes-core" }
-unsettings-core = { path = "../unsettings-core" }
-unmenu-core = { path = "../unmenu-core" }
-unprofile-core = { path = "../unprofile-core" }
+uncommon-states-core = { workspace = true }
+unreplicon-core = { workspace = true }
+uncommon-app-core = { workspace = true }
+unmenu-core = { workspace = true }
+unprofile-core = { workspace = true }
+unmaphub-core = { workspace = true }
 
 bevy = { workspace = true }
 bevy-persistent = { workspace = true }
