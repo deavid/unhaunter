@@ -31,12 +31,31 @@ pub struct RequestStartMission {
     pub map_seed: u64,
 }
 
-/// Sent by the (room-owner) client to abort a mission that has been started.
+/// Sent by a client to request entering the currently running mission.
 ///
-/// On the server this arrives as `FromClient<RequestAbortMission>`.
-/// The server validates ownership then despawns the `SelectedMission` entity.
+/// On the server this arrives as `FromClient<RequestJoinMission>`.
+/// The server validates the sender against `LobbyInfo`, records the player's
+/// mission intent, and spawns the player's avatar skeleton once mission
+/// spawning is active.
 #[derive(Debug, Clone, Serialize, Deserialize, Message)]
-pub struct RequestAbortMission;
+pub struct RequestJoinMission;
+
+/// Explicit reason for requesting that the authority conclude the current mission.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum MissionEndReason {
+    TruckExitInitiated,
+    LeaderAborted,
+}
+
+/// Sent by a client to request that the authority conclude the current mission.
+///
+/// On the server this arrives as `FromClient<RequestEndMission>`.
+/// The authority validates the request based on the reason, then triggers the
+/// authority-owned mission teardown flow.
+#[derive(Debug, Clone, Serialize, Deserialize, Message)]
+pub struct RequestEndMission {
+    pub reason: MissionEndReason,
+}
 
 // ---------------------------------------------------------------------------
 // Phase 3: Players, Movement, and Interactions
@@ -55,14 +74,14 @@ pub struct ExportPlayerMarkersMessage {
     pub is_spectating: bool,
 }
 
-/// Message sent by the server to grant ownership of an entity to a client.
+/// Sent by a client to request that the server authorize local simulation.
 #[derive(Debug, Clone, Serialize, Deserialize, Message, Reflect)]
 #[reflect(Default)]
-pub struct OwnershipGranted {
+pub struct RequestSimulationAuthority {
     pub entity: Entity,
 }
 
-impl Default for OwnershipGranted {
+impl Default for RequestSimulationAuthority {
     fn default() -> Self {
         Self {
             entity: Entity::PLACEHOLDER,
@@ -70,21 +89,20 @@ impl Default for OwnershipGranted {
     }
 }
 
-impl bevy::ecs::entity::MapEntities for OwnershipGranted {
+impl bevy::ecs::entity::MapEntities for RequestSimulationAuthority {
     fn map_entities<M: bevy::ecs::entity::EntityMapper>(&mut self, mapper: &mut M) {
         self.entity = mapper.get_mapped(self.entity);
     }
 }
 
-/// Message sent by the server to revoke ownership of an entity from a client.
-/// The receiving client must remove `LocallyOwned` from the entity.
+/// Sent by a client to request that the server revoke local simulation authority.
 #[derive(Debug, Clone, Serialize, Deserialize, Message, Reflect)]
 #[reflect(Default)]
-pub struct OwnershipRevoked {
+pub struct RelieveSimulationAuthority {
     pub entity: Entity,
 }
 
-impl Default for OwnershipRevoked {
+impl Default for RelieveSimulationAuthority {
     fn default() -> Self {
         Self {
             entity: Entity::PLACEHOLDER,
@@ -92,7 +110,7 @@ impl Default for OwnershipRevoked {
     }
 }
 
-impl bevy::ecs::entity::MapEntities for OwnershipRevoked {
+impl bevy::ecs::entity::MapEntities for RelieveSimulationAuthority {
     fn map_entities<M: bevy::ecs::entity::EntityMapper>(&mut self, mapper: &mut M) {
         self.entity = mapper.get_mapped(self.entity);
     }

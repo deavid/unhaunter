@@ -16,18 +16,22 @@ use unmission_core::events::{LevelReadyEvent, MapGeometryInitializedEvent};
 use unspatial_core::boardposition::BoardPosition;
 use unspatial_core::position::Position;
 
-pub fn init_light_grid(
-    mut lg: If<ResMut<LightGrid>>,
-    mut ev: MessageReader<MapGeometryInitializedEvent>,
-) {
+pub fn init_light_grid(mut commands: Commands, mut ev: MessageReader<MapGeometryInitializedEvent>) {
     for ev in ev.read() {
-        lg.light_field = Array3::from_elem(ev.map_size, LightFieldData::default());
-        lg.exposure = unlight_core::exposure::ExposureModel::new();
+        use ndarray::Array3;
+        use unlight_core::resources::light_grid::LightGrid;
+        use unlight_core::types::light::LightFieldData;
+        let lg = LightGrid {
+            light_field: Array3::from_elem(ev.map_size, LightFieldData::default()),
+            exposure: unlight_core::exposure::ExposureModel::new(),
+            ..Default::default()
+        };
+        commands.insert_resource(lg);
     }
 }
 
-pub fn reset_light_grid(mut lg: If<ResMut<LightGrid>>) {
-    lg.reset();
+pub fn reset_light_grid(mut commands: Commands) {
+    commands.remove_resource::<LightGrid>();
 }
 
 /// System to rebuild the entire lighting field based on prebaked data and active sources.
@@ -166,6 +170,7 @@ pub fn prebake_lighting_field(
     let mut next_source_id = 1; // Start from 1, 0 is reserved for "no source"
 
     lg.prebaked_metadata = Default::default();
+    lg.prebaked_wave_edges.clear();
     // Process all entities to find light sources
     for (entity, pos, behavior) in qt.iter() {
         let board_pos = pos.to_board_position();
@@ -185,16 +190,69 @@ pub fn prebake_lighting_field(
             let color = behavior.p.light.color();
 
             light_source_count += 1;
-            prebaked[idx].light_info = LightInfo {
-                source_id: Some(next_source_id),
-                lux,
-                color,
-            };
+            let this_source_id = next_source_id;
+            next_source_id += 1;
+
+            // Always register entity → ID and add to light_sources list
             lg.prebaked_metadata
                 .light_source_ids
-                .insert(entity, next_source_id);
+                .insert(entity, this_source_id);
             lg.prebaked_metadata.light_sources.push((entity, idx));
-            next_source_id += 1;
+
+            // Deterministic "Stronger Wins": only the brighter light occupies the
+            // static prebaked tile. The loser is injected as a wave edge so the
+            // dynamic propagation system can handle it at runtime.
+            if let Some(existing_source_id) = prebaked[idx].light_info.source_id {
+                if lux > prebaked[idx].light_info.lux {
+                    // New light is stronger — demote the existing occupant to a wave edge
+                    let loser_lux = prebaked[idx].light_info.lux;
+                    let loser_color = prebaked[idx].light_info.color;
+                    let loser_source_id = existing_source_id;
+                    let pos_f32 = (board_pos.x as f32, board_pos.y as f32, board_pos.z as f32);
+                    lg.prebaked_wave_edges.push(WaveEdgeData {
+                        position: board_pos.clone(),
+                        source_id: loser_source_id,
+                        lux: loser_lux,
+                        color: loser_color,
+                        wave_edge: WaveEdge {
+                            src_light_lux: loser_lux,
+                            distance_travelled: 2.0,
+                            current_pos: pos_f32,
+                            iir_mean_pos: pos_f32,
+                            iir_mean_iir_mean_pos: pos_f32,
+                        },
+                    });
+                    // Winner claims the tile
+                    prebaked[idx].light_info = LightInfo {
+                        source_id: Some(this_source_id),
+                        lux,
+                        color,
+                    };
+                } else {
+                    // Existing light is stronger — current entity is the loser
+                    let pos_f32 = (board_pos.x as f32, board_pos.y as f32, board_pos.z as f32);
+                    lg.prebaked_wave_edges.push(WaveEdgeData {
+                        position: board_pos.clone(),
+                        source_id: this_source_id,
+                        lux,
+                        color,
+                        wave_edge: WaveEdge {
+                            src_light_lux: lux,
+                            distance_travelled: 2.0,
+                            current_pos: pos_f32,
+                            iir_mean_pos: pos_f32,
+                            iir_mean_iir_mean_pos: pos_f32,
+                        },
+                    });
+                }
+            } else {
+                // Tile is empty — write normally
+                prebaked[idx].light_info = LightInfo {
+                    source_id: Some(this_source_id),
+                    lux,
+                    color,
+                };
+            }
         }
     }
 
@@ -241,7 +299,6 @@ pub fn prebake_lighting_field(
 
     // Track statistics
     let mut _propagated_tiles = 0;
-    lg.prebaked_wave_edges = Vec::new();
 
     // Define neighbor directions
     let directions = [

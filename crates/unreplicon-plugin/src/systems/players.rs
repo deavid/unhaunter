@@ -2,33 +2,27 @@ mod replication;
 
 use bevy::prelude::*;
 use bevy_replicon::prelude::{
-    Channel, ClientId, Replicated, SendMode, ServerMessageAppExt, ToClients,
+    AppRuleExt, Channel, ClientId, ClientMessageAppExt, FromClient, Replicated, ServerMessageAppExt,
 };
-use bevy_replicon::shared::server_entity_map::ServerEntityMap;
 use std::collections::HashMap;
 use unboard_core::components::spawning::PlayerSpawnPoint;
+use uncommon_states_core::UIContextState;
 use unmission_core::types::SimulationState;
 use unplayer_core::components::{PlayerSpawnRequest, PlayerSprite};
 use unreplicon_core::components::{
-    LobbyInfo, NetworkEntityReady, OwnershipSentMarker, RepliconPlayerSpawningActive,
+    LobbyInfo, LobbyPlayerInfo, RepliconPlayerSpawningActive, SimulationAuthorized,
 };
 use unreplicon_core::messages::{
-    FloorGearDespawnBroadcast, FloorGearSpawnBroadcast, OwnershipGranted, OwnershipRevoked,
+    FloorGearDespawnBroadcast, FloorGearSpawnBroadcast, RelieveSimulationAuthority,
+    RequestJoinMission, RequestSimulationAuthority,
 };
 use unreplicon_core::network_id::NetworkId;
 use unreplicon_core::ownership::{LocallyOwned, Owner, OwnerId};
 use unreplicon_core::resources::AuthorityRole;
-use unreplicon_core::resources::{LocalPlayerRole, is_pure_client};
+use unreplicon_core::resources::LobbyPresenceRole;
+use unreplicon_core::resources::{ClientUuidMap, LocalPlayer, LocalPlayerRole, is_pure_client};
 use unspatial_core::position::Position;
-
-#[derive(Debug, Clone, Copy)]
-struct PendingOwnershipGrant {
-    server_entity: Entity,
-    frames_waited: u16,
-}
-
-#[derive(Resource, Default)]
-struct PendingOwnershipGrantQueue(Vec<PendingOwnershipGrant>);
+use uuid::Uuid;
 
 // Periodic diagnostics for player spawn and ownership handoff state.
 #[allow(clippy::manual_is_multiple_of)]
@@ -38,8 +32,7 @@ fn player_spawn_telemetry(
         Option<&PlayerSpawnRequest>,
         Option<&PlayerSprite>,
         Option<&Owner>,
-        Option<&NetworkEntityReady>,
-        Option<&OwnershipSentMarker>,
+        Option<&SimulationAuthorized>,
         Option<&LocallyOwned>,
     )>,
     authority: Option<Res<AuthorityRole>>,
@@ -53,7 +46,7 @@ fn player_spawn_telemetry(
         return;
     }
 
-    info!(
+    trace!(
         "player_spawn_telemetry: tick={} auth={} local_player={} spawning_active={} state={:?}",
         *frames,
         authority.is_some(),
@@ -61,16 +54,15 @@ fn player_spawn_telemetry(
         spawning_active.is_some(),
         state.map(|s| *s.get())
     );
-    for (e, req, spr, own, rdy, sent, locown) in q.iter() {
+    for (e, req, spr, own, sim_auth, locown) in q.iter() {
         if req.is_some() || spr.is_some() {
-            info!(
-                "player_spawn_telemetry: entity {:?} spawn_request={} player_sprite={} owner={:?} network_ready={} ownership_sent={} locally_owned={}",
+            trace!(
+                "player_spawn_telemetry: entity {:?} spawn_request={} player_sprite={} owner={:?} simulation_authorized={} locally_owned={}",
                 e,
                 req.is_some(),
                 spr.is_some(),
                 own.map(|o| o.0),
-                rdy.is_some(),
-                sent.is_some(),
+                sim_auth.is_some(),
                 locown.is_some()
             );
         }
@@ -79,52 +71,42 @@ fn player_spawn_telemetry(
 
 pub(super) fn app_setup(app: &mut App) {
     // Register client → server messages
+    app.add_client_message::<RequestJoinMission>(Channel::Ordered);
+    app.add_mapped_client_message::<RequestSimulationAuthority>(Channel::Ordered);
+    app.add_mapped_client_message::<RelieveSimulationAuthority>(Channel::Ordered);
     // Register server → client messages
     app.add_server_message::<FloorGearSpawnBroadcast>(Channel::Ordered);
     app.add_server_message::<FloorGearDespawnBroadcast>(Channel::Ordered);
-    // NOTE: OwnershipGranted is registered as a plain (non-mapped) server message.
-    // Using add_mapped_server_message would cause bevy_replicon to drop the message
-    // silently if the referenced entity is not yet in ServerEntityMap at deserialization
-    // time (which happens when the entity is initially hidden from the client).
-    // handle_ownership_granted performs the entity map lookup manually.
-    app.add_server_message::<OwnershipGranted>(Channel::Ordered);
-    app.add_server_message::<OwnershipRevoked>(Channel::Ordered);
-
-    app.init_resource::<PendingOwnershipGrantQueue>();
+    app.replicate::<SimulationAuthorized>();
 
     replication::app_setup(app);
 
     // Periodic diagnostics for player spawning and ownership handoff.
     app.add_systems(Update, player_spawn_telemetry);
 
-    // Host/offline: spawn and tag player entities when InGame starts.
-    // Gated by AuthorityRole so it runs on Host and Dedicated Server.
     app.add_systems(
         OnEnter(SimulationState::Spawning),
-        setup_mission_players.run_if(resource_exists::<AuthorityRole>),
+        (
+            activate_player_spawning.run_if(resource_exists::<AuthorityRole>),
+            auto_request_join_mission,
+        ),
     );
 
-    // Server-side: spawn player entities for clients that joined after mission start.
     app.add_systems(
         Update,
         (
-            spawn_late_joining_players,
-            grant_ownership_when_ready,
-            warn_on_stuck_pending_handover,
+            handle_request_join_mission,
+            handle_simulation_authority_requests,
+            handle_simulation_authority_release,
         )
             .run_if(resource_exists::<AuthorityRole>)
-            .run_if(in_state(SimulationState::Ready))
+            .run_if(in_state(SimulationState::Spawning).or(in_state(SimulationState::Ready)))
             .run_if(resource_exists::<RepliconPlayerSpawningActive>),
     );
 
     app.add_systems(
         Update,
-        (
-            handle_ownership_granted,
-            handle_ownership_revoked,
-            process_pending_ownership_grants,
-        )
-            .run_if(is_pure_client),
+        client_avatar_reconciliation_loop.run_if(is_pure_client),
     );
 
     // Cleanup the spawning-active marker when leaving InGame.
@@ -134,30 +116,41 @@ pub(super) fn app_setup(app: &mut App) {
     );
 }
 
-fn player_ready_for_handover(has_ready_marker: bool) -> bool {
-    has_ready_marker
-}
-
-/// Helper: convert OwnerId to Replicon ClientId.
-fn from_owner_id(owner_id: OwnerId) -> ClientId {
-    match owner_id {
-        OwnerId::Server => ClientId::Server,
-        OwnerId::Client(e) => ClientId::Client(e),
+fn to_owner_id(client_id: ClientId) -> OwnerId {
+    match client_id {
+        ClientId::Server => OwnerId::Server,
+        ClientId::Client(entity) => OwnerId::Client(entity),
     }
 }
 
-/// Server: called once on `OnEnter(SimulationState::Spawning)`.
-/// Spawns a minimal network skeleton for each lobby player.
-/// Domain components (vitals, locomotion, gear, etc.) are inserted by each
-/// domain's own hydration system reacting to `Added<PlayerSprite>`.
-fn setup_mission_players(
-    q_lobby: Query<&LobbyInfo>,
-    q_spawn_points: Query<&Position, With<PlayerSpawnPoint>>,
-    mut commands: Commands,
-) {
-    // Signal that replicon-based player spawning is now active.
-    commands.insert_resource(RepliconPlayerSpawningActive);
+fn throttle_ready(
+    entity: Entity,
+    elapsed_secs: f32,
+    last_sent_at: &mut Local<HashMap<Entity, f32>>,
+) -> bool {
+    let last = last_sent_at.entry(entity).or_insert(f32::NEG_INFINITY);
+    if elapsed_secs - *last >= 0.5 {
+        *last = elapsed_secs;
+        true
+    } else {
+        false
+    }
+}
 
+fn activate_player_spawning(mut commands: Commands) {
+    commands.insert_resource(RepliconPlayerSpawningActive);
+}
+
+fn auto_request_join_mission(mut ev_join: MessageWriter<RequestJoinMission>) {
+    info!("auto_request_join_mission: local map reached Spawning phase -> sending intent-to-play");
+    ev_join.write(RequestJoinMission);
+}
+
+fn spawn_position_for_player(
+    player_uuid: Uuid,
+    lobby: &LobbyInfo,
+    q_spawn_points: &Query<&Position, With<PlayerSpawnPoint>>,
+) -> Position {
     let spawn_points: Vec<Position> = q_spawn_points.iter().copied().collect();
     let default_pos = Position {
         x: 0.0,
@@ -166,60 +159,192 @@ fn setup_mission_players(
         visual_priority: 0.0,
     };
 
-    let Ok(lobby) = q_lobby.single() else {
-        warn!("setup_mission_players: no LobbyInfo entity found — skipping player spawn");
-        return;
+    let Some(player_idx) = lobby
+        .players
+        .iter()
+        .position(|player| player.player_uuid == player_uuid)
+    else {
+        warn!(
+            "spawn_position_for_player: player {} missing from lobby ordering; using default position",
+            player_uuid
+        );
+        return default_pos;
     };
 
-    for (idx, player) in lobby.players.iter().enumerate() {
-        // Pick a deterministic spawn point based on lobby order.
-        let spawn_pos = spawn_points
-            .get(idx % spawn_points.len().max(1))
-            .copied()
-            .unwrap_or(default_pos);
+    spawn_points
+        .get(player_idx % spawn_points.len().max(1))
+        .copied()
+        .unwrap_or(default_pos)
+}
 
-        let net_id = NetworkId::from(player.player_uuid);
+fn spawn_requested_player(
+    player: &LobbyPlayerInfo,
+    lobby: &LobbyInfo,
+    q_existing_sprites: &Query<&PlayerSprite>,
+    q_pending_spawn: &Query<&PlayerSpawnRequest>,
+    q_spawn_points: &Query<&Position, With<PlayerSpawnPoint>>,
+    commands: &mut Commands,
+) -> bool {
+    if q_existing_sprites
+        .iter()
+        .any(|sprite| sprite.id == player.player_uuid)
+    {
         info!(
-            "setup_mission_players: processing lobby player uuid={} idx={}",
-            player.player_uuid, idx
+            "spawn_requested_player: player {} already has an avatar; skipping duplicate join request",
+            player.player_uuid
         );
+        return false;
+    }
 
-        // Spawn a thin request entity. unplayer-plugin materializes PlayerSprite
-        // and the canonical player baseline components.
-        let entity_commands = commands.spawn((
+    if q_pending_spawn
+        .iter()
+        .any(|request| request.player_uuid == player.player_uuid)
+    {
+        info!(
+            "spawn_requested_player: player {} already has a pending spawn request",
+            player.player_uuid
+        );
+        return false;
+    }
+
+    let spawn_pos = spawn_position_for_player(player.player_uuid, lobby, q_spawn_points);
+    let net_id = NetworkId::from(player.player_uuid);
+    let entity = commands
+        .spawn((
             spawn_pos,
             PlayerSpawnRequest {
                 player_uuid: player.player_uuid,
                 network_id: net_id,
             },
             Replicated,
-        ));
-        let entity = entity_commands.id();
+        ))
+        .id();
 
-        let is_host = player.current_socket.is_none();
+    let owner_id = player.current_socket.unwrap_or(OwnerId::Server);
+    if owner_id == OwnerId::Server {
+        commands
+            .entity(entity)
+            .insert((Owner(OwnerId::Server), LocallyOwned));
+    } else {
+        commands.entity(entity).insert(Owner(owner_id));
+    }
 
-        if is_host {
-            // Host player: authority owns it locally.
-            commands
-                .entity(entity)
-                .insert((Owner(OwnerId::Server), LocallyOwned));
+    info!(
+        "spawn_requested_player: spawned avatar skeleton {:?} for player {} (owner={:?})",
+        entity, player.player_uuid, owner_id
+    );
+    true
+}
 
-            info!(
-                "setup_mission_players: spawned host skeleton {:?} for player {}",
-                entity, player.player_uuid
-            );
-        } else {
-            let socket_owner_id = player.current_socket.unwrap();
-            commands.entity(entity).insert(Owner(socket_owner_id));
-
-            // NOTE: We no longer send OwnershipGranted immediately.
-            // The grant_ownership_when_ready system will send it once the entity
-            // is fully hydrated (e.g. has PlayerGear).
-            info!(
-                "setup_mission_players: spawned remote skeleton {:?} for player {} (owner={:?})",
-                entity, player.player_uuid, socket_owner_id
-            );
+fn handle_request_join_mission(
+    mut reader: MessageReader<FromClient<RequestJoinMission>>,
+    q_lobby: Query<&LobbyInfo>,
+    q_existing_sprites: Query<&PlayerSprite>,
+    q_pending_spawn: Query<&PlayerSpawnRequest>,
+    q_spawn_points: Query<&Position, With<PlayerSpawnPoint>>,
+    uuid_map: Res<ClientUuidMap>,
+    local_player: Option<Res<LocalPlayer>>,
+    lobby_presence: Option<Res<LobbyPresenceRole>>,
+    mut commands: Commands,
+) {
+    // TODO(multiplayer-first): remove once offline play uses a local in-memory transport.
+    // With a loopback transport, the normal RequestJoinMission message flow would handle
+    // this case and this entire branch could be deleted.
+    // Offline single-player: no LobbyInfo entity exists by design (LobbyPresenceRole is absent).
+    // Spawn the local player directly from the LocalPlayer resource and return early.
+    if lobby_presence.is_none() {
+        let has_messages = reader.read().count() > 0;
+        if !has_messages {
+            return;
         }
+        let Some(local_player) = local_player else {
+            warn!("handle_request_join_mission: offline mode but LocalPlayer resource missing");
+            return;
+        };
+        let Some(player_uuid) = local_player.0 else {
+            warn!("handle_request_join_mission: offline mode but LocalPlayer UUID not set");
+            return;
+        };
+        if q_existing_sprites.iter().any(|s| s.id == player_uuid)
+            || q_pending_spawn.iter().any(|r| r.player_uuid == player_uuid)
+        {
+            return;
+        }
+        let spawn_pos = q_spawn_points.iter().next().copied().unwrap_or(Position {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            visual_priority: 0.0,
+        });
+        let net_id = NetworkId::from(player_uuid);
+        commands.spawn((
+            spawn_pos,
+            PlayerSpawnRequest {
+                player_uuid,
+                network_id: net_id,
+            },
+            Replicated,
+            Owner(OwnerId::Server),
+            LocallyOwned,
+        ));
+        info!(
+            "handle_request_join_mission: offline single-player spawn for {}",
+            player_uuid
+        );
+        return;
+    }
+
+    let Ok(lobby) = q_lobby.single() else {
+        warn!("handle_request_join_mission: missing LobbyInfo; cannot process join requests");
+        return;
+    };
+
+    for msg in reader.read() {
+        let requester_owner = to_owner_id(msg.client_id);
+        let Some(requester_uuid) = uuid_map.0.get(&requester_owner).copied() else {
+            warn!(
+                "handle_request_join_mission: missing UUID mapping for {:?}; cannot honor join request",
+                msg.client_id
+            );
+            continue;
+        };
+
+        let Some(player) = lobby
+            .players
+            .iter()
+            .find(|player| player.player_uuid == requester_uuid)
+        else {
+            warn!(
+                "handle_request_join_mission: requester {} is not present in LobbyInfo",
+                requester_uuid
+            );
+            continue;
+        };
+
+        if player.current_socket != Some(requester_owner) && requester_owner != OwnerId::Server {
+            warn!(
+                "handle_request_join_mission: requester {} sent from mismatched owner {:?} (lobby has {:?})",
+                requester_uuid, requester_owner, player.current_socket
+            );
+            continue;
+        }
+
+        if !player.connected && requester_owner != OwnerId::Server {
+            warn!(
+                "handle_request_join_mission: requester {} is not marked connected; queuing denied",
+                requester_uuid
+            );
+            continue;
+        }
+
+        spawn_requested_player(
+            player,
+            lobby,
+            &q_existing_sprites,
+            &q_pending_spawn,
+            &q_spawn_points,
+            &mut commands,
+        );
     }
 }
 
@@ -229,258 +354,116 @@ fn cleanup_player_spawning_flag(mut commands: Commands) {
     commands.remove_resource::<RepliconPlayerSpawningActive>();
 }
 
-/// Server: runs every frame during InGame to spawn player entities for clients that
-/// connected (and were added to lobby.players) after setup_mission_players already ran.
-/// Domain plugins react to Added<PlayerSprite> to insert their own components.
-fn spawn_late_joining_players(
-    q_lobby: Query<&LobbyInfo>,
-    q_existing_sprites: Query<&PlayerSprite>,
-    q_pending_spawn: Query<&PlayerSpawnRequest>,
-    q_spawn_points: Query<&Position, With<unboard_core::components::spawning::PlayerSpawnPoint>>,
-    mut commands: Commands,
-) {
-    let Ok(lobby) = q_lobby.single() else {
-        return;
-    };
-
-    let spawn_points: Vec<Position> = q_spawn_points.iter().copied().collect();
-    let default_pos = Position {
-        x: 0.0,
-        y: 0.0,
-        z: 0.0,
-        visual_priority: 0.0,
-    };
-
-    for (idx, player) in lobby.players.iter().enumerate() {
-        // Only handle remote clients that are currently connected.
-        if player.current_socket.is_none() || !player.connected {
-            continue;
-        }
-
-        // Skip if a PlayerSprite already exists for this player UUID.
-        if q_existing_sprites
-            .iter()
-            .any(|s| s.id == player.player_uuid)
-        {
-            continue;
-        }
-
-        // Skip if a request entity is already pending materialization.
-        if q_pending_spawn
-            .iter()
-            .any(|r| r.player_uuid == player.player_uuid)
-        {
-            continue;
-        }
-
-        let spawn_pos = spawn_points
-            .get(idx % spawn_points.len().max(1))
-            .copied()
-            .unwrap_or(default_pos);
-
-        let net_id = NetworkId::from(player.player_uuid);
-        let socket_owner_id = player.current_socket.unwrap();
-
-        let entity_commands = commands.spawn((
-            spawn_pos,
-            PlayerSpawnRequest {
-                player_uuid: player.player_uuid,
-                network_id: net_id,
-            },
-            Owner(socket_owner_id),
-            Replicated,
-        ));
-        let entity = entity_commands.id();
-
-        // NOTE: We no longer send OwnershipGranted immediately.
-        // The grant_ownership_when_ready system will send it once the entity
-        // is fully hydrated (e.g. has PlayerGear).
-        info!(
-            "spawn_late_joining_players: spawned skeleton {:?} for late-joining player {} (owner={:?})",
-            entity, player.player_uuid, socket_owner_id
-        );
-    }
-}
-
-/// Server: Watches for entities that have been stamped as fully hydrated by the domains.
-/// Once ready, it sends the OwnershipGranted packet so the client can safely take control
-/// without activating its `noop_write` shields too early.
-///
-/// Matches both `PlayerSprite` (host/offline, fully materialized) and `PlayerSpawnRequest`
-/// (dedicated server, where no player-plugin hydration runs).
-fn grant_ownership_when_ready(
-    q_ready: Query<
-        (Entity, &Owner, Has<NetworkEntityReady>),
-        (
-            Or<(With<PlayerSprite>, With<PlayerSpawnRequest>)>,
-            Without<OwnershipSentMarker>,
-        ),
-    >,
-    mut commands: Commands,
-) {
-    for (entity, owner, has_ready_marker) in q_ready.iter() {
-        if !player_ready_for_handover(has_ready_marker) {
-            continue;
-        }
-
-        // Mark that we've sent it so we don't spam the network
-        commands.entity(entity).insert(OwnershipSentMarker);
-
-        let client_id = from_owner_id(owner.0);
-        info!(
-            "grant_ownership_when_ready: evaluated entity {:?} with owner={:?} (client_id={:?})",
-            entity, owner.0, client_id
-        );
-
-        if client_id != bevy_replicon::prelude::ClientId::Server {
-            commands.write_message(ToClients {
-                mode: SendMode::Direct(client_id),
-                message: OwnershipGranted { entity },
-            });
-            info!(
-                "grant_ownership_when_ready: Entity {:?} is fully hydrated. Ownership handed to {:?}",
-                entity, owner.0
-            );
-        } else {
-            info!(
-                "grant_ownership_when_ready: skipping host-owned entity {:?}",
-                entity
-            );
-        }
-    }
-}
-
-/// Server: diagnostic watchdog for player entities that remain pending handover.
-/// Matches both `PlayerSprite` (host) and `PlayerSpawnRequest` (dedicated server).
-fn warn_on_stuck_pending_handover(
-    q_pending: Query<
-        (Entity, &Owner),
-        (
-            Or<(With<PlayerSprite>, With<PlayerSpawnRequest>)>,
-            Without<NetworkEntityReady>,
-            Without<OwnershipSentMarker>,
-        ),
-    >,
-    mut wait_frames_by_entity: Local<HashMap<Entity, u16>>,
-) {
-    wait_frames_by_entity.retain(|entity, _| q_pending.get(*entity).is_ok());
-
-    for (entity, owner) in q_pending.iter() {
-        let entry = wait_frames_by_entity.entry(entity).or_insert(0);
-        *entry = entry.saturating_add(1);
-
-        if *entry == 120 || *entry == 600 {
-            warn!(
-                "warn_on_stuck_pending_handover: player {:?} still pending handover after {} frames (owner={:?})",
-                entity, *entry, owner.0
-            );
-        }
-    }
-}
-
-fn apply_local_ownership(client_entity: Entity, commands: &mut Commands) {
-    commands.entity(client_entity).insert(LocallyOwned);
-}
-
-/// Client: Handle ownership granted.
-fn handle_ownership_granted(
-    mut reader: MessageReader<OwnershipGranted>,
-    entity_map: Res<ServerEntityMap>,
-    mut commands: Commands,
-    mut pending_grants: ResMut<PendingOwnershipGrantQueue>,
-) {
-    for msg in reader.read() {
-        let server_entity = msg.entity;
-        info!(
-            "handle_ownership_granted: received OwnershipGranted for server entity {:?}",
-            server_entity
-        );
-
-        if let Some(client_entity) = entity_map.to_client().get(&server_entity).copied() {
-            info!(
-                "handle_ownership_granted: mapped server {:?} to client {:?}",
-                server_entity, client_entity
-            );
-            apply_local_ownership(client_entity, &mut commands);
-            continue;
-        }
-
-        let already_queued = pending_grants
-            .0
-            .iter()
-            .any(|pending| pending.server_entity == server_entity);
-        if already_queued {
-            debug!(
-                "handle_ownership_granted: server entity {:?} already queued for deferred mapping",
-                server_entity
-            );
-            continue;
-        }
-
-        warn!(
-            "handle_ownership_granted: no client mapping yet for server entity {:?}; deferring ownership",
-            server_entity
-        );
-        pending_grants.0.push(PendingOwnershipGrant {
-            server_entity,
-            frames_waited: 0,
-        });
-    }
-}
-
-/// Client: Handle ownership revocation — remove `LocallyOwned` from the entity.
-fn handle_ownership_revoked(
-    mut reader: MessageReader<OwnershipRevoked>,
-    entity_map: Res<ServerEntityMap>,
+fn handle_simulation_authority_requests(
+    mut reader: MessageReader<FromClient<RequestSimulationAuthority>>,
+    q_players: Query<&Owner, With<PlayerSprite>>,
     mut commands: Commands,
 ) {
     for msg in reader.read() {
-        let server_entity = msg.entity;
-        if let Some(client_entity) = entity_map.to_client().get(&server_entity).copied() {
-            info!(
-                "handle_ownership_revoked: removing LocallyOwned from client {:?} (server {:?})",
-                client_entity, server_entity
-            );
-            commands.entity(client_entity).remove::<LocallyOwned>();
-        } else {
+        let requester_owner = to_owner_id(msg.client_id);
+        let Ok(owner) = q_players.get(msg.message.entity) else {
             warn!(
-                "handle_ownership_revoked: no client mapping for server entity {:?}",
-                server_entity
+                "handle_simulation_authority_requests: requested entity {:?} is not a player sprite",
+                msg.message.entity
             );
-        }
-    }
-}
+            continue;
+        };
 
-/// Client: retries ownership grants that arrived before ServerEntityMap contained the entity.
-fn process_pending_ownership_grants(
-    entity_map: Res<ServerEntityMap>,
-    mut pending_grants: ResMut<PendingOwnershipGrantQueue>,
-    mut commands: Commands,
-) {
-    if pending_grants.0.is_empty() {
-        return;
-    }
-
-    let mut still_pending = Vec::new();
-    for mut pending in pending_grants.0.drain(..) {
-        if let Some(client_entity) = entity_map.to_client().get(&pending.server_entity).copied() {
-            info!(
-                "process_pending_ownership_grants: resolved server {:?} -> client {:?} after {} frames",
-                pending.server_entity, client_entity, pending.frames_waited
+        if owner.0 != requester_owner {
+            warn!(
+                "handle_simulation_authority_requests: requester {:?} attempted to claim entity {:?} owned by {:?}",
+                requester_owner, msg.message.entity, owner.0
             );
-            apply_local_ownership(client_entity, &mut commands);
             continue;
         }
 
-        pending.frames_waited = pending.frames_waited.saturating_add(1);
-        if pending.frames_waited == 120 || pending.frames_waited == 600 {
-            warn!(
-                "process_pending_ownership_grants: still waiting for mapping of server entity {:?} ({} frames)",
-                pending.server_entity, pending.frames_waited
-            );
-        }
-        still_pending.push(pending);
+        commands
+            .entity(msg.message.entity)
+            .insert(SimulationAuthorized);
     }
+}
 
-    pending_grants.0 = still_pending;
+fn handle_simulation_authority_release(
+    mut reader: MessageReader<FromClient<RelieveSimulationAuthority>>,
+    q_players: Query<&Owner, With<PlayerSprite>>,
+    mut commands: Commands,
+) {
+    for msg in reader.read() {
+        let requester_owner = to_owner_id(msg.client_id);
+        let Ok(owner) = q_players.get(msg.message.entity) else {
+            warn!(
+                "handle_simulation_authority_release: requested entity {:?} is not a player sprite",
+                msg.message.entity
+            );
+            continue;
+        };
+
+        if owner.0 != requester_owner {
+            warn!(
+                "handle_simulation_authority_release: requester {:?} attempted to release entity {:?} owned by {:?}",
+                requester_owner, msg.message.entity, owner.0
+            );
+            continue;
+        }
+
+        commands
+            .entity(msg.message.entity)
+            .remove::<SimulationAuthorized>();
+    }
+}
+
+fn client_avatar_reconciliation_loop(
+    q_owned_players: Query<
+        (
+            Entity,
+            &PlayerSprite,
+            &Owner,
+            Has<SimulationAuthorized>,
+            Has<LocallyOwned>,
+        ),
+        With<PlayerSprite>,
+    >,
+    local_player: Res<LocalPlayer>,
+    app_state: Res<State<UIContextState>>,
+    time: Res<Time>,
+    mut commands: Commands,
+    mut request_sim_authority: MessageWriter<RequestSimulationAuthority>,
+    mut relieve_sim_authority: MessageWriter<RelieveSimulationAuthority>,
+    mut last_sent_at: Local<HashMap<Entity, f32>>,
+) {
+    let Some(local_uuid) = local_player.0 else {
+        return;
+    };
+    let ready_for_local_simulation = *app_state.get() == UIContextState::InGame;
+    let elapsed_secs = time.elapsed_secs();
+
+    last_sent_at.retain(|entity, _| q_owned_players.get(*entity).is_ok());
+
+    for (entity, player_sprite, owner, has_sim_authorized, has_locally_owned) in
+        q_owned_players.iter()
+    {
+        if player_sprite.id != local_uuid {
+            continue;
+        }
+
+        if !matches!(owner.0, OwnerId::Client(_)) {
+            continue;
+        }
+
+        if ready_for_local_simulation {
+            if has_sim_authorized && !has_locally_owned {
+                commands.entity(entity).insert(LocallyOwned);
+            }
+            if !has_sim_authorized && throttle_ready(entity, elapsed_secs, &mut last_sent_at) {
+                request_sim_authority.write(RequestSimulationAuthority { entity });
+            }
+        } else {
+            if has_locally_owned {
+                commands.entity(entity).remove::<LocallyOwned>();
+            }
+            if has_sim_authorized && throttle_ready(entity, elapsed_secs, &mut last_sent_at) {
+                relieve_sim_authority.write(RelieveSimulationAuthority { entity });
+            }
+        }
+    }
 }

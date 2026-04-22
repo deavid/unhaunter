@@ -244,14 +244,6 @@ impl Default for GhostSprite {
     }
 }
 
-impl bevy::ecs::entity::MapEntities for GhostSprite {
-    fn map_entities<M: bevy::ecs::entity::EntityMapper>(&mut self, mapper: &mut M) {
-        if let Some(ref mut h) = self.breach_id {
-            *h = mapper.get_mapped(*h);
-        }
-    }
-}
-
 impl GhostSprite {
     /// Creates a new `GhostSprite` with a random `GhostType` and the specified spawn point.
     pub fn new(spawn_point: BoardPosition, ghost_types: &[GhostType]) -> Self {

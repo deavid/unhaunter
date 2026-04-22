@@ -23,9 +23,12 @@ use untmxmap_plugin::plugin::UnhaunterTmxMapPlugin;
 
 // Domain Logic (Common for all modes)
 use ungear_plugin::plugin::{UnhaunterGearCorePlugin, UnhaunterGearPlugin};
-use ungearitems_plugin::plugin::{UnhaunterGearItemsCorePlugin, UnhaunterGearItemsPlugin};
+use ungearitems_plugin::plugin::{
+    UnhaunterGearItemsCorePlugin, UnhaunterGearItemsPresentationPlugin,
+};
 use unghost_logic::plugin::UnhaunterGhostLogicPlugin;
 use unghost_presentation::plugin::GhostPresentationPlugin;
+use unhaunter_gearitems_logic::plugin::UnhaunterGearItemsLogicPlugin;
 use uninventory_plugin::plugin::UnhaunterInventoryPlugin;
 use unlight_plugin::plugin::UnhaunterLightCorePlugin;
 use unlight_presentation::plugin::UnlightPresentationPlugin;
@@ -47,6 +50,7 @@ use unthermal_plugin::plugin::UnhaunterThermalPlugin;
 // Audio & Spatial
 use unaudiobg_plugin::plugin::UnhaunterAudioBgPlugin;
 use unaudiospatial_plugin::plugin::UnhaunterSpatialAudioPlugin;
+use unwalkie_logic::plugin::UnhaunterWalkieLogicPlugin;
 use unwalkie_plugin::plugin::{UnhaunterWalkieCorePlugin, UnhaunterWalkiePlugin};
 
 // UI & Menu Systems
@@ -250,6 +254,7 @@ pub fn app_run(args: AppArgs) {
         UnhaunterInventoryPlugin,
         UnhaunterGearCorePlugin,
         UnhaunterGearItemsCorePlugin,
+        UnhaunterGearItemsLogicPlugin,
         UnhaunterGhostLogicPlugin,
         UnhaunterNPCCorePlugin,
         UnhaunterTruckCorePlugin,
@@ -260,6 +265,9 @@ pub fn app_run(args: AppArgs) {
 
     // == CAREER & ECONOMY ==
     app.add_plugins(UnhaunterCareerPlugin);
+
+    // == WALKIE NET (all peers: registers message channels + server-side systems) ==
+    app.add_plugins(UnhaunterWalkieLogicPlugin);
 
     // == DOMAIN LOGIC (Part 2: Gameplay Modes) ==
     app.add_plugins((ClassicModeOrchestratorPlugin, ClassicModeGameplayPlugin));
@@ -297,7 +305,7 @@ pub fn app_run(args: AppArgs) {
             UnhaunterSpatialPlugin,
             UnhaunterRenderPlugin,
             UnhaunterGearPlugin,
-            UnhaunterGearItemsPlugin,
+            UnhaunterGearItemsPresentationPlugin,
         ));
 
         // Audio

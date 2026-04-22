@@ -1,7 +1,8 @@
 use unaudiospatial_core::emitter::AudioEmitter;
 use uncommon_app_core::random_seed;
-use ungear_core::components::core::{Battery, Electronic, GearSprite, ItemName, StatusText};
-use uninteraction_core::interaction::{Toggleable, Triggered};
+use ungear_core::components::core::{
+    Battery, Electronic, GearSprite, ItemName, StatusText, StatusTextRefreshTimer,
+};
 use unlight_core::components::LightEmitter;
 use unmetrics_core::metrics::SendMetric;
 use unspatial_core::position::Position;
@@ -9,7 +10,6 @@ use unspatial_core::position::Position;
 use crate::metrics;
 
 use bevy::prelude::*;
-use enum_iterator::Sequence;
 use rand::RngExt;
 use ungear_core::types::gear::sprite_id::GearSpriteID;
 pub(crate) use ungearitems_core::components::flashlight::{
@@ -17,46 +17,56 @@ pub(crate) use ungearitems_core::components::flashlight::{
 };
 use unreplicon_core::ownership::LocallyOwned;
 
-pub(crate) fn update_flashlight_skeleton(
-    mut commands: Commands,
-    mut q_flashlight: Query<
-        (
-            Entity,
-            &mut Flashlight,
-            &mut Toggleable,
-            &Battery,
-            &Electronic,
-            Option<&Triggered>,
-        ),
-        With<LocallyOwned>,
-    >,
-) {
-    let measure = metrics::FLASHLIGHT_UPDATE.time_measure();
-    for (entity, mut flashlight, mut toggle, battery, electronic, triggered) in
-        q_flashlight.iter_mut()
-    {
-        // Handle Trigger
-        if triggered.is_some() && electronic.glitch_timer <= 0.0 {
-            let next_status = flashlight.status.next().unwrap_or_default();
-            let is_battery_ok = battery.level > 0.0;
-            if next_status == FlashlightStatus::Off || is_battery_ok {
-                flashlight.status = next_status;
-            } else if flashlight.status != FlashlightStatus::Off {
-                flashlight.status = FlashlightStatus::Off;
-            }
-            // Remove Triggered now that we've processed it
-            commands.entity(entity).remove::<Triggered>();
-        }
+pub(crate) trait FlashlightSkinExt {
+    fn calculate_output_power(
+        status: &FlashlightStatus,
+        battery_level: f32,
+        glitch_timer: f32,
+    ) -> f32;
+    fn update_output_power(
+        &mut self,
+        status: &FlashlightStatus,
+        battery_level: f32,
+        glitch_timer: f32,
+    );
+}
 
-        // Sync Toggleable with FlashlightStatus
-        toggle.is_on = flashlight.status != FlashlightStatus::Off;
+impl FlashlightSkinExt for FlashlightSkin {
+    fn calculate_output_power(
+        status: &FlashlightStatus,
+        battery_level: f32,
+        glitch_timer: f32,
+    ) -> f32 {
+        let base_power = match status {
+            FlashlightStatus::Off => 0.0,
+            FlashlightStatus::Low => 4.0,
+            FlashlightStatus::Mid => 16.0,
+            FlashlightStatus::High => 64.0,
+        };
+        let battery_factor = battery_level.sqrt() + 0.02;
+        let normal_power = base_power * battery_factor;
+        if glitch_timer > 0.0 && normal_power > 0.0 {
+            let glitch_power = glitch_timer * 4.0 * battery_factor;
+            return glitch_power.max(normal_power * 0.5);
+        }
+        normal_power
     }
 
-    measure.end_ms();
+    fn update_output_power(
+        &mut self,
+        status: &FlashlightStatus,
+        battery_level: f32,
+        glitch_timer: f32,
+    ) {
+        let new_power = Self::calculate_output_power(status, battery_level, glitch_timer);
+        self.output_power = (self.output_power * 2.0 + new_power) / 3.0;
+    }
 }
 
 pub(crate) fn update_flashlight_skin(
+    mut commands: Commands,
     mut q_flashlight: Query<(
+        Entity,
         &mut Flashlight,
         &mut FlashlightSkin,
         &mut LightEmitter,
@@ -67,11 +77,13 @@ pub(crate) fn update_flashlight_skin(
         &ItemName,
         &Position,
         Option<&LocallyOwned>,
+        Has<StatusTextRefreshTimer>,
     )>,
     mut ga: AudioEmitter,
 ) {
     let measure = metrics::FLASHLIGHT_UPDATE.time_measure();
     for (
+        entity,
         mut flashlight,
         mut skin,
         mut flashlight_render,
@@ -82,6 +94,7 @@ pub(crate) fn update_flashlight_skin(
         name,
         pos,
         locally_owned,
+        has_timer,
     ) in q_flashlight.iter_mut()
     {
         skin.frame_counter = skin.frame_counter.wrapping_add(1) % 210;
@@ -158,25 +171,26 @@ pub(crate) fn update_flashlight_skin(
             ""
         };
 
-        if electronic.glitch_timer > 0.0 {
+        let new_status = if electronic.glitch_timer > 0.0 {
             let garbled = match random_seed::rng().random_range(0..4) {
                 0 => "Bat---y: E--OR",
                 1 => "UV Status: -.--%",
                 2 => "WAVEL--GTH FA--T",
                 _ => "CALIB---ING...",
             };
-            status.0 = format!("{}: {}  {}\n{}", name.0, on_s, overheat, garbled);
+            format!("{}: {}  {}\n{}", name.0, on_s, overheat, garbled)
         } else {
             let heat_temp = 15.0 + skin.heatsink_temp * 70.0;
-            status.0 = format!(
+            format!(
                 "{}: {}  {}\nBattery:   {:>3.0}% {:>5.1}ºC",
                 name.0,
                 on_s,
                 overheat,
                 battery.level * 100.0,
                 heat_temp
-            );
-        }
+            )
+        };
+        status.update(entity, &mut commands, !has_timer, new_status);
     }
 
     measure.end_ms();
@@ -192,12 +206,6 @@ fn hydrate_flashlight_skin(
 }
 
 pub(crate) fn app_setup(app: &mut App) {
-    app.add_systems(
-        Update,
-        update_flashlight_skeleton
-            .before(ungearitems_core::GearStateExportSet)
-            .run_if(resource_exists::<unreplicon_core::resources::LocalPlayerRole>),
-    );
     app.add_systems(
         Update,
         (hydrate_flashlight_skin, update_flashlight_skin)

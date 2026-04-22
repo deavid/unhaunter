@@ -8,7 +8,7 @@ impl MissionEvaluator for ClassicEvaluator {
         // Calculate base score without difficulty multiplier
         let mut base_score = (250.0 * data.ghosts_unhaunted as f64)
             / (1.0 + data.repellent_used_amt as f64)
-            / (1.0 + (data.ghost_types.len() as u32 - data.ghosts_unhaunted) as f64);
+            / (1.0 + (data.ghost_types.len() as u32).saturating_sub(data.ghosts_unhaunted) as f64);
 
         // Sanity modifier
         base_score *= (data.average_sanity as f64 + 30.0) / 50.0;
@@ -32,6 +32,10 @@ impl MissionEvaluator for ClassicEvaluator {
     fn evaluate_grade(&self, score: i64) -> Grade {
         // Grade thresholds for Classic Mode.
         // In the future, these could be sourced from map data if passed to the evaluator.
+        if score <= 0 {
+            // No ghosts were unhaunted — the player did nothing, so N/A rather than F.
+            return Grade::NA;
+        }
         Grade::from_score(score, 1000, 800, 600, 400)
     }
 }

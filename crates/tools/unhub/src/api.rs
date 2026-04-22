@@ -8,10 +8,23 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use sha2::Digest;
 use unhub_client::protocol::{
     CreateRoomRequest, CreateRoomResponse, HealthResponse, HubError, JoinRoomRequest,
-    JoinRoomResponse, ProcManMessage,
+    JoinRoomResponse, PingRequest, PingResponse, ProcManMessage,
 };
 use unhub_client::tickets::{ConnectionTicket, encode_ticket};
 use unhub_client::{generate_room_code, generate_room_secret};
+
+pub async fn ping(
+    State(state): State<HubState>,
+    Json(payload): Json<PingRequest>,
+) -> Json<PingResponse> {
+    state.active_players.insert(payload.installation_id, ());
+    state.active_players.run_pending_tasks();
+
+    Json(PingResponse {
+        ok: true,
+        online_players_estimate: state.active_players.entry_count() as usize,
+    })
+}
 
 pub async fn health(State(state): State<HubState>) -> Json<HealthResponse> {
     Json(HealthResponse {
@@ -40,7 +53,7 @@ pub async fn challenge(
     }
 
     // Extract IP (same logic as create_room)
-    let client_ip = if config.trust_proxy_headers {
+    let client_ip = if config.trust_proxy_headers && addr.ip().is_loopback() {
         headers
             .get("X-Forwarded-For")
             .and_then(|h| h.to_str().ok())
@@ -58,7 +71,7 @@ pub async fn challenge(
     let now = std::time::Instant::now();
 
     for entry in state.nonces.iter() {
-        if now.duration_since(entry.issued_at).as_secs() > 120 {
+        if now.duration_since(entry.issued_at).as_secs() > 10 {
             expired_nonces.push(entry.key().clone());
             continue;
         }
@@ -117,7 +130,7 @@ pub async fn create_room(
         ));
     }
 
-    let client_ip = if config.trust_proxy_headers {
+    let client_ip = if config.trust_proxy_headers && addr.ip().is_loopback() {
         headers
             .get("X-Forwarded-For")
             .and_then(|h| h.to_str().ok())
@@ -158,7 +171,7 @@ pub async fn create_room(
         ));
     }
 
-    if entry.issued_at.elapsed().as_secs() > 120 {
+    if entry.issued_at.elapsed().as_secs() > 10 {
         return Err((
             StatusCode::BAD_REQUEST,
             Json(HubError {

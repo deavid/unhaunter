@@ -6,9 +6,13 @@ use unboard_core::components::physics::{FluidEmitter, ThermalEmitter};
 use unboard_core::components::spawning::HostileSpawnPoint;
 use unboard_core::entity::GameSprite;
 use unghost_core::components::logic::ghost_breach::GhostBreach;
+use unghost_core::components::logic::ghost_influence::GhostInfluence;
 use unghost_core::components::logic::ghost_sprite::GhostSprite;
+use unghost_core::components::logic::red_light_charge::GhostRedLightCharge;
+use unghost_core::components::logic::vocalization::GhostVocalization;
 use unghost_core::requests::{GhostBreachSpawnRequest, GhostSpawnRequest};
 use unghost_core::tags::GhostTag;
+use uninvestigation_core::evidence::Evidence;
 use unlight_core::components::LightSensitive;
 use unlight_core::spectral::SpectralInfluence;
 use unmapload_core::hydration::HydrationStage;
@@ -62,9 +66,13 @@ fn ghost_hydration_system(
         let mut ghost_sprite = GhostSprite::new(pos.to_board_position(), &request.ghost_types);
         ghost_sprite.breach_id = request.breach_entity;
 
-        commands
-            .entity(entity)
-            .insert(ghost_sprite)
+        let has_red_light_evidence = ghost_sprite
+            .class
+            .evidences()
+            .contains(&Evidence::RLPresence);
+
+        let mut ec = commands.entity(entity);
+        ec.insert(ghost_sprite)
             .insert(GhostTag)
             .insert(NetworkId(0)) // Ghost is always 0 in MVP
             .insert(unspatial_core::boardposition::MapEntityFieldBPos(
@@ -82,9 +90,14 @@ fn ghost_hydration_system(
             })
             .insert(FluidEmitter::default())
             .insert(SoundFieldSource::default())
+            .insert(GhostVocalization::default())
             .insert(Replicated)
             .insert(LerpPosition::new(*pos))
             .remove::<GhostSpawnRequest>();
+
+        if has_red_light_evidence {
+            ec.insert(GhostRedLightCharge::default());
+        }
     }
 }
 
@@ -103,7 +116,9 @@ fn breach_hydration_system(
                 exposure_factor: 1.1,
                 bias: 0.02,
             })
-            .insert(SpectralInfluence::default().with_ultraviolet(1.0, 1.0))
+            // Breach responds to UV intensity but intentionally skips the slate-blue tint
+            // (uv_color_shift = 0.0) so the ecto visual material golden color shows through.
+            .insert(SpectralInfluence::default().with_ultraviolet(1.0, 0.0))
             .insert(ThermalEmitter {
                 room_restricted: true,
                 ..default()
@@ -118,6 +133,20 @@ fn breach_hydration_system(
 fn mark_breach_replicated(q: Query<Entity, Added<GhostBreach>>, mut commands: Commands) {
     for entity in q.iter() {
         commands.entity(entity).insert(Replicated);
+    }
+}
+
+/// Inserts `SpectralInfluence` on entities whose `GhostInfluence` arrived via
+/// replication but were never passed through `assign_ghost_influence` on this node.
+/// On the authority the component is already present (inserted by the orchestrator).
+/// On pure clients it is missing because `SpectralInfluence` is not replicated,
+/// yet `ghost_influence_visual_sync` and the lighting system both require it.
+fn hydrate_ghost_influence_spectral(
+    mut commands: Commands,
+    q: Query<Entity, (With<GhostInfluence>, Without<SpectralInfluence>)>,
+) {
+    for entity in q.iter() {
+        commands.entity(entity).insert(SpectralInfluence::default());
     }
 }
 
@@ -162,13 +191,30 @@ fn hydrate_breach_local_field_components(
                 exposure_factor: 1.1,
                 bias: 0.02,
             })
-            .insert(SpectralInfluence::default().with_ultraviolet(1.0, 1.0))
+            // Breach responds to UV intensity but intentionally skips the slate-blue tint
+            // (uv_color_shift = 0.0) so the ecto visual material golden color shows through.
+            .insert(SpectralInfluence::default().with_ultraviolet(1.0, 0.0))
             .insert(ThermalEmitter {
                 room_restricted: true,
                 ..default()
             })
             .insert(FluidEmitter::default())
             .insert(SoundFieldSource::default());
+    }
+}
+
+fn despawn_ghosts_on_teardown(
+    mut commands: Commands,
+    q: Query<
+        Entity,
+        Or<(
+            With<unghost_core::components::logic::ghost_sprite::GhostSprite>,
+            With<unghost_core::components::logic::ghost_breach::GhostBreach>,
+        )>,
+    >,
+) {
+    for entity in q.iter() {
+        commands.entity(entity).despawn();
     }
 }
 
@@ -193,4 +239,13 @@ pub(crate) fn app_setup(app: &mut App) {
         )
             .run_if(resource_exists::<unreplicon_core::resources::LocalPlayerRole>),
     );
+    app.add_systems(
+        OnEnter(unmission_core::types::SimulationState::TearingDown),
+        despawn_ghosts_on_teardown
+            .run_if(resource_exists::<unreplicon_core::resources::AuthorityRole>),
+    );
+    // Runs on all nodes (authority and clients): inserts SpectralInfluence whenever
+    // GhostInfluence is present but SpectralInfluence is missing. On the authority
+    // the orchestrator already inserts it; on pure clients this is the only path.
+    app.add_systems(Update, hydrate_ghost_influence_spectral);
 }

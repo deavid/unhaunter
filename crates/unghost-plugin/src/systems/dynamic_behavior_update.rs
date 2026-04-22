@@ -101,7 +101,7 @@ fn update_ghost_behavior_dynamics_system(
             evidence_visibility_recip,
         );
         if *report_time > 10.0 {
-            debug!(
+            warn!(
                 "Dynamics: Frz:{:.2}, Orbs:{:.2}, UV:{:.2}, EMF:{:.2}, EVP:{:.2}, SprtBx:{:.2}, RL:{:.2}, CPM500:{:.2}, Alpha:{:.2}, Rage:{:.2}",
                 dynamics.freezing_temp_clarity,
                 dynamics.floating_orbs_clarity,
@@ -133,7 +133,7 @@ fn sync_ghost_field_sources(
     let measure = metrics::GHOST_EMITTER_SYNC.time_measure();
     let freezing = haunt_state.ghost_dynamics.freezing_temp_clarity;
     let ghost_target_temp =
-        uncommon_app_core::utils::temperature::celsius_to_kelvin(1.0 - 4.0 * freezing);
+        uncommon_app_core::utils::temperature::celsius_to_kelvin(1.0 - 10.0 * freezing);
     let power = freezing * 0.5 + 0.5;
 
     const GHOST_MAX_POWER: f32 = 0.01;

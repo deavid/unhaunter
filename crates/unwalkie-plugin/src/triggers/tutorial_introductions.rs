@@ -2,6 +2,7 @@ use bevy::prelude::*;
 use uncommon_states_core::UIContextState;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use unwalkie_core::events::walkie_types::WalkieEvent;
+use unwalkie_core::messages::ProposeWalkieEvent;
 use unwalkie_core::resources::WalkiePlay;
 
 pub(crate) struct TutorialIntroductionsTriggerPlugin;
@@ -21,6 +22,7 @@ pub(crate) fn app_setup(app: &mut App) {
 
 fn trigger_chapter_intros(
     mut walkie_play: ResMut<WalkiePlay>,
+    mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     app_state: Res<State<UIContextState>>,
     current_difficulty_res: Res<CurrentDifficulty>,
     time: Res<Time>,
@@ -32,9 +34,11 @@ fn trigger_chapter_intros(
 
     let difficulty = current_difficulty_res.0;
 
-    if walkie_play.set(
+    if crate::triggers::net::walkie_set_or_propose(
         WalkieEvent::ChapterIntro(difficulty),
         time.elapsed_secs_f64(),
+        &mut walkie_play,
+        &mut ev_propose,
     ) {
         info!("Intro for {:?} triggered.", difficulty);
     }

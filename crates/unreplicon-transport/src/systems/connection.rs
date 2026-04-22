@@ -1,4 +1,4 @@
-use std::net::{SocketAddr, UdpSocket};
+use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::resources::TransportConfig;
@@ -73,7 +73,7 @@ fn handle_hub_connection_request(
     channels: Res<RepliconChannels>,
     installation_id: Option<Res<RuntimeInstallationId>>,
 ) {
-    let Some(req) = ev.read().next() else {
+    let Some(req) = ev.read().last() else {
         return;
     };
 
@@ -93,8 +93,17 @@ fn handle_hub_connection_request(
         ..Default::default()
     };
 
-    let server_addr: SocketAddr = match req.address.parse() {
-        Ok(a) => a,
+    let server_addr: SocketAddr = match req.address.to_socket_addrs() {
+        Ok(mut addrs) => match addrs.find(|a| a.is_ipv4()) {
+            Some(a) => a,
+            None => {
+                error!(
+                    "DNS resolution returned no IPv4 addresses for '{}'",
+                    req.address
+                );
+                return;
+            }
+        },
         Err(e) => {
             error!("Invalid server address '{}': {e}", req.address);
             return;
@@ -153,6 +162,13 @@ fn handle_hub_connection_request(
 
     commands.insert_resource(RenetClient::new(connection_config));
     commands.insert_resource(transport);
+
+    // Transition roles: we are now a pure client connected to a dedicated server.
+    commands.remove_resource::<AuthorityRole>();
+    commands.insert_resource(LobbyPresenceRole);
+    info!(
+        "handle_hub_connection_request: roles updated — AuthorityRole removed, LobbyPresenceRole inserted"
+    );
 }
 
 fn startup_transport_system(
@@ -184,7 +200,10 @@ fn startup_transport_system(
         } => {
             let port = *port;
 
-            let mut public_addresses = vec![SocketAddr::from(([0, 0, 0, 0], port))];
+            let mut public_addresses = vec![
+                SocketAddr::from(([0, 0, 0, 0], port)),
+                SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 0], port)),
+            ];
 
             for addr_str in bind_addresses {
                 match addr_str.parse::<SocketAddr>() {
@@ -206,7 +225,9 @@ fn startup_transport_system(
                 public_addresses,
                 authentication: ServerAuthentication::Unsecure,
             };
-            let socket = match UdpSocket::bind(SocketAddr::from(([0, 0, 0, 0], port))) {
+            let socket = match UdpSocket::bind(("[::]", port))
+                .or_else(|_| UdpSocket::bind(("0.0.0.0", port)))
+            {
                 Ok(s) => s,
                 Err(e) => {
                     error!("Failed to bind UDP socket on port {port}: {e}");
@@ -225,8 +246,14 @@ fn startup_transport_system(
             info!("Replicon transport: listening on UDP port {port}");
         }
         TransportConfig::Join { address, ticket } => {
-            let server_addr: SocketAddr = match address.parse() {
-                Ok(a) => a,
+            let server_addr: SocketAddr = match address.to_socket_addrs() {
+                Ok(mut addrs) => match addrs.find(|a| a.is_ipv4()) {
+                    Some(a) => a,
+                    None => {
+                        error!("DNS resolution returned no IPv4 addresses for '{address}'");
+                        return;
+                    }
+                },
                 Err(e) => {
                     error!("Invalid server address '{address}': {e}");
                     return;

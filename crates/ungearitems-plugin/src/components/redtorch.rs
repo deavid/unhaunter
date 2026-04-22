@@ -1,51 +1,14 @@
 use bevy::prelude::*;
 use rand::RngExt;
-use unaudiospatial_core::emitter::AudioEmitter;
 use uncommon_app_core::random_seed;
 use ungear_core::components::core::{Battery, Electronic, GearSprite, ItemName, StatusText};
 use ungear_core::types::gear::sprite_id::GearSpriteID;
 use ungear_core::types::gear::utils::on_off;
 pub(crate) use ungearitems_core::components::redtorch::{RedTorch, RedTorchSkin};
-use uninteraction_core::interaction::Toggleable;
 use unlight_core::components::LightEmitter;
 use unmetrics_core::metrics::SendMetric;
-use unreplicon_core::ownership::LocallyOwned;
-use unspatial_core::position::Position;
 
 use crate::metrics;
-
-pub(crate) fn update_redtorch_skeleton(
-    mut q_redtorch: Query<
-        (
-            &mut RedTorch,
-            &mut Battery,
-            &Toggleable,
-            &Electronic,
-            &Position,
-        ),
-        With<LocallyOwned>,
-    >,
-    mut ga: AudioEmitter,
-) {
-    let measure = metrics::REDTORCH_UPDATE.time_measure();
-    for (mut redtorch, mut battery, toggle, electronic, pos) in q_redtorch.iter_mut() {
-        // Sync internal enabled with Toggleable
-        redtorch.enabled = toggle.is_on;
-
-        // Update Battery Drain Rate
-        battery.drain_rate = if redtorch.enabled { 0.0001 } else { 0.0 };
-
-        // Play static/interference sounds when glitching
-        if electronic.glitch_timer > 0.0
-            && redtorch.enabled
-            && random_seed::rng().random_range(0.0..1.0) < 0.2
-        {
-            ga.play_audio("sounds/effects-chirp-short.ogg".into(), 0.3, pos);
-        }
-    }
-
-    measure.end_ms();
-}
 
 pub(crate) fn update_redtorch_skin(
     mut q_redtorch: Query<(
@@ -78,7 +41,7 @@ pub(crate) fn update_redtorch_skin(
             0.0
         };
         if redtorch.enabled && electronic.glitch_timer > 0.0 {
-            skin.output_power = electronic.glitch_timer * 0.3;
+            skin.output_power = (electronic.glitch_timer * 0.3).max(new_power * 0.5);
         } else {
             skin.output_power = (skin.output_power * 5.0 + new_power) / 6.0;
         }
@@ -142,12 +105,6 @@ fn hydrate_redtorch_skin(
 }
 
 pub(crate) fn app_setup(app: &mut App) {
-    app.add_systems(
-        Update,
-        update_redtorch_skeleton
-            .before(ungearitems_core::GearStateExportSet)
-            .run_if(resource_exists::<unreplicon_core::resources::LocalPlayerRole>),
-    );
     app.add_systems(
         Update,
         (hydrate_redtorch_skin, update_redtorch_skin)
