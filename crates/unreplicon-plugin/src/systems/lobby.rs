@@ -4,7 +4,6 @@ use bevy_replicon::prelude::{
     ServerState,
 };
 use std::str::FromStr;
-use std::time::{SystemTime, UNIX_EPOCH};
 use uncommon_states_core::{BootState, UIContextState};
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use undifficulty_core::difficulty::Difficulty;
@@ -45,7 +44,6 @@ pub(super) fn app_setup(app: &mut App) {
 
     // Initialize resources that are referenced by lobby UI systems.
     app.init_resource::<ClientUuidMap>();
-    app.init_resource::<LocalPlayer>();
     app.init_resource::<CurrentMapSeed>();
     app.init_resource::<unreplicon_core::resources::MissionAutoJoinArmed>();
     app.init_resource::<unreplicon_core::resources::MissionAutoJoinDelay>();
@@ -196,13 +194,6 @@ fn process_auto_join(
     }
 }
 
-fn current_unix_time_secs() -> Option<f64> {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .map(|d| d.as_secs_f64())
-}
-
 fn parse_difficulty_id(context: &str, difficulty_id: &str) -> Option<Difficulty> {
     let Ok(parsed_difficulty) = Difficulty::from_str(difficulty_id) else {
         warn!(
@@ -310,14 +301,14 @@ fn spawn_lobby_entity_if_missing(
 
     if local_player.is_some()
         && let Some(lp) = local_player_res
-        && let Some(uuid) = lp.0
     {
+        let uuid = lp.uuid;
         players.push(LobbyPlayerInfo {
             player_uuid: uuid,
             current_socket: None, // Local host player
             tint_color_index: 0,
             connected: true,
-            nickname: None,
+            nickname: Some(unreplicon_core::identity::generate_deterministic_name(uuid)),
         });
         leader_uuid = Some(uuid);
         uuid_map.0.insert(OwnerId::Server, uuid);
@@ -449,7 +440,7 @@ fn process_newly_connected_clients(
                     current_socket: Some(owner_id),
                     tint_color_index: color_index,
                     connected: true,
-                    nickname: None,
+                    nickname: Some(unreplicon_core::identity::generate_deterministic_name(uuid)),
                 });
                 info!(
                     "Player {} joined lobby (socket={:?}, tint={})",
@@ -725,7 +716,6 @@ fn handle_request_start_mission(
                     map_path: map_filepath.clone(),
                     map_seed: msg.message.map_seed,
                     difficulty_id: selected_difficulty.to_string(),
-                    started_at_unix_secs: current_unix_time_secs().unwrap_or(0.0),
                 },
             ));
         }

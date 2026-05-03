@@ -48,20 +48,46 @@ impl std::fmt::Display for MenuID {
 pub(crate) struct MenuUILayout;
 
 #[derive(Component, Debug)]
-#[allow(dead_code)]
 pub(crate) struct UpgradeNotificationBanner;
 
 pub(crate) fn app_setup(app: &mut App) {
-    app.add_systems(OnEnter(UIContextState::MainMenu), (setup, setup_ui))
+    app.add_systems(OnEnter(UIContextState::MainMenu), setup)
         .add_systems(
             Update,
             (
+                watch_connection_state,
+                setup_ui.run_if(menu_ui_is_missing),
                 menu_event,
                 update_hub_button_availability,
                 update_upgrade_notification,
             )
+                .chain()
                 .run_if(in_state(UIContextState::MainMenu)),
         );
+}
+
+fn menu_ui_is_missing(q_ui: Query<(), With<MenuUI>>) -> bool {
+    q_ui.is_empty()
+}
+
+fn watch_connection_state(
+    lobby_presence: Option<Res<LobbyPresenceRole>>,
+    authority: Option<Res<AuthorityRole>>,
+    mut last_state: Local<Option<(bool, bool)>>,
+    q_ui: Query<Entity, With<MenuUI>>,
+    mut commands: Commands,
+) {
+    let current_state = (lobby_presence.is_some(), authority.is_some());
+    if last_state.is_none() {
+        *last_state = Some(current_state);
+        return;
+    }
+    if Some(current_state) != *last_state {
+        for entity in q_ui.iter() {
+            commands.entity(entity).despawn();
+        }
+        *last_state = Some(current_state);
+    }
 }
 
 pub(crate) fn setup(mut player_profile: ResMut<Persistent<PlayerProfileData>>) {
@@ -156,7 +182,7 @@ pub(crate) fn setup_ui(
                 Node {
                     position_type: PositionType::Absolute,
                     top: Val::Px(20.0 * uncommon_app_core::platform::plt::UI_SCALE),
-                    left: Val::Px(20.0 * uncommon_app_core::platform::plt::UI_SCALE),
+                    left: Val::Px(600.0 * uncommon_app_core::platform::plt::UI_SCALE),
                     right: Val::Px(20.0 * uncommon_app_core::platform::plt::UI_SCALE),
                     padding: UiRect::all(Val::Px(
                         10.0 * uncommon_app_core::platform::plt::UI_SCALE,
@@ -171,7 +197,7 @@ pub(crate) fn setup_ui(
                     Text::new(""),
                     TextFont {
                         font: menu_assets.font_kode_bold.clone(),
-                        font_size: 24.0 * uncommon_app_core::platform::plt::FONT_SCALE,
+                        font_size: 18.0 * uncommon_app_core::platform::plt::FONT_SCALE,
                         ..default()
                     },
                     TextColor(Color::WHITE),
@@ -259,6 +285,7 @@ pub(crate) fn update_upgrade_notification(
     hub_connection_status: Res<unhub_plugin::hub_client::HubConnectionStatus>,
     q_banner: Query<&Children, With<UpgradeNotificationBanner>>,
     mut q_text: Query<&mut Text>,
+    mut q_text_color: Query<&mut TextColor>,
     mut q_visibility: Query<&mut Visibility, With<UpgradeNotificationBanner>>,
 ) {
     use unhub_client::protocol::MultiplayerStatus;
@@ -284,6 +311,10 @@ pub(crate) fn update_upgrade_notification(
                     "Version unsupported. Download the latest version to play online.".to_string();
                 banner_visible = true;
             }
+            MultiplayerStatus::Conflict => {
+                banner_text = "UUID Conflict: Another instance is running. Re-launch the game if this persists.".to_string();
+                banner_visible = true;
+            }
             MultiplayerStatus::UpToDate => {
                 banner_visible = false;
             }
@@ -299,11 +330,14 @@ pub(crate) fn update_upgrade_notification(
         };
     }
 
-    // Update text
+    // Update text and color
     for children in q_banner.iter() {
         for child in children.iter() {
             if let Ok(mut text) = q_text.get_mut(child) {
                 text.0 = banner_text.clone();
+            }
+            if let Ok(mut text_color) = q_text_color.get_mut(child) {
+                text_color.0 = Color::srgb(1.0, 0.5, 0.0); // Orange
             }
         }
     }
@@ -320,12 +354,17 @@ pub(crate) fn update_hub_button_availability(
 
     for (entity, menu_id, button_opt, children) in q_button.iter() {
         if *menu_id == MenuID::Hub {
-            let is_unsupported = hub_connection_status
+            let is_disabled = hub_connection_status
                 .status
-                .map(|s| matches!(s, MultiplayerStatus::Unsupported))
+                .map(|s| {
+                    matches!(
+                        s,
+                        MultiplayerStatus::Unsupported | MultiplayerStatus::Conflict
+                    )
+                })
                 .unwrap_or(false);
 
-            let should_be_enabled = hub_status.is_online && !is_unsupported;
+            let should_be_enabled = hub_status.is_online && !is_disabled;
 
             if should_be_enabled && button_opt.is_none() {
                 // Was offline or unsupported, now online and supported -> re-enable
@@ -349,7 +388,7 @@ pub(crate) fn update_hub_button_availability(
 
             // Continuously force the color if it is offline or unsupported so that unmenu-plugin's frame delay doesn't override it.
             if !should_be_enabled {
-                let color = if is_unsupported {
+                let color = if is_disabled {
                     unmenu_core::colors::MENU_ITEM_COLOR_OFF.with_alpha(0.5)
                 } else {
                     unmenu_core::colors::MENU_ITEM_COLOR_OFF.with_alpha(0.3)

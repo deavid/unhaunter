@@ -1,18 +1,20 @@
 use bevy::prelude::*;
 use bevy_replicon::prelude::{AppRuleExt, Channel, ServerMessageAppExt};
 use uncommon_states_core::UIContextState;
-use uninvestigation_core::resources::ghost_guess::GhostGuess;
+use uninvestigation_core::components::ghost_guess::GhostGuess;
 use unmission_core::types::SimulationState;
 use unreplicon_core::components::{
     MissionGoalEntity, RepliconGhostSpawningActive, ServerGamePhase,
 };
 use unreplicon_core::messages::{GhostSoundFieldBroadcast, SpawnParticleNetEvent};
+use unreplicon_core::repellent_tracker::RepellentCraftTracker;
 use unreplicon_core::resources::{AuthorityRole, is_pure_client};
 
 pub(super) fn app_setup(app: &mut App) {
     // Register Phase 2 replicated components.
     // GhostGuess remains the shared replicated mission whiteboard.
     app.replicate::<MissionGoalEntity>();
+    app.replicate::<RepellentCraftTracker>();
 
     // Register server → client messages.
     app.add_server_message::<SpawnParticleNetEvent>(Channel::Ordered);
@@ -25,16 +27,6 @@ pub(super) fn app_setup(app: &mut App) {
     app.add_systems(
         OnEnter(SimulationState::TearingDown),
         cleanup_ghost_entities.run_if(resource_exists::<AuthorityRole>),
-    );
-
-    // Resource Bridges (singleton mission-goal entity <-> local GhostGuess resource)
-    app.add_systems(
-        Update,
-        sync_ghost_guess_to_mission_goal.run_if(resource_exists::<AuthorityRole>),
-    );
-    app.add_systems(
-        Update,
-        sync_mission_goal_to_ghost_guess.run_if(is_pure_client),
     );
 
     // Server: mission lifecycle
@@ -50,6 +42,15 @@ pub(super) fn app_setup(app: &mut App) {
     app.add_systems(
         Update,
         on_server_phase_lobby
+            .run_if(is_pure_client)
+            .run_if(in_state(UIContextState::InGame)),
+    );
+
+    // Client: mirror ServerGamePhase into SimulationState so that systems gated
+    // on SimulationState::Ready stop ticking when the mission is ending.
+    app.add_systems(
+        Update,
+        sync_sim_state_from_server_phase
             .run_if(is_pure_client)
             .run_if(in_state(UIContextState::InGame)),
     );
@@ -69,46 +70,7 @@ fn cleanup_ghost_entities(q_goal: Query<Entity, With<MissionGoalEntity>>, mut co
     commands.remove_resource::<RepliconGhostSpawningActive>();
     for entity in q_goal.iter() {
         commands.entity(entity).despawn();
-    }
-}
-
-/// Bridge: Sync GhostGuess resource to singleton entity (Server).
-fn sync_ghost_guess_to_mission_goal(
-    res: Res<GhostGuess>,
-    mut q_goal: Query<&mut GhostGuess, With<MissionGoalEntity>>,
-) {
-    if !res.is_changed() {
-        return;
-    }
-
-    if q_goal.is_empty() {
-        warn!(
-            "sync_ghost_guess_to_mission_goal: GhostGuess changed but MissionGoalEntity is missing; state={:?}",
-            *res
-        );
-        return;
-    }
-
-    for mut comp in q_goal.iter_mut() {
-        info!(
-            "GHOST_GUESS_BRIDGE_SERVER: syncing resource to mission goal entity: {:?}",
-            *res
-        );
-        *comp = res.clone();
-    }
-}
-
-/// Bridge: Sync singleton entity to GhostGuess resource (Client).
-fn sync_mission_goal_to_ghost_guess(
-    q_goal: Query<&GhostGuess, (With<MissionGoalEntity>, Changed<GhostGuess>)>,
-    mut res: ResMut<GhostGuess>,
-) {
-    for comp in q_goal.iter() {
-        info!(
-            "GHOST_GUESS_BRIDGE_CLIENT: applying replicated mission goal GhostGuess {:?}",
-            *comp
-        );
-        *res = comp.clone();
+        info!("MissionGoalEntity despawned");
     }
 }
 
@@ -176,6 +138,34 @@ fn on_server_phase_lobby(
             info!("ServerGamePhase::Lobby observed while InGame — returning to lobby");
             next_sim_state.set(SimulationState::Unloaded);
             next_app_state.set(UIContextState::Lobby);
+        }
+    }
+}
+
+/// Client-only: mirrors the replicated `ServerGamePhase` into the local
+/// `SimulationState` so that systems gated on `SimulationState::Ready` stop
+/// ticking when the mission ends on the server.
+fn sync_sim_state_from_server_phase(
+    q_phase: Query<
+        &ServerGamePhase,
+        (
+            Changed<ServerGamePhase>,
+            With<unreplicon_core::components::LobbyInfo>,
+        ),
+    >,
+    mut next_sim_state: ResMut<NextState<SimulationState>>,
+) {
+    for phase in q_phase.iter() {
+        match phase {
+            ServerGamePhase::InProgress => {
+                next_sim_state.set(SimulationState::Ready);
+            }
+            ServerGamePhase::Concluding | ServerGamePhase::Ended => {
+                next_sim_state.set(SimulationState::TearingDown);
+            }
+            ServerGamePhase::Lobby => {
+                next_sim_state.set(SimulationState::Unloaded);
+            }
         }
     }
 }

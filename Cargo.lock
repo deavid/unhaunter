@@ -7792,6 +7792,7 @@ dependencies = [
  "bevy_replicon",
  "enum-iterator",
  "rand 0.10.1",
+ "unboard-core",
  "uncommon-app-core",
  "uncommon-states-core",
  "undifficulty-core",
@@ -7800,7 +7801,6 @@ dependencies = [
  "unghost-core",
  "uninteraction-core",
  "unmetrics-core",
- "unplayer-core",
  "unreplicon-core",
  "unspatial-core",
 ]
@@ -7848,9 +7848,9 @@ name = "unhub-plugin"
 version = "0.4.0-dev"
 dependencies = [
  "bevy",
- "bevy-persistent",
  "bevy_replicon",
  "crossbeam-channel",
+ "rand 0.10.1",
  "reqwest",
  "serde_json",
  "tokio",
@@ -8078,6 +8078,8 @@ dependencies = [
  "uncommon-app-core",
  "uncommon-states-core",
  "undifficulty-core",
+ "unhub-client",
+ "unhub-plugin",
  "unlobby-core",
  "unmapload-core",
  "unmenu-core",
@@ -8497,6 +8499,7 @@ version = "0.4.0-dev"
 dependencies = [
  "bevy",
  "bevy_replicon",
+ "once_cell",
  "serde",
  "ungear-core",
  "uuid",
@@ -8708,6 +8711,7 @@ dependencies = [
  "bevy",
  "bevy-persistent",
  "bevy_asset_loader",
+ "bevy_replicon",
  "unbehavior-core",
  "uncommon-states-core",
  "undifficulty-core",
@@ -8736,6 +8740,7 @@ dependencies = [
  "uncommon-states-core",
  "undifficulty-core",
  "ungear-core",
+ "ungearitems-core",
  "unghost-core",
  "uninput-core",
  "uninvestigation-core",
@@ -8749,6 +8754,7 @@ dependencies = [
  "untruck-core",
  "unvitals-core",
  "unwalkie-core",
+ "uuid",
 ]
 
 [[package]]
@@ -8847,7 +8853,6 @@ dependencies = [
  "untruck-core",
  "unvitals-core",
  "unwalkie-core",
- "unwalkie-types",
 ]
 
 [[package]]

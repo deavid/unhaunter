@@ -19,6 +19,7 @@ pub struct HubClient {
     hub_url: String,
     tx: Sender<HubResponse>,
     pub rx: Receiver<HubResponse>,
+    pub session_id: u16,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -133,14 +134,17 @@ impl HubClient {
         });
     }
 
-    pub fn join_room(&self, code: String, player_uuid: uuid::Uuid) {
+    pub fn join_room(&self, code: String, player_uuid: uuid::Uuid, protocol_hash: u64) {
         let hub_url = self.hub_url.clone();
         let tx = self.tx.clone();
         spawn_hub_task(async move {
             let client = reqwest::Client::new();
             match client
                 .post(format!("{}/v1/rooms/join/{}", hub_url, code))
-                .json(&JoinRoomRequest { player_uuid })
+                .json(&JoinRoomRequest {
+                    player_uuid,
+                    protocol_hash,
+                })
                 .send()
                 .await
             {
@@ -176,7 +180,13 @@ impl HubClient {
         });
     }
 
-    pub fn ping(&self, installation_id: uuid::Uuid, version: String, protocol_hash: u64) {
+    pub fn ping(
+        &self,
+        installation_id: uuid::Uuid,
+        session_id: u16,
+        version: String,
+        protocol_hash: u64,
+    ) {
         let hub_url = self.hub_url.clone();
         let tx = self.tx.clone();
         spawn_hub_task(async move {
@@ -185,6 +195,7 @@ impl HubClient {
                 .post(format!("{}/v1/ping", hub_url))
                 .json(&PingRequest {
                     installation_id,
+                    session_id,
                     version,
                     protocol_hash,
                 })
@@ -246,6 +257,8 @@ pub struct HubStatus {
     pub lobby_ready_timer: Option<f32>,
     pub is_online: bool,
     pub online_players: usize,
+    pub error_message: Option<String>,
+    pub error_timer: f32,
 }
 
 #[derive(Resource)]
@@ -280,10 +293,12 @@ pub fn setup_hub_client(mut commands: Commands, hub_config: Res<HubConfig>) {
         "https://hub.unhaunter.com".to_string()
     };
 
+    let session_id = rand::random::<u16>();
     commands.insert_resource(HubClient {
         hub_url,
         tx: tx_to_bevy,
         rx: rx_from_worker,
+        session_id,
     });
     commands.insert_resource(HubStatus::default());
     commands.insert_resource(HubPingTimer::default());
@@ -301,15 +316,16 @@ pub fn ping_hub_system(
     mut timer: ResMut<HubPingTimer>,
     client: Res<HubClient>,
     protocol_hash: Res<ClientProtocolHash>,
-    profile: Option<Res<bevy_persistent::Persistent<unprofile_core::profile::PlayerProfileData>>>,
+    runtime_id: Option<Res<unprofile_core::profile::RuntimeInstallationId>>,
 ) {
     timer.0.tick(time.delta());
 
     if timer.0.just_finished()
-        && let Some(profile) = &profile
+        && let Some(runtime_id) = runtime_id
     {
         client.ping(
-            profile.installation_id,
+            runtime_id.0,
+            client.session_id,
             env!("CARGO_PKG_VERSION").to_string(),
             protocol_hash.0,
         );
@@ -322,21 +338,38 @@ pub fn update_hub_status(
     client: Res<HubClient>,
 ) {
     while let Ok(resp) = client.rx.try_recv() {
-        if let HubResponse::PingResult {
-            ok,
-            online_players,
-            multiplayer_status,
-            upgrade_version,
-        } = resp
-        {
-            status.is_online = ok;
-            status.online_players = online_players;
-            hub_connection_status.status = Some(multiplayer_status);
-            hub_connection_status.upgrade_version = upgrade_version;
-            hub_connection_status.last_update = 0.0;
-        } else {
-            status.last_response = Some(resp);
-            status.is_pending = false;
+        if let HubResponse::Error(ref e) = resp {
+            status.error_message = Some(e.clone());
+            status.error_timer = 10.0;
+        }
+
+        match resp {
+            HubResponse::PingResult {
+                ok,
+                online_players,
+                multiplayer_status,
+                upgrade_version,
+            } => {
+                status.is_online = ok;
+                status.online_players = online_players;
+                hub_connection_status.status = Some(multiplayer_status);
+                hub_connection_status.upgrade_version = upgrade_version;
+                hub_connection_status.last_update = 0.0;
+            }
+            _ => {
+                status.last_response = Some(resp);
+                status.is_pending = false;
+            }
+        }
+    }
+}
+
+pub fn hub_error_tick_system(time: Res<Time>, mut status: ResMut<HubStatus>) {
+    if status.error_timer > 0.0 {
+        status.error_timer -= time.delta_secs();
+        if status.error_timer <= 0.0 {
+            status.error_timer = 0.0;
+            status.error_message = None;
         }
     }
 }

@@ -167,7 +167,22 @@ pub async fn ping(
         });
     }
 
+    if let Some(existing_session) = state.active_sessions.get(&payload.installation_id)
+        && existing_session != payload.session_id
+        && state.player_to_room.contains_key(&payload.installation_id)
+    {
+        return Json(PingResponse {
+            ok: true,
+            online_players_estimate: state.active_players.entry_count() as usize,
+            multiplayer_status: MultiplayerStatus::Conflict,
+            upgrade_version: None,
+        });
+    }
+
     state.active_players.insert(payload.installation_id, ());
+    state
+        .active_sessions
+        .insert(payload.installation_id, payload.session_id);
     state
         .players_1h
         .insert(payload.installation_id, payload.version.clone());
@@ -283,6 +298,15 @@ pub async fn create_room(
     Json(payload): Json<CreateRoomRequest>,
 ) -> Result<Json<CreateRoomResponse>, (StatusCode, Json<HubError>)> {
     let config = state.config.read().await;
+    if state.player_to_room.contains_key(&payload.player_uuid) {
+        return Err((
+            StatusCode::CONFLICT,
+            Json(HubError {
+                error: "already_in_room".to_string(),
+                message: "You are already in an active room.".to_string(),
+            }),
+        ));
+    }
     if config.banned_uuids.contains(&payload.player_uuid) {
         return Err((
             StatusCode::FORBIDDEN,
@@ -556,6 +580,15 @@ pub async fn join_room(
     Json(payload): Json<JoinRoomRequest>,
 ) -> Result<Json<JoinRoomResponse>, (StatusCode, Json<HubError>)> {
     let config = state.config.read().await;
+    if state.player_to_room.contains_key(&payload.player_uuid) {
+        return Err((
+            StatusCode::CONFLICT,
+            Json(HubError {
+                error: "already_in_room".to_string(),
+                message: "You are already in an active room.".to_string(),
+            }),
+        ));
+    }
     if config.banned_uuids.contains(&payload.player_uuid) {
         return Err((
             StatusCode::FORBIDDEN,
@@ -582,6 +615,45 @@ pub async fn join_room(
             message: "The server hosting this room is currently disconnected.".to_string(),
         }),
     ))?;
+
+    // Verify protocol hash
+    let mut version_found = false;
+    for entry in &pm.library {
+        if entry.version == room.game_version {
+            version_found = true;
+            if entry.protocol_hash != payload.protocol_hash {
+                return Err((
+                    StatusCode::CONFLICT,
+                    Json(HubError {
+                        error: "protocol_mismatch".to_string(),
+                        message: format!(
+                            "Protocol hash mismatch for room {}. Client has {}, but room requires {}.",
+                            code, payload.protocol_hash, entry.protocol_hash
+                        ),
+                    }),
+                ));
+            }
+            break;
+        }
+    }
+
+    if !version_found {
+        tracing::error!(
+            "Room {} uses version {}, but it's not in the hosting ProcMan's library",
+            code,
+            room.game_version
+        );
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(HubError {
+                error: "room_version_unavailable".to_string(),
+                message: format!(
+                    "The room requires game version {}, but the hosting server cannot currently verify its protocol. Please try again later.",
+                    room.game_version
+                ),
+            }),
+        ));
+    }
 
     let exp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
