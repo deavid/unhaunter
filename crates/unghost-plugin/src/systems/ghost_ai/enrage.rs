@@ -3,8 +3,10 @@ use super::roar::{RoarDecision, RoarReason, RoarType, execute_roar_decision};
 use crate::metrics::GHOST_ENRAGE;
 use crate::utils::{mean::MeanValue, time::PrintingTimer};
 use bevy::prelude::*;
+use bevy_replicon::prelude::ToClients;
 use rand::RngExt;
 use unaudiobg_core::events::AmbientSoundMuteEvent;
+use unaudiospatial_core::emitter::LocalAudioEmitter;
 use unboard_core::resources::board_topology::BoardCollisionField;
 use unboard_core::resources::roomdb::RoomTopology;
 use uncommon_app_core::random_seed;
@@ -12,6 +14,7 @@ use undifficulty_core::current_difficulty::CurrentDifficulty;
 use undifficulty_core::difficulty_settings::DifficultySettings;
 use unghost_core::components::logic::ghost_death::GhostDeathSignal;
 use unghost_core::components::logic::ghost_sprite::{GhostBehaviorDynamics, GhostSprite};
+use unghost_core::events::GhostAudioMessage;
 
 use unmetrics_core::metrics::SendMetric;
 use unplayer_core::components::{Hiding, PlayerDisconnected, PlayerInactive, PlayerSpectating};
@@ -59,14 +62,18 @@ pub(crate) fn ghost_enrage(
     difficulty: Res<CurrentDifficulty>,
     room_topology: Res<RoomTopology>,
     mut ev_ambient_mute: Option<MessageWriter<AmbientSoundMuteEvent>>,
+    mut local_audio: LocalAudioEmitter,
+    mut ev_audio: MessageWriter<ToClients<GhostAudioMessage>>,
+    local_player_role: Option<Res<unreplicon_core::resources::LocalPlayerRole>>,
 ) {
     let measure = GHOST_ENRAGE.time_measure();
+    let has_local_player = local_player_role.is_some();
 
     timer.tick(time.delta());
     let dt = time.delta_secs();
     *last_roar += dt;
 
-    for (ghost_entity, mut ghost, ghost_position, dynamics) in qg.iter_mut() {
+    for (_ghost_entity, mut ghost, ghost_position, dynamics) in qg.iter_mut() {
         // 1. Update basic timers
         update_ghost_timers_simple(&mut ghost, dt, &time);
 
@@ -99,10 +106,10 @@ pub(crate) fn ghost_enrage(
                 execute_roar_decision(
                     &roar_decision,
                     &mut last_roar,
-                    ghost_entity,
                     ghost_position,
-                    time.elapsed_secs_f64(),
-                    &mut commands,
+                    &mut local_audio,
+                    &mut ev_audio,
+                    has_local_player,
                 );
             }
             continue;
@@ -142,10 +149,10 @@ pub(crate) fn ghost_enrage(
         execute_roar_decision(
             &roar_decision,
             &mut last_roar,
-            ghost_entity,
             ghost_position,
-            time.elapsed_secs_f64(),
-            &mut commands,
+            &mut local_audio,
+            &mut ev_audio,
+            has_local_player,
         );
 
         // 10. Debug logging

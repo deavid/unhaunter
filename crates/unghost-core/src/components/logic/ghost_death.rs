@@ -15,6 +15,18 @@ pub struct GhostDeathSignal {
     pub duration_secs: f32,
 }
 
+/// Authority-only progress state for one-shot steps inside the ghost death sequence.
+///
+/// This is intentionally separate from `GhostDeathSignal`: clients do not need this
+/// bookkeeping replicated. They only need the explicit `GhostAudioMessage` broadcasts
+/// and the replicated `GhostDeathSignal` duration, while the authority needs private
+/// bookkeeping to emit sequence cues exactly once.
+#[derive(Component, Debug, Clone, Copy, Reflect, Default)]
+#[reflect(Component)]
+pub struct GhostDeathSequenceState {
+    pub final_roar_sent: bool,
+}
+
 impl GhostDeathSignal {
     pub fn new(current_secs: f64, duration_secs: f32) -> Self {
         Self {

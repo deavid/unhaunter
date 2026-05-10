@@ -1,5 +1,7 @@
 use bevy::prelude::*;
+use bevy_replicon::prelude::ToClients;
 use rand::prelude::*;
+use unaudiospatial_core::emitter::LocalAudioEmitter;
 use unbehavior_core::behavior::Behavior;
 use unbehavior_core::behavior::Interactive;
 use unbehavior_core::components::{InteractableByGhost, RoomStateDelta};
@@ -7,14 +9,16 @@ use unboard_core::events::board_topology_rebuild::BoardTopologyToRebuild;
 use unboard_core::resources::board_topology::{BoardCollisionField, BoardTopology};
 use uncommon_app_core::random_seed;
 use unghost_core::components::logic::interaction::{InteractionMotion, Locked};
-use unghost_core::components::logic::interaction_sound::GhostInteractionSoundCue;
-use unghost_core::events::{GhostBreakerSparkRequest, GhostInteractionEvent, GhostInteractionType};
+use unghost_core::events::{
+    GhostAudioMessage, GhostBreakerSparkRequest, GhostInteractionEvent, GhostInteractionType,
+};
 use uninteraction_core::events::{InteractionExecutionType, RoomChangedEvent};
 use uninteraction_core::interaction::ExecuteInteractionEvent;
 use unmetrics_core::metrics::SendMetric;
 use unspatial_core::position::Position;
 
 use crate::metrics;
+use crate::systems::ghost_ai::roar::emit_ghost_audio;
 
 /// Enhanced destination validation with collision avoidance and path checking
 fn validate_destination_enhanced(
@@ -175,6 +179,8 @@ fn ghost_interaction_execution_system(
     mut commands: Commands,
     time: Res<Time>,
     mut ev_ghost_interaction: MessageReader<GhostInteractionEvent>,
+    mut local_audio: LocalAudioEmitter,
+    mut ev_audio: MessageWriter<ToClients<GhostAudioMessage>>,
     mut ev_breaker_sparks: MessageWriter<GhostBreakerSparkRequest>,
     q_targets: Query<(
         &Behavior,
@@ -188,8 +194,10 @@ fn ghost_interaction_execution_system(
     mut ev_room: MessageWriter<RoomChangedEvent>,
     board_topology: Res<BoardTopology>,
     board_collision: Res<BoardCollisionField>,
+    local_player_role: Option<Res<unreplicon_core::resources::LocalPlayerRole>>,
 ) {
     let measure = metrics::GIS_EXECUTION.time_measure();
+    let has_local_player = local_player_role.is_some();
     let current_secs = time.elapsed_secs_f64();
     for event in ev_ghost_interaction.read() {
         // Minimal one-line log for each received interaction event
@@ -217,23 +225,25 @@ fn ghost_interaction_execution_system(
 
             GhostInteractionType::DoorSlam => {
                 execute_door_slam_interaction(
-                    &mut commands,
-                    current_secs,
+                    &mut local_audio,
+                    &mut ev_audio,
                     &mut ev_interaction_executor,
                     &mut ev_bdr,
                     &q_targets,
                     event.target,
+                    has_local_player,
                 );
             }
 
             GhostInteractionType::DoorCreak => {
                 execute_door_creak_interaction(
-                    &mut commands,
-                    current_secs,
+                    &mut local_audio,
+                    &mut ev_audio,
                     &mut ev_interaction_executor,
                     &mut ev_bdr,
                     &q_targets,
                     event.target,
+                    has_local_player,
                 );
             }
 
@@ -241,6 +251,8 @@ fn ghost_interaction_execution_system(
                 if let Some(destination) = event.destination {
                     execute_throw_interaction(
                         &mut commands,
+                        &mut local_audio,
+                        &mut ev_audio,
                         current_secs,
                         &q_targets,
                         &q_objects,
@@ -248,6 +260,7 @@ fn ghost_interaction_execution_system(
                         destination,
                         &board_topology,
                         &board_collision,
+                        has_local_player,
                     );
                 } else {
                     error!(
@@ -260,6 +273,8 @@ fn ghost_interaction_execution_system(
             GhostInteractionType::Nudge => {
                 execute_nudge_interaction(
                     &mut commands,
+                    &mut local_audio,
+                    &mut ev_audio,
                     current_secs,
                     &q_targets,
                     &q_objects,
@@ -267,6 +282,7 @@ fn ghost_interaction_execution_system(
                     event.destination,
                     &board_topology,
                     &board_collision,
+                    has_local_player,
                 );
             }
 
@@ -274,6 +290,8 @@ fn ghost_interaction_execution_system(
                 if let Some(destination) = event.destination {
                     execute_haunted_move_interaction(
                         &mut commands,
+                        &mut local_audio,
+                        &mut ev_audio,
                         current_secs,
                         &q_targets,
                         &q_objects,
@@ -281,6 +299,7 @@ fn ghost_interaction_execution_system(
                         destination,
                         &board_topology,
                         &board_collision,
+                        has_local_player,
                     );
                 } else {
                     error!(
@@ -291,24 +310,51 @@ fn ghost_interaction_execution_system(
             }
 
             GhostInteractionType::Lock => {
-                execute_lock_interaction(&mut commands, current_secs, &q_targets, event.target);
+                execute_lock_interaction(
+                    &mut commands,
+                    &mut local_audio,
+                    &mut ev_audio,
+                    current_secs,
+                    &q_targets,
+                    event.target,
+                    has_local_player,
+                );
             }
 
             GhostInteractionType::TripBreaker => {
                 execute_trip_breaker_interaction(
-                    &mut commands,
-                    current_secs,
+                    &mut local_audio,
+                    &mut ev_audio,
                     &mut ev_breaker_sparks,
                     &mut ev_interaction_executor,
                     &mut ev_bdr,
                     &q_targets,
                     event.target,
+                    has_local_player,
                 );
             }
         }
     }
 
     measure.end_ms();
+}
+
+fn broadcast_ghost_audio(
+    local_audio: &mut LocalAudioEmitter,
+    ev_audio: &mut MessageWriter<ToClients<GhostAudioMessage>>,
+    has_local_player: bool,
+    sound_file: &str,
+    volume: f32,
+    position: Position,
+) {
+    emit_ghost_audio(
+        sound_file.to_string(),
+        volume,
+        position,
+        local_audio,
+        ev_audio,
+        has_local_player,
+    );
 }
 
 /// Execute toggle interaction (lights, switches)
@@ -340,8 +386,8 @@ fn execute_toggle_interaction(
 
 /// Execute door slam interaction (fast door closure)
 fn execute_door_slam_interaction(
-    commands: &mut Commands,
-    current_secs: f64,
+    local_audio: &mut LocalAudioEmitter,
+    ev_audio: &mut MessageWriter<ToClients<GhostAudioMessage>>,
     ev_interaction_executor: &mut MessageWriter<ExecuteInteractionEvent>,
     _ev_bdr: &mut MessageWriter<BoardTopologyToRebuild>,
     q_targets: &Query<(
@@ -351,6 +397,7 @@ fn execute_door_slam_interaction(
         Option<&RoomStateDelta>,
     )>,
     target: Entity,
+    has_local_player: bool,
 ) {
     if let Ok((_behavior, position, _interactive, _room_state)) = q_targets.get(target) {
         ev_interaction_executor.write(ExecuteInteractionEvent {
@@ -358,12 +405,14 @@ fn execute_door_slam_interaction(
             ietype: InteractionExecutionType::ChangeState,
             force_tuid: None,
         });
-
-        commands.entity(target).insert(GhostInteractionSoundCue {
-            position: *position,
-            kind: GhostInteractionType::DoorSlam,
-            triggered_at: current_secs,
-        });
+        broadcast_ghost_audio(
+            local_audio,
+            ev_audio,
+            has_local_player,
+            "sounds/door-close.ogg",
+            1.5,
+            *position,
+        );
     } else {
         error!(
             "GIS execution -> DoorSlam interaction for {:?} FAILED: target entity not found or missing components",
@@ -374,8 +423,8 @@ fn execute_door_slam_interaction(
 
 /// Execute door creak interaction (slow door movement)
 fn execute_door_creak_interaction(
-    commands: &mut Commands,
-    current_secs: f64,
+    local_audio: &mut LocalAudioEmitter,
+    ev_audio: &mut MessageWriter<ToClients<GhostAudioMessage>>,
     ev_interaction_executor: &mut MessageWriter<ExecuteInteractionEvent>,
     _ev_bdr: &mut MessageWriter<BoardTopologyToRebuild>,
     q_targets: &Query<(
@@ -385,6 +434,7 @@ fn execute_door_creak_interaction(
         Option<&RoomStateDelta>,
     )>,
     target: Entity,
+    has_local_player: bool,
 ) {
     if let Ok((_behavior, position, _interactive, _room_state)) = q_targets.get(target) {
         ev_interaction_executor.write(ExecuteInteractionEvent {
@@ -392,12 +442,14 @@ fn execute_door_creak_interaction(
             ietype: InteractionExecutionType::ChangeState,
             force_tuid: None,
         });
-
-        commands.entity(target).insert(GhostInteractionSoundCue {
-            position: *position,
-            kind: GhostInteractionType::DoorCreak,
-            triggered_at: current_secs,
-        });
+        broadcast_ghost_audio(
+            local_audio,
+            ev_audio,
+            has_local_player,
+            "sounds/door_creak_slow.ogg",
+            0.7,
+            *position,
+        );
     } else {
         error!(
             "GIS execution -> DoorCreak interaction for {:?} FAILED: target entity not found or missing components",
@@ -409,6 +461,8 @@ fn execute_door_creak_interaction(
 /// Execute throw interaction (object flies through air)
 fn execute_throw_interaction(
     commands: &mut Commands,
+    local_audio: &mut LocalAudioEmitter,
+    ev_audio: &mut MessageWriter<ToClients<GhostAudioMessage>>,
     current_secs: f64,
     q_targets: &Query<(
         &Behavior,
@@ -421,6 +475,7 @@ fn execute_throw_interaction(
     destination: Position,
     board_topology: &BoardTopology,
     board_collision: &BoardCollisionField,
+    has_local_player: bool,
 ) {
     if let Ok((_, current_position, _, _)) = q_targets.get(target) {
         let mut rng = random_seed::rng();
@@ -443,12 +498,14 @@ fn execute_throw_interaction(
                 0.5,
             );
             commands.entity(target).insert(motion);
-
-            commands.entity(target).insert(GhostInteractionSoundCue {
-                position: *current_position,
-                kind: GhostInteractionType::Throw,
-                triggered_at: current_secs,
-            });
+            broadcast_ghost_audio(
+                local_audio,
+                ev_audio,
+                has_local_player,
+                "sounds/object_throw_generic.ogg",
+                0.8,
+                *current_position,
+            );
         } else {
             warn!(
                 "GIS execution -> Throw interaction for {:?} FAILED: could not find valid destination after 30 attempts (blocked paths, objects too close, or no valid tiles near ({:.2}, {:.2}, {:.2}))",
@@ -466,6 +523,8 @@ fn execute_throw_interaction(
 /// Execute nudge interaction (small object movement)
 fn execute_nudge_interaction(
     commands: &mut Commands,
+    local_audio: &mut LocalAudioEmitter,
+    ev_audio: &mut MessageWriter<ToClients<GhostAudioMessage>>,
     current_secs: f64,
     q_targets: &Query<(
         &Behavior,
@@ -478,6 +537,7 @@ fn execute_nudge_interaction(
     destination: Option<Position>,
     board_topology: &BoardTopology,
     board_collision: &BoardCollisionField,
+    has_local_player: bool,
 ) {
     if let Ok((_, current_position, _, _)) = q_targets.get(target) {
         // Handle destination validation if provided
@@ -513,12 +573,14 @@ fn execute_nudge_interaction(
         };
 
         commands.entity(target).insert(motion);
-
-        commands.entity(target).insert(GhostInteractionSoundCue {
-            position: *current_position,
-            kind: GhostInteractionType::Nudge,
-            triggered_at: current_secs,
-        });
+        broadcast_ghost_audio(
+            local_audio,
+            ev_audio,
+            has_local_player,
+            "sounds/object_nudge_1.ogg",
+            0.6,
+            *current_position,
+        );
     } else {
         error!(
             "GIS execution -> Nudge interaction for {:?} FAILED: target entity not found or missing components",
@@ -530,6 +592,8 @@ fn execute_nudge_interaction(
 /// Execute haunted move interaction (slow object slide)
 fn execute_haunted_move_interaction(
     commands: &mut Commands,
+    local_audio: &mut LocalAudioEmitter,
+    ev_audio: &mut MessageWriter<ToClients<GhostAudioMessage>>,
     current_secs: f64,
     q_targets: &Query<(
         &Behavior,
@@ -542,6 +606,7 @@ fn execute_haunted_move_interaction(
     destination: Position,
     board_topology: &BoardTopology,
     board_collision: &BoardCollisionField,
+    has_local_player: bool,
 ) {
     if let Ok((_, current_position, _, _)) = q_targets.get(target) {
         let mut rng = random_seed::rng();
@@ -564,12 +629,14 @@ fn execute_haunted_move_interaction(
                 4.5,
             );
             commands.entity(target).insert(motion);
-
-            commands.entity(target).insert(GhostInteractionSoundCue {
-                position: *current_position,
-                kind: GhostInteractionType::HauntedMove,
-                triggered_at: current_secs,
-            });
+            broadcast_ghost_audio(
+                local_audio,
+                ev_audio,
+                has_local_player,
+                "sounds/object_drag_wood.ogg",
+                0.9,
+                *current_position,
+            );
         } else {
             warn!(
                 "GIS execution -> HauntedMove interaction for {:?} FAILED: could not find valid destination after 30 attempts (blocked paths, objects too close, or no valid tiles near ({:.2}, {:.2}, {:.2}))",
@@ -587,6 +654,8 @@ fn execute_haunted_move_interaction(
 /// Execute lock interaction (temporarily lock a door)
 fn execute_lock_interaction(
     commands: &mut Commands,
+    local_audio: &mut LocalAudioEmitter,
+    ev_audio: &mut MessageWriter<ToClients<GhostAudioMessage>>,
     current_secs: f64,
     q_targets: &Query<(
         &Behavior,
@@ -595,6 +664,7 @@ fn execute_lock_interaction(
         Option<&RoomStateDelta>,
     )>,
     target: Entity,
+    has_local_player: bool,
 ) {
     // Check if the target entity exists and get its position for sound
     if let Ok((_, position, _, _)) = q_targets.get(target) {
@@ -602,12 +672,14 @@ fn execute_lock_interaction(
         commands
             .entity(target)
             .insert(Locked::new(current_secs, 10.0));
-
-        commands.entity(target).insert(GhostInteractionSoundCue {
-            position: *position,
-            kind: GhostInteractionType::Lock,
-            triggered_at: current_secs,
-        });
+        broadcast_ghost_audio(
+            local_audio,
+            ev_audio,
+            has_local_player,
+            "sounds/door_lock_heavy.ogg",
+            0.9,
+            *position,
+        );
     } else {
         error!(
             "GIS execution -> Lock interaction for {:?} FAILED: target entity not found or missing components",
@@ -618,8 +690,8 @@ fn execute_lock_interaction(
 
 /// Execute trip breaker interaction (turn off main power)
 fn execute_trip_breaker_interaction(
-    commands: &mut Commands,
-    current_secs: f64,
+    local_audio: &mut LocalAudioEmitter,
+    ev_audio: &mut MessageWriter<ToClients<GhostAudioMessage>>,
     ev_breaker_sparks: &mut MessageWriter<GhostBreakerSparkRequest>,
     ev_interaction_executor: &mut MessageWriter<ExecuteInteractionEvent>,
     _ev_bdr: &mut MessageWriter<BoardTopologyToRebuild>,
@@ -630,6 +702,7 @@ fn execute_trip_breaker_interaction(
         Option<&RoomStateDelta>,
     )>,
     target: Entity,
+    has_local_player: bool,
 ) {
     if let Ok((_behavior, position, _interactive, _room_state)) = q_targets.get(target) {
         ev_interaction_executor.write(ExecuteInteractionEvent {
@@ -637,13 +710,14 @@ fn execute_trip_breaker_interaction(
             ietype: InteractionExecutionType::ChangeState,
             force_tuid: None,
         });
-
-        // Play breaker trip sound effect
-        commands.entity(target).insert(GhostInteractionSoundCue {
-            position: *position,
-            kind: GhostInteractionType::TripBreaker,
-            triggered_at: current_secs,
-        });
+        broadcast_ghost_audio(
+            local_audio,
+            ev_audio,
+            has_local_player,
+            "sounds/switch-on-2.ogg",
+            1.0,
+            *position,
+        );
 
         ev_breaker_sparks.write(GhostBreakerSparkRequest {
             position: *position,

@@ -8340,6 +8340,7 @@ dependencies = [
  "bevy_replicon",
  "rand 0.10.1",
  "unaudiobg-core",
+ "unaudiospatial-core",
  "unbehavior-core",
  "unboard-core",
  "uncommon-app-core",
@@ -9383,6 +9384,7 @@ dependencies = [
  "bevy_asset_loader",
  "serde",
  "uninvestigation-core",
+ "unspatial-core",
 ]
 
 [[package]]
@@ -9404,6 +9406,7 @@ dependencies = [
  "unmission-core",
  "unplayer-core",
  "unreplicon-core",
+ "unspatial-core",
  "untruck-core",
 ]
 
