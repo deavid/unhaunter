@@ -127,7 +127,10 @@ pub(crate) fn ghost_movement(
                         if ghost.hunting <= 0.0 {
                             ghost.hunting = 0.0;
                             if ghost.hunt_target {
-                                info!("Hunt interrupted by sustained red-light exposure");
+                                debug!(
+                                    "[HUNT ABORT] Red light exposure - hunting drained to 0 (red_intensity={:.2})",
+                                    red_intensity
+                                );
                             }
                             ghost.hunt_target = false;
                         }
@@ -217,6 +220,9 @@ pub(crate) fn ghost_movement(
                 }
                 if ghost.hunting < 0.0 {
                     if ghost.hunt_target {
+                        debug!(
+                            "[HUNT ABORT] Hunt timer expired - hunting drained below 0 due to proximity-based consumption"
+                        );
                         // Check if it was actually hunting
                         ghost.times_hunted_this_mission += 1;
                         // Removed mute event - mute is triggered anticipatory during hunt warning
