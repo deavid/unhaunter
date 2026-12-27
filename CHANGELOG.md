@@ -4,6 +4,88 @@
 
 ### Version 0.4.0 - TBD
 
+**Online Multiplayer (Co-op):**
+
+- Added full client-server multiplayer using `bevy_replicon` and `bevy_renet2`, including WebTransport/WebSocket support
+  for WASM browser clients.
+- Added "Play Online" flow with room codenames, lobby leadership, reactive main menu connection status, and
+  protocol-hash version checks so clients know when an update is available or required.
+- Added the dedicated server ecosystem (`unhaunter_dedicated`, `unhub` matchmaking/room directory, and `unprocman`
+  on-demand server manager) with Ansible + Caddy hosting support (`HOSTING.md`).
+- Added deterministic player names and callsigns, colored player name labels with shadow effects and line-of-sight
+  visibility gating, persistent `installation_id` reconnection support, UUID conflict detection, and player AFK
+  tracking.
+- Added spectator free-movement on death, synchronized mission wipe/abort/end transitions, and localized mission
+  summaries.
+- Synchronized doors, light switches, fuseboxes, furniture grab/drop, deployed gear, salt/sage/repellent consumables,
+  breach/ghost state, and walkie-talkie messages across all players.
+- Truck UI now displays health and sanity for all players in the session with status colors and tint indicators.
+
+**Gameplay Improvements:**
+
+- **Ghost Interaction System:** Ghosts now have personalities and actively interact with environmental objects, doors,
+  and breakers, complete with new particle and audio effects.
+- **Fusebox Mechanic:** Added interactive fuseboxes across campaign maps (`stage1a`–`stage5c`).
+- **Lighting & Torch Mechanics:** Added red light charge mechanics affecting ghost behavior, and made haunted objects
+  retain a glow after being illuminated by special torches.
+- Stopped automatically exiting the truck after crafting repellent (reversing the `0.3.1` behavior to prevent random
+  repellents from failing to spawn).
+- Improved evidence perception visibility checks and ramp-up clarity, and refined ghost freezing-temperature targeting.
+
+**Visuals & Lighting:**
+
+- Added asset upscaling support (`xbrzscale`) and new Video Settings (`ResolutionFactor` and CPU-saving presets).
+- Added hybrid scattered beam lighting, flashlight reflections on walls and fog of war, colored lights, and dynamic
+  exposure/tonemapping improvements.
+- Fixed double-tonemapping artifacts on bright lights, ghost alpha flickering, ghost colors during hunts, and stair
+  visibility bleed between floors.
+
+**Audio:**
+
+- Migrated the audio engine to `firewheel` + `bevy_seedling` with per-frame spatial audio updates, spatial dampening,
+  and distance-based convolution reverb.
+- Increased the WASM audio buffer size to eliminate audio crackling in browsers.
+- Added `--mute` CLI option and updated ambient audio calculations for spectating players.
+
+**UI/UX Enhancements:**
+
+- Added new mouse interactions and feedback for evidence and gear UI interactions.
+- Added cooldowns to truck hold-to-activate buttons and fixed accidental auto-re-pushing.
+- Added smooth mission-end fade overlays and cinematic handling.
+- Improved Join Room UI, hub error reporting, and lobby Start Mission button visibility.
+- Improved WASM UI scaling and fixed scrollbars not following visible items.
+
+**Performance:**
+
+- Optimized map lighting, temperature field propagation, miasma simulation, repellent flask updates, asset loading, and
+  network bandwidth/LAN read latency.
+
+**Other:**
+
+- Upgraded Bevy from `0.16` to `0.18` and `tiled` to `0.15`.
+- Major modular crate architecture overhaul splitting legacy `uncore`/`unstd` crates into tiered domain `-core`,
+  `-plugin`, `-logic`, and `-presentation` crates.
+- Migrated ghost radio phrasebooks from YAML to RON.
+- Added rolling alpha release workflow, matrix release builds, dedicated server packaging, and Flatpak release
+  documentation.
+
+**Fixes:**
+
+- Fixed flashlight overheat sound spam (B23), added audio pileup monitoring, and fixed spatial audio overlap and Spirit
+  Box rapid-fire sound spam.
+- Fixed repellent dealing different DPS depending on framerate (now FPS-independent).
+- Fixed repellent failing to replace correctly (B16), failing to activate / disappearing on drop, and sharing charges
+  incorrectly in multiplayer.
+- Fixed players losing their gear when a partner died.
+- Fixed furniture grab/drop, grabbing another player's gear, and deployed ground gear visibility.
+- Fixed recorder readings, thermometer out-of-bounds temperature lookups, and duplicate `GhostGuess` state.
+- Fixed walkie-talkie subtitles getting stuck on screen, interrupted walkie events not retrying, and evidence systems
+  spamming errors during the mission-end cinematic.
+- Fixed truck hand loading order, gear status text visibility toggle, and inventory "next item" display.
+- Fixed wall lighting / visibility overlap and double-despawning of main menu music under `--mute`.
+- Fixed deposit refund logic, no-action mission grade evaluation, and single-player mission join/end regressions.
+- Fixed WASM build/runtime issues (map entity positioning, time/randomness, HTTP requests, warnings).
+
 ### Version 0.3.1 - 2025-07-10
 
 **Mouse Aiming:**
