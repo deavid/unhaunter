@@ -11,7 +11,7 @@
 - Added "Play Online" flow with room codenames, lobby leadership, reactive main menu connection status, and
   protocol-hash version checks so clients know when an update is available or required.
 - Added the dedicated server ecosystem (`unhaunter_dedicated`, `unhub` matchmaking/room directory, and `unprocman`
-  on-demand server manager) with Ansible + Caddy hosting support (`HOSTING.md`).
+  on-demand server manager) with Ansible + Caddy (`conf.d/hub.caddy`, `bootstrap_caddy`) hosting support (`HOSTING.md`).
 - Added deterministic player names and callsigns, colored player name labels with shadow effects and line-of-sight
   visibility gating, persistent `installation_id` reconnection support, UUID conflict detection, and player AFK
   tracking.
@@ -25,6 +25,14 @@
 
 - **Ghost Interaction System:** Ghosts now have personalities and actively interact with environmental objects, doors,
   and breakers, complete with new particle and audio effects.
+- **Miasma Interactions & Asphyxia:** Ghosts now emit and disturb miasma (intensifying during hunts) and miasma flows
+  between floors via stairs; prolonged exposure to dense miasma causes cascading asphyxia, slowing movement, suppressing
+  passive health recovery, and draining sanity.
+- **Miasma Counterplay:** Burning sage now produces clearing smoke and flashlight beams push back and evaporate miasma
+  (with heatsink-based flashlight overheat tuning).
+- **Ghost Behavior & Difficulty Tuning:** Ghosts are mildly drawn toward nearby players (reduced while hiding), shift
+  rage tendencies over slower mood cycles, and feature higher speeds, aggression, and hunt durations across
+  difficulties.
 - **Fusebox Mechanic:** Added interactive fuseboxes across campaign maps (`stage1a`–`stage5c`).
 - **Lighting & Torch Mechanics:** Added red light charge mechanics affecting ghost behavior, and made haunted objects
   retain a glow after being illuminated by special torches.
@@ -39,11 +47,15 @@
   exposure/tonemapping improvements.
 - Fixed double-tonemapping artifacts on bright lights, ghost alpha flickering, ghost colors during hunts, and stair
   visibility bleed between floors.
+- Added a greyscale desaturation vignette overlay reflecting player asphyxia, and made ghost color/alpha shifts respond
+  faster.
 
 **Audio:**
 
 - Migrated the audio engine to `firewheel` + `bevy_seedling` with per-frame spatial audio updates, spatial dampening,
   and distance-based convolution reverb.
+- Moved multiplayer ghost, interactable, gear pickup/drop, and truck audio to server-authoritative ephemeral messaging
+  (`LocalAudioEmitter` for local gear cues), with updated spatial audio pool sizing and pileup/spam thresholds.
 - Increased the WASM audio buffer size to eliminate audio crackling in browsers.
 - Added `--mute` CLI option and updated ambient audio calculations for spectating players.
 
@@ -71,8 +83,8 @@
 
 **Fixes:**
 
-- Fixed flashlight overheat sound spam (B23), added audio pileup monitoring, and fixed spatial audio overlap and Spirit
-  Box rapid-fire sound spam.
+- Fixed flashlight overheat sound spam (B23), added audio pileup monitoring, and fixed spatial audio overlap, Spirit Box
+  rapid-fire sound spam, and multiplayer audio duplication across repeated ghost and interactable triggers.
 - Fixed repellent dealing different DPS depending on framerate (now FPS-independent).
 - Fixed repellent failing to replace correctly (B16), failing to activate / disappearing on drop, and sharing charges
   incorrectly in multiplayer.
