@@ -14,8 +14,8 @@ workspace = true
 bevy = { workspace = true }
 bevy_replicon = { workspace = true }
 bevy_replicon_renet2 = { workspace = true }
-bevy_renet2 = { workspace = true }
-renet2_netcode = { workspace = true }
+bevy_renet2 = { workspace = true, features = ["memory_transport"] }
+renet2_netcode = { workspace = true, features = ["memory_transport"] }
 serde_json = { workspace = true }
 crossbeam-channel = { workspace = true }
 unhub-client = { workspace = true }

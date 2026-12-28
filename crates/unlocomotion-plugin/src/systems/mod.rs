@@ -12,7 +12,6 @@ use uninput_core::components::PlayerInput;
 use uninput_core::resources::MouseVisibility;
 use uninteraction_core::events::InteractionExecutionType;
 use uninteraction_core::events::InteractionRequestMessage;
-use uninteraction_core::interaction::ExecuteInteractionEvent;
 use unlocomotion_core::animation::{AnimationTimer, CharacterAnimation};
 use unlocomotion_core::components::PlayerLocomotionState;
 use unnavigation_core::collision_handler::CollisionHandler;
@@ -56,10 +55,8 @@ pub(crate) fn dispatch_interact_intent(
         ),
         Without<PlayerSprite>,
     >,
-    mut ev_interaction: MessageWriter<ExecuteInteractionEvent>,
     mut ev_interaction_req: MessageWriter<InteractionRequestMessage>,
     mut ev_npc: Option<MessageWriter<NpcHelpEvent>>,
-    authority: Option<Res<unreplicon_core::resources::AuthorityRole>>,
 ) {
     for (player_entity, pos, mut player_input, hiding, in_truck, spectating) in players.iter_mut() {
         if in_truck.is_some() || hiding.is_some() || spectating.is_some() {
@@ -100,19 +97,11 @@ pub(crate) fn dispatch_interact_intent(
                     } else {
                         let bpos = item_pos.to_board_position();
                         let bpos_arr = [bpos.x as i32, bpos.y as i32, bpos.z as i32];
-                        if authority.is_some() {
-                            ev_interaction.write(ExecuteInteractionEvent {
-                                entity,
-                                ietype: InteractionExecutionType::ChangeState,
-                                force_tuid: None,
-                            });
-                        } else {
-                            ev_interaction_req.write(InteractionRequestMessage {
-                                position: bpos_arr,
-                                ietype: InteractionExecutionType::ChangeState,
-                                force_tuid: None,
-                            });
-                        }
+                        ev_interaction_req.write(InteractionRequestMessage {
+                            position: bpos_arr,
+                            ietype: InteractionExecutionType::ChangeState,
+                            force_tuid: None,
+                        });
                     }
                 }
             }

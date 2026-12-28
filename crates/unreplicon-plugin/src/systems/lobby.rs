@@ -19,7 +19,6 @@ use unreplicon_core::messages::{
     RequestSelectDifficulty, RequestSelectMap, RequestStartMission,
 };
 use unreplicon_core::ownership::{Owner, OwnerId};
-use unreplicon_core::resources::LobbyPresenceRole;
 use unreplicon_core::resources::{AuthorityRole, DisconnectRequest, LocalPlayerRole};
 use unreplicon_core::resources::{ClientUuidMap, CurrentMapSeed, HostGone, LocalPlayer};
 use unspatial_core::position::Position;
@@ -86,17 +85,10 @@ pub(super) fn app_setup(app: &mut App) {
     );
 
     // Server-side lobby lifecycle.
-    // Guard: AuthorityRole AND LobbyPresenceRole.
-    // - Dedicated server: AuthorityRole + LobbyPresenceRole (no LocalPlayerRole) — spawns on startup.
-    // - PeerHost: AuthorityRole + LocalPlayerRole + LobbyPresenceRole — spawns when in Lobby.
-    // - Standalone offline player: AuthorityRole + LocalPlayerRole, NO LobbyPresenceRole — must NOT
-    //   spawn a LobbyInfo; they may transition to a pure client via Hub UI and the stale entity
-    //   would then coexist with the replicated one from the server, breaking q_lobby.single().
+    // Spawn the authoritative LobbyInfo on every server (Dedicated, PeerHost thread, or solo EmbeddedServer).
     app.add_systems(
         Update,
-        spawn_lobby_entity_if_missing
-            .run_if(resource_exists::<AuthorityRole>)
-            .run_if(resource_exists::<LobbyPresenceRole>),
+        spawn_lobby_entity_if_missing.run_if(resource_exists::<AuthorityRole>),
     );
     app.add_systems(
         OnEnter(UIContextState::Lobby),
@@ -109,7 +101,8 @@ pub(super) fn app_setup(app: &mut App) {
         set_server_state_ingame.run_if(resource_exists::<AuthorityRole>),
     );
 
-    // Server-side message handlers
+    // Server-side message handlers (chained so select_map/select_difficulty
+    // always apply before start_mission when sent in the same Ordered frame)
     app.add_systems(
         Update,
         (
@@ -118,12 +111,15 @@ pub(super) fn app_setup(app: &mut App) {
             handle_request_start_mission,
             handle_request_end_mission,
         )
+            .chain()
             .run_if(resource_exists::<AuthorityRole>),
     );
 
     app.add_systems(
         Update,
-        process_auto_join.run_if(in_state(UIContextState::Lobby)),
+        process_auto_join
+            .run_if(resource_exists::<LocalPlayerRole>)
+            .run_if(in_state(UIContextState::Lobby).or(in_state(UIContextState::MissionLoading))),
     );
 }
 
@@ -132,6 +128,7 @@ fn process_auto_join(
     q_server_phase: Query<&ServerGamePhase>,
     mut ev_load: MessageWriter<LoadLevelEvent>,
     mut ev_join: MessageWriter<RequestJoinMission>,
+    ui_state: Res<State<UIContextState>>,
     mut next_ui_state: ResMut<NextState<UIContextState>>,
     sim_state: Res<State<SimulationState>>,
     auto_join_armed: Option<ResMut<unreplicon_core::resources::MissionAutoJoinArmed>>,
@@ -157,6 +154,8 @@ fn process_auto_join(
             .iter()
             .any(|phase| *phase == ServerGamePhase::InProgress);
 
+    let in_mission_loading = *ui_state.get() == UIContextState::MissionLoading;
+
     if !armed.0 {
         if !is_ready {
             armed.0 = true;
@@ -170,11 +169,14 @@ fn process_auto_join(
     }
 
     if is_ready {
-        // Tick the 1-second delay before actually joining.
-        let remaining = auto_join_delay.0.get_or_insert(1.0);
-        *remaining -= time.delta_secs();
-        if *remaining > 0.0 {
-            return;
+        // In Lobby, tick the 1-second synchronized countdown before joining.
+        // In Solo MissionLoading, join immediately with zero extra delay.
+        if !in_mission_loading {
+            let remaining = auto_join_delay.0.get_or_insert(1.0);
+            *remaining -= time.delta_secs();
+            if *remaining > 0.0 {
+                return;
+            }
         }
         // Timer elapsed — fire the join.
         armed.0 = false;
@@ -192,7 +194,9 @@ fn process_auto_join(
         ev_load.write(LoadLevelEvent {
             map_filepath: mission.map_path.clone(),
         });
-        next_ui_state.set(UIContextState::MissionLoading);
+        if !in_mission_loading {
+            next_ui_state.set(UIContextState::MissionLoading);
+        }
     }
 }
 
@@ -231,18 +235,15 @@ fn resolve_mission_difficulty(
 
 /// Helper to get UUID for a Replicon ClientId
 fn client_uuid(client_id: ClientId, uuid_map: &Res<ClientUuidMap>) -> Option<Uuid> {
-    let owner_id = match client_id {
-        ClientId::Server => OwnerId::Server,
-        ClientId::Client(e) => OwnerId::Client(e),
-    };
+    let owner_id = to_owner_id(client_id);
     uuid_map.0.get(&owner_id).copied()
 }
 
 /// Helper: convert Replicon ClientId to OwnerId.
 fn to_owner_id(client_id: ClientId) -> OwnerId {
     match client_id {
-        ClientId::Server => OwnerId::Server,
         ClientId::Client(e) => OwnerId::Client(e),
+        ClientId::Server => unreachable!("Two-World topology has no ClientId::Server players"),
     }
 }
 
@@ -286,34 +287,12 @@ fn auto_start_headless_lobby(
 
 /// Spawn the authoritative lobby-state entity if it's missing.
 fn spawn_lobby_entity_if_missing(
-    q_lobby: Query<(), With<LobbyInfo>>,
+    q_lobby: Query<&LobbyInfo>,
     mut commands: Commands,
-    local_player: Option<Res<LocalPlayerRole>>,
-    local_player_res: Option<Res<LocalPlayer>>,
-    mut uuid_map: ResMut<ClientUuidMap>,
     current_difficulty: Res<CurrentDifficulty>,
 ) {
     if !q_lobby.is_empty() {
         return;
-    }
-
-    // First-time spawn.
-    let mut players = Vec::new();
-    let mut leader_uuid = None;
-
-    if local_player.is_some()
-        && let Some(lp) = local_player_res
-    {
-        let uuid = lp.uuid;
-        players.push(LobbyPlayerInfo {
-            player_uuid: uuid,
-            current_socket: None, // Local host player
-            tint_color_index: 0,
-            connected: true,
-            nickname: Some(unreplicon_core::identity::generate_deterministic_name(uuid)),
-        });
-        leader_uuid = Some(uuid);
-        uuid_map.0.insert(OwnerId::Server, uuid);
     }
 
     let selected_difficulty = "standard-challenge".to_string();
@@ -323,22 +302,22 @@ fn spawn_lobby_entity_if_missing(
         &selected_difficulty,
     ) {
         info!(
-            "AUTHORITY_LOBBY_BOOTSTRAP_DIFFICULTY_STATE: selected_difficulty={:?} authoritative_current_difficulty={:?} leader={:?}",
-            lobby_difficulty, current_difficulty.0, leader_uuid
+            "AUTHORITY_LOBBY_BOOTSTRAP_DIFFICULTY_STATE: selected_difficulty={:?} authoritative_current_difficulty={:?} leader=None",
+            lobby_difficulty, current_difficulty.0
         );
     }
 
     commands.spawn((
         Replicated,
         LobbyInfo {
-            players,
+            players: Vec::new(),
             selected_map: None,
             selected_difficulty: selected_difficulty.clone(),
-            leader_uuid,
+            leader_uuid: None,
         },
         ServerGamePhase::Lobby,
     ));
-    info!("Lobby entity spawned (leader={:?})", leader_uuid);
+    info!("Lobby entity spawned (awaiting first client connect)");
 }
 
 /// Reset the authoritative lobby-state entity when the server re-enters Lobby.
@@ -678,10 +657,13 @@ fn handle_request_select_difficulty(
 fn handle_request_start_mission(
     mut reader: MessageReader<FromClient<RequestStartMission>>,
     q_lobby: Query<&LobbyInfo>,
+    q_old_selected: Query<Entity, With<SelectedMission>>,
     uuid_map: Res<ClientUuidMap>,
     mut ev_load: MessageWriter<LoadLevelEvent>,
     mut commands: Commands,
     mut next_app_state: ResMut<NextState<UIContextState>>,
+    sim_state: Res<State<SimulationState>>,
+    mut next_sim_state: ResMut<NextState<SimulationState>>,
     mut current_difficulty: ResMut<CurrentDifficulty>,
     maps: Res<Maps>,
 ) {
@@ -701,6 +683,15 @@ fn handle_request_start_mission(
                 warn!("RequestStartMission but no map selected; ignored");
                 continue;
             };
+            // Watchpoint #6: if a previous mission is still in TearingDown,
+            // force-finalize teardown so fast mission restarts never collide.
+            if *sim_state.get() == SimulationState::TearingDown {
+                warn!("RequestStartMission arrived during TearingDown — forcing transition to Unloaded");
+                next_sim_state.set(SimulationState::Unloaded);
+            }
+            for old_sel in q_old_selected.iter() {
+                commands.entity(old_sel).despawn();
+            }
             let previous_current_difficulty = current_difficulty.0;
             let Some(selected_difficulty) =
                 resolve_mission_difficulty(map_filepath, &lobby.selected_difficulty, &maps)
@@ -752,6 +743,7 @@ fn handle_request_start_mission(
 }
 
 fn handle_request_end_mission(
+    mut commands: Commands,
     mut reader: MessageReader<FromClient<RequestEndMission>>,
     q_lobby: Query<&LobbyInfo>,
     q_van_entry: Query<&Position, With<VanEntryPoint>>,
@@ -782,6 +774,14 @@ fn handle_request_end_mission(
                 "RequestEndMission {:?} accepted from sender {:?}",
                 msg.message.reason, sender_uuid
             );
+            match msg.message.reason {
+                MissionEndReason::LeaderAborted => {
+                    commands.insert_resource(crate::systems::ghost::MissionAbortedByLeader);
+                }
+                MissionEndReason::TruckExitInitiated => {
+                    commands.remove_resource::<crate::systems::ghost::MissionAbortedByLeader>();
+                }
+            }
             let position = q_van_entry.iter().next().map(|p| [p.x, p.y, p.z]);
             ev_replicated_sound.write(ToClients {
                 mode: SendMode::Broadcast,

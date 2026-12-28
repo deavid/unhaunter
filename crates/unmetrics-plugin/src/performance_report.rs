@@ -5,7 +5,7 @@ use bevy::prelude::*;
 use uncommon_states_core::UIContextState;
 use uninput_core::states::InGameUiState;
 use unmission_core::types::SimulationState;
-use unreplicon_core::resources::{AuthorityRole, LobbyPresenceRole, LocalPlayerRole};
+use unreplicon_core::resources::{AuthorityRole, LocalPlayerRole};
 
 pub fn report_performance(
     time: Res<Time>,
@@ -16,7 +16,6 @@ pub fn report_performance(
     simulation_state: Res<State<SimulationState>>,
     authority: Option<Res<AuthorityRole>>,
     local_player: Option<Res<LocalPlayerRole>>,
-    lobby_presence: Option<Res<LobbyPresenceRole>>,
 ) {
     if timer.0.tick(time.delta()).just_finished() {
         let mut system_times: Vec<(&str, f64, String)> = Vec::new();
@@ -47,13 +46,12 @@ pub fn report_performance(
         const MAX_TIME: f64 = 1000.0 / 60.0;
         debug!("systems: {:.2}%", total_systems_time / MAX_TIME * 100.0);
         debug!(
-            "App State: {:?} - Game State: {:?} - Simulation: {:?} - AuthorityRole={} LocalPlayerRole={} LobbyPresenceRole={}",
+            "App State: {:?} - Game State: {:?} - Simulation: {:?} - AuthorityRole={} LocalPlayerRole={}",
             app_state,
             game_state,
             simulation_state.get(),
             authority.is_some(),
             local_player.is_some(),
-            lobby_presence.is_some(),
         );
     }
 }

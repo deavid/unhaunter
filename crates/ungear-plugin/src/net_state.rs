@@ -11,9 +11,6 @@ use undifficulty_core::current_difficulty::CurrentDifficulty;
 use ungear_core::components::deployedgear::DeployedGear;
 use ungear_core::components::playergear::{HeldObject, PlayerGear};
 use ungear_core::difficulty_ext::DifficultyGearExt;
-use ungear_core::events::{
-    RequestEquipGearFromVan, RequestUnequipHand, RequestUnequipInventorySlot,
-};
 use ungear_core::messages::{
     ExportPlayerGearMessage, PlayerGearAudioMessage, TruckLoadoutAction, TruckLoadoutMessage,
 };
@@ -22,28 +19,27 @@ use ungear_core::types::gear::equipment::{EquipmentPosition, Hand};
 use ungear_core::types::gear::kind::GearKind;
 use ungearitems_core::events::RequestCraftRepellent;
 use unmission_core::types::SimulationState;
-use unplayer_core::components::{MainPlayer, PlayerDisconnected, PlayerSprite};
+use unplayer_core::components::{PlayerDisconnected, PlayerSprite};
 use unreplicon_core::components::{NetworkEntityReady, SimulationAuthorized};
 use unreplicon_core::events::{PlayerNetworkDisconnected, PlayerNetworkReconnected};
 use unreplicon_core::messages::{RequestDrop, RequestGrab};
 use unreplicon_core::network_id::NetworkId;
 use unreplicon_core::ownership::{LocallyOwned, Owner, OwnerId};
-use unreplicon_core::resources::{AuthorityRole, LocalPlayerRole, is_pure_client};
+use unreplicon_core::resources::{AuthorityRole, LocalPlayerRole};
 use unspatial_core::direction::Direction;
 use unspatial_core::position::Position;
 use untruck_core::components::in_truck::InTruck;
 
 fn from_owner_id(owner_id: OwnerId) -> ClientId {
     match owner_id {
-        OwnerId::Server => ClientId::Server,
         OwnerId::Client(e) => ClientId::Client(e),
     }
 }
 
 fn to_owner_id(client_id: ClientId) -> OwnerId {
     match client_id {
-        ClientId::Server => OwnerId::Server,
         ClientId::Client(e) => OwnerId::Client(e),
+        ClientId::Server => unreachable!("Two-World topology has no ClientId::Server players"),
     }
 }
 
@@ -573,10 +569,8 @@ fn reconcile_gear_on_reconnect(
         let mut player_cmd = commands.entity(player_entity);
         player_cmd
             .insert(Owner(msg.new_owner_id))
-            .remove::<unreplicon_core::components::OwnershipSentMarker>();
-        if msg.new_owner_id != OwnerId::Server {
-            player_cmd.remove::<LocallyOwned>();
-        }
+            .remove::<unreplicon_core::components::OwnershipSentMarker>()
+            .remove::<LocallyOwned>();
 
         for gear_entity in gear
             .left_hand
@@ -584,11 +578,10 @@ fn reconcile_gear_on_reconnect(
             .chain(gear.right_hand)
             .chain(gear.inventory.iter().copied())
         {
-            let mut gear_cmd = commands.entity(gear_entity);
-            gear_cmd.insert(Owner(msg.new_owner_id));
-            if msg.new_owner_id != OwnerId::Server {
-                gear_cmd.remove::<LocallyOwned>();
-            }
+            commands
+                .entity(gear_entity)
+                .insert(Owner(msg.new_owner_id))
+                .remove::<LocallyOwned>();
         }
     }
 }
@@ -686,86 +679,6 @@ pub(crate) fn hydrate_player_gear(
             entity,
             gear_owner_id
         );
-    }
-}
-
-/// Authority-side handler for truck loadout intent messages emitted by `untruck-plugin`.
-///
-/// Handles `RequestEquipGearFromVan`, `RequestUnequipHand`, and `RequestUnequipInventorySlot`
-/// for the local (authority) player. Join-client loadout requests are handled by the
-/// replicated `TruckLoadoutMessage` handler in this crate as well.
-pub(crate) fn handle_truck_loadout_request(
-    mut ev_equip_van: MessageReader<RequestEquipGearFromVan>,
-    mut ev_unequip_hand: MessageReader<RequestUnequipHand>,
-    mut ev_unequip_slot: MessageReader<RequestUnequipInventorySlot>,
-    mut q_gear: Query<&mut PlayerGear, With<MainPlayer>>,
-    gear_registry: Res<GearSpawnerRegistry>,
-    mut commands: Commands,
-) {
-    let Ok(mut p_gear) = q_gear.single_mut() else {
-        // No local MainPlayer: dedicated server mode or pre-spawn. Consume and discard events.
-        for _ in ev_equip_van.read() {}
-        for _ in ev_unequip_hand.read() {}
-        for _ in ev_unequip_slot.read() {}
-        return;
-    };
-
-    for ev in ev_equip_van.read() {
-        let has_space =
-            p_gear.left_hand.is_none() || p_gear.right_hand.is_none() || p_gear.inventory.len() < 2;
-        if !has_space {
-            warn!(
-                "handle_truck_loadout_request: RequestEquipGearFromVan({:?}) but inventory is full",
-                ev.kind
-            );
-            continue;
-        }
-        let entity = gear_registry.spawn(&mut commands, ev.kind);
-        let rng_val = random_seed::heavy_rng_seed();
-        let net_id = NetworkId(rng_val.max(1000));
-        commands.entity(entity).insert((
-            net_id,
-            Replicated,
-            Owner(OwnerId::Server),
-            LocallyOwned,
-            SimulationAuthorized,
-        ));
-
-        if p_gear.left_hand.is_none() {
-            p_gear.left_hand = Some(entity);
-        } else if p_gear.right_hand.is_none() {
-            p_gear.right_hand = Some(entity);
-        } else {
-            p_gear.inventory.push(entity);
-        }
-    }
-
-    for ev in ev_unequip_hand.read() {
-        let entity = match ev.hand {
-            Hand::Left => p_gear.left_hand.take(),
-            Hand::Right => p_gear.right_hand.take(),
-        };
-        if let Some(e) = entity {
-            commands.entity(e).despawn();
-        } else {
-            warn!(
-                "handle_truck_loadout_request: RequestUnequipHand({:?}) but slot is already empty",
-                ev.hand
-            );
-        }
-    }
-
-    for ev in ev_unequip_slot.read() {
-        if ev.idx >= p_gear.inventory.len() {
-            warn!(
-                "handle_truck_loadout_request: RequestUnequipInventorySlot({}) out of bounds (len={})",
-                ev.idx,
-                p_gear.inventory.len()
-            );
-            continue;
-        }
-        let e = p_gear.inventory.remove(ev.idx);
-        commands.entity(e).despawn();
     }
 }
 
@@ -885,7 +798,7 @@ pub(crate) fn app_setup(app: &mut App) {
     app.add_systems(
         Update,
         hydrate_gear_system
-            .run_if(is_pure_client)
+            .run_if(resource_exists::<LocalPlayerRole>)
             .run_if(in_state(UIContextState::InGame)),
     );
     app.add_systems(
@@ -902,21 +815,15 @@ pub(crate) fn app_setup(app: &mut App) {
     );
     app.add_systems(
         Update,
-        handle_truck_loadout_request
-            .run_if(resource_exists::<AuthorityRole>)
-            .run_if(in_state(UIContextState::InGame)),
-    );
-    app.add_systems(
-        Update,
         (propagate_gear_ownership, cleanup_gear_ownership)
             .run_if(in_state(UIContextState::InGame))
-            .run_if(is_pure_client),
+            .run_if(resource_exists::<LocalPlayerRole>),
     );
     app.add_systems(
         Update,
         reconcile_gear_equipment_positions
             .run_if(in_state(UIContextState::InGame))
-            .run_if(is_pure_client),
+            .run_if(resource_exists::<LocalPlayerRole>),
     );
     app.add_systems(
         OnEnter(SimulationState::TearingDown),
@@ -934,9 +841,11 @@ mod tests {
         app.add_message::<PlayerNetworkReconnected>();
         app.add_systems(Update, reconcile_gear_on_reconnect);
 
-        let left_gear = app.world_mut().spawn((Owner(OwnerId::Server), LocallyOwned)).id();
-        let right_gear = app.world_mut().spawn((Owner(OwnerId::Server), LocallyOwned)).id();
-        let inv_gear = app.world_mut().spawn((Owner(OwnerId::Server), LocallyOwned)).id();
+        let old_client = app.world_mut().spawn_empty().id();
+        let old_owner = OwnerId::Client(old_client);
+        let left_gear = app.world_mut().spawn((Owner(old_owner), LocallyOwned)).id();
+        let right_gear = app.world_mut().spawn((Owner(old_owner), LocallyOwned)).id();
+        let inv_gear = app.world_mut().spawn((Owner(old_owner), LocallyOwned)).id();
 
         let sprite = PlayerSprite::new(Default::default(), NetworkId(1));
         let player_uuid = sprite.id;
@@ -950,7 +859,7 @@ mod tests {
                     inventory: vec![inv_gear],
                     ..default()
                 },
-                Owner(OwnerId::Server),
+                Owner(old_owner),
                 LocallyOwned,
                 unreplicon_core::components::OwnershipSentMarker,
             ))

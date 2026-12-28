@@ -59,7 +59,7 @@ fn main() {
             ticket: None,
         }
     } else {
-        unhaunter::app_args::CliNetMode::Offline
+        unhaunter::app_args::CliNetMode::Solo
     };
 
     if let Some(diff_str) = args
@@ -81,6 +81,7 @@ fn main() {
         net_mode,
         installation_id_file: args.installation_id_file,
         dedicated: false,
+        embedded: false,
         procman_channel: None,
         hub_url: args.hub_url,
     });

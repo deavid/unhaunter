@@ -134,7 +134,6 @@ fn sage_smoke_system(
         (Without<GhostSprite>, With<SageSmokeParticle>),
     >,
     ghosts: Query<(&GhostSprite, &Position)>,
-    authority: Option<Res<unreplicon_core::resources::AuthorityRole>>,
     mut ev_sage_hit: MessageWriter<ungearitems_core::events::SageHitNetMessage>,
 ) {
     let measure = metrics::SAGE_SMOKE.time_measure();
@@ -180,10 +179,8 @@ fn sage_smoke_system(
                 let calm = 10.0 * dt * a / (1.0 + dist);
                 let rage_reduction = 30.0 * dt * a / (1.0 + dist);
 
-                if authority.is_none() {
-                    cumulative_calm += calm;
-                    cumulative_rage_reduction += rage_reduction;
-                }
+                cumulative_calm += calm;
+                cumulative_rage_reduction += rage_reduction;
             }
         }
 

@@ -2,14 +2,13 @@
 use std::net::UdpSocket;
 use std::net::{SocketAddr, ToSocketAddrs};
 
-use crate::resources::TransportConfig;
+use crate::resources::{PendingMemoryClientSocket, PendingMemoryServerSocket, TransportConfig};
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use bevy::prelude::*;
 use bevy_renet2::netcode::{ClientAuthentication, NetcodeClientTransport};
+use bevy_renet2::netcode::{NetcodeServerTransport, ServerAuthentication, ServerSetupConfig};
 #[cfg(not(target_arch = "wasm32"))]
-use bevy_renet2::netcode::{
-    NativeSocket, NetcodeServerTransport, ServerAuthentication, ServerSetupConfig,
-};
+use bevy_renet2::netcode::NativeSocket;
 use bevy_renet2::prelude::{RenetClient, RenetServer};
 use bevy_replicon::prelude::{ClientTriggerExt, ProtocolHash, RepliconChannels};
 use bevy_replicon_renet2::RenetChannelsExt;
@@ -20,7 +19,8 @@ use unhub_client::tickets::{ConnectionTicket, encode_ticket};
 use unprofile_core::profile::RuntimeInstallationId;
 use unreplicon_core::messages::ConnectionTicketMessage;
 use unreplicon_core::resources::{
-    AuthorityRole, DisconnectRequest, HostGone, LobbyPresenceRole, RoomIdentification,
+    AuthorityRole, ClientConnectionMode, DisconnectRequest, HostGone, RoomIdentification,
+    SessionOrigin,
 };
 
 /// Current wall-clock time since Unix epoch (WASM-safe via `web-time`).
@@ -41,10 +41,7 @@ const MAX_CLIENTS: usize = 12;
 pub(super) fn app_setup(app: &mut App) {
     let condition = (resource_exists::<RuntimeInstallationId>.or(resource_exists::<AuthorityRole>))
         .and(not(resource_exists::<NetcodeClientTransport>))
-        .and(|config: Res<TransportConfig>| !matches!(*config, TransportConfig::Offline));
-
-    #[cfg(not(target_arch = "wasm32"))]
-    let condition = condition.and(not(resource_exists::<NetcodeServerTransport>));
+        .and(not(resource_exists::<NetcodeServerTransport>));
 
     app.add_systems(Update, startup_transport_system.run_if(condition));
     app.add_systems(Update, monitor_renet_client_status);
@@ -68,7 +65,7 @@ fn handle_disconnect_request(
     ev.clear();
 
     warn!(
-        "DisconnectRequest received — tearing down client transport and resetting to offline authority"
+        "DisconnectRequest received — tearing down client transport and returning to solo EmbeddedServer"
     );
 
     if let Some(mut transport) = netcode_transport {
@@ -77,7 +74,10 @@ fn handle_disconnect_request(
 
     commands.remove_resource::<RenetClient>();
     commands.remove_resource::<NetcodeClientTransport>();
-    commands.insert_resource(TransportConfig::Offline);
+    commands.remove_resource::<PendingMemoryClientSocket>();
+    commands.insert_resource(TransportConfig::SoloMemory);
+    commands.insert_resource(SessionOrigin::Campaign);
+    commands.insert_resource(ClientConnectionMode::Solo);
 
     for entity in q_replicated.iter() {
         commands.entity(entity).despawn();
@@ -90,9 +90,6 @@ fn handle_disconnect_request(
     if let Some(ref mut hg) = host_gone {
         hg.0 = false;
     }
-
-    commands.remove_resource::<LobbyPresenceRole>();
-    commands.insert_resource(AuthorityRole);
 }
 
 fn handle_hub_connection_request(
@@ -100,6 +97,8 @@ fn handle_hub_connection_request(
     mut commands: Commands,
     channels: Res<RepliconChannels>,
     installation_id: Option<Res<RuntimeInstallationId>>,
+    netcode_transport: Option<ResMut<NetcodeClientTransport>>,
+    q_replicated: Query<Entity, With<bevy_replicon::prelude::Replicated>>,
 ) {
     let Some(req) = ev.read().last() else {
         return;
@@ -109,6 +108,19 @@ fn handle_hub_connection_request(
         "handle_hub_connection_request: attempting to connect to Hub room at {}",
         req.address
     );
+
+    // Watchpoint #5: tear down existing solo transport & despawn all stale
+    // replicated entities (especially local LobbyInfo) BEFORE connecting to the
+    // remote server so await_lobby_then_transition cannot fire early.
+    if let Some(mut old_transport) = netcode_transport {
+        old_transport.disconnect();
+    }
+    commands.remove_resource::<RenetClient>();
+    commands.remove_resource::<NetcodeClientTransport>();
+    commands.remove_resource::<PendingMemoryClientSocket>();
+    for entity in q_replicated.iter() {
+        commands.entity(entity).despawn();
+    }
 
     let current_time = current_unix_time();
 
@@ -265,31 +277,97 @@ fn handle_hub_connection_request(
         ticket: req.ticket.clone(),
         cert_hash: req.cert_hash.clone(),
     });
-    // Transition roles: we are now a pure client connected to a dedicated server.
-    commands.remove_resource::<AuthorityRole>();
-    commands.insert_resource(LobbyPresenceRole);
-    info!(
-        "handle_hub_connection_request: roles updated — AuthorityRole removed, LobbyPresenceRole inserted"
-    );
+    commands.insert_resource(SessionOrigin::MultiplayerLobby);
+    commands.insert_resource(ClientConnectionMode::RemoteJoin);
+    info!("handle_hub_connection_request: switched transport to remote Hub Join");
 }
 
 fn startup_transport_system(
     transport_config: Res<TransportConfig>,
     channels: Res<RepliconChannels>,
     installation_id: Option<Res<RuntimeInstallationId>>,
+    pending_mem_server: Option<Res<PendingMemoryServerSocket>>,
+    pending_mem_client: Option<Res<PendingMemoryClientSocket>>,
     mut commands: Commands,
 ) {
-    info!(
-        "startup_transport_system: initializing transport (config={:?})",
-        transport_config
-    );
     let current_time = current_unix_time();
 
     let connection_config =
         ConnectionConfig::from_channels(channels.server_configs(), channels.client_configs());
 
     match &*transport_config {
-        TransportConfig::Offline => {}
+        TransportConfig::MemoryServer => {
+            let Some(pending) = pending_mem_server else {
+                return;
+            };
+            let Some(mem_socket) = pending.take() else {
+                return;
+            };
+            let server_config = ServerSetupConfig {
+                current_time,
+                max_clients: 2,
+                protocol_id: PROTOCOL_ID,
+                socket_addresses: vec![vec![renet2_netcode::in_memory_server_addr()]],
+                authentication: ServerAuthentication::Unsecure,
+            };
+            let transport = match NetcodeServerTransport::new(server_config, mem_socket) {
+                Ok(t) => t,
+                Err(e) => {
+                    error!("Failed to create in-memory netcode server transport: {e}");
+                    return;
+                }
+            };
+            commands.insert_resource(RenetServer::new(connection_config));
+            commands.insert_resource(transport);
+            commands.remove_resource::<PendingMemoryServerSocket>();
+            info!("Replicon transport: embedded MemorySocketServer started (socket_id=0)");
+        }
+        TransportConfig::SoloMemory | TransportConfig::MemoryClient { .. } => {
+            let socket_id = match &*transport_config {
+                TransportConfig::SoloMemory => 0,
+                TransportConfig::MemoryClient { socket_id } => *socket_id,
+                _ => unreachable!(),
+            };
+            let Some(pending) = pending_mem_client else {
+                return;
+            };
+            let Some(installation_id) = installation_id else {
+                return;
+            };
+            let Some(mem_socket) = pending.take() else {
+                return;
+            };
+            let client_id = installation_id.0.as_u128() as u64;
+            let ticket = ConnectionTicket {
+                room_code: ":DIRECT".to_string(),
+                installation_id: installation_id.0,
+                player_uuid: installation_id.0,
+                exp: u64::MAX,
+            };
+            let user_data = Some(encode_ticket(&ticket, "").unwrap_or([0u8; 256]));
+            let authentication = ClientAuthentication::Unsecure {
+                protocol_id: PROTOCOL_ID,
+                client_id,
+                server_addr: renet2_netcode::in_memory_server_addr(),
+                user_data,
+                socket_id,
+            };
+            let transport = match NetcodeClientTransport::new(current_time, authentication, mem_socket) {
+                Ok(t) => t,
+                Err(e) => {
+                    error!("Failed to create in-memory netcode client transport: {e}");
+                    return;
+                }
+            };
+            // Watchpoint #2: new_memory_sockets(vec![1], encrypted=true, reliable=false)
+            // MUST be paired with has_reliable_socket=false.
+            commands.insert_resource(RenetClient::new(connection_config, false));
+            commands.insert_resource(transport);
+            commands.remove_resource::<PendingMemoryClientSocket>();
+            info!(
+                "Replicon transport: MemorySocketClient connecting (socket_id={socket_id}, client_id={client_id})"
+            );
+        }
         TransportConfig::PeerHost {
             port,
             bind_addresses,
@@ -332,11 +410,17 @@ fn startup_transport_system(
                     }
                 }
 
+                let mut socket_addresses = vec![native_public_addrs, wt_public_addrs, ws_public_addrs];
+                let maybe_mem_socket = pending_mem_server.as_ref().and_then(|p| p.take());
+                if maybe_mem_socket.is_some() {
+                    socket_addresses.push(vec![renet2_netcode::in_memory_server_addr()]);
+                }
+
                 let server_config = ServerSetupConfig {
                     current_time,
                     max_clients: MAX_CLIENTS,
                     protocol_id: PROTOCOL_ID,
-                    socket_addresses: vec![native_public_addrs, wt_public_addrs, ws_public_addrs],
+                    socket_addresses,
                     authentication: ServerAuthentication::Unsecure,
                 };
 
@@ -368,14 +452,18 @@ fn startup_transport_system(
                 let ws_socket =
                     renet2_netcode::WebSocketServer::new(ws_config, tokio_handle).unwrap();
 
-                let transport = NetcodeServerTransport::new_with_sockets(
-                    server_config,
-                    vec![
-                        bevy_renet2::netcode::BoxedSocket::new(native_socket),
-                        bevy_renet2::netcode::BoxedSocket::new(wt_socket),
-                        bevy_renet2::netcode::BoxedSocket::new(ws_socket),
-                    ],
-                );
+                let mut sockets = vec![
+                    bevy_renet2::netcode::BoxedSocket::new(native_socket),
+                    bevy_renet2::netcode::BoxedSocket::new(wt_socket),
+                    bevy_renet2::netcode::BoxedSocket::new(ws_socket),
+                ];
+                if let Some(mem_socket) = maybe_mem_socket {
+                    sockets.push(bevy_renet2::netcode::BoxedSocket::new(mem_socket));
+                    commands.remove_resource::<PendingMemoryServerSocket>();
+                    info!("Replicon transport: attached MemorySocketServer at socket_id=3");
+                }
+
+                let transport = NetcodeServerTransport::new_with_sockets(server_config, sockets);
 
                 // Store the generated hash so ProcMan can read it
                 let hash_hex = cert_hash
@@ -654,9 +742,11 @@ fn send_ticket_on_connection(
     let ticket_str = if let Some(t) = ticket {
         t
     } else {
-        warn!(
-            "Trying to Join but no ticket was found - one generic will be created but this is technically not correct"
-        );
+        if matches!(*transport_config, TransportConfig::Join { .. }) {
+            warn!(
+                "Trying to Join but no ticket was found - one generic will be created but this is technically not correct"
+            );
+        }
         let id = installation_id.as_ref().map(|i| i.0).unwrap_or_default();
         let ticket = ConnectionTicket {
             room_code: ":DIRECT".to_string(),

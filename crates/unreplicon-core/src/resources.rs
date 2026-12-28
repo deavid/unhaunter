@@ -12,16 +12,29 @@ pub struct AuthorityRole;
 #[derive(Resource, Debug, Default)]
 pub struct LocalPlayerRole;
 
-/// Inserted if this session is part of a multiplayer lobby flow
-/// (Client, Dedicated Server, or PeerHost — not Offline single-player).
-#[derive(Resource, Debug, Default)]
-pub struct LobbyPresenceRole;
+/// Tracks which UI flow originated the current session so mission exit,
+/// summary, and quit return to the right screen without abusing network roles.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SessionOrigin {
+    #[default]
+    Campaign,
+    CustomMission,
+    MultiplayerLobby,
+}
 
-pub fn is_pure_client(
-    local: Option<Res<LocalPlayerRole>>,
-    authority: Option<Res<AuthorityRole>>,
-) -> bool {
-    local.is_some() && authority.is_none()
+/// Marker resource inserted on an in-process solo `EmbeddedServer` world so it
+/// skips the 5-second multiplayer teardown grace period between missions.
+#[derive(Resource, Debug, Default, Clone, Copy)]
+pub struct SoloEmbeddedMode;
+
+/// Tracks what kind of server the local `ClientApp` is currently connected to,
+/// so `MainMenu` can show the right entry points without importing transport crates.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ClientConnectionMode {
+    #[default]
+    Solo,
+    PeerHost,
+    RemoteJoin,
 }
 
 /// Sent by the UI when the local player wants to disconnect from the current

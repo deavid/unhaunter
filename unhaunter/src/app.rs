@@ -83,7 +83,23 @@ use unprofile_plugin::plugin::UnhaunterProfilePlugin;
 use uncommon_states_core::{BootState, UIContextState};
 use unmission_core::types::SimulationState;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EmbeddedServerKind {
+    SoloLockstep,
+    #[cfg(not(target_arch = "wasm32"))]
+    PeerHostThread,
+}
+
 pub fn app_build(args: AppArgs) -> App {
+    app_build_inner(args, None, None, None)
+}
+
+pub(crate) fn app_build_inner(
+    args: AppArgs,
+    embedded_kind: Option<EmbeddedServerKind>,
+    pending_mem_server: Option<unreplicon_transport::resources::PendingMemoryServerSocket>,
+    pending_mem_client: Option<unreplicon_transport::resources::PendingMemoryClientSocket>,
+) -> App {
     let AppArgs {
         verbose,
         mute,
@@ -91,6 +107,7 @@ pub fn app_build(args: AppArgs) -> App {
         net_mode,
         installation_id_file,
         dedicated,
+        embedded,
         procman_channel,
         hub_url,
     } = args;
@@ -104,25 +121,45 @@ pub fn app_build(args: AppArgs) -> App {
     };
 
     if dedicated {
-        app.add_plugins((
-            MinimalPlugins
-                .set(ScheduleRunnerPlugin::run_loop(Duration::from_micros(
+        if embedded {
+            // Watchpoint #4: omit LogPlugin (double-init panic), disable TaskPoolPlugin
+            // (don't overwrite global ComputeTaskPool with 1 thread), and omit
+            // UnhaunterMetricsPlugin below (global DIAGNOSTIC_CHANNEL single consumer).
+            let minimal = MinimalPlugins.build().disable::<TaskPoolPlugin>();
+            let minimal = match embedded_kind {
+                Some(EmbeddedServerKind::SoloLockstep) => minimal.disable::<ScheduleRunnerPlugin>(),
+                _ => minimal.set(ScheduleRunnerPlugin::run_loop(Duration::from_micros(
                     1_000_000 / 60,
-                    // 1_000_000 / 10,
-                )))
-                .set(TaskPoolPlugin {
-                    task_pool_options: TaskPoolOptions::with_num_threads(1),
-                }),
-            bevy::log::LogPlugin {
-                level: bevy::log::Level::TRACE,
-                filter,
-                ..default()
-            },
-            asset_plugin,
-            bevy::diagnostic::DiagnosticsPlugin,
-            bevy::state::app::StatesPlugin,
-            bevy::transform::TransformPlugin,
-        ));
+                ))),
+            };
+            app.add_plugins((
+                minimal,
+                asset_plugin,
+                bevy::diagnostic::DiagnosticsPlugin,
+                bevy::state::app::StatesPlugin,
+                bevy::transform::TransformPlugin,
+            ));
+        } else {
+            app.add_plugins((
+                MinimalPlugins
+                    .set(ScheduleRunnerPlugin::run_loop(Duration::from_micros(
+                        1_000_000 / 60,
+                        // 1_000_000 / 10,
+                    )))
+                    .set(TaskPoolPlugin {
+                        task_pool_options: TaskPoolOptions::with_num_threads(1),
+                    }),
+                bevy::log::LogPlugin {
+                    level: bevy::log::Level::TRACE,
+                    filter,
+                    ..default()
+                },
+                asset_plugin,
+                bevy::diagnostic::DiagnosticsPlugin,
+                bevy::state::app::StatesPlugin,
+                bevy::transform::TransformPlugin,
+            ));
+        }
         // Force all continuous schedules to run systems one-by-one.
         // This reduces overhead on dedicated servers where threading is restricted.
         app.edit_schedule(First, |schedule| {
@@ -220,50 +257,121 @@ pub fn app_build(args: AppArgs) -> App {
             1.0 / 15.0,
         )));
 
+    if let Some(pending_server) = pending_mem_server {
+        app.insert_resource(pending_server);
+    }
+    if let Some(pending_client) = pending_mem_client {
+        app.insert_resource(pending_client);
+    }
+
+    // Two-World topology:
+    // - Dedicated / embedded server runs AuthorityRole only.
+    // - Every non-dedicated app runs LocalPlayerRole only, connecting over MemorySocket
+    //   (Solo lockstep EmbeddedServer or native PeerHost thread) or UDP/WT/WS (Join / Hub).
+    let (transport_config, session_origin, client_conn_mode) = if dedicated {
+        let tc = match net_mode.clone() {
+            crate::app_args::CliNetMode::Solo => {
+                unreplicon_transport::resources::TransportConfig::MemoryServer
+            }
+            crate::app_args::CliNetMode::PeerHost {
+                port,
+                bind_addresses,
+            } => unreplicon_transport::resources::TransportConfig::PeerHost {
+                port,
+                bind_addresses,
+            },
+            crate::app_args::CliNetMode::Join {
+                address, ticket, ..
+            } => unreplicon_transport::resources::TransportConfig::Join {
+                address,
+                ticket,
+                cert_hash: None,
+            },
+        };
+        (
+            tc,
+            unreplicon_transport::resources::SessionOrigin::MultiplayerLobby,
+            unreplicon_transport::resources::ClientConnectionMode::PeerHost,
+        )
+    } else {
+        let (tc, origin, conn_mode) = match net_mode.clone() {
+            crate::app_args::CliNetMode::Solo => (
+                unreplicon_transport::resources::TransportConfig::SoloMemory,
+                unreplicon_transport::resources::SessionOrigin::Campaign,
+                unreplicon_transport::resources::ClientConnectionMode::Solo,
+            ),
+            crate::app_args::CliNetMode::PeerHost {
+                port,
+                bind_addresses,
+            } => {
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let _ = (port, bind_addresses);
+                    panic!("PeerHost is not supported on WASM");
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let (server_sock, client_sock) =
+                        crate::embedded_server::create_memory_socket_pair();
+                    let guard = crate::embedded_server::spawn_peer_host_server(
+                        include_draft_maps,
+                        port,
+                        bind_addresses,
+                        procman_channel.clone(),
+                        server_sock,
+                    );
+                    app.insert_resource(guard);
+                    app.insert_resource(
+                        unreplicon_transport::resources::PendingMemoryClientSocket::new(
+                            client_sock,
+                        ),
+                    );
+                    (
+                        unreplicon_transport::resources::TransportConfig::MemoryClient {
+                            socket_id: 3,
+                        },
+                        unreplicon_transport::resources::SessionOrigin::MultiplayerLobby,
+                        unreplicon_transport::resources::ClientConnectionMode::PeerHost,
+                    )
+                }
+            }
+            crate::app_args::CliNetMode::Join { address, ticket } => (
+                unreplicon_transport::resources::TransportConfig::Join {
+                    address,
+                    ticket,
+                    cert_hash: None,
+                },
+                unreplicon_transport::resources::SessionOrigin::MultiplayerLobby,
+                unreplicon_transport::resources::ClientConnectionMode::RemoteJoin,
+            ),
+        };
+        (tc, origin, conn_mode)
+    };
+
+    app.insert_resource(session_origin);
+    app.insert_resource(client_conn_mode);
+
     // == CORE & FOUNDATION ==
     app.add_plugins((
         UnhaunterSettingsPlugin,
         UnhaunterDifficultyPlugin,
         UnhaunterBoardPlugin,
         UnrepliconPlugin {
-            role_config: unreplicon_plugin::systems::roles::RoleConfig {
-                dedicated,
-                intent: match &net_mode {
-                    crate::app_args::CliNetMode::Offline => {
-                        unreplicon_plugin::systems::roles::NetworkRoleIntent::Standalone
-                    }
-                    crate::app_args::CliNetMode::PeerHost { .. } => {
-                        unreplicon_plugin::systems::roles::NetworkRoleIntent::Host
-                    }
-                    crate::app_args::CliNetMode::Join { .. } => {
-                        unreplicon_plugin::systems::roles::NetworkRoleIntent::Client
-                    }
-                },
-            },
-            transport_config: match net_mode.clone() {
-                crate::app_args::CliNetMode::Offline => {
-                    unreplicon_transport::resources::TransportConfig::Offline
-                }
-                crate::app_args::CliNetMode::PeerHost {
-                    port,
-                    bind_addresses,
-                } => unreplicon_transport::resources::TransportConfig::PeerHost {
-                    port,
-                    bind_addresses,
-                },
-                crate::app_args::CliNetMode::Join { address, ticket } => {
-                    unreplicon_transport::resources::TransportConfig::Join {
-                        address,
-                        ticket,
-                        cert_hash: None,
-                    }
-                }
-            },
+            role_config: unreplicon_plugin::systems::roles::RoleConfig { dedicated },
+            transport_config,
             procman_config: unreplicon_transport::resources::ProcManConfig {
-                procman_channel: procman_channel.clone(),
-                port: match &net_mode {
-                    crate::app_args::CliNetMode::PeerHost { port, .. } => *port,
-                    _ => 0,
+                procman_channel: if dedicated {
+                    procman_channel.clone()
+                } else {
+                    None
+                },
+                port: if dedicated {
+                    match &net_mode {
+                        crate::app_args::CliNetMode::PeerHost { port, .. } => *port,
+                        _ => 0,
+                    }
+                } else {
+                    0
                 },
             },
         },
@@ -273,9 +381,26 @@ pub fn app_build(args: AppArgs) -> App {
         UnhaunterMissionPlugin,
         UnhaunterHubCorePlugin,
         UnhaunterSoundFieldPlugin,
-        UnhaunterMetricsPlugin,
         UnhaunterSummaryCorePlugin,
     ));
+
+    if !embedded {
+        app.add_plugins(UnhaunterMetricsPlugin);
+    }
+
+    if !dedicated {
+        app.insert_resource(crate::embedded_server::EmbeddedServerConfig { include_draft_maps });
+        app.add_plugins(crate::embedded_server::EmbeddedServerPlugin);
+        if matches!(net_mode, crate::app_args::CliNetMode::Solo) {
+            let (server_sock, client_sock) = crate::embedded_server::create_memory_socket_pair();
+            let server_app =
+                crate::embedded_server::build_embedded_solo_server(include_draft_maps, server_sock);
+            app.insert_non_send_resource(crate::embedded_server::EmbeddedServer(server_app));
+            app.insert_resource(
+                unreplicon_transport::resources::PendingMemoryClientSocket::new(client_sock),
+            );
+        }
+    }
 
     // == DOMAIN LOGIC (Part 1: Player & Movement) ==
     app.add_plugins((

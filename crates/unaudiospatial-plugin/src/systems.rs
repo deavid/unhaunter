@@ -478,7 +478,7 @@ pub(crate) fn attach_flat_audio(
             AudioCategory::Master => base_vol,
         };
 
-        commands.entity(entity).insert((
+        commands.entity(entity).try_insert((
             SamplePlayer::new(asset_server.load(&flat.sound_file)),
             sample_effects![VolumeNode {
                 volume: Volume::Linear(final_vol),

@@ -56,6 +56,7 @@ fn main() {
             net_mode,
             installation_id_file: args.installation_id_file,
             dedicated: true,
+            embedded: false,
             procman_channel: args.procman_channel,
             hub_url: args.hub_url,
         });
@@ -89,6 +90,7 @@ fn main() {
         net_mode,
         installation_id_file: args.installation_id_file,
         dedicated: true,
+        embedded: false,
         procman_channel: args.procman_channel,
         hub_url: args.hub_url,
     });

@@ -26,8 +26,11 @@ use uncommon_states_core::UIContextState;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use undifficulty_core::difficulty_settings::DifficultySettings;
 use unmaphub_core::states::MapHubState;
-use unmapload_core::events::loadlevel::LoadLevelEvent;
 use unmenu_core::assets::MenuAssets;
+use unreplicon_core::messages::{
+    RequestSelectDifficulty, RequestSelectMap, RequestStartMission,
+};
+use unreplicon_core::resources::{MissionAutoJoinArmed, SessionOrigin};
 use unmenu_core::colors as foundation_colors;
 use unmenu_core::colors;
 use unmenu_core::components::MenuMouseTracker;
@@ -103,6 +106,15 @@ fn cleanup_ui(
     }
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+struct MissionLaunchWriters<'w> {
+    select_difficulty: MessageWriter<'w, RequestSelectDifficulty>,
+    select_map: MessageWriter<'w, RequestSelectMap>,
+    start_mission: MessageWriter<'w, RequestStartMission>,
+    session_origin: ResMut<'w, SessionOrigin>,
+    auto_join_armed: ResMut<'w, MissionAutoJoinArmed>,
+}
+
 // System to handle mission selection clicks or keyboard confirmation (Enter/Escape)
 fn handle_selection_input(
     mut ev_menu_clicks: MessageReader<MenuItemClicked>,
@@ -113,7 +125,8 @@ fn handle_selection_input(
     ui_mapping: Res<UIMissionMapping>,
     mission_select_mode: Res<CurrentMissionSelectMode>,
     mut difficulty_resource: ResMut<CurrentDifficulty>,
-    mut ev_load_level: MessageWriter<LoadLevelEvent>,
+    mut launch: MissionLaunchWriters,
+    time: Res<Time<Real>>,
     mut next_app_state: ResMut<NextState<UIContextState>>,
     mut next_map_hub_state: ResMut<NextState<MapHubState>>,
     mut player_profile: ResMut<Persistent<unprofile_core::profile::PlayerProfileData>>,
@@ -156,21 +169,24 @@ fn handle_selection_input(
                 let map = &maps_resource.maps[original_map_idx];
                 let mission_data = &map.mission_data;
 
-                match mission_select_mode.0 {
+                let origin = match mission_select_mode.0 {
                     MissionSelectMode::Campaign => {
                         difficulty_resource.0 = mission_data.difficulty;
                         info!(
                             "Setting difficulty for mission: {:?} (Mode: Campaign)",
                             mission_data.difficulty
                         );
+                        SessionOrigin::Campaign
                     }
                     MissionSelectMode::Custom => {
                         info!(
                             "Using pre-selected difficulty for mission: {:?} (Mode: Custom)",
                             difficulty_resource.0.difficulty_name()
                         );
+                        SessionOrigin::CustomMission
                     }
-                }
+                };
+                *launch.session_origin = origin;
 
                 if let Err(error_msg) = player_profile
                     .progression
@@ -188,10 +204,15 @@ fn handle_selection_input(
                     panic!("Profile persistence failed!");
                 }
 
-                ev_load_level.write(LoadLevelEvent {
+                let map_seed = time.elapsed().as_nanos() as u64 ^ 0x9e37_79b9_7f4a_7c15;
+                launch.select_difficulty.write(RequestSelectDifficulty {
+                    difficulty_id: difficulty_resource.0.to_string(),
+                });
+                launch.select_map.write(RequestSelectMap {
                     map_filepath: mission_data.map_filepath.clone(),
                 });
-                // SP-5: exit to InGame is handled by SimulationState observer in unreplicon-plugin.
+                launch.start_mission.write(RequestStartMission { map_seed });
+                launch.auto_join_armed.0 = true;
                 next_app_state.set(UIContextState::MissionLoading);
                 return;
             }

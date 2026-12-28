@@ -1,4 +1,5 @@
 use bevy::prelude::*;
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::{BufRead, Write};
 use unhub_client::protocol::{DedicatedToProcMan, ProcManToDedicated};
 
@@ -36,6 +37,7 @@ fn send_ready_when_transport_up(
     *sent = true;
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn setup_procman_system(mut commands: Commands, procman_config: Res<ProcManConfig>) {
     if procman_config.procman_channel.as_deref() != Some("stdin") {
         return;
@@ -72,6 +74,9 @@ fn setup_procman_system(mut commands: Commands, procman_config: Res<ProcManConfi
         rx: rx_from_procman,
     });
 }
+
+#[cfg(target_arch = "wasm32")]
+fn setup_procman_system() {}
 
 fn update_procman_system(
     procman: Option<Res<ProcManChannel>>,

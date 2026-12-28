@@ -61,7 +61,7 @@ pub(crate) fn ghost_sound_field_pulse(
 ///
 /// Must NOT run on the Authority (offline or host): `ghost_sound_field_pulse`
 /// already applies the pulse locally on those instances.
-/// Registered with `.run_if(is_pure_client)`.
+/// Registered with `.run_if(resource_exists::<LocalPlayerRole>)`.
 ///
 /// Note: The 16-iteration random-vector loop is re-run with local RNG, so the
 /// exact vector magnitudes differ between server and client. The trigger timing
@@ -101,10 +101,10 @@ pub(crate) fn handle_ghost_sound_field_broadcast(
 }
 
 pub(crate) fn app_setup(app: &mut App) {
-    use unreplicon_core::resources::is_pure_client;
+    use unreplicon_core::resources::LocalPlayerRole;
     app.add_systems(Update, ghost_sound_field_pulse);
     app.add_systems(
         Update,
-        handle_ghost_sound_field_broadcast.run_if(is_pure_client),
+        handle_ghost_sound_field_broadcast.run_if(resource_exists::<LocalPlayerRole>),
     );
 }

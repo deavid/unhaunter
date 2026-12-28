@@ -19,29 +19,11 @@ fn on_intruck_added(trigger: On<Add, InTruck>, mut commands: Commands) {
         .insert((Hiding { hiding_spot: None }, AcousticZone(TRUCK_ACOUSTIC_ZONE)));
 }
 
-fn emit_truck_audio(
-    audio: TruckAudioMessage,
-    local_audio: &mut LocalAudioEmitter,
-    ev_audio: &mut MessageWriter<ToClients<TruckAudioMessage>>,
-    has_local_player: bool,
-) {
-    if has_local_player {
-        local_audio.play_audio(audio.sound_file.clone(), audio.volume, &audio.position);
-    }
-
-    ev_audio.write(ToClients {
-        mode: SendMode::Broadcast,
-        message: audio,
-    });
-}
-
 fn on_intruck_added_authoritative_audio(
     trigger: On<Add, InTruck>,
     q_player_pos: Query<&Position, With<PlayerSprite>>,
     q_van_entries: Query<(&Position, &Interactive, &Behavior), Without<PlayerSprite>>,
     authority: Option<Res<AuthorityRole>>,
-    local_player_role: Option<Res<LocalPlayerRole>>,
-    mut local_audio: LocalAudioEmitter,
     mut ev_audio: MessageWriter<ToClients<TruckAudioMessage>>,
 ) {
     if authority.is_none() {
@@ -91,12 +73,10 @@ fn on_intruck_added_authoritative_audio(
         return;
     };
 
-    emit_truck_audio(
-        audio,
-        &mut local_audio,
-        &mut ev_audio,
-        local_player_role.is_some(),
-    );
+    ev_audio.write(ToClients {
+        mode: SendMode::Broadcast,
+        message: audio,
+    });
 }
 
 fn on_intruck_removed(trigger: On<Remove, InTruck>, mut commands: Commands) {
@@ -108,13 +88,7 @@ fn on_intruck_removed(trigger: On<Remove, InTruck>, mut commands: Commands) {
 fn receive_truck_audio_broadcast(
     mut reader: MessageReader<TruckAudioMessage>,
     mut audio: LocalAudioEmitter,
-    authority: Option<Res<AuthorityRole>>,
 ) {
-    if authority.is_some() {
-        for _ in reader.read() {}
-        return;
-    }
-
     for msg in reader.read() {
         audio.play_audio(msg.sound_file.clone(), msg.volume, &msg.position);
     }
@@ -126,6 +100,8 @@ pub(crate) fn app_setup(app: &mut App) {
     app.add_observer(on_intruck_removed);
     app.add_systems(
         Update,
-        receive_truck_audio_broadcast.run_if(in_state(UIContextState::InGame)),
+        receive_truck_audio_broadcast
+            .run_if(resource_exists::<LocalPlayerRole>)
+            .run_if(in_state(UIContextState::InGame)),
     );
 }

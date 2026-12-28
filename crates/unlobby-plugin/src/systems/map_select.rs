@@ -8,7 +8,6 @@ use unmenu_core::scrollbar::{self, ScrollableListContainer};
 use unmenu_core::templates;
 use unreplicon_core::components::LobbyInfo;
 use unreplicon_core::messages::RequestSelectMap;
-use unreplicon_core::resources::{AuthorityRole, LocalPlayerRole};
 use untmxmap_core::resources::maps::Maps;
 
 #[derive(Component)]
@@ -158,8 +157,6 @@ pub(crate) fn handle_input(
     q_lobby: Query<&LobbyInfo>,
     mapping: Res<MapSelectMapping>,
     maps: Res<Maps>,
-    authority_role: Option<Res<AuthorityRole>>,
-    local_player_role: Option<Res<LocalPlayerRole>>,
     time: Res<Time>,
     entry_timer: Res<StateEntryTimer>,
     local_player: Res<unreplicon_core::resources::LocalPlayer>,
@@ -168,7 +165,7 @@ pub(crate) fn handle_input(
     let lobby_info = q_lobby.single().ok();
     let is_room_owner = match (local_player.uuid, lobby_info) {
         (lp, Some(li)) => li.leader_uuid == Some(lp),
-        (_, None) => authority_role.is_some() && local_player_role.is_some(),
+        (_, None) => false,
     };
 
     // 0.1s guard to avoid "state bounce" from the previous screen's click event

@@ -4,7 +4,7 @@ use uncommon_states_core::UIContextState;
 use uninput_core::states::InGameUiState;
 use unmission_core::events::QuitMissionEvent;
 use unrender_std::custom_material2::UIPanelMaterial;
-use unreplicon_core::resources::HostGone;
+use unreplicon_core::resources::{ClientConnectionMode, HostGone};
 
 use crate::assets::PauseAssets;
 
@@ -162,9 +162,29 @@ fn setup_ui(
         });
 }
 
+fn pause_virtual_time_in_solo(
+    conn_mode: Option<Res<ClientConnectionMode>>,
+    mut vtime: ResMut<Time<Virtual>>,
+) {
+    if matches!(conn_mode.as_deref(), Some(ClientConnectionMode::Solo)) {
+        vtime.pause();
+    }
+}
+
+fn unpause_virtual_time(mut vtime: ResMut<Time<Virtual>>) {
+    vtime.unpause();
+}
+
 pub(crate) fn app_setup(app: &mut App) {
-    app.add_systems(OnEnter(InGameUiState::Pause), setup_ui);
-    app.add_systems(OnExit(InGameUiState::Pause), cleanup);
+    app.add_systems(
+        OnEnter(InGameUiState::Pause),
+        (setup_ui, pause_virtual_time_in_solo),
+    );
+    app.add_systems(
+        OnExit(InGameUiState::Pause),
+        (cleanup, unpause_virtual_time),
+    );
+    app.add_systems(OnExit(UIContextState::InGame), unpause_virtual_time);
     app.add_systems(Update, keyboard.run_if(in_state(InGameUiState::Pause)));
     app.add_systems(
         Update,

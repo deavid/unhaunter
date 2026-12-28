@@ -70,8 +70,6 @@ pub(crate) struct StateEntryTimer(pub f32);
 pub(crate) fn setup_ui(
     mut commands: Commands,
     menu_assets: Option<Res<MenuAssets>>,
-    authority_role: Option<Res<AuthorityRole>>,
-    local_player_role: Option<Res<LocalPlayerRole>>,
     player_profile: Option<Res<Persistent<PlayerProfileData>>>,
     q_ui: Query<Entity, With<LobbyMainUI>>,
     time: Res<Time>,
@@ -90,7 +88,7 @@ pub(crate) fn setup_ui(
     let lobby_info = q_lobby.single().ok();
     let is_room_owner = match (local_player.uuid, lobby_info) {
         (lp, Some(li)) => li.leader_uuid == Some(lp),
-        (_, None) => authority_role.is_some() && local_player_role.is_some(),
+        (_, None) => false,
     };
 
     let root = commands

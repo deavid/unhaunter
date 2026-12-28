@@ -1,7 +1,10 @@
 use bevy::prelude::*;
 use bevy_replicon::prelude::{Channel, ClientMessageAppExt, FromClient};
+use undifficulty_core::current_difficulty::CurrentDifficulty;
+use unghost_core::difficulty_ext::DifficultyGhostExt;
 use unghost_core::events::{JournalEvidenceToggled, JournalGhostToggled};
 use uninvestigation_core::components::ghost_guess::GhostGuess;
+use uninvestigation_core::ghost::GhostType;
 use uninvestigation_core::messages::{RequestJournalEvidenceToggle, RequestJournalGhostToggle};
 use unmission_core::types::SimulationState;
 use unreplicon_core::components::MissionGoalEntity;
@@ -57,8 +60,36 @@ fn handle_journal_ghost_toggle(
     }
 }
 
+fn reconcile_ghost_guess_selection(ghost_guess: &mut GhostGuess, difficulty: &CurrentDifficulty) {
+    let possible_ghosts: Vec<GhostType> = difficulty
+        .0
+        .ghost_set()
+        .as_vec()
+        .into_iter()
+        .filter(|ghost_type| {
+            if ghost_guess.ghosts_discarded.contains(ghost_type) {
+                return false;
+            }
+            let ghost_ev = ghost_type.evidences();
+            ghost_ev.is_superset(&ghost_guess.evidences_found)
+                && ghost_ev.is_disjoint(&ghost_guess.evidences_missing)
+        })
+        .collect();
+
+    if let Some(selected) = ghost_guess.ghost_type
+        && !possible_ghosts.contains(&selected)
+    {
+        ghost_guess.ghost_type = None;
+    }
+
+    if possible_ghosts.len() == 1 && ghost_guess.ghost_type.is_none() {
+        ghost_guess.ghost_type = Some(possible_ghosts[0]);
+    }
+}
+
 pub(crate) fn apply_journal_evidence_toggle(
     mut reader: MessageReader<JournalEvidenceToggled>,
+    difficulty: Res<CurrentDifficulty>,
     mut q_gg: Query<&mut GhostGuess, With<MissionGoalEntity>>,
 ) {
     let Ok(mut ghost_guess) = q_gg.single_mut() else {
@@ -82,6 +113,7 @@ pub(crate) fn apply_journal_evidence_toggle(
             // Non-discard clear maps to "unset".
             ghost_guess.evidences_missing.remove(&msg.evidence);
         }
+        reconcile_ghost_guess_selection(&mut ghost_guess, &difficulty);
         info!(
             "JOURNAL_APPLY: evidence toggle applied evidence={:?} discard={} mark_as_found={} before={:?} after={:?}",
             msg.evidence, msg.discard, msg.mark_as_found, before, *ghost_guess
@@ -91,6 +123,7 @@ pub(crate) fn apply_journal_evidence_toggle(
 
 pub(crate) fn apply_journal_ghost_toggle(
     mut reader: MessageReader<JournalGhostToggled>,
+    difficulty: Res<CurrentDifficulty>,
     mut q_gg: Query<&mut GhostGuess, With<MissionGoalEntity>>,
 ) {
     let Ok(mut ghost_guess) = q_gg.single_mut() else {
@@ -109,6 +142,7 @@ pub(crate) fn apply_journal_ghost_toggle(
                         ghost_guess.ghost_type = None;
                     }
                 }
+                reconcile_ghost_guess_selection(&mut ghost_guess, &difficulty);
             }
         } else {
             ghost_guess.ghost_type = msg.ghost_type;
@@ -117,5 +151,38 @@ pub(crate) fn apply_journal_ghost_toggle(
             "JOURNAL_APPLY: ghost toggle applied ghost={:?} discard={} before={:?} after={:?}",
             msg.ghost_type, msg.discard, before, *ghost_guess
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use undifficulty_core::difficulty::Difficulty;
+    use uninvestigation_core::evidence::Evidence;
+
+    #[test]
+    fn reconcile_auto_selects_and_auto_deselects() {
+        let difficulty = CurrentDifficulty::new(Difficulty::StandardChallenge);
+        // Full signature of BeanSidhe uniquely narrows candidates to 1 -> auto-select.
+        let mut guess = GhostGuess {
+            evidences_found: GhostType::BeanSidhe.evidences(),
+            ..Default::default()
+        };
+        reconcile_ghost_guess_selection(&mut guess, &difficulty);
+        assert_eq!(guess.ghost_type, Some(GhostType::BeanSidhe));
+
+        // Adding a conflicting evidence invalidates BeanSidhe -> auto-deselect.
+        guess.evidences_found.insert(Evidence::CPM500);
+        reconcile_ghost_guess_selection(&mut guess, &difficulty);
+        assert_eq!(guess.ghost_type, None);
+
+        // Discarding a selected ghost clears it and does not keep it selected.
+        let mut guess2 = GhostGuess {
+            ghost_type: Some(GhostType::BeanSidhe),
+            ..Default::default()
+        };
+        guess2.ghosts_discarded.insert(GhostType::BeanSidhe);
+        reconcile_ghost_guess_selection(&mut guess2, &difficulty);
+        assert_eq!(guess2.ghost_type, None);
     }
 }

@@ -50,17 +50,15 @@ pub(crate) fn update_emfmeter(
     difficulty: Res<CurrentDifficulty>,
     haunt_state: Res<HauntState>,
     player_profile: If<Res<Persistent<PlayerProfileData>>>,
-    authority: Option<Res<unreplicon_core::resources::AuthorityRole>>,
 ) {
     let measure = metrics::EMF_UPDATE.time_measure();
-    let is_authority = authority.is_some();
     for (
         entity,
         mut emf,
         mut status,
         mut sprite,
         toggle,
-        mut battery,
+        _battery,
         electronic,
         pos,
         name,
@@ -81,11 +79,6 @@ pub(crate) fn update_emfmeter(
             }
         } else {
             emf.start_time_secs = None;
-        }
-
-        // Update Battery Drain Rate
-        if is_authority {
-            battery.drain_rate = if toggle.is_on { 0.0001 } else { 0.0 };
         }
 
         // Update Sprite

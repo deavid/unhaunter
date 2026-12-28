@@ -5,7 +5,7 @@ use bevy::prelude::*;
 use bevy_replicon::prelude::{
     AppRuleExt, Channel, ClientMessageAppExt, FromClient, SendMode, ServerMessageAppExt, ToClients,
 };
-use interactivestuff::{InteractionUpdateOutcome, InteractiveStuff};
+use interactivestuff::InteractiveStuff;
 use unbehavior_core::behavior::Behavior;
 use unbehavior_core::behavior::Interactive;
 use unbehavior_core::components::{FloorItemCollidable, RoomStateDelta, TmxEntityId};
@@ -44,10 +44,13 @@ pub(crate) fn app_setup_core(app: &mut App) {
     // changes arriving via bevy_replicon replication on pure clients).
     app.add_systems(
         Update,
-        (
-            trigger_grid_rebuild_on_sync,
-            receive_interaction_audio_broadcast,
-        )
+        trigger_grid_rebuild_on_sync
+            .run_if(in_state(unmission_core::types::SimulationState::Ready)),
+    );
+    app.add_systems(
+        Update,
+        receive_interaction_audio_broadcast
+            .run_if(resource_exists::<LocalPlayerRole>)
             .run_if(in_state(unmission_core::types::SimulationState::Ready)),
     );
 }
@@ -117,9 +120,7 @@ fn room_state_sync_system(
         Option<&Interactive>,
         &RoomStateDelta,
     )>,
-    mut local_audio: unaudiospatial_core::emitter::LocalAudioEmitter,
     mut ev_audio: MessageWriter<ToClients<PlayInteractionAudioMessage>>,
-    local_player_role: Option<Res<LocalPlayerRole>>,
 ) {
     if ev_sync.read().next().is_none() {
         return;
@@ -131,12 +132,12 @@ fn room_state_sync_system(
             interactive_stuff.synchronize_entity(entity, pos, behavior, interactive, room_state);
         if outcome.changed {
             changed = true;
-            emit_authoritative_interaction_audio(
-                outcome,
-                &mut local_audio,
-                &mut ev_audio,
-                local_player_role.is_some(),
-            );
+            if let Some(audio) = outcome.audio {
+                ev_audio.write(ToClients {
+                    mode: SendMode::Broadcast,
+                    message: audio,
+                });
+            }
         }
     }
 
@@ -157,36 +158,10 @@ fn trigger_grid_rebuild_on_sync(
     }
 }
 
-fn emit_authoritative_interaction_audio(
-    outcome: InteractionUpdateOutcome,
-    local_audio: &mut unaudiospatial_core::emitter::LocalAudioEmitter,
-    ev_audio: &mut MessageWriter<ToClients<PlayInteractionAudioMessage>>,
-    has_local_player: bool,
-) {
-    let Some(audio) = outcome.audio else {
-        return;
-    };
-
-    if has_local_player {
-        local_audio.play_audio(audio.sound_file.clone(), audio.volume, &audio.position);
-    }
-
-    ev_audio.write(ToClients {
-        mode: SendMode::Broadcast,
-        message: audio,
-    });
-}
-
 fn receive_interaction_audio_broadcast(
     mut reader: MessageReader<PlayInteractionAudioMessage>,
     mut audio: unaudiospatial_core::emitter::LocalAudioEmitter,
-    authority: Option<Res<AuthorityRole>>,
 ) {
-    if authority.is_some() {
-        for _ in reader.read() {}
-        return;
-    }
-
     for msg in reader.read() {
         audio.play_audio(msg.sound_file.clone(), msg.volume, &msg.position);
     }
@@ -242,9 +217,7 @@ fn interaction_event_handler(
         &Position,
     )>,
     mut ev_room_sync: MessageWriter<RoomStateSyncEvent>,
-    mut local_audio: unaudiospatial_core::emitter::LocalAudioEmitter,
     mut ev_audio: MessageWriter<ToClients<PlayInteractionAudioMessage>>,
-    local_player_role: Option<Res<LocalPlayerRole>>,
 ) {
     for ev in ev_reader.read() {
         if let Ok((behavior, interactive, room_state, pos)) = q_interactive.get(ev.entity) {
@@ -259,12 +232,12 @@ fn interaction_event_handler(
             );
             if outcome.changed {
                 debug!("Interaction successful, scheduling room sync");
-                emit_authoritative_interaction_audio(
-                    outcome,
-                    &mut local_audio,
-                    &mut ev_audio,
-                    local_player_role.is_some(),
-                );
+                if let Some(audio) = outcome.audio {
+                    ev_audio.write(ToClients {
+                        mode: SendMode::Broadcast,
+                        message: audio,
+                    });
+                }
                 ev_room_sync.write(RoomStateSyncEvent);
             }
         } else {

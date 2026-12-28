@@ -12,7 +12,6 @@ use uninvestigation_core::messages::{RequestJournalEvidenceToggle, RequestJourna
 use uninvestigation_core::resources::potential_id_timer::PotentialIDTimer;
 use unprofile_core::profile::PlayerProfileData;
 use unreplicon_core::components::MissionGoalEntity;
-use unreplicon_core::resources::AuthorityRole;
 use untruck_core::components::truck_ui_button::TruckUIButton;
 use untruck_core::events::truck::TruckUIEvent;
 use untruck_core::types::truck_button::{TruckButtonState, TruckButtonType};
@@ -41,20 +40,19 @@ pub(crate) struct JournalButtonParams<'w, 's> {
     >,
     pub q_flask:
         Query<'w, 's, &'static ungearitems_core::components::repellentflask::RepellentFlask>,
-    pub q_gg: Query<'w, 's, &'static mut GhostGuess, With<MissionGoalEntity>>,
+    pub q_gg: Query<'w, 's, &'static GhostGuess, With<MissionGoalEntity>>,
     pub ev_truckui: MessageWriter<'w, TruckUIEvent>,
     pub walkie_play: ResMut<'w, WalkiePlay>,
     pub profile_data: ResMut<'w, Persistent<PlayerProfileData>>,
     pub potential_id_timer: ResMut<'w, PotentialIDTimer>,
     pub keyboard_input: Res<'w, ButtonInput<KeyCode>>,
     pub difficulty: Res<'w, CurrentDifficulty>,
-    pub authority: Option<Res<'w, AuthorityRole>>,
     pub ev_evidence_toggle: MessageWriter<'w, RequestJournalEvidenceToggle>,
     pub ev_ghost_toggle: MessageWriter<'w, RequestJournalGhostToggle>,
 }
 
 pub(crate) fn button_system(mut p: JournalButtonParams) {
-    let Ok(mut gg) = p.q_gg.single_mut() else {
+    let Ok(gg) = p.q_gg.single() else {
         error!("Journal: button_system running but MissionGoalEntity (GhostGuess) is missing!");
         return;
     };
@@ -95,80 +93,46 @@ pub(crate) fn button_system(mut p: JournalButtonParams) {
         }
     }
 
-    // --- 2. UPDATE STATE (HOST) OR SEND MESSAGES (CLIENT) ---
-    if p.authority.is_some() {
-        if let Some((ev, discard)) = clicked_evidence_type {
-            if discard {
-                if gg.evidences_missing.contains(&ev) {
-                    gg.evidences_missing.remove(&ev);
-                } else {
-                    gg.evidences_missing.insert(ev);
-                    gg.evidences_found.remove(&ev);
-                }
-            } else if gg.evidences_found.contains(&ev) {
-                gg.evidences_found.remove(&ev);
-            } else {
-                gg.evidences_found.insert(ev);
-                gg.evidences_missing.remove(&ev);
-            }
-        }
-        if let Some((gh, discard)) = clicked_ghost_type {
-            if discard {
-                if gg.ghosts_discarded.contains(&gh) {
-                    gg.ghosts_discarded.remove(&gh);
-                } else {
-                    gg.ghosts_discarded.insert(gh);
-                    if gg.ghost_type == Some(gh) {
-                        gg.ghost_type = None;
-                    }
-                }
-            } else if gg.ghost_type == Some(gh) {
-                gg.ghost_type = None;
-            } else {
-                gg.ghost_type = Some(gh);
-            }
-        }
-    } else {
-        if let Some((evidence, discard)) = clicked_evidence_type {
-            let mark_as_found = !discard && !gg.evidences_found.contains(&evidence);
-            info!(
-                "JOURNAL_UI_CLIENT: sending evidence toggle evidence={:?} discard={} mark_as_found={} local_guess ghost={:?} found={:?} missing={:?} discarded={:?}",
-                evidence,
-                discard,
-                mark_as_found,
-                gg.ghost_type,
-                gg.evidences_found,
-                gg.evidences_missing,
-                gg.ghosts_discarded
-            );
-            p.ev_evidence_toggle.write(RequestJournalEvidenceToggle {
-                evidence,
-                discard,
-                mark_as_found,
-            });
-        }
-        if let Some((ghost_type, discard)) = clicked_ghost_type {
-            let new_guess = if discard {
-                Some(ghost_type)
-            } else if gg.ghost_type == Some(ghost_type) {
-                None
-            } else {
-                Some(ghost_type)
-            };
-            info!(
-                "JOURNAL_UI_CLIENT: sending ghost toggle ghost={:?} discard={} resolved_guess={:?} local_guess found={:?} missing={:?} discarded={:?}",
-                ghost_type,
-                discard,
-                new_guess,
-                gg.evidences_found,
-                gg.evidences_missing,
-                gg.ghosts_discarded
-            );
-            p.ev_ghost_toggle.write(RequestJournalGhostToggle {
-                discard,
-                ghost_type: new_guess,
-            });
-        }
+    // --- 2. SEND INTENTS TO AUTHORITY ---
+    if let Some((evidence, discard)) = clicked_evidence_type {
+        let mark_as_found = !discard && !gg.evidences_found.contains(&evidence);
+        info!(
+            "JOURNAL_UI_CLIENT: sending evidence toggle evidence={:?} discard={} mark_as_found={} local_guess ghost={:?} found={:?} missing={:?} discarded={:?}",
+            evidence,
+            discard,
+            mark_as_found,
+            gg.ghost_type,
+            gg.evidences_found,
+            gg.evidences_missing,
+            gg.ghosts_discarded
+        );
+        p.ev_evidence_toggle.write(RequestJournalEvidenceToggle {
+            evidence,
+            discard,
+            mark_as_found,
+        });
+    }
+    if let Some((ghost_type, discard)) = clicked_ghost_type {
+        let new_guess = if discard {
+            Some(ghost_type)
+        } else if gg.ghost_type == Some(ghost_type) {
+            None
+        } else {
+            Some(ghost_type)
+        };
+        info!(
+            "JOURNAL_UI_CLIENT: sending ghost toggle ghost={:?} discard={} resolved_guess={:?} local_guess found={:?} missing={:?} discarded={:?}",
+            ghost_type,
+            discard,
+            new_guess,
+            gg.evidences_found,
+            gg.evidences_missing,
+            gg.ghosts_discarded
+        );
+        p.ev_ghost_toggle.write(RequestJournalGhostToggle {
+            discard,
+            ghost_type: new_guess,
+        });
     }
 
     // --- 3. CALCULATE DERIVED STATE ---
@@ -187,21 +151,6 @@ pub(crate) fn button_system(mut p: JournalButtonParams) {
                 && ghost_ev.is_disjoint(&gg.evidences_missing)
         })
         .collect();
-
-    // Host-exclusive: auto-select/deselect logic
-    if p.authority.is_some() {
-        // a) Auto-deselect if the currently selected ghost becomes invalid
-        if let Some(selected_ghost) = gg.ghost_type
-            && !possible_ghosts.contains(&selected_ghost)
-        {
-            gg.ghost_type = None;
-        }
-
-        // b) Auto-select if only one ghost is possible and nothing is selected
-        if possible_ghosts.len() == 1 && gg.ghost_type.is_none() {
-            gg.ghost_type = Some(possible_ghosts[0]);
-        }
-    }
 
     // --- 4. UPDATE UI FROM STATE ---
     for (interaction_ref, mut bgcolor, mut border_color, children, mut tui_button) in

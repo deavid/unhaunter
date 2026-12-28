@@ -39,17 +39,15 @@ pub(crate) fn update_thermometer(
     tg: If<Res<ThermalGrid>>,
     difficulty: Res<CurrentDifficulty>,
     player_profile: Res<Persistent<PlayerProfileData>>,
-    authority: Option<Res<unreplicon_core::resources::AuthorityRole>>,
 ) {
     let measure = metrics::TEMPERATURE_UPDATE.time_measure();
-    let is_authority = authority.is_some();
     for (
         entity,
         mut thermometer,
         mut status,
         mut sprite,
         toggle,
-        mut battery,
+        _battery,
         electronic,
         pos,
         name,
@@ -59,11 +57,6 @@ pub(crate) fn update_thermometer(
     {
         let mut rng = random_seed::rng();
         thermometer.frame_counter = thermometer.frame_counter.wrapping_add(1);
-
-        // Update Battery Drain Rate
-        if is_authority {
-            battery.drain_rate = if toggle.is_on { 0.0001 } else { 0.0 };
-        }
 
         // Update Sprite
         sprite.0 = match toggle.is_on {

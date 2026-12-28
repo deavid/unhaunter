@@ -10,7 +10,7 @@ use unreplicon_core::messages::{
     GhostSoundFieldBroadcast, ReplicatedSoundEvent, SpawnParticleNetEvent,
 };
 use unreplicon_core::repellent_tracker::RepellentCraftTracker;
-use unreplicon_core::resources::{AuthorityRole, is_pure_client};
+use unreplicon_core::resources::{AuthorityRole, LocalPlayerRole, SessionOrigin, SoloEmbeddedMode};
 
 pub(super) fn app_setup(app: &mut App) {
     // Register Phase 2 replicated components.
@@ -45,7 +45,7 @@ pub(super) fn app_setup(app: &mut App) {
     app.add_systems(
         Update,
         on_server_phase_lobby
-            .run_if(is_pure_client)
+            .run_if(resource_exists::<LocalPlayerRole>)
             .run_if(in_state(UIContextState::InGame)),
     );
 
@@ -54,7 +54,7 @@ pub(super) fn app_setup(app: &mut App) {
     app.add_systems(
         Update,
         sync_sim_state_from_server_phase
-            .run_if(is_pure_client)
+            .run_if(resource_exists::<LocalPlayerRole>)
             .run_if(in_state(UIContextState::InGame)),
     );
 }
@@ -78,6 +78,7 @@ fn cleanup_ghost_entities(q_goal: Query<Entity, With<MissionGoalEntity>>, mut co
 }
 
 fn server_teardown_grace_period(
+    mut commands: Commands,
     mut timer: Local<Option<Timer>>,
     time: Res<Time>,
     mut next_app_state: ResMut<NextState<UIContextState>>,
@@ -91,15 +92,23 @@ fn server_teardown_grace_period(
         ),
     >,
     ui_state: Res<State<UIContextState>>,
+    solo_mode: Option<Res<SoloEmbeddedMode>>,
+    aborted_by_leader: Option<Res<MissionAbortedByLeader>>,
 ) {
     if timer.is_none() {
+        let grace_secs = if solo_mode.is_some() && aborted_by_leader.is_some() {
+            0.0
+        } else {
+            5.0
+        };
         let gs_count = q_gamesprites.iter().count();
         warn!(
-            "TEARDOWN_GRACE_START: ui_state={:?} local_gamesprites={} — server beginning 5s grace period before returning to Lobby",
+            "TEARDOWN_GRACE_START: ui_state={:?} local_gamesprites={} grace={}s — server beginning grace period before returning to Lobby",
             ui_state.get(),
-            gs_count
+            gs_count,
+            grace_secs
         );
-        *timer = Some(Timer::from_seconds(5.0, TimerMode::Once));
+        *timer = Some(Timer::from_seconds(grace_secs, TimerMode::Once));
     }
 
     let Some(grace_timer) = timer.as_mut() else {
@@ -120,10 +129,16 @@ fn server_teardown_grace_period(
     for mut phase in q_server_phase.iter_mut() {
         *phase = ServerGamePhase::Lobby;
     }
+    commands.remove_resource::<MissionAbortedByLeader>();
     next_sim_state.set(SimulationState::Unloaded);
     next_app_state.set(UIContextState::Lobby);
     *timer = None;
 }
+
+/// Marker inserted on authority when a mission ends via `MissionEndReason::LeaderAborted`
+/// (`Esc -> Q`), allowing Solo `EmbeddedServer` to skip the teardown grace period.
+#[derive(Resource, Debug, Default)]
+pub(crate) struct MissionAbortedByLeader;
 
 fn on_server_phase_lobby(
     q_phase: Query<
@@ -135,12 +150,20 @@ fn on_server_phase_lobby(
     >,
     mut next_app_state: ResMut<NextState<UIContextState>>,
     mut next_sim_state: ResMut<NextState<SimulationState>>,
+    session_origin: Option<Res<SessionOrigin>>,
 ) {
     for phase in q_phase.iter() {
         if *phase == ServerGamePhase::Lobby {
-            info!("ServerGamePhase::Lobby observed while InGame — returning to lobby");
+            let target = match session_origin.as_deref() {
+                Some(SessionOrigin::MultiplayerLobby) => UIContextState::Lobby,
+                _ => UIContextState::MissionSelect,
+            };
+            info!(
+                "ServerGamePhase::Lobby observed while InGame — returning to {:?}",
+                target
+            );
             next_sim_state.set(SimulationState::Unloaded);
-            next_app_state.set(UIContextState::Lobby);
+            next_app_state.set(target);
         }
     }
 }

@@ -6,9 +6,6 @@ use undifficulty_core::current_difficulty::CurrentDifficulty;
 use ungear_core::assets::GearAssets;
 use ungear_core::components::playergear::PlayerGear;
 use ungear_core::difficulty_ext::DifficultyGearExt;
-use ungear_core::events::{
-    RequestEquipGearFromVan, RequestUnequipHand, RequestUnequipInventorySlot,
-};
 use ungear_core::messages::{TruckLoadoutAction, TruckLoadoutMessage};
 use ungear_core::resources::spawner::GearSpawnerRegistry;
 use ungear_core::types::gear::equipment::{Hand, VisualKey};
@@ -467,11 +464,7 @@ fn update_loadout_icons(
 fn button_clicked(
     mut ev_clk: MessageReader<EventButtonClicked>,
     mut q_gear: Query<(&PlayerSprite, &mut PlayerGear, Has<MainPlayer>)>,
-    authority: Option<Res<unreplicon_core::resources::AuthorityRole>>,
     mut ev_loadout: MessageWriter<TruckLoadoutMessage>,
-    mut ev_equip_van: MessageWriter<RequestEquipGearFromVan>,
-    mut ev_unequip_hand: MessageWriter<RequestUnequipHand>,
-    mut ev_unequip_slot: MessageWriter<RequestUnequipInventorySlot>,
 ) {
     let Some(ev) = ev_clk.read().next() else {
         return;
@@ -500,29 +493,17 @@ fn button_clicked(
                 );
                 return;
             }
-            if authority.is_none() {
-                info!(
-                    "TRUCK_UI_CLIENT: sending ClearHand({:?}) with local gear state left={:?} right={:?} inv={:?}",
-                    inv.hand, p_gear.left_hand, p_gear.right_hand, p_gear.inventory
-                );
-                match inv.hand {
-                    Hand::Left => p_gear.left_hand = None,
-                    Hand::Right => p_gear.right_hand = None,
-                }
-                // Pure Client: Send the intent to the server.
-                ev_loadout.write(TruckLoadoutMessage {
-                    action: TruckLoadoutAction::ClearHand(inv.hand),
-                });
-                return;
-            }
-
-            debug!(
-                "TRUCK_UI_AUTH: handling ClearHand({:?}) locally with gear state left={:?} right={:?} inv={:?}",
+            info!(
+                "TRUCK_UI_CLIENT: sending ClearHand({:?}) with local gear state left={:?} right={:?} inv={:?}",
                 inv.hand, p_gear.left_hand, p_gear.right_hand, p_gear.inventory
             );
-
-            // Authority (Host): emit the domain event.
-            ev_unequip_hand.write(RequestUnequipHand { hand: inv.hand });
+            match inv.hand {
+                Hand::Left => p_gear.left_hand = None,
+                Hand::Right => p_gear.right_hand = None,
+            }
+            ev_loadout.write(TruckLoadoutMessage {
+                action: TruckLoadoutAction::ClearHand(inv.hand),
+            });
         }
         LoadoutButton::InventoryNext(invnext) => {
             let Some(idx) = invnext.idx else {
@@ -536,53 +517,27 @@ fn button_clicked(
                 );
                 return;
             }
-
-            if authority.is_none() {
-                info!(
-                    "TRUCK_UI_CLIENT: sending ClearInventorySlot({}) with local gear state left={:?} right={:?} inv={:?}",
-                    idx, p_gear.left_hand, p_gear.right_hand, p_gear.inventory
-                );
-                let _removed = p_gear.inventory.remove(idx);
-                // Pure Client: Send the intent to the server.
-                ev_loadout.write(TruckLoadoutMessage {
-                    action: TruckLoadoutAction::ClearInventorySlot(idx),
-                });
-                return;
-            }
-
-            debug!(
-                "TRUCK_UI_AUTH: handling ClearInventorySlot({}) locally with gear state left={:?} right={:?} inv={:?}",
+            info!(
+                "TRUCK_UI_CLIENT: sending ClearInventorySlot({}) with local gear state left={:?} right={:?} inv={:?}",
                 idx, p_gear.left_hand, p_gear.right_hand, p_gear.inventory
             );
-
-            // Authority (Host): emit the domain event.
-            ev_unequip_slot.write(RequestUnequipInventorySlot { idx });
+            let _removed = p_gear.inventory.remove(idx);
+            ev_loadout.write(TruckLoadoutMessage {
+                action: TruckLoadoutAction::ClearInventorySlot(idx),
+            });
         }
         LoadoutButton::Van(kind) => {
             if *kind == GearKind::None {
                 warn!("Van button clicked but GearKind::None!");
                 return;
             }
-
-            if authority.is_none() {
-                info!(
-                    "TRUCK_UI_CLIENT: sending AddGear({:?}) with local gear state left={:?} right={:?} inv={:?}",
-                    kind, p_gear.left_hand, p_gear.right_hand, p_gear.inventory
-                );
-                // Pure Client: Send the intent to the server.
-                ev_loadout.write(TruckLoadoutMessage {
-                    action: TruckLoadoutAction::AddGear(*kind),
-                });
-                return;
-            }
-
-            debug!(
-                "TRUCK_UI_AUTH: handling AddGear({:?}) locally with gear state left={:?} right={:?} inv={:?}",
+            info!(
+                "TRUCK_UI_CLIENT: sending AddGear({:?}) with local gear state left={:?} right={:?} inv={:?}",
                 kind, p_gear.left_hand, p_gear.right_hand, p_gear.inventory
             );
-
-            // Authority (Host): emit the domain event.
-            ev_equip_van.write(RequestEquipGearFromVan { kind: *kind });
+            ev_loadout.write(TruckLoadoutMessage {
+                action: TruckLoadoutAction::AddGear(*kind),
+            });
         }
     }
 }

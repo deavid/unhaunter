@@ -7,7 +7,7 @@
 //! The host/offline authority already has the ground-truth gear state locally.
 //! Running send systems on the authority would create a feedback loop where the
 //! host's current state is overwritten by a one-frame-stale copy received via
-//! the message path. All send systems are therefore gated to `is_pure_client`.
+//! the message path. All send systems are therefore gated to `LocalPlayerRole`.
 //!
 //! # Phase 2 (future)
 //! Per-type boilerplate here is a candidate for macro generation once the
@@ -35,7 +35,7 @@ use unplayer_core::components::PlayerSprite;
 use unreplicon_core::client_export::ExportClientComponent;
 use unreplicon_core::messages::ReplicatedSoundEvent;
 use unreplicon_core::ownership::{LocallyOwned, Owner, OwnerId};
-use unreplicon_core::resources::{AuthorityRole, LocalPlayerRole, is_pure_client};
+use unreplicon_core::resources::{AuthorityRole, LocalPlayerRole};
 use unspatial_core::position::Position;
 use untruck_core::components::in_truck::InTruck;
 
@@ -69,7 +69,7 @@ pub(crate) fn app_setup(app: &mut App) {
         )
             .in_set(ungearitems_core::GearStateExportSet)
             .run_if(in_state(UIContextState::InGame))
-            .run_if(is_pure_client),
+            .run_if(resource_exists::<LocalPlayerRole>),
     );
 
     // Server-side: receive and apply gear state from clients.
@@ -90,15 +90,12 @@ pub(crate) fn app_setup(app: &mut App) {
             .run_if(in_state(UIContextState::InGame)),
     );
 
-    // Dedicated server only: drive ghost repellent delta accumulation / decay.
-    // On host/single-player this is handled by the authority branch inside
-    // repellent_update (which runs because LocalPlayerRole is present there).
+    // Server: drive ghost repellent delta accumulation / decay.
     app.add_systems(
         Update,
         repellent_ghost_delta_tick
             .after(handle_repellent_hits)
             .run_if(resource_exists::<AuthorityRole>)
-            .run_if(not(resource_exists::<LocalPlayerRole>))
             .run_if(in_state(UIContextState::InGame)),
     );
 }
@@ -109,7 +106,6 @@ pub(crate) fn app_setup(app: &mut App) {
 
 fn from_owner_id(owner_id: OwnerId) -> ClientId {
     match owner_id {
-        OwnerId::Server => ClientId::Server,
         OwnerId::Client(e) => ClientId::Client(e),
     }
 }

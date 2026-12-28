@@ -10,7 +10,6 @@ use untruck_core::components::in_truck::InTruck;
 
 fn from_owner_id(owner_id: OwnerId) -> ClientId {
     match owner_id {
-        OwnerId::Server => ClientId::Server,
         OwnerId::Client(e) => ClientId::Client(e),
     }
 }

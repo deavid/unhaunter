@@ -1,7 +1,6 @@
 use bevy::prelude::*;
 use bevy_replicon::prelude::{Replicated, SendMode, ToClients};
 use rand::prelude::*;
-use unaudiospatial_core::components::{AudioCategory, FlatAudio};
 use unboard_core::components::spawning::VanEntryPoint;
 use uncommon_app_core::random_seed;
 use ungear_core::components::core::{Battery, Electronic};
@@ -16,9 +15,8 @@ use uninteraction_core::interaction::Toggleable;
 use unmetrics_core::metrics::SendMetric;
 use unreplicon_core::messages::ReplicatedSoundEvent;
 use unreplicon_core::network_id::NetworkId;
-use unreplicon_core::ownership::{LocallyOwned, Owner, OwnerId};
+use unreplicon_core::ownership::{LocallyOwned, Owner};
 use unreplicon_core::repellent_tracker::RepellentCraftTracker;
-use unreplicon_core::resources::LobbyPresenceRole;
 use unspatial_core::position::Position;
 
 pub(crate) fn system_electronic_interference(
@@ -118,7 +116,6 @@ pub(crate) fn handle_craft_repellent_request(
     gear_registry: Res<GearSpawnerRegistry>,
     q_repellent: Query<&RepellentFlask>,
     mut q_crafttracker: Query<&mut RepellentCraftTracker>,
-    lobby_presence: Option<Res<LobbyPresenceRole>>,
     mut ev_replicated_sound: MessageWriter<ToClients<ReplicatedSoundEvent>>,
     mut commands: Commands,
 ) {
@@ -204,10 +201,6 @@ pub(crate) fn handle_craft_repellent_request(
             unreplicon_core::components::SimulationAuthorized,
         ));
 
-        if player_owner.0 == OwnerId::Server {
-            ec.insert(LocallyOwned);
-        }
-
         ec.insert(RepellentFlask {
             liquid_content: Some(ghost_type),
             qty: RepellentFlask::MAX_QTY,
@@ -235,28 +228,20 @@ pub(crate) fn handle_craft_repellent_request(
             // If we had an old repellent was a full bottle of something, we do not charge craft. Swap is for free.
             craft_tracker.craft();
         }
-        if lobby_presence.is_none() {
-            commands.spawn((FlatAudio {
+        let position = player_pos
+            .copied()
+            .or_else(|| q_van_entry.iter().next().copied())
+            .map(|p| [p.x, p.y, p.z]);
+        ev_replicated_sound.write(ToClients {
+            mode: SendMode::Broadcast,
+            message: ReplicatedSoundEvent {
                 sound_file: "sounds/effects-dingdingding.ogg".to_string(),
-                volume_multiplier: 1.0,
-                category: AudioCategory::Effects,
-            },));
-        } else {
-            let position = player_pos
-                .copied()
-                .or_else(|| q_van_entry.iter().next().copied())
-                .map(|p| [p.x, p.y, p.z]);
-            ev_replicated_sound.write(ToClients {
-                mode: SendMode::Broadcast,
-                message: ReplicatedSoundEvent {
-                    sound_file: "sounds/effects-dingdingding.ogg".to_string(),
-                    volume: 1.0,
-                    position,
-                    triggerer: player_owner.0,
-                    zone: Some(1), // Matches untruck_core::components::in_truck::TRUCK_ACOUSTIC_ZONE
-                },
-            });
-        }
+                volume: 1.0,
+                position,
+                triggerer: player_owner.0,
+                zone: Some(1), // Matches untruck_core::components::in_truck::TRUCK_ACOUSTIC_ZONE
+            },
+        });
         debug!(
             "REPELLENT: finished craft request ghost_type={:?} resulting gear state left={:?} right={:?} inventory={:?}",
             ghost_type, p_gear.left_hand, p_gear.right_hand, p_gear.inventory

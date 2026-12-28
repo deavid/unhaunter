@@ -8025,9 +8025,9 @@ dependencies = [
  "uncommon-states-core",
  "undifficulty-core",
  "unmaphub-core",
- "unmapload-core",
  "unmenu-core",
  "unprofile-core",
+ "unreplicon-core",
  "untmxmap-core",
 ]
 
@@ -8476,7 +8476,6 @@ dependencies = [
  "enum-iterator",
  "ndarray",
  "rand 0.10.1",
- "unaudiospatial-core",
  "unboard-core",
  "uncommon-app-core",
  "uncommon-states-core",
@@ -9410,7 +9409,6 @@ dependencies = [
  "uncommon-states-core",
  "undifficulty-core",
  "ungear-core",
- "ungearitems-core",
  "uninput-core",
  "uninvestigation-core",
  "unmapload-core",

@@ -9,7 +9,6 @@ use unmenu_core::events::{MenuEscapeEvent, MenuItemClicked, MenuItemSelected};
 use unmenu_core::templates;
 use unreplicon_core::components::LobbyInfo;
 use unreplicon_core::messages::RequestSelectDifficulty;
-use unreplicon_core::resources::{AuthorityRole, LocalPlayerRole};
 
 #[derive(Component)]
 pub(crate) struct DifficultySelectUI;
@@ -120,8 +119,6 @@ pub(crate) fn handle_input(
     mut next_lobby_state: ResMut<NextState<LobbyScreen>>,
     q_lobby: Query<&LobbyInfo>,
     mapping: Res<DifficultyMapping>,
-    authority_role: Option<Res<AuthorityRole>>,
-    local_player_role: Option<Res<LocalPlayerRole>>,
     time: Res<Time>,
     entry_timer: Res<StateEntryTimer>,
     local_player: Res<unreplicon_core::resources::LocalPlayer>,
@@ -130,7 +127,7 @@ pub(crate) fn handle_input(
     let lobby_info = q_lobby.single().ok();
     let is_room_owner = match (local_player.uuid, lobby_info) {
         (lp, Some(li)) => li.leader_uuid == Some(lp),
-        (_, None) => authority_role.is_some() && local_player_role.is_some(),
+        (_, None) => false,
     };
 
     // 0.1s guard to avoid "state bounce" from the previous screen's click event

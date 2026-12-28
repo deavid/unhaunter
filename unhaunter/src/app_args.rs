@@ -3,7 +3,7 @@ use bevy::prelude::*;
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub enum CliNetMode {
     #[default]
-    Offline,
+    Solo,
     PeerHost {
         port: u16,
         bind_addresses: Vec<String>,
@@ -37,6 +37,7 @@ pub struct AppArgs {
     pub net_mode: CliNetMode,
     pub installation_id_file: Option<String>,
     pub dedicated: bool,
+    pub embedded: bool,
     pub procman_channel: Option<String>,
     pub hub_url: Option<String>,
 }
@@ -47,9 +48,10 @@ impl AppArgs {
             verbose: 0,
             mute: false,
             include_draft_maps: false,
-            net_mode: CliNetMode::Offline,
+            net_mode: CliNetMode::Solo,
             installation_id_file: None,
             dedicated: false,
+            embedded: false,
             procman_channel: None,
             hub_url: None,
         }

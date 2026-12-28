@@ -1,31 +1,22 @@
-use bevy_replicon::prelude::{SendMode, ToClients};
 use ndarray::Array3;
-use unaudiospatial_core::emitter::LocalAudioEmitter;
 use unboard_core::components::mapcolor::MapColor;
 use unboard_core::entity::GameSprite;
 use unboard_core::resources::board_topology::{BoardCollisionField, BoardTopology};
 use uncommon_app_core::random_seed;
 use uncommon_states_core::UIContextState;
-use undifficulty_core::current_difficulty::CurrentDifficulty;
-use undifficulty_core::difficulty_settings::DifficultySettings;
 use ungear_core::components::core::{GearSprite, StatusText};
 use ungear_core::types::gear::equipment::EquipmentPosition;
 use ungearitems_core::events::RepellentHitNetMessage;
 use unghost_core::components::logic::ghost_sprite::GhostSprite;
 use unghost_core::components::presentation::repellent_particle::RepellentParticle;
 use unmetrics_core::metrics::SendMetric;
-use unplayer_core::components::MainPlayer;
 use unrender_std::components::sprite_layer::SpriteLayer;
 use unrender_std::components::visuals::Emissive;
-use unreplicon_core::messages::ReplicatedSoundEvent;
-use unreplicon_core::ownership::{LocallyOwned, Owner, OwnerId};
-use unreplicon_core::resources::{AuthorityRole, LobbyPresenceRole, LocalPlayerRole};
+use unreplicon_core::resources::LocalPlayerRole;
 use unspatial_core::direction::Direction;
 use unspatial_core::position::Position;
-use untruck_core::components::in_truck::InTruck;
 
 use crate::metrics;
-use crate::net_state::{PlayerSoundOriginQuery, resolve_gear_sound_origin};
 
 use bevy::{color::palettes::css, prelude::*};
 use rand::RngExt;
@@ -133,7 +124,7 @@ pub(crate) fn update_repellentflask_skin(
 
 fn repellent_update(
     mut cmd: Commands,
-    mut qgs: Query<(&Position, &mut GhostSprite)>,
+    qgs: Query<(&Position, &GhostSprite)>,
     mut qrp: Query<
         (
             &mut Position,
@@ -146,8 +137,6 @@ fn repellent_update(
     >,
     bf: Res<BoardTopology>,
     bcf: Res<BoardCollisionField>,
-    difficulty: Res<CurrentDifficulty>,
-    authority: Option<Res<AuthorityRole>>,
     mut hit_writer: MessageWriter<RepellentHitNetMessage>,
     mut positions: Local<Array3<Vec<Vec3>>>,
     mut positions_dirty: Local<Vec<(usize, usize, usize)>>,
@@ -282,28 +271,18 @@ fn repellent_update(
         {
             rep.life = 0.0;
         }
-        for (g_pos, mut ghost) in &mut qgs {
+        for (g_pos, ghost) in &qgs {
             let dist2 = g_pos.distance2(&r_pos);
             if dist2 < 4.5 {
                 let dist2b = (dist2 + 1.0) * 2.0;
                 if ghost.class == rep.class {
                     // Correct repellent: turn particle electric blue.
                     rep.hit_correct = true;
-                    if authority.is_some() {
-                        // Authority: mutate the local (authoritative) GhostSprite directly.
-                        ghost.repellent_hits_frame += dt * 180.2 / dist2b;
-                    } else {
-                        // Pure client: accumulate and send to the server.
-                        frame_hits += dt * 180.2 / dist2b;
-                    }
+                    frame_hits += dt * 180.2 / dist2b;
                 } else {
                     // Incorrect repellent: turn particle bright red.
                     rep.hit_incorrect = true;
-                    if authority.is_some() {
-                        ghost.repellent_misses_frame += dt * 120.2 / dist2b;
-                    } else {
-                        frame_misses += dt * 120.2 / dist2b;
-                    }
+                    frame_misses += dt * 120.2 / dist2b;
                 }
                 rep.life -= 20.0 * dt / dist2b;
                 // cmd.entity(entity).despawn();
@@ -311,52 +290,14 @@ fn repellent_update(
         }
     }
 
-    // Pure join client: send accumulated hit data to the server.
+    // Pure client: send accumulated hit data to the server.
     // The server applies it to the authoritative GhostSprite and replicates
     // the result (including squish/stretch deltas) back to all clients.
-    if authority.is_none() && (frame_hits > 0.0 || frame_misses > 0.0) {
+    if frame_hits > 0.0 || frame_misses > 0.0 {
         hit_writer.write(RepellentHitNetMessage {
             hits_this_frame: frame_hits,
             misses_this_frame: frame_misses,
         });
-    }
-
-    // Delta accumulation and decay: only on authority (single-player or mesh host).
-    // Dedicated-server path is handled by handle_repellent_hits / repellent_ghost_delta_tick
-    // in net_state.rs so that the ghost's delta fields replicate correctly.
-    if authority.is_some() {
-        for (_pos, mut ghost) in &mut qgs {
-            if ghost.repellent_hits_frame >= 1.0 {
-                while ghost.repellent_hits_frame >= 1.0 {
-                    ghost.repellent_hits += 1;
-                    ghost.repellent_hits_frame -= 1.0;
-                    ghost.rage += 0.6 * difficulty.0.ghost_rage_likelihood();
-                }
-                ghost.repellent_hits_delta = 1.0;
-            } else {
-                ghost.repellent_hits_frame = (ghost.repellent_hits_frame - dt).max(0.0);
-                ghost.repellent_hits_delta -= dt;
-                ghost.repellent_hits_delta = ghost
-                    .repellent_hits_delta
-                    .clamp(0.0, 1.0)
-                    .max(ghost.repellent_hits_frame);
-            }
-            if ghost.repellent_misses_frame >= 1.0 {
-                while ghost.repellent_misses_frame >= 1.0 {
-                    ghost.repellent_misses += 1;
-                    ghost.repellent_misses_frame -= 1.0;
-                    ghost.rage += 0.6 * difficulty.0.ghost_rage_likelihood();
-                }
-                ghost.repellent_misses_delta = 1.0;
-            } else {
-                ghost.repellent_misses_frame = (ghost.repellent_misses_frame - dt).max(0.0);
-                ghost.repellent_misses_delta -= dt;
-                ghost.repellent_misses_delta = ghost
-                    .repellent_misses_delta
-                    .clamp(0.0, 1.0)
-                    .max(ghost.repellent_misses_frame);
-            }
-        }
     }
 
     measure.end_ms();
@@ -365,61 +306,8 @@ fn repellent_update(
 pub(crate) fn app_setup(app: &mut App) {
     app.add_systems(
         Update,
-        (
-            update_repellentflask_skin,
-            repellent_update,
-            play_repellent_effects_audio,
-        )
+        (update_repellentflask_skin, repellent_update)
             .run_if(in_state(UIContextState::InGame))
             .run_if(resource_exists::<LocalPlayerRole>),
     );
-}
-
-fn play_repellent_effects_audio(
-    mut ev_repellent: MessageReader<ungearitems_core::events::RepellentUsedEvent>,
-    mut gs_audio: LocalAudioEmitter,
-    lobby_presence: Option<Res<LobbyPresenceRole>>,
-    authority: Option<Res<AuthorityRole>>,
-    mut ev_replicated_sound: MessageWriter<ToClients<ReplicatedSoundEvent>>,
-    q_active_local_flasks: Query<
-        (Entity, &Owner, Option<&Position>, &RepellentFlask),
-        With<LocallyOwned>,
-    >,
-    q_players: PlayerSoundOriginQuery,
-    q_main_player: Query<(&Position, Has<InTruck>, Option<&Owner>), With<MainPlayer>>,
-) {
-    for _ in ev_repellent.read() {
-        if lobby_presence.is_none() {
-            gs_audio.play_audio_nopos("sounds/spray.ogg".into(), 0.8);
-        } else if authority.is_some() {
-            let (position, is_inside_truck, triggerer) = if let Some((entity, owner, gear_pos, _)) =
-                q_active_local_flasks.iter().find(|(_, _, _, f)| f.active)
-            {
-                let (pos, in_truck) =
-                    resolve_gear_sound_origin(entity, owner.0, gear_pos, &q_players);
-                (pos, in_truck, owner.0)
-            } else if let Ok((pos, in_truck, owner)) = q_main_player.single() {
-                (
-                    Some([pos.x, pos.y, pos.z]),
-                    in_truck,
-                    owner.map(|o| o.0).unwrap_or(OwnerId::Server),
-                )
-            } else {
-                (None, false, OwnerId::Server)
-            };
-
-            ev_replicated_sound.write(ToClients {
-                mode: SendMode::Broadcast,
-                message: ReplicatedSoundEvent {
-                    sound_file: "sounds/spray.ogg".to_string(),
-                    volume: 0.8,
-                    position,
-                    triggerer,
-                    zone: is_inside_truck
-                        .then_some(untruck_core::components::in_truck::TRUCK_ACOUSTIC_ZONE),
-                },
-            });
-        }
-        // Pure client: skip local duplicate; authority broadcasts from handle_import_repellentflask.
-    }
 }
