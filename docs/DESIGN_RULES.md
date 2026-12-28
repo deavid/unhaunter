@@ -197,3 +197,15 @@ transport is wired up, short-term workarounds gating on `LobbyPresenceRole` are 
 ```rust
 // TODO(multiplayer-first): remove once single-player uses a local in-memory transport
 ```
+
+---
+
+## Testing Standards
+
+Tests exist to catch real regressions at system seams and enforce invariants — not to pad coverage numbers by echoing implementation code back at itself.
+
+**FORBIDDEN:** Tautological micro-tests that re-assert hardcoded string matching, enum-to-string tables, or trivial expression logic.
+- *Bad example:* `behavior.rs::acoustic_tests` feeding `"oak_plank"` into `contains_any(&["oak", "plank"])` — if the keyword table changes, the test just mirrors the edit and catches zero real bugs.
+
+**REQUIRED:** Tests must exercise meaningful state transitions, multi-system/API seams, or crash and numerical invariants (NaN/Inf recovery, zero-delta stability, bounds clamping, serialization round-trips, authority validation).
+- *Good example:* `camera.rs::tests::step_camera_follow_stays_finite_on_zero_delta_and_recovers_from_nan` — verifies exact-zero-delta safety and recovery from poisoned `NaN`/`Infinity` state without masking broken math.

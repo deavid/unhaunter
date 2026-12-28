@@ -438,7 +438,6 @@ Based on the conversation, a fuzzy picture is forming:
 │    item ownership, mission phase transitions         │
 │  - Does NOT compute grids (thermal, light, sound,    │
 │    fog) — clients do this locally                    │
-│  - Adaptive tick rate (5Hz lobby, 20-60Hz mission)   │
 │  - Can be:                                           │
 │    - Author's official server on the VPS             │
 │    - Community-hosted on someone else's machine      │
@@ -514,9 +513,9 @@ v1 of the hub just do room codes? Or does it also need a server browser, ban lis
 
 ### 4. Voice chat timeline
 
-Voice is critical for public rooms with strangers. Without it, multiplayer with strangers is fundamentally broken — this
-is a game about _talking about evidence_. But voice is a massive infrastructure and UX lift. The tension: the author
-wants public rooms soon, but public rooms without voice are hollow.
+Voice is important for public rooms with strangers — this is a game about _talking about evidence_, so public rooms
+without voice feel much more limited. But voice is a massive infrastructure and UX lift. The tension: the author wants
+public rooms soon, even before voice is ready.
 
 ---
 
@@ -580,7 +579,7 @@ it's people.
    process. The choice between them shapes the entire architecture.
 
 2. **The capacity math might resolve the decision.** If dedicated server optimization (single-threaded, lower tick rate)
-   achieves ~240 rooms on a €10/month VPS, the relay's scaling advantage becomes irrelevant for a FOSS game's realistic
+   achieves ~120 rooms on a €10/month VPS, the relay's scaling advantage becomes irrelevant for a FOSS game's realistic
    player counts.
 
 3. **The hub is the highest-priority unbuilt piece.** It's what makes multiplayer _feel_ like a product rather than a

@@ -6,8 +6,10 @@ This document analyzes the tentative decision to transition Unhaunter from 2D is
 This is a major architectural decision that addresses a fundamental problem: **players approach the game with the wrong
 mindset because the visual language tells them it's a different genre.**
 
-NOTE: As of the latter docs/design/2026-02-21/core_mechanics_and_vision.md, we are going to try to stick to 2D for a
-while, to give it an extra push to see if we can fix the problems correctly.
+NOTE: Superseded historical exploration. We decided to stay isometric 2D and own its strengths rather than rewrite in
+3D. Treat this file's "2D is doomed" conclusion and its December 2025 references to wearable AR Glasses or Escape-only
+loops as outdated; the honest reflections on what 3D naturally gives away (spatial immersion, *Duke Nukem 3D* feel)
+versus why 2D wins on dev velocity and identity remain useful historical context.
 
 ---
 
@@ -192,7 +194,7 @@ Teaching players to play correctly requires fighting their assumptions constantl
 The underlying systems are already 3D:
 
 - **Tile-based simulation:** Tiles represent 3D volumes (60cm × 60cm × 220cm boxes)
-- **Fluid dynamics:** Temperature, pressure systems are computed in 3D
+- **Fluid dynamics:** Temperature and pressure systems run on multi-floor 2D tile grids connected by stairs (not true volumetric 3D voxels)
 - **Multi-floor support:** Systems already handle vertical space (stairs, levels)
 - **Lighting engine:** Custom tile-based illumination (not standard 3D lighting)
 
