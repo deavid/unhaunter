@@ -171,7 +171,7 @@ fn receive_interaction_audio_broadcast(
 
 fn handle_interaction_request(
     mut reader: MessageReader<FromClient<InteractionRequestMessage>>,
-    q_interactive: Query<(Entity, &MapEntityFieldBPos), With<Interactive>>,
+    q_interactive: Query<(Entity, &MapEntityFieldBPos, Option<&TmxEntityId>), With<Interactive>>,
     mut ev_interact: MessageWriter<ExecuteInteractionEvent>,
 ) {
     for msg in reader.read() {
@@ -181,10 +181,26 @@ fn handle_interaction_request(
             z: msg.message.position[2] as i64,
         };
 
-        let found = q_interactive
-            .iter()
-            .find(|(_, bpos)| bpos.0 == target_bpos)
-            .map(|(entity, _)| entity);
+        let found = msg
+            .message
+            .target_tmx_id
+            .and_then(|(layer_idx, x, y)| {
+                q_interactive
+                    .iter()
+                    .find(|(_, bpos, tmx_id)| {
+                        bpos.0 == target_bpos
+                            && tmx_id.is_some_and(|id| {
+                                id.layer_idx == layer_idx && id.x == x && id.y == y
+                            })
+                    })
+                    .map(|(entity, _, _)| entity)
+            })
+            .or_else(|| {
+                q_interactive
+                    .iter()
+                    .find(|(_, bpos, _)| bpos.0 == target_bpos)
+                    .map(|(entity, _, _)| entity)
+            });
 
         if let Some(entity) = found {
             info!(

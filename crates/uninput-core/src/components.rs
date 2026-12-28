@@ -19,6 +19,11 @@ pub struct PlayerInput {
     /// Whether the player wants to interact with an object.
     pub interact: bool,
 
+    /// Optional explicit entity to interact with (e.g., from a clicked `WaypointType::Interact`
+    /// or targeted agent action). When `None`, bare `[E]` interaction selects the closest
+    /// interactive entity within range.
+    pub interact_target: Option<Entity>,
+
     /// Whether the player wants to grab an object.
     pub grab: bool,
 
@@ -68,6 +73,7 @@ impl Default for PlayerInput {
             movement: Vec2::ZERO,
             run: false,
             interact: false,
+            interact_target: None,
             grab: false,
             drop: false,
             hide_requested: false,
@@ -94,6 +100,7 @@ impl PlayerInput {
     /// Clear transient one-shot input events.
     pub fn clear(&mut self) {
         self.interact = false;
+        self.interact_target = None;
         self.grab = false;
         self.drop = false;
         self.hide_requested = false;

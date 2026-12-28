@@ -121,6 +121,7 @@ fn app_build_inner_with_mode(
     let AppArgs {
         verbose,
         mute,
+        low_graphics,
         include_draft_maps,
         net_mode,
         installation_id_file,
@@ -128,6 +129,7 @@ fn app_build_inner_with_mode(
         embedded,
         procman_channel,
         hub_url,
+        headless_client,
     } = args;
     let mut app = App::new();
 
@@ -216,28 +218,42 @@ fn app_build_inner_with_mode(
             schedule.set_executor_kind(ExecutorKind::SingleThreaded);
         });
     } else {
-        if headless_test {
-            app.add_plugins(
-                DefaultPlugins
-                    .build()
-                    .disable::<bevy::winit::WinitPlugin>()
-                    .disable::<bevy::log::LogPlugin>()
-                    .set(asset_plugin)
-                    .set(WindowPlugin {
-                        primary_window: None,
-                        exit_condition: bevy::window::ExitCondition::DontExit,
-                        ..default()
-                    })
-                    .set(bevy::render::RenderPlugin {
-                        render_creation: bevy::render::settings::RenderCreation::Automatic(
-                            bevy::render::settings::WgpuSettings {
-                                backends: None,
-                                ..default()
-                            },
-                        ),
+        if headless_client || headless_test {
+            let mut plugins = DefaultPlugins
+                .build()
+                .disable::<bevy::winit::WinitPlugin>()
+                .set(asset_plugin)
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        title: format!("Unhaunter {} (headless)", plt::VERSION),
+                        resolution: default_resolution(),
                         ..default()
                     }),
-            );
+                    exit_condition: bevy::window::ExitCondition::DontExit,
+                    ..default()
+                })
+                .set(bevy::render::RenderPlugin {
+                    render_creation: bevy::render::settings::RenderCreation::Automatic(
+                        bevy::render::settings::WgpuSettings {
+                            backends: None,
+                            ..default()
+                        },
+                    ),
+                    ..default()
+                });
+            if headless_test {
+                plugins = plugins.disable::<bevy::log::LogPlugin>();
+            } else {
+                plugins = plugins.set(bevy::log::LogPlugin {
+                    level: bevy::log::Level::TRACE,
+                    filter,
+                    ..default()
+                });
+            }
+            app.add_plugins(plugins);
+            app.add_plugins(ScheduleRunnerPlugin::run_loop(Duration::from_secs_f64(
+                1.0 / 60.0,
+            )));
         } else {
             let default_plugins = DefaultPlugins.set(asset_plugin).set(WindowPlugin {
                 primary_window: Some(Window {
@@ -278,18 +294,9 @@ fn app_build_inner_with_mode(
             CustomSpritePickingPlugin,
         ));
 
-        #[cfg(test)]
-        let mut seedling_added = false;
-        #[cfg(test)]
-        if headless_test {
-            app.add_plugins(SeedlingPlugin::<tests::NoopAudioBackend>::new());
-            seedling_added = true;
-        }
-
-        #[cfg(not(test))]
-        let seedling_added = false;
-
-        if !seedling_added {
+        if headless_test || headless_client {
+            app.add_plugins(SeedlingPlugin::<NoopAudioBackend>::new());
+        } else {
             app.add_plugins(SeedlingPlugin {
                 stream_config: cpal_config,
                 ..Default::default()
@@ -442,6 +449,14 @@ fn app_build_inner_with_mode(
         UnhaunterSummaryCorePlugin,
     ));
 
+    if low_graphics {
+        info!("Low graphics preset enabled via --low-graphics (in-memory only).");
+        let mut video_settings = app
+            .world_mut()
+            .resource_mut::<bevy_persistent::Persistent<unsettings_core::video::VideoSettings>>();
+        video_settings.apply_low_graphics();
+    }
+
     if !embedded {
         app.add_plugins(UnhaunterMetricsPlugin);
     }
@@ -566,84 +581,120 @@ fn default_resolution() -> WindowResolution {
     WindowResolution::new(width as u32, height as u32)
 }
 
+#[derive(Debug)]
+struct NoopAudioError;
+
+impl core::fmt::Display for NoopAudioError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("NoopAudioError")
+    }
+}
+
+impl std::error::Error for NoopAudioError {}
+
+struct NoopAudioBackend {
+    processor: Option<bevy_seedling::firewheel::processor::FirewheelProcessor<Self>>,
+    start_time: std::time::Instant,
+}
+
+impl bevy_seedling::firewheel::backend::AudioBackend for NoopAudioBackend {
+    type Enumerator = ();
+    type Config = ();
+    type Instant = std::time::Instant;
+    type StartStreamError = NoopAudioError;
+    type StreamError = NoopAudioError;
+
+    fn enumerator() -> Self::Enumerator {}
+
+    fn input_devices_simple(
+        &mut self,
+    ) -> Vec<bevy_seedling::firewheel::backend::DeviceInfoSimple> {
+        vec![]
+    }
+
+    fn output_devices_simple(
+        &mut self,
+    ) -> Vec<bevy_seedling::firewheel::backend::DeviceInfoSimple> {
+        vec![bevy_seedling::firewheel::backend::DeviceInfoSimple {
+            id: "noop-test-output".into(),
+            name: "Noop Test Output".into(),
+        }]
+    }
+
+    fn convert_simple_config(
+        &mut self,
+        _config: &bevy_seedling::firewheel::backend::SimpleStreamConfig,
+    ) -> Self::Config {
+    }
+
+    fn delay_from_last_process(&self, process_timestamp: Self::Instant) -> Option<Duration> {
+        Some(std::time::Instant::now().saturating_duration_since(process_timestamp))
+    }
+
+    fn start_stream(
+        _config: Self::Config,
+    ) -> Result<(Self, bevy_seedling::firewheel::StreamInfo), Self::StartStreamError> {
+        let sample_rate = std::num::NonZeroU32::new(48_000).unwrap();
+        Ok((
+            Self {
+                processor: None,
+                start_time: std::time::Instant::now(),
+            },
+            bevy_seedling::firewheel::StreamInfo {
+                prev_sample_rate: sample_rate,
+                sample_rate,
+                sample_rate_recip: 1.0 / sample_rate.get() as f64,
+                max_block_frames: std::num::NonZeroU32::new(128).unwrap(),
+                num_stream_in_channels: 0,
+                num_stream_out_channels: 2,
+                declick_frames: std::num::NonZeroU32::new(16).unwrap(),
+                input_device_id: None,
+                output_device_id: "noop-test-output".into(),
+                input_to_output_latency_seconds: 0.0,
+            },
+        ))
+    }
+
+    fn set_processor(
+        &mut self,
+        processor: bevy_seedling::firewheel::processor::FirewheelProcessor<Self>,
+    ) {
+        self.processor = Some(processor);
+    }
+
+    fn poll_status(&mut self) -> Result<(), Self::StreamError> {
+        // Keep Firewheel's processor alive and drain pending control/graph messages
+        // each update without spawning a dedicated audio thread.
+        if let Some(processor) = &mut self.processor {
+            const BLOCK_FRAMES: usize = 128;
+            const OUT_CHANNELS: usize = 2;
+            let now = std::time::Instant::now();
+            let mut output = [0.0f32; BLOCK_FRAMES * OUT_CHANNELS];
+            processor.process_interleaved(
+                &[],
+                &mut output,
+                bevy_seedling::firewheel::backend::BackendProcessInfo {
+                    num_in_channels: 0,
+                    num_out_channels: OUT_CHANNELS,
+                    frames: BLOCK_FRAMES,
+                    process_timestamp: now,
+                    duration_since_stream_start: now.saturating_duration_since(self.start_time),
+                    input_stream_status:
+                        bevy_seedling::firewheel::node::StreamStatus::empty(),
+                    output_stream_status:
+                        bevy_seedling::firewheel::node::StreamStatus::empty(),
+                    dropped_frames: 0,
+                },
+            );
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app_args::CliNetMode;
-    use bevy_seedling::firewheel::{
-        StreamInfo,
-        backend::{AudioBackend, DeviceInfoSimple, SimpleStreamConfig},
-        processor::FirewheelProcessor,
-    };
-    use std::num::NonZeroU32;
-    use std::time::Instant;
-
-    #[derive(Debug)]
-    pub(super) struct NoopAudioError;
-
-    impl core::fmt::Display for NoopAudioError {
-        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-            f.write_str("NoopAudioError")
-        }
-    }
-
-    impl std::error::Error for NoopAudioError {}
-
-    pub(super) struct NoopAudioBackend;
-
-    impl AudioBackend for NoopAudioBackend {
-        type Enumerator = ();
-        type Config = ();
-        type Instant = Instant;
-        type StartStreamError = NoopAudioError;
-        type StreamError = NoopAudioError;
-
-        fn enumerator() -> Self::Enumerator {}
-
-        fn input_devices_simple(&mut self) -> Vec<DeviceInfoSimple> {
-            vec![]
-        }
-
-        fn output_devices_simple(&mut self) -> Vec<DeviceInfoSimple> {
-            vec![DeviceInfoSimple {
-                id: "noop-test-output".into(),
-                name: "Noop Test Output".into(),
-            }]
-        }
-
-        fn convert_simple_config(&mut self, _config: &SimpleStreamConfig) -> Self::Config {}
-
-        fn delay_from_last_process(&self, process_timestamp: Self::Instant) -> Option<Duration> {
-            Some(Instant::now().saturating_duration_since(process_timestamp))
-        }
-
-        fn start_stream(
-            _config: Self::Config,
-        ) -> Result<(Self, StreamInfo), Self::StartStreamError> {
-            let sample_rate = NonZeroU32::new(48_000).unwrap();
-            Ok((
-                Self,
-                StreamInfo {
-                    prev_sample_rate: sample_rate,
-                    sample_rate,
-                    sample_rate_recip: 1.0 / sample_rate.get() as f64,
-                    max_block_frames: NonZeroU32::new(128).unwrap(),
-                    num_stream_in_channels: 0,
-                    num_stream_out_channels: 2,
-                    declick_frames: NonZeroU32::new(16).unwrap(),
-                    input_device_id: None,
-                    output_device_id: "noop-test-output".into(),
-                    input_to_output_latency_seconds: 0.0,
-                },
-            ))
-        }
-
-        fn set_processor(&mut self, _processor: FirewheelProcessor<Self>) {}
-
-        fn poll_status(&mut self) -> Result<(), Self::StreamError> {
-            Ok(())
-        }
-    }
 
     mod schedule_init {
         use super::*;
@@ -682,6 +733,7 @@ mod tests {
                 AppArgs {
                     verbose: 0,
                     mute: true,
+                    low_graphics: false,
                     include_draft_maps: false,
                     net_mode: CliNetMode::Solo,
                     installation_id_file: None,
@@ -689,6 +741,31 @@ mod tests {
                     embedded: false,
                     procman_channel: None,
                     hub_url: None,
+                    headless_client: false,
+                },
+                None,
+                None,
+                None,
+                true,
+            );
+            assert_all_schedules_initialize(&mut app);
+        }
+
+        #[test]
+        fn headless_client_app_schedules_initialize_without_cycles() {
+            let mut app = app_build_inner_with_mode(
+                AppArgs {
+                    verbose: 0,
+                    mute: true,
+                    low_graphics: false,
+                    include_draft_maps: false,
+                    net_mode: CliNetMode::Solo,
+                    installation_id_file: None,
+                    dedicated: false,
+                    embedded: false,
+                    procman_channel: None,
+                    hub_url: None,
+                    headless_client: true,
                 },
                 None,
                 None,
@@ -704,6 +781,7 @@ mod tests {
                 AppArgs {
                     verbose: 0,
                     mute: true,
+                    low_graphics: false,
                     include_draft_maps: false,
                     net_mode: CliNetMode::Solo,
                     installation_id_file: None,
@@ -711,6 +789,7 @@ mod tests {
                     embedded: false,
                     procman_channel: None,
                     hub_url: None,
+                    headless_client: false,
                 },
                 None,
                 None,

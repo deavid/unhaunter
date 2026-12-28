@@ -8361,6 +8361,7 @@ dependencies = [
  "uncommon-states-core",
  "undifficulty-core",
  "unfog-core",
+ "ungear-core",
  "ungearitems-core",
  "unghost-core",
  "uninteraction-core",
@@ -8410,6 +8411,7 @@ name = "unhaunter"
 version = "0.4.0-dev"
 dependencies = [
  "bevy",
+ "bevy-persistent",
  "bevy_replicon",
  "bevy_seedling",
  "clap",
@@ -8464,6 +8466,7 @@ dependencies = [
  "unrender-plugin",
  "unreplicon-plugin",
  "unreplicon-transport",
+ "unsettings-core",
  "unsettings-plugin",
  "unsoundfield-plugin",
  "unspatial-plugin",

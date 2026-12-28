@@ -121,13 +121,14 @@ pub(crate) fn apply_ethereal_visuals<D: DifficultySettings>(
     let g = dst_color.to_srgba().green;
     let clarity = spectral_clarity.cloned().unwrap_or_default();
     let e_uv = ld.ultraviolet * 13.0 * clarity.uv.max(0.0);
-    let e_rl = (ld.red * 52.0 * clarity.rl.max(0.0)).clamp(0.0, 1.5);
+    let e_rl_raw = (ld.red * 52.0 * clarity.rl.max(0.0)).clamp(0.0, 1.5);
+    let rl_strength = (ld.red * 52.0 * clarity.rl.max(0.0)).clamp(0.0, 1.0);
     let e_infra = (ld.infrared * 1.1 * difficulty.evidence_visibility()).sqrt();
     let f = (ld.visible * difficulty.evidence_visibility() * 0.5 + ld.infrared * 4.0)
         .clamp(0.001, 0.999);
     *opacity = *opacity * f + orig_opacity * (1.0 - f);
     let spectral_visibility =
-        (0.5 + e_uv + e_rl + ld.ultraviolet * 2.0 + ld.red * 10.0 + ld.infrared * 2.0)
+        (0.5 + e_uv + e_rl_raw + ld.ultraviolet * 2.0 + ld.red * 10.0 + ld.infrared * 2.0)
             .clamp(difficulty.evidence_visibility() * 0.1, 1.0);
     *opacity *= spectral_visibility * (clarity.alpha + ld.red * 2.0).clamp(0.0, 1.0);
     let srgba = dst_color
@@ -140,9 +141,22 @@ pub(crate) fn apply_ethereal_visuals<D: DifficultySettings>(
     *opacity = *opacity * (1.0 - k_hit) + orig_opacity.cbrt() * k_hit;
 
     let mut final_color = srgba
-        .with_red(r * ld.visible + ethereal.miss_delta / 2.0 - e_rl * 2.0)
-        .with_green(g * ld.visible + e_uv + e_rl + ethereal.miss_delta / 2.5 - e_rl / 2.0)
-        .with_blue(srgba.blue + e_rl);
+        .with_red(r * ld.visible + ethereal.miss_delta / 2.0)
+        .with_green(g * ld.visible + e_uv + ethereal.miss_delta / 2.5)
+        .with_blue(srgba.blue);
+
+    if rl_strength > 0.0 && !(ethereal.warning_active || ethereal.threat_active) {
+        // Darkroom ink-black silhouette for RLPresence ghosts under Red Torch.
+        let ink_r = 0.02_f32;
+        let ink_g = 0.01_f32;
+        let ink_b = 0.02_f32;
+        final_color = final_color
+            .with_red(final_color.red * (1.0 - rl_strength) + ink_r * rl_strength)
+            .with_green(final_color.green * (1.0 - rl_strength) + ink_g * rl_strength)
+            .with_blue(final_color.blue * (1.0 - rl_strength) + ink_b * rl_strength);
+        let target_opacity = 0.88 + 0.08 * rl_strength;
+        *opacity = opacity.max(target_opacity * rl_strength);
+    }
 
     if ethereal.warning_active || ethereal.threat_active {
         // Make the ghost bright red and pulsing during a hunt/warning
@@ -302,4 +316,105 @@ pub(crate) fn apply_emissive_visuals(
     dcl.blue += ecl.blue * boost;
 
     *dst_color = dcl.into();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use undifficulty_core::difficulty::Difficulty;
+
+    fn red_torch_light(red: f32) -> LightData {
+        LightData {
+            red,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn non_rl_ghost_under_red_torch_keeps_misty_visibility_without_ink_boost() {
+        let ethereal = Ethereal::default();
+        let clarity = SpectralClarity {
+            alpha: 0.2,
+            rl: 0.0,
+            ..Default::default()
+        };
+        let mut opacity = 0.5;
+        let mut color = Color::srgba(0.8, 0.8, 0.8, 1.0);
+
+        apply_ethereal_visuals(
+            &ethereal,
+            Some(&clarity),
+            &red_torch_light(0.1),
+            &Difficulty::StandardChallenge,
+            1.0,
+            &mut opacity,
+            &mut color,
+        );
+
+        assert!(opacity > 0.0 && opacity < 0.85, "got opacity={opacity}");
+    }
+
+    #[test]
+    fn rl_ghost_under_red_torch_blends_to_ink_black_with_high_opacity() {
+        let ethereal = Ethereal::default();
+        let clarity = SpectralClarity {
+            alpha: 0.2,
+            rl: 1.0,
+            ..Default::default()
+        };
+        let mut opacity = 0.3;
+        let mut color = Color::srgba(0.8, 0.8, 0.8, 1.0);
+
+        apply_ethereal_visuals(
+            &ethereal,
+            Some(&clarity),
+            &red_torch_light(0.1),
+            &Difficulty::StandardChallenge,
+            1.0,
+            &mut opacity,
+            &mut color,
+        );
+
+        let srgba = color.to_srgba();
+        assert!(srgba.red <= 0.05, "expected ink-black red, got {}", srgba.red);
+        assert!(srgba.green <= 0.05, "expected ink-black green, got {}", srgba.green);
+        assert!(srgba.blue <= 0.05, "expected ink-black blue, got {}", srgba.blue);
+        assert!(
+            (0.88..=0.96).contains(&opacity),
+            "got opacity={opacity}"
+        );
+    }
+
+    #[test]
+    fn hunt_warning_override_stays_bright_red_even_with_rl_clarity() {
+        let ethereal = Ethereal {
+            threat_active: true,
+            ..Default::default()
+        };
+        let clarity = SpectralClarity {
+            alpha: 0.2,
+            rl: 1.0,
+            ..Default::default()
+        };
+        let mut opacity = 0.2;
+        let mut color = Color::srgba(0.5, 0.5, 0.5, 1.0);
+
+        apply_ethereal_visuals(
+            &ethereal,
+            Some(&clarity),
+            &red_torch_light(0.1),
+            &Difficulty::StandardChallenge,
+            1.0,
+            &mut opacity,
+            &mut color,
+        );
+
+        let srgba = color.to_srgba();
+        assert!(
+            srgba.red > 0.6 && srgba.red > srgba.green * 3.0 && srgba.red > srgba.blue * 3.0,
+            "expected bright red hunt override, got {:?}",
+            srgba
+        );
+        assert!(opacity >= 0.9, "got opacity={opacity}");
+    }
 }

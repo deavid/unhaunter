@@ -38,7 +38,8 @@ impl FlashlightStatus {
     /// Predicts whether triggering this flashlight will leave it ON (`!= Off`).
     pub fn predicted_toggle_is_on(&self, battery_level: f32, glitch_timer: f32) -> bool {
         if glitch_timer > 0.0 {
-            *self != FlashlightStatus::Off
+            // During EMI glitching / hunts, pressing the switch always cuts power to Off.
+            false
         } else {
             let next = self.next_status();
             next != FlashlightStatus::Off && battery_level > 0.0

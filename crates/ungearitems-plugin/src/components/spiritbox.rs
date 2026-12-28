@@ -31,8 +31,10 @@ use unspatial_core::position::Position;
 
 use crate::metrics;
 
+pub(crate) const SPIRITBOX_DARK_LUX_THRESHOLD: f32 = 0.70;
+
 pub(crate) fn spiritbox_light_tag(light_lux: f32) -> &'static str {
-    if light_lux <= 0.25 {
+    if light_lux <= SPIRITBOX_DARK_LUX_THRESHOLD {
         "[DARK: READY]"
     } else {
         "[TOO BRIGHT — CUT LIGHTS]"
@@ -235,9 +237,9 @@ pub(crate) fn update_spiritbox(
             }
         } else if spiritbox.ghost_answer {
             if spiritbox.blinking_hint_active && ((sec * 4.0) as u32).is_multiple_of(2) {
-                "> EVP Detected! <"
+                "> Response Detected! <"
             } else {
-                "  EVP Detected!  "
+                "  Response Detected!  "
             }
         } else {
             "Scanning.."
@@ -287,8 +289,8 @@ mod tests {
     #[test]
     fn spiritbox_light_tag_depends_solely_on_light_lux() {
         assert_eq!(spiritbox_light_tag(0.0), "[DARK: READY]");
-        assert_eq!(spiritbox_light_tag(0.25), "[DARK: READY]");
-        assert_eq!(spiritbox_light_tag(0.26), "[TOO BRIGHT — CUT LIGHTS]");
+        assert_eq!(spiritbox_light_tag(0.70), "[DARK: READY]");
+        assert_eq!(spiritbox_light_tag(0.71), "[TOO BRIGHT — CUT LIGHTS]");
         assert_eq!(spiritbox_light_tag(2.5), "[TOO BRIGHT — CUT LIGHTS]");
     }
 }

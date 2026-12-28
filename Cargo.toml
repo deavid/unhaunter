@@ -481,6 +481,7 @@ ignored = ["getrandom", "getrandom_02", "getrandom_03"]
 clap = { workspace = true }
 wasm-bindgen = { workspace = true }
 bevy = { workspace = true }
+bevy-persistent = { workspace = true }
 bevy_seedling = { workspace = true }
 bevy_replicon = { workspace = true }
 serde_json = { workspace = true }
@@ -531,6 +532,7 @@ unnpc-plugin = { workspace = true }
 unplayer-plugin = { workspace = true }
 uncareer-plugin = { workspace = true }
 unprofile-plugin = { workspace = true }
+unsettings-core = { workspace = true }
 unsettings-plugin = { workspace = true }
 unsummary-plugin = { workspace = true }
 unthermal-plugin = { workspace = true }

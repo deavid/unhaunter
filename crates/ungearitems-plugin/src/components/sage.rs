@@ -133,8 +133,6 @@ fn sage_smoke_system(
         ),
         (Without<GhostSprite>, With<SageSmokeParticle>),
     >,
-    ghosts: Query<(&GhostSprite, &Position)>,
-    mut ev_sage_hit: MessageWriter<ungearitems_core::events::SageHitNetMessage>,
 ) {
     let measure = metrics::SAGE_SMOKE.time_measure();
 
@@ -169,27 +167,6 @@ fn sage_smoke_system(
         position.y += dir.dy * dt;
         transform.scale.x += 0.1 * dt;
         transform.scale.y += 0.1 * dt;
-
-        let mut cumulative_calm = 0.0;
-        let mut cumulative_rage_reduction = 0.0;
-
-        for (_ghost, ghost_position) in ghosts.iter() {
-            let dist = position.distance(ghost_position);
-            if dist < 5.0 {
-                let calm = 10.0 * dt * a / (1.0 + dist);
-                let rage_reduction = 30.0 * dt * a / (1.0 + dist);
-
-                cumulative_calm += calm;
-                cumulative_rage_reduction += rage_reduction;
-            }
-        }
-
-        if cumulative_calm > 0.0 || cumulative_rage_reduction > 0.0 {
-            ev_sage_hit.write(ungearitems_core::events::SageHitNetMessage {
-                calm_this_frame: cumulative_calm,
-                rage_reduction_this_frame: cumulative_rage_reduction,
-            });
-        }
     }
 
     measure.end_ms();

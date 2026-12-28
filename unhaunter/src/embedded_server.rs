@@ -75,6 +75,7 @@ pub fn build_embedded_solo_server(
         AppArgs {
             verbose: 0,
             mute: true,
+            low_graphics: false,
             include_draft_maps,
             net_mode: CliNetMode::Solo,
             installation_id_file: None,
@@ -82,6 +83,7 @@ pub fn build_embedded_solo_server(
             embedded: true,
             procman_channel: None,
             hub_url: None,
+            headless_client: false,
         },
         Some(EmbeddedServerKind::SoloLockstep),
         Some(PendingMemoryServerSocket::new(server_socket)),
@@ -129,6 +131,7 @@ pub fn spawn_peer_host_server(
                 AppArgs {
                     verbose: 0,
                     mute: true,
+                    low_graphics: false,
                     include_draft_maps,
                     net_mode: CliNetMode::PeerHost {
                         port,
@@ -139,6 +142,7 @@ pub fn spawn_peer_host_server(
                     embedded: true,
                     procman_channel,
                     hub_url: None,
+                    headless_client: false,
                 },
                 Some(EmbeddedServerKind::PeerHostThread),
                 Some(pending_server),

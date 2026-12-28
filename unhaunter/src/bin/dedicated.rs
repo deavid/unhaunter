@@ -52,6 +52,7 @@ fn main() {
         let mut app = unhaunter::app::app_build(AppArgs {
             verbose: args.verbose,
             mute: true,
+            low_graphics: false,
             include_draft_maps: args.draft_maps,
             net_mode,
             installation_id_file: args.installation_id_file,
@@ -59,6 +60,7 @@ fn main() {
             embedded: false,
             procman_channel: args.procman_channel,
             hub_url: args.hub_url,
+            headless_client: false,
         });
 
         app.finish();
@@ -86,6 +88,7 @@ fn main() {
     unhaunter::app::app_run(AppArgs {
         verbose: args.verbose,
         mute: true,
+        low_graphics: false,
         include_draft_maps: args.draft_maps,
         net_mode,
         installation_id_file: args.installation_id_file,
@@ -93,5 +96,6 @@ fn main() {
         embedded: false,
         procman_channel: args.procman_channel,
         hub_url: args.hub_url,
+        headless_client: false,
     });
 }

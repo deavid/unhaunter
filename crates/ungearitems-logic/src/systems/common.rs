@@ -4,8 +4,10 @@ use rand::prelude::*;
 use unboard_core::components::spawning::VanEntryPoint;
 use uncommon_app_core::random_seed;
 use ungear_core::components::core::{Battery, Electronic};
+use ungear_core::components::deployedgear::DeployedGear;
 use ungear_core::components::playergear::{ActiveHandSlot, BELT_SLOT_COUNT, PlayerGear};
 use ungear_core::resources::spawner::GearSpawnerRegistry;
+use ungear_core::types::gear::equipment::EquipmentPosition;
 use ungear_core::types::gear::kind::GearKind;
 use ungearitems_core::components::repellentflask::RepellentFlask;
 use ungearitems_core::events::RepellentUsedEvent;
@@ -17,6 +19,7 @@ use unreplicon_core::messages::ReplicatedSoundEvent;
 use unreplicon_core::network_id::NetworkId;
 use unreplicon_core::ownership::{LocallyOwned, Owner};
 use unreplicon_core::repellent_tracker::RepellentCraftTracker;
+use unreplicon_core::resources::AuthorityRole;
 use unspatial_core::position::Position;
 
 pub(crate) fn system_electronic_interference(
@@ -56,13 +59,27 @@ pub(crate) fn system_electronic_interference(
 }
 
 pub(crate) fn update_repellentflask_skeleton(
-    mut q_repellent: Query<(Entity, &mut RepellentFlask), With<LocallyOwned>>,
+    mut q_repellent: Query<(
+        Entity,
+        &mut RepellentFlask,
+        Has<LocallyOwned>,
+        Has<DeployedGear>,
+        Option<&EquipmentPosition>,
+    )>,
     q_triggered: Query<&uninteraction_core::interaction::Triggered>,
+    authority: Option<Res<AuthorityRole>>,
     mut commands: Commands,
     mut ev_repellent: MessageWriter<RepellentUsedEvent>,
 ) {
-    for (entity, mut repellent) in q_repellent.iter_mut() {
-        if q_triggered.get(entity).is_ok()
+    let is_authority = authority.is_some();
+    for (entity, mut repellent, is_locally_owned, has_deployed, ep) in q_repellent.iter_mut() {
+        let is_deployed = has_deployed || matches!(ep, Some(EquipmentPosition::Deployed));
+        if !is_locally_owned && !(is_authority && is_deployed) {
+            continue;
+        }
+
+        if is_locally_owned
+            && q_triggered.get(entity).is_ok()
             && !repellent.active
             && repellent.qty > 0
             && repellent.liquid_content.is_some()
@@ -329,6 +346,62 @@ pub(crate) fn handle_craft_repellent_request(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deployed_active_repellent_drains_on_authority_without_locally_owned() {
+        let mut auth_app = App::new();
+        auth_app.insert_resource(AuthorityRole);
+        auth_app.add_message::<RepellentUsedEvent>();
+        auth_app.add_systems(Update, update_repellentflask_skeleton);
+
+        let flask = auth_app
+            .world_mut()
+            .spawn((
+                RepellentFlask {
+                    liquid_content: None,
+                    qty: 6,
+                    active: true,
+                },
+                DeployedGear {
+                    direction: unspatial_core::direction::Direction::zero(),
+                },
+                EquipmentPosition::Deployed,
+            ))
+            .id();
+
+        for _ in 0..80 {
+            auth_app.update();
+        }
+        let state = auth_app.world().get::<RepellentFlask>(flask).unwrap();
+        assert_eq!(state.qty, 0, "expected deployed active flask to drain to 0");
+        assert!(!state.active, "expected drained flask to deactivate");
+
+        // Pure client (no AuthorityRole, no LocallyOwned) must NOT locally drain.
+        let mut client_app = App::new();
+        client_app.add_message::<RepellentUsedEvent>();
+        client_app.add_systems(Update, update_repellentflask_skeleton);
+        let cli_flask = client_app
+            .world_mut()
+            .spawn((
+                RepellentFlask {
+                    liquid_content: None,
+                    qty: 6,
+                    active: true,
+                },
+                DeployedGear {
+                    direction: unspatial_core::direction::Direction::zero(),
+                },
+                EquipmentPosition::Deployed,
+            ))
+            .id();
+        for _ in 0..40 {
+            client_app.update();
+        }
+        assert_eq!(
+            client_app.world().get::<RepellentFlask>(cli_flask).unwrap().qty,
+            6
+        );
+    }
 
     #[test]
     fn craft_repellent_uses_free_belt_slot_and_selects_flask() {

@@ -263,7 +263,7 @@ fn register_gear_builders(registry: &mut GearSpawnerRegistry, dedicated: bool) {
             });
             cmd.insert(PerceivedClarity::default());
             cmd.insert(LightEmitter {
-                power: 10.0,
+                power: 20.0,
                 color: Color::srgb(0.60, 0.25, 1.00),
                 light_type: LightType::UltraViolet,
             });
@@ -400,7 +400,7 @@ fn register_gear_builders(registry: &mut GearSpawnerRegistry, dedicated: bool) {
                 evidence: Evidence::RLPresence,
             });
             cmd.insert(LightEmitter {
-                power: 4.0,
+                power: 8.0,
                 color: Color::srgb(1.0, 0.20, 0.07),
                 light_type: LightType::Red,
             });

@@ -273,9 +273,9 @@ pub(crate) fn resolve_movement_from_waypoints(
                                     ev_npc.write(NpcHelpEvent::new(*interaction_target));
                                 }
 
-                                // Always signal intent via input. This will be processed
-                                // by player_interaction_system, which handles routing.
+                                // Always signal intent via input with the exact clicked entity.
                                 player_input.interact = true;
+                                player_input.interact_target = Some(*interaction_target);
                                 true // Complete the waypoint after interaction
                             } else {
                                 // Still too far, keep moving

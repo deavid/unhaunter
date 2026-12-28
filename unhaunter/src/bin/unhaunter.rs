@@ -33,8 +33,14 @@ struct Args {
     #[clap(long, action)]
     mute: bool,
 
+    #[clap(long, action)]
+    low_graphics: bool,
+
     #[clap(long)]
     hub_url: Option<String>,
+
+    #[clap(long, action)]
+    headless_client: bool,
 }
 
 fn main() {
@@ -77,6 +83,7 @@ fn main() {
     unhaunter::wasm::app_run(AppArgs {
         verbose: args.verbose,
         mute: args.mute,
+        low_graphics: args.low_graphics,
         include_draft_maps: args.draft_maps,
         net_mode,
         installation_id_file: args.installation_id_file,
@@ -84,5 +91,6 @@ fn main() {
         embedded: false,
         procman_channel: None,
         hub_url: args.hub_url,
+        headless_client: args.headless_client,
     });
 }

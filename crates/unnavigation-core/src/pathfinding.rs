@@ -118,12 +118,12 @@ pub fn is_visible(
     false // Out of bounds or no visibility data means not visible
 }
 
-/// Gets valid neighboring positions for pathfinding
-fn get_neighbors(
+/// Gets valid neighboring positions for pathfinding, optionally enforcing visibility.
+pub fn get_neighbors_opt(
     pos: &BoardPosition,
     board_topology: &BoardTopology,
     board_collision: &BoardCollisionField,
-    visibility_data: &VisibilityData,
+    visibility_data: Option<&VisibilityData>,
 ) -> Vec<BoardPosition> {
     let mut neighbors = Vec::new();
 
@@ -142,11 +142,12 @@ fn get_neighbors(
             z: pos.z, // Stay on same floor for now
         };
 
-        // Check if the neighbor is within bounds, walkable, and visible
+        // Check if the neighbor is within bounds, walkable, and (optionally) visible
         if let Some(idx) = neighbor.ndidx_checked(board_topology.map_size)
             && let Some(collision_data) = board_collision.0.get(idx)
             && collision_data.player_free
-            && is_visible(&neighbor, board_topology, visibility_data)
+            && visibility_data
+                .is_none_or(|vis| is_visible(&neighbor, board_topology, vis))
         {
             neighbors.push(neighbor);
         }
@@ -182,14 +183,15 @@ fn reconstruct_path(
     path
 }
 
-/// Performs A* pathfinding from start to goal position
-/// Returns a vector of BoardPositions representing the path, or empty vector if no path found
-pub fn find_path(
+/// Performs A* pathfinding from start to goal position, optionally enforcing `VisibilityData`.
+/// When `visibility_data` is `Some`, behaves identically to [`find_path`]; when `None`,
+/// still strictly enforces `board_collision.player_free` for coarse unseen-room legs.
+pub fn find_path_with_optional_visibility(
     start: Position,
     goal: Position,
     board_topology: &BoardTopology,
     board_collision: &BoardCollisionField,
-    visibility_data: &VisibilityData,
+    visibility_data: Option<&VisibilityData>,
 ) -> Vec<BoardPosition> {
     let start_board = start.to_board_position();
     let goal_board = goal.to_board_position();
@@ -199,14 +201,14 @@ pub fn find_path(
         return vec![start_board];
     }
 
-    // Check if start and goal positions are valid, walkable, and visible
+    // Check if start and goal positions are valid, walkable, and (optionally) visible
     if let Some(start_idx) = start_board.ndidx_checked(board_topology.map_size) {
         if let Some(start_collision) = board_collision.0.get(start_idx) {
             if !start_collision.player_free {
                 warn!("Start position {:?} is not walkable", start_board);
                 return Vec::new();
             }
-            if !is_visible(&start_board, board_topology, visibility_data) {
+            if visibility_data.is_some_and(|vis| !is_visible(&start_board, board_topology, vis)) {
                 warn!("Start position {:?} is not visible", start_board);
                 return Vec::new();
             }
@@ -222,7 +224,7 @@ pub fn find_path(
                 warn!("Goal position {:?} is not walkable", goal_board);
                 return Vec::new();
             }
-            if !is_visible(&goal_board, board_topology, visibility_data) {
+            if visibility_data.is_some_and(|vis| !is_visible(&goal_board, board_topology, vis)) {
                 warn!("Goal position {:?} is not visible", goal_board);
                 return Vec::new();
             }
@@ -249,14 +251,14 @@ pub fn find_path(
         // Check if we reached the goal
         if current_pos == goal_board {
             let raw_path = reconstruct_path(&came_from, start_board, goal_board);
-            return smooth_path(raw_path, board_topology, board_collision, visibility_data);
+            return smooth_path_opt(raw_path, board_topology, board_collision, visibility_data);
         }
 
         // Move current to closed set
         closed_set.insert(current_pos.clone());
 
         // Check all neighbors
-        for neighbor in get_neighbors(
+        for neighbor in get_neighbors_opt(
             &current_pos,
             board_topology,
             board_collision,
@@ -284,6 +286,24 @@ pub fn find_path(
     // No path found
     debug!("No path found from {:?} to {:?}", start_board, goal_board);
     Vec::new()
+}
+
+/// Performs A* pathfinding from start to goal position
+/// Returns a vector of BoardPositions representing the path, or empty vector if no path found
+pub fn find_path(
+    start: Position,
+    goal: Position,
+    board_topology: &BoardTopology,
+    board_collision: &BoardCollisionField,
+    visibility_data: &VisibilityData,
+) -> Vec<BoardPosition> {
+    find_path_with_optional_visibility(
+        start,
+        goal,
+        board_topology,
+        board_collision,
+        Some(visibility_data),
+    )
 }
 
 /// Performs A* pathfinding from start to goal position for interactive objects.
@@ -434,14 +454,11 @@ fn get_neighbors_to_interactive(
     neighbors
 }
 
-/// Smooths a path by removing unnecessary waypoints using line-of-sight checks.
-/// This creates more natural-looking paths that move diagonally when possible
-/// while still avoiding collisions and invisible areas.
-fn smooth_path(
+/// Smooths a path by removing unnecessary waypoints using line-of-sight checks
+/// against a caller-supplied walkability predicate.
+pub fn smooth_path_with_fn(
     path: Vec<BoardPosition>,
-    board_topology: &BoardTopology,
-    board_collision: &BoardCollisionField,
-    visibility_data: &VisibilityData,
+    passable_fn: &dyn Fn(BoardPosition) -> bool,
 ) -> Vec<BoardPosition> {
     if path.len() <= 2 {
         return path; // Can't smooth paths with 2 or fewer points
@@ -455,13 +472,7 @@ fn smooth_path(
         let mut furthest_visible = current_index + 1;
 
         for i in (current_index + 2)..path.len() {
-            if has_line_of_sight(
-                &path[current_index],
-                &path[i],
-                board_topology,
-                board_collision,
-                visibility_data,
-            ) {
+            if has_line_of_sight_with_fn(&path[current_index], &path[i], passable_fn) {
                 furthest_visible = i;
             } else {
                 break; // Can't see further, stop here
@@ -475,60 +486,204 @@ fn smooth_path(
     smoothed
 }
 
-/// Checks if there's a clear line of sight between two board positions.
-/// Uses a simple ray-casting approach to sample points along the line.
-/// Also checks visibility in addition to collision.
-fn has_line_of_sight(
-    from: &BoardPosition,
-    to: &BoardPosition,
+/// Smooths a path by removing unnecessary waypoints using line-of-sight checks,
+/// optionally enforcing `VisibilityData`.
+pub fn smooth_path_opt(
+    path: Vec<BoardPosition>,
+    board_topology: &BoardTopology,
+    board_collision: &BoardCollisionField,
+    visibility_data: Option<&VisibilityData>,
+) -> Vec<BoardPosition> {
+    let passable = |pos: BoardPosition| match visibility_data {
+        Some(vis) => is_walkable_and_visible(&pos, board_topology, board_collision, vis),
+        None => is_walkable(&pos, board_topology, board_collision),
+    };
+    smooth_path_with_fn(path, &passable)
+}
+
+/// Smooths a path by removing unnecessary waypoints using line-of-sight checks.
+/// This creates more natural-looking paths that move diagonally when possible
+/// while still avoiding collisions and invisible areas.
+fn smooth_path(
+    path: Vec<BoardPosition>,
     board_topology: &BoardTopology,
     board_collision: &BoardCollisionField,
     visibility_data: &VisibilityData,
+) -> Vec<BoardPosition> {
+    smooth_path_opt(path, board_topology, board_collision, Some(visibility_data))
+}
+
+/// Checks if there's a clear line of sight between two board positions on the same floor
+/// with a 1-tile (`3x3`) clearance halo around every intermediate tile so a physical collider
+/// can take smooth diagonal shortcuts across open rooms without clipping walls, furniture,
+/// or doorframes.
+pub fn has_cleared_line_of_sight_with_fn(
+    from: &BoardPosition,
+    to: &BoardPosition,
+    passable_fn: &dyn Fn(BoardPosition) -> bool,
+) -> bool {
+    if from.z != to.z {
+        return false;
+    }
+    if from == to {
+        return true;
+    }
+
+    let (Some(dx_i), Some(dy_i)) = (to.x.checked_sub(from.x), to.y.checked_sub(from.y)) else {
+        return false;
+    };
+    let (Some(adx), Some(ady)) = (dx_i.checked_abs(), dy_i.checked_abs()) else {
+        return false;
+    };
+
+    if !has_line_of_sight_with_fn(from, to, passable_fn) {
+        return false;
+    }
+
+    let check_halo = |center: &BoardPosition| -> bool {
+        for ox in -1..=1 {
+            for oy in -1..=1 {
+                let (Some(x), Some(y)) = (center.x.checked_add(ox), center.y.checked_add(oy))
+                else {
+                    return false;
+                };
+                if !passable_fn(BoardPosition {
+                    x,
+                    y,
+                    z: from.z,
+                }) {
+                    return false;
+                }
+            }
+        }
+        true
+    };
+
+    // 1-tile adjacent diagonal steps skip intermediate sample points below, so check the
+    // 3x3 clearance halo around `to` explicitly (cardinal corners are already checked above).
+    if adx == 1 && ady == 1 {
+        return check_halo(to);
+    }
+
+    let dx = dx_i as f64;
+    let dy = dy_i as f64;
+    let distance = (dx * dx + dy * dy).sqrt();
+    let raw_samples = (distance * 2.0).ceil();
+    if !raw_samples.is_finite() || raw_samples > i32::MAX as f64 {
+        return false;
+    }
+    let sample_count = raw_samples as i32;
+
+    for i in 1..sample_count {
+        let t = i as f64 / sample_count as f64;
+        let sample_pos = BoardPosition {
+            x: (from.x as f64 + dx * t).round() as i64,
+            y: (from.y as f64 + dy * t).round() as i64,
+            z: from.z,
+        };
+        if sample_pos == *from || sample_pos == *to {
+            continue;
+        }
+        if !check_halo(&sample_pos) {
+            return false;
+        }
+    }
+
+    true
+}
+
+/// Checks if there's a clear line of sight between two board positions by sampling every
+/// `0.5` tiles along the segment against `passable_fn`.
+pub fn has_line_of_sight_with_fn(
+    from: &BoardPosition,
+    to: &BoardPosition,
+    passable_fn: &dyn Fn(BoardPosition) -> bool,
 ) -> bool {
     // If positions are the same, there's always line of sight
     if from == to {
         return true;
     }
 
-    // If positions are adjacent (Manhattan distance 1), check direct connection
-    let dx = (to.x - from.x).abs();
-    let dy = (to.y - from.y).abs();
+    // Reject coordinate deltas that would overflow i64 arithmetic.
+    let (Some(dx_i), Some(dy_i)) = (to.x.checked_sub(from.x), to.y.checked_sub(from.y)) else {
+        return false;
+    };
+    let (Some(dx), Some(dy)) = (dx_i.checked_abs(), dy_i.checked_abs()) else {
+        return false;
+    };
+
+    // If positions are adjacent (Manhattan distance 1) or diagonal, enforce orthogonal corner clearance
+    // so a physical collider never clips a doorway/wall corner on a diagonal step.
     if dx <= 1 && dy <= 1 && dx + dy <= 2 {
-        // Adjacent or diagonal neighbors - check if destination is walkable and visible
-        return is_walkable_and_visible(to, board_topology, board_collision, visibility_data);
-    }
-
-    // For longer distances, sample points along the line
-    let distance = ((to.x - from.x).pow(2) + (to.y - from.y).pow(2)) as f64;
-    let distance = distance.sqrt();
-
-    // Sample every 0.5 units along the line
-    let sample_count = (distance * 2.0).ceil() as i32;
-
-    for i in 1..sample_count {
-        let t = i as f64 / sample_count as f64;
-        let sample_x = from.x as f64 + (to.x - from.x) as f64 * t;
-        let sample_y = from.y as f64 + (to.y - from.y) as f64 * t;
-
-        let sample_pos = BoardPosition {
-            x: sample_x.round() as i64,
-            y: sample_y.round() as i64,
-            z: from.z, // Stay on same Z level
-        };
-
-        if !is_walkable_and_visible(
-            &sample_pos,
-            board_topology,
-            board_collision,
-            visibility_data,
-        ) {
+        if !passable_fn(to.clone()) {
             return false;
         }
+        if dx == 1 && dy == 1 {
+            let corner_x = BoardPosition {
+                x: to.x,
+                y: from.y,
+                z: from.z,
+            };
+            let corner_y = BoardPosition {
+                x: from.x,
+                y: to.y,
+                z: from.z,
+            };
+            return passable_fn(corner_x) && passable_fn(corner_y);
+        }
+        return true;
     }
 
-    // Also check the final destination
-    is_walkable_and_visible(to, board_topology, board_collision, visibility_data)
+    // For longer distances, sample points along the line and enforce orthogonal corner clearance
+    // whenever consecutive rounded tiles step diagonally.
+    let dx_f = dx_i as f64;
+    let dy_f = dy_i as f64;
+    let distance = (dx_f * dx_f + dy_f * dy_f).sqrt();
+    let raw_samples = (distance * 2.0).ceil();
+    if !raw_samples.is_finite() || raw_samples > i32::MAX as f64 {
+        return false;
+    }
+
+    // Sample every 0.5 units along the line
+    let sample_count = raw_samples as i32;
+    let mut prev = from.clone();
+
+    for i in 1..=sample_count {
+        let t = i as f64 / sample_count as f64;
+        let sample_pos = if i == sample_count {
+            to.clone()
+        } else {
+            BoardPosition {
+                x: (from.x as f64 + dx_f * t).round() as i64,
+                y: (from.y as f64 + dy_f * t).round() as i64,
+                z: from.z,
+            }
+        };
+
+        if !passable_fn(sample_pos.clone()) {
+            return false;
+        }
+        if sample_pos.x != prev.x && sample_pos.y != prev.y {
+            let corner_x = BoardPosition {
+                x: sample_pos.x,
+                y: prev.y,
+                z: from.z,
+            };
+            let corner_y = BoardPosition {
+                x: prev.x,
+                y: sample_pos.y,
+                z: from.z,
+            };
+            if !passable_fn(corner_x) || !passable_fn(corner_y) {
+                return false;
+            }
+        }
+        prev = sample_pos;
+    }
+
+    true
 }
+
 
 /// Helper function to check if a board position is walkable
 fn is_walkable(
@@ -553,4 +708,81 @@ fn is_walkable_and_visible(
 ) -> bool {
     is_walkable(pos, board_topology, board_collision)
         && is_visible(pos, board_topology, visibility_data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn has_cleared_line_of_sight_allows_open_room_diagonal_and_blocks_near_wall() {
+        let bp = |x, y| BoardPosition { x, y, z: 0 };
+
+        // Wide open room: diagonal (2,2) -> (8,6) passes cleanly.
+        assert!(has_cleared_line_of_sight_with_fn(&bp(2, 2), &bp(8, 6), &|_| true));
+
+        // Obstacle 1 tile from the diagonal path blocks cleared diagonal cut.
+        let near_wall = |p: BoardPosition| !(p.x == 5 && p.y == 3);
+        assert!(!has_cleared_line_of_sight_with_fn(&bp(2, 2), &bp(8, 6), &near_wall));
+
+        // Obstacle far away (2+ tiles off the line) still allows diagonal shortcut.
+        let far_wall = |p: BoardPosition| !(p.x == 5 && p.y == 1);
+        assert!(has_cleared_line_of_sight_with_fn(&bp(2, 2), &bp(8, 6), &far_wall));
+
+        // Different floors never pass.
+        assert!(!has_cleared_line_of_sight_with_fn(
+            &BoardPosition { x: 2, y: 2, z: 0 },
+            &BoardPosition { x: 8, y: 6, z: 1 },
+            &|_| true
+        ));
+    }
+
+    #[test]
+    fn has_cleared_line_of_sight_checks_adjacent_diagonal_halo_and_extreme_coords() {
+        let bp = |x, y| BoardPosition { x, y, z: 0 };
+
+        // 1-tile diagonal (0,0) -> (1,1) checks the 3x3 clearance halo around (1,1).
+        assert!(has_cleared_line_of_sight_with_fn(&bp(0, 0), &bp(1, 1), &|_| true));
+        let obstacle_beside_target = |p: BoardPosition| !(p.x == 2 && p.y == 1);
+        assert!(!has_cleared_line_of_sight_with_fn(
+            &bp(0, 0),
+            &bp(1, 1),
+            &obstacle_beside_target,
+        ));
+
+        // Extreme coordinates must not overflow/panic and must return false cleanly.
+        assert!(!has_cleared_line_of_sight_with_fn(
+            &bp(i64::MIN, 0),
+            &bp(i64::MAX, 0),
+            &|_| true,
+        ));
+        assert!(!has_cleared_line_of_sight_with_fn(
+            &bp(i64::MAX - 1, 0),
+            &bp(i64::MAX, 1),
+            &|_| true,
+        ));
+    }
+
+    #[test]
+    fn has_line_of_sight_with_fn_rejects_diagonal_corner_clip() {
+        // Wall at (25, 28) blocks diagonal shortcut (24, 28) -> (25, 27) and (24, 28) -> (26, 26).
+        let wall = BoardPosition { x: 25, y: 28, z: 0 };
+        let passable = |p: BoardPosition| p != wall;
+        assert!(!has_line_of_sight_with_fn(
+            &BoardPosition { x: 24, y: 28, z: 0 },
+            &BoardPosition { x: 25, y: 27, z: 0 },
+            &passable,
+        ));
+        assert!(!has_line_of_sight_with_fn(
+            &BoardPosition { x: 24, y: 28, z: 0 },
+            &BoardPosition { x: 26, y: 26, z: 0 },
+            &passable,
+        ));
+        // Clear open space allows the same diagonal.
+        assert!(has_line_of_sight_with_fn(
+            &BoardPosition { x: 24, y: 28, z: 0 },
+            &BoardPosition { x: 25, y: 27, z: 0 },
+            &|_| true,
+        ));
+    }
 }

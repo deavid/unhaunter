@@ -5,7 +5,7 @@ pub(crate) mod spawn;
 use bevy::prelude::*;
 use unbehavior_core::behavior::Behavior;
 use unbehavior_core::behavior::Interactive;
-use unbehavior_core::components::RoomStateDelta;
+use unbehavior_core::components::{RoomStateDelta, TmxEntityId};
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use undifficulty_core::difficulty_settings::DifficultySettings;
 use ungear_core::components::playergear::PlayerGear;
@@ -34,6 +34,38 @@ const DIR_MAG2: f32 = DIR_MAX / DIR_STEPS;
 const DIR_MAG3: f32 = DIR_MAG2 * 40.0;
 const DIR_RED: f32 = 1.001;
 
+/// Selects which interactive entity to trigger for a player interact intent.
+///
+/// When `requested_target` is `Some(target)`, that exact entity is selected if it exists
+/// in `candidates` and is within `max_dist` (falling back safely to `None` if despawned or
+/// out of range so we never accidentally toggle a nearby neighbor). When `None` (bare `[E]`
+/// keyboard interact), selects the closest candidate within `max_dist`.
+pub(crate) fn select_interaction_target(
+    player_pos: &Position,
+    requested_target: Option<Entity>,
+    candidates: &[(Entity, Position)],
+    max_dist: f32,
+) -> Option<Entity> {
+    if let Some(target) = requested_target {
+        return candidates
+            .iter()
+            .find(|(e, _)| *e == target)
+            .filter(|(_, item_pos)| player_pos.distance_zf(item_pos, 6.0) < max_dist)
+            .map(|(e, _)| *e);
+    }
+
+    let mut best_dist = max_dist;
+    let mut selected_entity = None;
+    for (entity, item_pos) in candidates {
+        let dist = player_pos.distance_zf(item_pos, 6.0);
+        if dist < best_dist {
+            best_dist = dist + 0.00001;
+            selected_entity = Some(*entity);
+        }
+    }
+    selected_entity
+}
+
 pub(crate) fn dispatch_interact_intent(
     mut commands: Commands,
     mut players: Query<
@@ -54,6 +86,7 @@ pub(crate) fn dispatch_interact_intent(
             Option<&Interactive>,
             &Behavior,
             Option<&RoomStateDelta>,
+            Option<&TmxEntityId>,
         ),
         Without<PlayerSprite>,
     >,
@@ -66,45 +99,44 @@ pub(crate) fn dispatch_interact_intent(
         }
         if player_input.interact {
             player_input.interact = false;
-            let mut max_dist = 1.5; // Slightly larger than INTERACTION_DISTANCE in waypoints (1.4) to avoid float precision drops
-            let mut selected_entity = None;
-            for (entity, item_pos, interactive, behavior, _) in interactables.iter() {
-                let Some(interactive) = interactive else {
-                    continue;
-                };
-                let cp_delta = interactive.control_point_delta(behavior);
-                let item_pos = Position {
-                    x: item_pos.x + cp_delta.x,
-                    y: item_pos.y + cp_delta.y,
-                    z: item_pos.z + cp_delta.z,
-                    visual_priority: item_pos.visual_priority,
-                };
-                let dist = pos.distance_zf(&item_pos, 6.0);
-                if dist < max_dist {
-                    max_dist = dist + 0.00001;
-                    selected_entity = Some(entity);
-                }
-            }
-            if let Some(entity) = selected_entity {
-                for (entity, item_pos, _interactive, behavior, _) in
-                    interactables.iter().filter(|(e, _, _, _, _)| *e == entity)
+            let requested_target = player_input.interact_target.take();
+            const MAX_INTERACT_DIST: f32 = 1.5; // Slightly larger than INTERACTION_DISTANCE in waypoints (1.4) to avoid float precision drops
+            let candidates: Vec<(Entity, Position)> = interactables
+                .iter()
+                .filter_map(|(entity, item_pos, interactive, behavior, _, _)| {
+                    let interactive = interactive?;
+                    let cp_delta = interactive.control_point_delta(behavior);
+                    let cp_pos = Position {
+                        x: item_pos.x + cp_delta.x,
+                        y: item_pos.y + cp_delta.y,
+                        z: item_pos.z + cp_delta.z,
+                        visual_priority: item_pos.visual_priority,
+                    };
+                    Some((entity, cp_pos))
+                })
+                .collect();
+            let selected_entity =
+                select_interaction_target(pos, requested_target, &candidates, MAX_INTERACT_DIST);
+            if let Some(entity) = selected_entity
+                && let Ok((entity, item_pos, _interactive, behavior, _, tmx_id)) =
+                    interactables.get(entity)
+            {
+                if behavior.is_npc()
+                    && let Some(ev) = ev_npc.as_mut()
                 {
-                    if behavior.is_npc()
-                        && let Some(ev) = ev_npc.as_mut()
-                    {
-                        ev.write(NpcHelpEvent::new(entity));
-                    }
-                    if behavior.is_van_entry() {
-                        commands.entity(player_entity).insert(InTruck);
-                    } else {
-                        let bpos = item_pos.to_board_position();
-                        let bpos_arr = [bpos.x as i32, bpos.y as i32, bpos.z as i32];
-                        ev_interaction_req.write(InteractionRequestMessage {
-                            position: bpos_arr,
-                            ietype: InteractionExecutionType::ChangeState,
-                            force_tuid: None,
-                        });
-                    }
+                    ev.write(NpcHelpEvent::new(entity));
+                }
+                if behavior.is_van_entry() {
+                    commands.entity(player_entity).insert(InTruck);
+                } else {
+                    let bpos = item_pos.to_board_position();
+                    let bpos_arr = [bpos.x as i32, bpos.y as i32, bpos.z as i32];
+                    ev_interaction_req.write(InteractionRequestMessage {
+                        position: bpos_arr,
+                        ietype: InteractionExecutionType::ChangeState,
+                        force_tuid: None,
+                        target_tmx_id: tmx_id.map(|id| (id.layer_idx, id.x, id.y)),
+                    });
                 }
             }
         }
@@ -393,4 +425,45 @@ pub(crate) fn app_setup(app: &mut App) {
         )
             .after(uninput_core::PlayerInputSet),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn targeted_interact_picks_requested_b_over_closer_a() {
+        let player = Position::new_i64(5, 5, 0);
+        let entity_a = Entity::from_bits(10);
+        let entity_b = Entity::from_bits(20);
+        let candidates = vec![
+            (entity_a, Position { x: 5.2, y: 5.0, z: 0.0, visual_priority: 0.0 }), // closer (0.2)
+            (entity_b, Position { x: 6.1, y: 5.0, z: 0.0, visual_priority: 0.0 }), // farther (1.1), still in range
+        ];
+
+        // Bare [E] (None) keeps closest-entity behavior -> A.
+        assert_eq!(
+            select_interaction_target(&player, None, &candidates, 1.5),
+            Some(entity_a)
+        );
+        // Targeted interact for B -> picks B even though A is closer.
+        assert_eq!(
+            select_interaction_target(&player, Some(entity_b), &candidates, 1.5),
+            Some(entity_b)
+        );
+        // Out-of-range or despawned explicit target -> returns None instead of toggling A.
+        let far_c = Entity::from_bits(30);
+        let with_far = vec![
+            candidates[0],
+            (far_c, Position { x: 9.0, y: 5.0, z: 0.0, visual_priority: 0.0 }),
+        ];
+        assert_eq!(
+            select_interaction_target(&player, Some(far_c), &with_far, 1.5),
+            None
+        );
+        assert_eq!(
+            select_interaction_target(&player, Some(Entity::from_bits(99)), &candidates, 1.5),
+            None
+        );
+    }
 }

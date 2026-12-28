@@ -183,11 +183,12 @@ pub fn temperature_update(
             const MAX_ENERGY_CHANGE_RATIO: f32 = 0.9;
             let max_self_energy_change = temp_energy * MAX_ENERGY_CHANGE_RATIO;
             let max_neigh_energy_change = neigh_energy * MAX_ENERGY_CHANGE_RATIO;
+            let max_delta = max_self_energy_change.min(max_neigh_energy_change);
+            if !max_delta.is_finite() || max_delta <= 0.0 || !energy_diff.is_finite() {
+                continue;
+            }
 
-            let limited_energy_diff = energy_diff.clamp(
-                -max_self_energy_change.min(max_neigh_energy_change),
-                max_self_energy_change.min(max_neigh_energy_change),
-            );
+            let limited_energy_diff = energy_diff.clamp(-max_delta, max_delta);
 
             let self_energy_change = limited_energy_diff / self_thermal_mass;
             let new_energy1 = temp_energy + self_energy_change;

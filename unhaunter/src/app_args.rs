@@ -32,6 +32,8 @@ pub struct AppArgs {
     pub verbose: u8,
     /// When `true`, audio is silenced at startup.
     pub mute: bool,
+    /// When `true`, applies the lowest in-memory graphics quality settings without persisting to disk.
+    pub low_graphics: bool,
     // --- fields forwarded into CliOptions ---
     pub include_draft_maps: bool,
     pub net_mode: CliNetMode,
@@ -40,6 +42,8 @@ pub struct AppArgs {
     pub embedded: bool,
     pub procman_channel: Option<String>,
     pub hub_url: Option<String>,
+    /// When `true`, runs a client app without a window, OS audio thread, or GPU surface (60 Hz headless loop).
+    pub headless_client: bool,
 }
 
 impl AppArgs {
@@ -47,6 +51,7 @@ impl AppArgs {
         Self {
             verbose: 0,
             mute: false,
+            low_graphics: false,
             include_draft_maps: false,
             net_mode: CliNetMode::Solo,
             installation_id_file: None,
@@ -54,6 +59,7 @@ impl AppArgs {
             embedded: false,
             procman_channel: None,
             hub_url: None,
+            headless_client: false,
         }
     }
 }
