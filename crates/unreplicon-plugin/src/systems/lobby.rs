@@ -1,9 +1,10 @@
 use bevy::prelude::*;
 use bevy_replicon::prelude::{
     AppRuleExt, Channel, ClientId, ClientMessageAppExt, ConnectedClient, FromClient, Replicated,
-    ServerState,
+    SendMode, ServerState, ToClients,
 };
 use std::str::FromStr;
+use unboard_core::components::spawning::VanEntryPoint;
 use uncommon_states_core::{BootState, UIContextState};
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use undifficulty_core::difficulty::Difficulty;
@@ -14,13 +15,14 @@ use unmission_core::types::SimulationState;
 use unreplicon_core::components::{LobbyInfo, LobbyPlayerInfo, SelectedMission, ServerGamePhase};
 use unreplicon_core::events::{PlayerNetworkDisconnected, PlayerNetworkReconnected};
 use unreplicon_core::messages::{
-    MissionEndReason, RequestEndMission, RequestJoinMission, RequestSelectDifficulty,
-    RequestSelectMap, RequestStartMission,
+    MissionEndReason, ReplicatedSoundEvent, RequestEndMission, RequestJoinMission,
+    RequestSelectDifficulty, RequestSelectMap, RequestStartMission,
 };
 use unreplicon_core::ownership::{Owner, OwnerId};
 use unreplicon_core::resources::LobbyPresenceRole;
 use unreplicon_core::resources::{AuthorityRole, DisconnectRequest, LocalPlayerRole};
 use unreplicon_core::resources::{ClientUuidMap, CurrentMapSeed, HostGone, LocalPlayer};
+use unspatial_core::position::Position;
 use untmxmap_core::resources::maps::Maps;
 use uuid::Uuid;
 
@@ -345,11 +347,23 @@ fn reset_lobby_entity_on_reenter(
     q_selected_mission: Query<Entity, With<SelectedMission>>,
     mut commands: Commands,
     current_difficulty: Res<CurrentDifficulty>,
+    local_player: Option<Res<LocalPlayerRole>>,
+    local_player_res: Option<Res<LocalPlayer>>,
 ) {
+    let local_player_uuid = local_player.and(local_player_res).map(|lp| lp.uuid);
     if let Ok((mut lobby, mut game_phase)) = q_existing.single_mut() {
-        // Re-entering Lobby after a mission: reset selection, signal state change.
+        // Re-entering Lobby after a mission: reset selection, purge disconnected ghosts, signal state change.
         *game_phase = ServerGamePhase::Lobby;
         lobby.selected_map = None;
+        lobby
+            .players
+            .retain(|p| p.connected && (p.current_socket.is_some() || local_player_uuid == Some(p.player_uuid)));
+        if !lobby
+            .leader_uuid
+            .is_some_and(|leader| lobby.players.iter().any(|p| p.player_uuid == leader))
+        {
+            lobby.leader_uuid = lobby.players.first().map(|p| p.player_uuid);
+        }
         lobby.set_changed();
         if let Some(lobby_difficulty) = parse_difficulty_id(
             "AUTHORITY_LOBBY_REENTER_DIFFICULTY_STATE",
@@ -532,15 +546,23 @@ fn on_client_disconnected(
     mut ev_disconnected: MessageWriter<PlayerNetworkDisconnected>,
 ) {
     let client_id = ClientId::Client(trigger.entity);
-    let Some(uuid) = client_uuid(client_id, &uuid_map) else {
-        warn!(
-            "on_client_disconnected: missing UUID mapping for disconnected client {:?}",
-            client_id
-        );
-        return;
-    };
+    let owner_id = OwnerId::Client(trigger.entity);
+    let mapped_uuid = client_uuid(client_id, &uuid_map);
 
     for (mut lobby, phase) in q_lobby.iter_mut() {
+        let Some(uuid) = mapped_uuid.or_else(|| {
+            lobby
+                .players
+                .iter()
+                .find(|p| p.current_socket == Some(owner_id))
+                .map(|p| p.player_uuid)
+        }) else {
+            warn!(
+                "on_client_disconnected: missing UUID mapping for disconnected client {:?}",
+                client_id
+            );
+            continue;
+        };
         let connected_before = lobby.players.iter().filter(|p| p.connected).count();
         if *phase == ServerGamePhase::Lobby {
             // Hard remove
@@ -732,9 +754,11 @@ fn handle_request_start_mission(
 fn handle_request_end_mission(
     mut reader: MessageReader<FromClient<RequestEndMission>>,
     q_lobby: Query<&LobbyInfo>,
+    q_van_entry: Query<&Position, With<VanEntryPoint>>,
     uuid_map: Res<ClientUuidMap>,
     mission_end_requested: Res<MissionEndRequested>,
     mut ev_mission: MessageWriter<MissionEvent>,
+    mut ev_replicated_sound: MessageWriter<ToClients<ReplicatedSoundEvent>>,
 ) {
     for msg in reader.read() {
         let Some(sender_uuid) = client_uuid(msg.client_id, &uuid_map) else {
@@ -758,6 +782,17 @@ fn handle_request_end_mission(
                 "RequestEndMission {:?} accepted from sender {:?}",
                 msg.message.reason, sender_uuid
             );
+            let position = q_van_entry.iter().next().map(|p| [p.x, p.y, p.z]);
+            ev_replicated_sound.write(ToClients {
+                mode: SendMode::Broadcast,
+                message: ReplicatedSoundEvent {
+                    sound_file: "sounds/effects-dingdingding.ogg".to_string(),
+                    volume: 1.0,
+                    position,
+                    triggerer: to_owner_id(msg.client_id),
+                    zone: Some(1), // Matches untruck_core::components::in_truck::TRUCK_ACOUSTIC_ZONE
+                },
+            });
             ev_mission.write(MissionEvent::End);
         }
     }

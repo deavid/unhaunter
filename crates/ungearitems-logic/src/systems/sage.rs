@@ -5,20 +5,49 @@ use unghost_core::components::logic::ghost_sprite::GhostSprite;
 use unreplicon_core::resources::AuthorityRole;
 use unspatial_core::position::Position;
 
+#[derive(Component, Debug, Clone)]
+pub(crate) struct SageBurnTimer(pub Timer);
+
 pub(crate) fn update_sage_skeleton(
+    time: Res<Time>,
     mut q_sage: Query<
-        (Entity, &mut SageBundleData),
+        (Entity, &mut SageBundleData, Option<&mut SageBurnTimer>),
         With<unreplicon_core::ownership::LocallyOwned>,
     >,
     q_triggered: Query<&uninteraction_core::interaction::Triggered>,
     mut commands: Commands,
 ) {
-    for (entity, mut sage) in q_sage.iter_mut() {
-        if q_triggered.get(entity).is_ok() && !sage.is_active && !sage.consumed {
-            sage.is_active = true;
+    for (entity, mut sage, burn_timer) in q_sage.iter_mut() {
+        if q_triggered.get(entity).is_ok() {
             commands
                 .entity(entity)
                 .remove::<uninteraction_core::interaction::Triggered>();
+            if !sage.is_active && !sage.consumed {
+                sage.is_active = true;
+                commands.entity(entity).insert(SageBurnTimer(Timer::from_seconds(
+                    SageBundleData::BURN_DURATION_SECS,
+                    TimerMode::Once,
+                )));
+                continue;
+            }
+        }
+
+        if sage.is_active && !sage.consumed {
+            if let Some(mut timer) = burn_timer {
+                timer.0.tick(time.delta());
+                if timer.0.is_finished() {
+                    sage.is_active = false;
+                    sage.consumed = true;
+                    commands.entity(entity).remove::<SageBurnTimer>();
+                }
+            } else {
+                // Ensure a transferred or pre-activated bundle still finishes burning
+                // even on a dedicated server where SageBundleSkin is absent.
+                commands.entity(entity).insert(SageBurnTimer(Timer::from_seconds(
+                    SageBundleData::BURN_DURATION_SECS,
+                    TimerMode::Once,
+                )));
+            }
         }
     }
 }
@@ -132,5 +161,38 @@ mod tests {
         let miasma = app.world().resource::<MiasmaGrid>();
         assert!(miasma.smoke_field[(1, 2, 0)] > 0.0);
         assert!(miasma.pressure_field[(1, 2, 0)] < 100.0);
+    }
+
+    #[test]
+    fn update_sage_skeleton_burns_and_consumes_without_skin() {
+        let mut app = App::new();
+        let mut time = Time::<()>::default();
+        app.insert_resource(time);
+        app.add_systems(Update, update_sage_skeleton);
+
+        let sage_entity = app
+            .world_mut()
+            .spawn((
+                SageBundleData::default(),
+                unreplicon_core::ownership::LocallyOwned,
+                uninteraction_core::interaction::Triggered,
+            ))
+            .id();
+
+        app.update();
+        let sage = app.world().get::<SageBundleData>(sage_entity).unwrap();
+        assert!(sage.is_active);
+        assert!(!sage.consumed);
+        assert!(app.world().get::<SageBurnTimer>(sage_entity).is_some());
+
+        // Advance past BURN_DURATION_SECS
+        time.advance_by(Duration::from_secs_f32(SageBundleData::BURN_DURATION_SECS + 0.1));
+        app.insert_resource(time);
+        app.update();
+
+        let sage = app.world().get::<SageBundleData>(sage_entity).unwrap();
+        assert!(!sage.is_active);
+        assert!(sage.consumed);
+        assert!(app.world().get::<SageBurnTimer>(sage_entity).is_none());
     }
 }

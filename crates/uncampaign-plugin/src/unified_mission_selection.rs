@@ -231,20 +231,34 @@ fn format_mission_details(
             "Challenge",
         ),
     };
-    let text = format!(
-        "Mission: <{}>\nLocation: {}\n{}\n\n{}\n\n{}: <{}> ({}x score)\nRequired Deposit: ${}\nReward: ${} (${:.0} - ${:.0})",
-        m.display_name,
-        m.location_name,
-        m.location_address,
-        m.flavor_text,
-        prefix,
-        dname,
-        dmult,
-        m.required_deposit,
+    let mut lines = vec![format!("Mission: <{}>", m.display_name)];
+    if !m.location_name.is_empty() {
+        lines.push(format!("Location: {}", m.location_name));
+    }
+    if !m.location_address.is_empty() {
+        if m.location_name.is_empty() {
+            lines.push(format!("Location: {}", m.location_address));
+        } else {
+            lines.push(m.location_address.clone());
+        }
+    }
+    if let Some(area) = m.usable_area_m2 {
+        lines.push(format!("Playable Area: {} m²", area));
+    }
+    if !m.flavor_text.is_empty() {
+        lines.push(String::new());
+        lines.push(m.flavor_text.clone());
+    }
+    lines.push(String::new());
+    lines.push(format!("{}: <{}> ({}x score)", prefix, dname, dmult));
+    lines.push(format!("Required Deposit: ${}", m.required_deposit));
+    lines.push(format!(
+        "Reward: ${} (${:.0} - ${:.0})",
         m.mission_reward_base,
         m.mission_reward_base as f64 * 0.5,
         m.mission_reward_base as f64 * 5.0
-    );
+    ));
+    let text = lines.join("\n");
     let img = if m.preview_image_path.is_empty() {
         "img/placeholder_mission.png"
     } else {
@@ -289,16 +303,7 @@ fn sort_maps(
     a: &(usize, &untmxmap_core::types::root::map::Map),
     b: &(usize, &untmxmap_core::types::root::map::Map),
 ) -> std::cmp::Ordering {
-    a.1.mission_data
-        .order
-        .as_str()
-        .cmp(b.1.mission_data.order.as_str())
-        .then_with(|| {
-            a.1.mission_data
-                .display_name
-                .cmp(&b.1.mission_data.display_name)
-        })
-        .then_with(|| a.1.path.cmp(&b.1.path))
+    a.1.mission_data.cmp_display_order(&b.1.mission_data)
 }
 
 fn get_most_advanced_affordable_mission_idx(
@@ -475,13 +480,17 @@ pub(crate) fn setup_ui(
                         if !available_maps.is_empty() && !locked_maps.is_empty() {
                             list.spawn(Node { min_height: Val::Px(16.0), ..default() }).insert(Pickable::default());
                         }
-                        if let Some((_, map)) = locked_maps.first() {
+                        if let Some(min_level) = locked_maps
+                            .iter()
+                            .map(|(_, map)| map.mission_data.min_player_level)
+                            .min()
+                        {
                             list.spawn(Node { width: Val::Percent(100.0), padding: UiRect::axes(Val::Px(8.0 * FONT_SCALE), Val::Px(6.0 * FONT_SCALE)), ..default() })
                                 .insert(Pickable::default())
                                 .with_children(|li| {
                                     li.spawn(Node { width: Val::Percent(100.0), flex_direction: FlexDirection::Row, justify_content: JustifyContent::SpaceBetween, ..default() })
                                         .with_children(|row| {
-                                            row.spawn((Text::new(format!("Unlock Level {} for more", map.mission_data.min_player_level)), TextFont { font: menu_assets.font_titillium_regular.clone(), font_size: 24.0 * FONT_SCALE, ..default() }, TextColor(Color::srgba(0.5, 0.5, 0.5, 0.5)), unmenu_core::components::PrincipalMenuText));
+                                            row.spawn((Text::new(format!("Unlock Level {} for more", min_level)), TextFont { font: menu_assets.font_titillium_regular.clone(), font_size: 24.0 * FONT_SCALE, ..default() }, TextColor(Color::srgba(0.5, 0.5, 0.5, 0.5)), unmenu_core::components::PrincipalMenuText));
                                             row.spawn((Text::new("🔒"), TextFont { font: menu_assets.font_titillium_regular.clone(), font_size: 24.0 * FONT_SCALE, ..default() }, TextColor(Color::srgba(0.5, 0.5, 0.5, 0.5))));
                                         });
                                 });

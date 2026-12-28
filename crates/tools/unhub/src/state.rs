@@ -10,6 +10,13 @@ use uuid::Uuid;
 #[derive(Clone)]
 pub(crate) struct HubState {
     pub rooms: Arc<DashMap<String, RoomSummary>>,
+    /// Per-room visibility flag (`is_public: bool`, default `false` / private).
+    /// Hook for future public matchmaking rooms; `GET /v1/rooms` hides private rooms by default.
+    pub room_is_public: Arc<DashMap<String, bool>>,
+    /// Gate (a): opt-in env var (`UNHUB_EXPOSE_ROOMS=1`) checked at startup (off by default).
+    pub debug_rooms_enabled: bool,
+    /// Gate (b): fresh random secret generated on boot when `debug_rooms_enabled` is true.
+    pub debug_rooms_key: Option<String>,
     pub procmans: Arc<DashMap<Uuid, ProcManSession>>,
     pub config: Arc<tokio::sync::RwLock<HubConfig>>,
     pub start_time: std::time::Instant,
@@ -74,8 +81,21 @@ pub(crate) struct ProcManSession {
 
 impl HubState {
     pub(crate) fn new(config: HubConfig) -> Self {
+        let debug_rooms_enabled = std::env::var("UNHUB_EXPOSE_ROOMS").as_deref() == Ok("1");
+        let debug_rooms_key = debug_rooms_enabled.then(|| Uuid::new_v4().to_string());
+        Self::with_debug_rooms(config, debug_rooms_enabled, debug_rooms_key)
+    }
+
+    pub(crate) fn with_debug_rooms(
+        config: HubConfig,
+        debug_rooms_enabled: bool,
+        debug_rooms_key: Option<String>,
+    ) -> Self {
         Self {
             rooms: Arc::new(DashMap::new()),
+            room_is_public: Arc::new(DashMap::new()),
+            debug_rooms_enabled,
+            debug_rooms_key,
             procmans: Arc::new(DashMap::new()),
             config: Arc::new(tokio::sync::RwLock::new(config)),
             start_time: std::time::Instant::now(),
@@ -100,5 +120,111 @@ impl HubState {
                 .time_to_live(Duration::from_secs(86400))
                 .build(),
         }
+    }
+
+    pub(crate) fn remove_room(&self, code: &str) {
+        self.rooms.remove(code);
+        self.room_is_public.remove(code);
+        if let Some((_, ip)) = self.room_to_ip.remove(code)
+            && let Some(mut rooms) = self.rooms_by_ip.get_mut(&ip)
+        {
+            rooms.retain(|c| c != code);
+            if rooms.is_empty() {
+                drop(rooms);
+                self.rooms_by_ip.remove(&ip);
+            }
+        }
+        self.player_to_room.retain(|_, room_code| room_code != code);
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use std::net::{IpAddr, Ipv4Addr};
+    use unhub_client::protocol::{RoomMetadata, RoomState};
+
+    pub(crate) fn test_config() -> HubConfig {
+        HubConfig {
+            version: 1,
+            api_bind: "127.0.0.1:0".to_string(),
+            procman_bind: "127.0.0.1:0".to_string(),
+            official_server_keys: Default::default(),
+            banned_uuids: Default::default(),
+            allowed_procman_uuids: Default::default(),
+            max_rooms_per_ip: 5,
+            trust_proxy_headers: false,
+            pow_difficulty: 0,
+            stats_log_path: None,
+        }
+    }
+
+    #[test]
+    fn test_remove_room_purges_player_to_room() {
+        let state = HubState::new(test_config());
+        let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let server_id = Uuid::new_v4();
+        let player_a = Uuid::new_v4();
+        let player_b = Uuid::new_v4();
+
+        state.rooms.insert(
+            "ROOMA".to_string(),
+            RoomSummary {
+                code: "ROOMA".to_string(),
+                port: 12000,
+                game_version: "0.4.1".to_string(),
+                secret: "sec-a".to_string(),
+                state: RoomState::Lobby,
+                player_count: 1,
+                metadata: RoomMetadata {
+                    map: "".into(),
+                    difficulty: "".into(),
+                },
+                server_id,
+                cert_hash: None,
+            },
+        );
+        state.rooms.insert(
+            "ROOMB".to_string(),
+            RoomSummary {
+                code: "ROOMB".to_string(),
+                port: 12001,
+                game_version: "0.4.1".to_string(),
+                secret: "sec-b".to_string(),
+                state: RoomState::Lobby,
+                player_count: 1,
+                metadata: RoomMetadata {
+                    map: "".into(),
+                    difficulty: "".into(),
+                },
+                server_id,
+                cert_hash: None,
+            },
+        );
+        state.room_to_ip.insert("ROOMA".to_string(), ip);
+        state.room_to_ip.insert("ROOMB".to_string(), ip);
+        state
+            .rooms_by_ip
+            .insert(ip, vec!["ROOMA".to_string(), "ROOMB".to_string()]);
+        state.player_to_room.insert(player_a, "ROOMA".to_string());
+        state.player_to_room.insert(player_b, "ROOMB".to_string());
+
+        state.remove_room("ROOMA");
+
+        assert!(!state.rooms.contains_key("ROOMA"));
+        assert!(!state.room_to_ip.contains_key("ROOMA"));
+        assert!(!state.player_to_room.contains_key(&player_a));
+        assert_eq!(
+            state.rooms_by_ip.get(&ip).map(|r| r.clone()),
+            Some(vec!["ROOMB".to_string()])
+        );
+        assert_eq!(
+            state.player_to_room.get(&player_b).map(|r| r.clone()),
+            Some("ROOMB".to_string())
+        );
+
+        state.remove_room("ROOMB");
+        assert!(!state.rooms_by_ip.contains_key(&ip));
+        assert!(!state.player_to_room.contains_key(&player_b));
     }
 }

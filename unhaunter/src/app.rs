@@ -285,7 +285,7 @@ pub fn app_build(args: AppArgs) -> App {
         UnhaunterVitalsPlugin,
         UnhaunterInventoryPlugin,
         UnhaunterGearCorePlugin,
-        UnhaunterGearItemsCorePlugin,
+        UnhaunterGearItemsCorePlugin { dedicated },
         UnhaunterGearItemsLogicPlugin,
         UnhaunterGhostLogicPlugin,
         UnhaunterNPCCorePlugin,

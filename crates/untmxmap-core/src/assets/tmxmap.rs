@@ -49,6 +49,8 @@ pub struct NaivelyParsedProps {
 
     /// Minimum player level required for this map. Parsed from the 'min_player_level' TMX property. Defaults to 0.
     pub min_player_level: i32,
+    /// Statically recorded playable indoor area in square meters. Parsed from the 'usable_area_m2' TMX property.
+    pub usable_area_m2: Option<u32>,
     /// Indicates if this map is a draft and should be ignored by the game. Parsed from the 'draft' TMX property.
     pub draft: bool,
 }
@@ -93,6 +95,11 @@ impl TmxMap {
                 .and_then(|s| s.parse::<i32>().ok())
                 .unwrap_or(default)
         };
+        let usable_area_m2 = props_map
+            .get("usable_area_m2")
+            .and_then(|s| s.parse::<f32>().ok())
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .map(|v| v.round() as u32);
 
         let mut parsed_props = NaivelyParsedProps {
             is_campaign_mission,
@@ -121,7 +128,8 @@ impl TmxMap {
             grade_c_score_threshold: parse_i64("grade_c_score_threshold", 250),
             grade_d_score_threshold: parse_i64("grade_d_score_threshold", 125),
             min_player_level: parse_i32("min_player_level", 0), // Parse min_player_level
-            draft,                                              // Added this line
+            usable_area_m2,
+            draft, // Added this line
         };
 
         // Ensure grade thresholds are fully initialized

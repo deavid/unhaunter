@@ -1,4 +1,5 @@
 use bevy::prelude::*;
+use std::collections::HashMap;
 use unboard_core::components::physics::{FluidEmitter, ThermalEmitter};
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use undifficulty_core::difficulty_settings::DifficultySettings;
@@ -178,30 +179,72 @@ fn sync_ghost_field_sources(
     measure.end_ms();
 }
 
-fn sync_ghost_miasma_source(mut q_ghosts: Query<(&Position, &GhostSprite, &mut MiasmaSource)>) {
-    for (pos, ghost, mut source) in q_ghosts.iter_mut() {
-        let hunt_emit_mult = if ghost.hunting > 0.0 { 100.0 } else { 1.0 };
+pub(crate) fn hunt_force_scale(
+    hunt_active: bool,
+    warning_active: bool,
+    warning_intensity: f32,
+) -> f32 {
+    if hunt_active {
+        1.0
+    } else if warning_active {
+        warning_intensity.clamp(0.0, 1.0) * 0.35
+    } else {
+        0.0
+    }
+}
+
+fn sync_ghost_miasma_source(
+    time: Res<Time>,
+    mut q_ghosts: Query<(Entity, &Position, &GhostSprite, &mut MiasmaSource)>,
+    mut prev_motion: Local<HashMap<Entity, (Vec2, Vec2)>>,
+) {
+    const DIR_SMOOTH_TAU_SECS: f32 = 0.35;
+    let dt = time.delta_secs();
+    let dir_alpha = if dt > 0.0 {
+        1.0 - (-dt / DIR_SMOOTH_TAU_SECS).exp()
+    } else {
+        0.0
+    };
+
+    let mut active_entities = Vec::new();
+    for (entity, pos, ghost, mut source) in q_ghosts.iter_mut() {
+        active_entities.push(entity);
+
+        let pos_xy = pos.to_vec3().truncate();
+        let (prev_pos, prev_dir) = prev_motion
+            .get(&entity)
+            .copied()
+            .unwrap_or((pos_xy, Vec2::ZERO));
+        let disp = pos_xy - prev_pos;
+        let raw_dir = if disp.length_squared() > 1e-10 {
+            disp.normalize()
+        } else {
+            Vec2::ZERO
+        };
+        let move_dir = prev_dir.lerp(raw_dir, dir_alpha);
+        prev_motion.insert(entity, (pos_xy, move_dir));
+
+        let scale = hunt_force_scale(
+            ghost.hunt_target,
+            ghost.hunt_warning_active,
+            ghost.hunt_warning_intensity,
+        );
+        let hunt_emit_mult = 1.0 + 99.0 * scale;
         source.emission_rate = 200.0 * hunt_emit_mult;
 
-        let hunt_force_mult = if ghost.hunting > 0.0 { 25.0 } else { 1.0 };
+        let hunt_force_mult = 1.0 + 24.0 * scale;
         source.repel_strength = 0.5 * hunt_force_mult;
         source.repel_radius = 5.0;
 
-        let move_dir = ghost
-            .target_point
-            .map(|target| {
-                (target.to_vec3() - pos.to_vec3())
-                    .truncate()
-                    .normalize_or_zero()
-            })
-            .unwrap_or(Vec2::ZERO);
-        let warp_mult = if ghost.warp > 0.0 { 10.0 } else { 2.0 };
+        let warp_mult = 1.0 + (ghost.warp / 10.0).clamp(0.0, 3.0);
         source.directional_push = move_dir * (0.5 * hunt_force_mult * warp_mult);
         source.directional_radius = 8.0;
 
         source.attract_strength = 0.01 * hunt_force_mult;
         source.attract_min_radius = 15.0;
     }
+
+    prev_motion.retain(|entity, _| active_entities.contains(entity));
 }
 
 pub(crate) fn app_setup(app: &mut bevy::prelude::App) {
@@ -215,4 +258,26 @@ pub(crate) fn app_setup(app: &mut bevy::prelude::App) {
         )
             .chain(),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hunt_force_scale;
+
+    #[test]
+    fn hunt_force_scale_ramps_during_warning_and_peaks_on_hunt() {
+        assert_eq!(hunt_force_scale(false, false, 0.0), 0.0);
+        assert_eq!(hunt_force_scale(false, false, 1.0), 0.0);
+
+        let w0 = hunt_force_scale(false, true, 0.0);
+        let w_mid = hunt_force_scale(false, true, 0.5);
+        let w_max = hunt_force_scale(false, true, 1.0);
+        assert_eq!(w0, 0.0);
+        assert!((w_mid - 0.175).abs() < 1e-6);
+        assert!((w_max - 0.35).abs() < 1e-6);
+        assert_eq!(hunt_force_scale(false, true, 2.0), 0.35);
+
+        assert_eq!(hunt_force_scale(true, false, 0.0), 1.0);
+        assert_eq!(hunt_force_scale(true, true, 0.2), 1.0);
+    }
 }

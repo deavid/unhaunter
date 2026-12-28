@@ -25,6 +25,8 @@ base64 = { workspace = true }
 
 unreplicon-core = { workspace = true }
 unprofile-core = { workspace = true }
+uncommon-states-core = { workspace = true }
+web-time = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tokio = { workspace = true }

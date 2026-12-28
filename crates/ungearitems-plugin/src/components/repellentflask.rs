@@ -1,3 +1,4 @@
+use bevy_replicon::prelude::{SendMode, ToClients};
 use ndarray::Array3;
 use unaudiospatial_core::emitter::LocalAudioEmitter;
 use unboard_core::components::mapcolor::MapColor;
@@ -13,13 +14,18 @@ use ungearitems_core::events::RepellentHitNetMessage;
 use unghost_core::components::logic::ghost_sprite::GhostSprite;
 use unghost_core::components::presentation::repellent_particle::RepellentParticle;
 use unmetrics_core::metrics::SendMetric;
+use unplayer_core::components::MainPlayer;
 use unrender_std::components::sprite_layer::SpriteLayer;
 use unrender_std::components::visuals::Emissive;
-use unreplicon_core::resources::{AuthorityRole, LocalPlayerRole};
+use unreplicon_core::messages::ReplicatedSoundEvent;
+use unreplicon_core::ownership::{LocallyOwned, Owner, OwnerId};
+use unreplicon_core::resources::{AuthorityRole, LobbyPresenceRole, LocalPlayerRole};
 use unspatial_core::direction::Direction;
 use unspatial_core::position::Position;
+use untruck_core::components::in_truck::InTruck;
 
 use crate::metrics;
+use crate::net_state::{PlayerSoundOriginQuery, resolve_gear_sound_origin};
 
 use bevy::{color::palettes::css, prelude::*};
 use rand::RngExt;
@@ -101,7 +107,13 @@ pub(crate) fn update_repellentflask_skin(
         let msg = if repellent.qty > 0 && repellent.liquid_content.is_some() {
             if repellent.active {
                 let remaining = (repellent.qty as f32 * 0.5) as i32; // approximate
-                format!("Emptying flask... {} units left", remaining)
+                let filled = ((repellent.qty.clamp(0, RepellentFlask::MAX_QTY) as f32
+                    / RepellentFlask::MAX_QTY as f32)
+                    * 6.0)
+                    .round() as usize;
+                let filled = filled.min(6);
+                let gauge = format!("{}{}", "=".repeat(filled), "-".repeat(6 - filled));
+                format!("Emptying flask... [{}] {} units left", gauge, remaining)
             } else {
                 "Flask ready.\nActivate near the Ghost.".to_string()
             }
@@ -366,8 +378,48 @@ pub(crate) fn app_setup(app: &mut App) {
 fn play_repellent_effects_audio(
     mut ev_repellent: MessageReader<ungearitems_core::events::RepellentUsedEvent>,
     mut gs_audio: LocalAudioEmitter,
+    lobby_presence: Option<Res<LobbyPresenceRole>>,
+    authority: Option<Res<AuthorityRole>>,
+    mut ev_replicated_sound: MessageWriter<ToClients<ReplicatedSoundEvent>>,
+    q_active_local_flasks: Query<
+        (Entity, &Owner, Option<&Position>, &RepellentFlask),
+        With<LocallyOwned>,
+    >,
+    q_players: PlayerSoundOriginQuery,
+    q_main_player: Query<(&Position, Has<InTruck>, Option<&Owner>), With<MainPlayer>>,
 ) {
     for _ in ev_repellent.read() {
-        gs_audio.play_audio_nopos("sounds/spray.ogg".into(), 0.8);
+        if lobby_presence.is_none() {
+            gs_audio.play_audio_nopos("sounds/spray.ogg".into(), 0.8);
+        } else if authority.is_some() {
+            let (position, is_inside_truck, triggerer) = if let Some((entity, owner, gear_pos, _)) =
+                q_active_local_flasks.iter().find(|(_, _, _, f)| f.active)
+            {
+                let (pos, in_truck) =
+                    resolve_gear_sound_origin(entity, owner.0, gear_pos, &q_players);
+                (pos, in_truck, owner.0)
+            } else if let Ok((pos, in_truck, owner)) = q_main_player.single() {
+                (
+                    Some([pos.x, pos.y, pos.z]),
+                    in_truck,
+                    owner.map(|o| o.0).unwrap_or(OwnerId::Server),
+                )
+            } else {
+                (None, false, OwnerId::Server)
+            };
+
+            ev_replicated_sound.write(ToClients {
+                mode: SendMode::Broadcast,
+                message: ReplicatedSoundEvent {
+                    sound_file: "sounds/spray.ogg".to_string(),
+                    volume: 0.8,
+                    position,
+                    triggerer,
+                    zone: is_inside_truck
+                        .then_some(untruck_core::components::in_truck::TRUCK_ACOUSTIC_ZONE),
+                },
+            });
+        }
+        // Pure client: skip local duplicate; authority broadcasts from handle_import_repellentflask.
     }
 }

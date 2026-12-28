@@ -226,6 +226,24 @@ pub struct FloorGearDespawnBroadcast {
 // Phase 4: Ghost, Evidence, and Mission messages
 // ---------------------------------------------------------------------------
 
+/// Broadcast by the server to all clients to play a shared one-shot sound effect.
+///
+/// Registered as a server → client message via `app.add_server_message` (unmapped,
+/// matching `Owner`, because `OwnerId::Client(entity)` carries the server's
+/// `ConnectedClient` entity ID rather than a replicated client entity).
+#[derive(Debug, Clone, Serialize, Deserialize, Message)]
+pub struct ReplicatedSoundEvent {
+    pub sound_file: String,
+    pub volume: f32,
+    pub position: Option<[f32; 3]>,
+    /// The client or server that triggered this sound. Listeners compare this
+    /// against their local `Owner` to apply non-triggerer attenuation/muffling.
+    pub triggerer: crate::ownership::OwnerId,
+    /// Optional acoustic-enclosure zone ID. Listeners without a matching
+    /// `AcousticZone` receive the sound muffled (0.2x gain, 400 Hz cap).
+    pub zone: Option<u8>,
+}
+
 /// Broadcast by the server to all clients to spawn a visual particle effect.
 ///
 /// Registered as a server → client message via `app.add_server_message`.

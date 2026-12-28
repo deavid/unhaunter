@@ -57,11 +57,8 @@ fn handle_import_player_markers(
                 commands.entity(entity).remove::<InTruck>();
             }
 
-            if msg.message.is_spectating
-                && spectating.is_none()
-                && let OwnerId::Client(e) = owner.0
-            {
-                commands.entity(e).insert(PlayerSpectating);
+            if msg.message.is_spectating && spectating.is_none() {
+                commands.entity(entity).insert(PlayerSpectating);
             }
 
             break;

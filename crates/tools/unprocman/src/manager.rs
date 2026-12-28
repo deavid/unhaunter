@@ -27,6 +27,8 @@ pub(crate) struct ServerProcess {
     pub port: u16,
     pub room_code: Option<String>,
     pub secret: Option<String>,
+    pub game_version: String,
+    pub metadata: RoomMetadata,
     pub state: RoomState,
     pub player_count: u8,
     pub assigned_at: Option<std::time::Instant>,
@@ -176,13 +178,13 @@ impl ServerManager {
             if let (Some(code), 0, Some(assigned_at)) =
                 (&s.room_code, s.player_count, s.assigned_at)
             {
-                let timeout_secs = if s.has_been_joined { 300 } else { 5 };
+                let timeout_secs = if s.has_been_joined { 300 } else { 20 };
                 if assigned_at.elapsed().as_secs() > timeout_secs {
                     to_wipe.push((s.port, code.clone()));
                 }
             }
 
-            if s.spawned_at.elapsed().as_secs() > 2 * 60 * 60 {
+            if s.spawned_at.elapsed().as_secs() > 2 * 60 * 60 && s.player_count == 0 {
                 to_kill.push(s.port);
             }
         }
@@ -422,6 +424,7 @@ impl ServerManager {
                 if let Some(s) = servers.get_mut(&port) {
                     let old_state = s.state;
                     s.state = state;
+                    s.metadata = metadata.clone();
                     if let Some(code) = &s.room_code
                         && let Some(tx) = self.hub_tx.lock().await.as_ref()
                     {
@@ -497,14 +500,24 @@ impl ServerManager {
                 .arg("--procman-channel")
                 .arg("stdin");
 
-            cmd.arg("-vvvv")
+            let debug_children = self.config.debug_children
+                || std::env::var("UNPROCMAN_DEBUG_CHILDREN")
+                    .ok()
+                    .is_some_and(|v| {
+                        matches!(
+                            v.trim().to_ascii_lowercase().as_str(),
+                            "1" | "true" | "yes"
+                        )
+                    });
+
+            cmd.arg(if debug_children { "-vv" } else { "-v" })
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .env("NO_COLOR", "1")
                 .env("TERM", "dumb");
 
-            if self.config.debug_children {
+            if debug_children {
                 cmd.env("RUST_LOG", "debug");
             } else {
                 cmd.env_remove("RUST_LOG");
@@ -534,6 +547,11 @@ impl ServerManager {
                     port,
                     room_code: Some(room_code.clone()),
                     secret: Some(secret.clone()),
+                    game_version: target_version.clone(),
+                    metadata: RoomMetadata {
+                        map: "".into(),
+                        difficulty: "".into(),
+                    },
                     state: RoomState::Lobby,
                     player_count: 0,
                     assigned_at: Some(std::time::Instant::now()),

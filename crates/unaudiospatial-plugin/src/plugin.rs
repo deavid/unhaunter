@@ -6,7 +6,7 @@ use bevy_seedling::nodes::itd::ItdNode;
 use bevy_seedling::prelude::*;
 use unaudiospatial_core::assets::MissionAssets;
 use unaudiospatial_core::events::{LocalSoundEvent, SoundEvent};
-use unaudiospatial_core::listener::SpatialListener;
+use unaudiospatial_core::listener::{AcousticZone, SpatialListener};
 use uncommon_states_core::UIContextState;
 
 pub struct UnhaunterSpatialAudioPlugin {
@@ -34,6 +34,7 @@ fn setup_unspatial_pool(mut commands: Commands) {
 impl Plugin for UnhaunterSpatialAudioPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<SpatialListener>();
+        app.register_type::<AcousticZone>();
         app.add_message::<SoundEvent>();
         app.add_message::<LocalSoundEvent>();
 
@@ -48,6 +49,7 @@ impl Plugin for UnhaunterSpatialAudioPlugin {
                 (
                     local_spatial_audio_playback,
                     spatial_audio_playback,
+                    replicated_spatial_audio_playback,
                     update_spatial_audio,
                     monitor_audio_pileup,
                     process_audio_delayed_despawns,

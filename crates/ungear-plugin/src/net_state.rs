@@ -567,11 +567,16 @@ fn reconcile_gear_on_reconnect(
             continue;
         };
 
-        // Update owner on the parent player entity and remove OwnershipSentMarker so the server resends it
-        commands
-            .entity(player_entity)
+        // Update owner on the parent player entity and remove OwnershipSentMarker so the server resends it.
+        // Also clear LocallyOwned on non-server ownership so PeerHost stops simulating orphaned gear
+        // locally and resumes accepting ExportClientComponent<*> from the reconnected client.
+        let mut player_cmd = commands.entity(player_entity);
+        player_cmd
             .insert(Owner(msg.new_owner_id))
             .remove::<unreplicon_core::components::OwnershipSentMarker>();
+        if msg.new_owner_id != OwnerId::Server {
+            player_cmd.remove::<LocallyOwned>();
+        }
 
         for gear_entity in gear
             .left_hand
@@ -579,7 +584,11 @@ fn reconcile_gear_on_reconnect(
             .chain(gear.right_hand)
             .chain(gear.inventory.iter().copied())
         {
-            commands.entity(gear_entity).insert(Owner(msg.new_owner_id));
+            let mut gear_cmd = commands.entity(gear_entity);
+            gear_cmd.insert(Owner(msg.new_owner_id));
+            if msg.new_owner_id != OwnerId::Server {
+                gear_cmd.remove::<LocallyOwned>();
+            }
         }
     }
 }
@@ -913,4 +922,59 @@ pub(crate) fn app_setup(app: &mut App) {
         OnEnter(SimulationState::TearingDown),
         despawn_gear_on_teardown.run_if(resource_exists::<AuthorityRole>),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reconcile_gear_on_reconnect_clears_locally_owned_for_client() {
+        let mut app = App::new();
+        app.add_message::<PlayerNetworkReconnected>();
+        app.add_systems(Update, reconcile_gear_on_reconnect);
+
+        let left_gear = app.world_mut().spawn((Owner(OwnerId::Server), LocallyOwned)).id();
+        let right_gear = app.world_mut().spawn((Owner(OwnerId::Server), LocallyOwned)).id();
+        let inv_gear = app.world_mut().spawn((Owner(OwnerId::Server), LocallyOwned)).id();
+
+        let sprite = PlayerSprite::new(Default::default(), NetworkId(1));
+        let player_uuid = sprite.id;
+        let player_entity = app
+            .world_mut()
+            .spawn((
+                sprite,
+                PlayerGear {
+                    left_hand: Some(left_gear),
+                    right_hand: Some(right_gear),
+                    inventory: vec![inv_gear],
+                    ..default()
+                },
+                Owner(OwnerId::Server),
+                LocallyOwned,
+                unreplicon_core::components::OwnershipSentMarker,
+            ))
+            .id();
+
+        let client_entity = app.world_mut().spawn_empty().id();
+        let new_owner = OwnerId::Client(client_entity);
+        app.world_mut().write_message(PlayerNetworkReconnected {
+            player_uuid,
+            new_owner_id: new_owner,
+        });
+        app.update();
+
+        for entity in [player_entity, left_gear, right_gear, inv_gear] {
+            assert_eq!(
+                app.world().get::<Owner>(entity).map(|o| o.0),
+                Some(new_owner)
+            );
+            assert!(app.world().get::<LocallyOwned>(entity).is_none());
+        }
+        assert!(
+            app.world()
+                .get::<unreplicon_core::components::OwnershipSentMarker>(player_entity)
+                .is_none()
+        );
+    }
 }

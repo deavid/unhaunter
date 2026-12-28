@@ -7961,6 +7961,7 @@ dependencies = [
  "unaudiospatial-core",
  "uncommon-states-core",
  "unmetrics-core",
+ "unreplicon-core",
  "unsettings-core",
  "unspatial-core",
 ]
@@ -8308,12 +8309,14 @@ dependencies = [
  "uninvestigation-core",
  "unlight-core",
  "unmetrics-core",
+ "unplayer-core",
  "unprofile-core",
  "unrender-std",
  "unreplicon-core",
  "unsoundfield-core",
  "unspatial-core",
  "unthermal-core",
+ "untruck-core",
 ]
 
 [[package]]
@@ -8473,6 +8476,7 @@ dependencies = [
  "enum-iterator",
  "ndarray",
  "rand 0.10.1",
+ "unaudiospatial-core",
  "unboard-core",
  "uncommon-app-core",
  "uncommon-states-core",
@@ -8531,6 +8535,7 @@ name = "unhub-plugin"
 version = "0.4.0-dev"
 dependencies = [
  "bevy",
+ "bevy_renet2",
  "bevy_replicon",
  "crossbeam-channel",
  "rand 0.10.1",
@@ -9089,6 +9094,7 @@ dependencies = [
  "unboard-core",
  "uncommon-states-core",
  "ungear-core",
+ "ungearitems-core",
  "uninput-core",
  "uninteraction-core",
  "unlocomotion-core",
@@ -9222,10 +9228,12 @@ dependencies = [
  "renet2_netcode",
  "serde_json",
  "tokio",
+ "uncommon-states-core",
  "unhub-client",
  "unprofile-core",
  "unreplicon-core",
  "url",
+ "web-time",
 ]
 
 [[package]]

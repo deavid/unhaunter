@@ -14,7 +14,7 @@ All properties listed here should be defined within the main `<map>` tag's `<pro
 2.  **`campaign_order`**
     *   **Type:** `string`
     *   **Purpose:** A string used to sort campaign missions in the selection UI. It dictates the intended progression.
-    *   **Format:** Typically `NNL` (two digits for major order, one letter for minor order, e.g., "01A", "01B", "02A", "10C"). Standard string sorting will be applied.
+    *   **Format:** Typically `NNL` (two digits for major order, one letter for minor order, e.g., "01A", "01B", "02A", "10C"). Standard string sorting will be applied. For non-campaign maps, use `50A`–`50Z` for custom maps (ordered by ascending `usable_area_m2`) and `90A`+ for tutorial/training maps. Maps without `campaign_order` sort after ordered maps.
     *   **Example XML:** `<property name="campaign_order" type="string" value="01A"/>`
 
 3.  **`campaign_difficulty`**
@@ -41,6 +41,11 @@ These properties are typically already present for map identification and flavor
     *   **Purpose:** A filesystem path (relative to the `assets/` directory) to a preview image or screenshot representing the map. This image is used in the UI for both Campaign mission selection and Custom Mission map selection.
     *   **Recommended Location:** `maps/previews/your_map_name.png`
     *   **Example XML:** `<property name="map_preview_image" type="string" value="maps/previews/stage1a.png"/>`
+
+4.  **`usable_area_m2`**
+    *   **Type:** `int`
+    *   **Purpose:** Statically recorded playable indoor area in square meters (computed from `RoomDef` tiles excluding static opaque walls, multiplied by `0.36 m²` per tile — matching `unmapload_plugin::level_finalization::log_usable_area_on_level_ready`). Displayed in the mission selector details pane and used as a tiebreaker when sorting maps with the same or empty `campaign_order`.
+    *   **Example XML:** `<property name="usable_area_m2" type="int" value="26"/>`
 
 ## Existing Standard Properties (Informational)
 

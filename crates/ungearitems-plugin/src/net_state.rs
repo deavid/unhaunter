@@ -14,10 +14,13 @@
 //! pattern stabilises. See `ExportClientComponent` docs for details.
 
 use bevy::prelude::*;
-use bevy_replicon::prelude::{Channel, ClientId, ClientMessageAppExt, FromClient, Replicated};
+use bevy_replicon::prelude::{
+    Channel, ClientId, ClientMessageAppExt, FromClient, Replicated, SendMode, ToClients,
+};
 use uncommon_states_core::UIContextState;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use undifficulty_core::difficulty_settings::DifficultySettings;
+use ungear_core::components::playergear::PlayerGear;
 use ungearitems_core::components::flashlight::{Flashlight, FlashlightStatus};
 use ungearitems_core::components::quartz::QuartzStoneData;
 use ungearitems_core::components::redtorch::RedTorch;
@@ -28,9 +31,13 @@ use ungearitems_core::components::uvtorch::UVTorch;
 use ungearitems_core::events::RepellentHitNetMessage;
 use unghost_core::components::logic::ghost_sprite::GhostSprite;
 use uninteraction_core::interaction::Toggleable;
+use unplayer_core::components::PlayerSprite;
 use unreplicon_core::client_export::ExportClientComponent;
+use unreplicon_core::messages::ReplicatedSoundEvent;
 use unreplicon_core::ownership::{LocallyOwned, Owner, OwnerId};
 use unreplicon_core::resources::{AuthorityRole, LocalPlayerRole, is_pure_client};
+use unspatial_core::position::Position;
+use untruck_core::components::in_truck::InTruck;
 
 pub(crate) fn app_setup(app: &mut App) {
     app.add_client_message::<RepellentHitNetMessage>(Channel::Unreliable);
@@ -105,6 +112,84 @@ fn from_owner_id(owner_id: OwnerId) -> ClientId {
         OwnerId::Server => ClientId::Server,
         OwnerId::Client(e) => ClientId::Client(e),
     }
+}
+
+pub(crate) type PlayerSoundOriginQuery<'w, 's> = Query<
+    'w,
+    's,
+    (&'static PlayerGear, Option<&'static Owner>, &'static Position, Has<InTruck>),
+    With<PlayerSprite>,
+>;
+
+pub(crate) fn resolve_gear_sound_origin(
+    gear_entity: Entity,
+    gear_owner: OwnerId,
+    gear_pos: Option<&Position>,
+    q_players: &PlayerSoundOriginQuery,
+) -> (Option<[f32; 3]>, bool) {
+    if let Some((_, _, pos, in_truck)) = q_players.iter().find(|(pg, _, _, _)| {
+        pg.left_hand == Some(gear_entity)
+            || pg.right_hand == Some(gear_entity)
+            || pg.inventory.contains(&gear_entity)
+    }) {
+        return (Some([pos.x, pos.y, pos.z]), in_truck);
+    }
+
+    if let Some((_, _, pos, in_truck)) = q_players
+        .iter()
+        .find(|(_, p_owner, _, _)| p_owner.is_some_and(|o| o.0 == gear_owner))
+    {
+        return (Some([pos.x, pos.y, pos.z]), in_truck);
+    }
+
+    (gear_pos.map(|p| [p.x, p.y, p.z]), false)
+}
+
+fn emit_gear_sound(
+    ev_replicated_sound: &mut MessageWriter<ToClients<ReplicatedSoundEvent>>,
+    sound_file: &str,
+    volume: f32,
+    gear_entity: Entity,
+    gear_owner: OwnerId,
+    gear_pos: Option<&Position>,
+    q_players: &PlayerSoundOriginQuery,
+) {
+    let (position, is_inside_truck) =
+        resolve_gear_sound_origin(gear_entity, gear_owner, gear_pos, q_players);
+    ev_replicated_sound.write(ToClients {
+        mode: SendMode::Broadcast,
+        message: ReplicatedSoundEvent {
+            sound_file: sound_file.to_string(),
+            volume,
+            position,
+            triggerer: gear_owner,
+            zone: is_inside_truck.then_some(untruck_core::components::in_truck::TRUCK_ACOUSTIC_ZONE),
+        },
+    });
+}
+
+fn emit_gear_toggle_sound(
+    ev_replicated_sound: &mut MessageWriter<ToClients<ReplicatedSoundEvent>>,
+    is_on: bool,
+    gear_entity: Entity,
+    gear_owner: OwnerId,
+    gear_pos: Option<&Position>,
+    q_players: &PlayerSoundOriginQuery,
+) {
+    let sound_file = if is_on {
+        "sounds/switch-on-1.ogg"
+    } else {
+        "sounds/switch-off-1.ogg"
+    };
+    emit_gear_sound(
+        ev_replicated_sound,
+        sound_file,
+        1.0,
+        gear_entity,
+        gear_owner,
+        gear_pos,
+        q_players,
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -234,13 +319,15 @@ fn send_export_toggleable(
 fn handle_import_flashlight(
     mut reader: MessageReader<FromClient<ExportClientComponent<Flashlight>>>,
     mut q_gear: Query<
-        (&Owner, &mut Flashlight, Option<&mut Toggleable>),
+        (&Owner, &mut Flashlight, Option<&mut Toggleable>, Option<&Position>),
         (Without<LocallyOwned>, With<Replicated>),
     >,
+    q_players: PlayerSoundOriginQuery,
+    mut ev_replicated_sound: MessageWriter<ToClients<ReplicatedSoundEvent>>,
 ) {
     for msg in reader.read() {
         let entity = msg.message.entity;
-        let Ok((owner, mut flashlight, toggleable)) = q_gear.get_mut(entity) else {
+        let Ok((owner, mut flashlight, toggleable, gear_pos)) = q_gear.get_mut(entity) else {
             warn!("handle_import_flashlight: entity {:?} not found", entity);
             continue;
         };
@@ -257,6 +344,14 @@ fn handle_import_flashlight(
                 "RECV: UPDATING FLASHLIGHT: Entity: {:?}, New Status: {:?}",
                 entity, msg.message.data.status
             );
+            emit_gear_toggle_sound(
+                &mut ev_replicated_sound,
+                is_on,
+                entity,
+                owner.0,
+                gear_pos,
+                &q_players,
+            );
         }
         *flashlight = msg.message.data.clone();
         if let Some(mut t) = toggleable {
@@ -268,13 +363,15 @@ fn handle_import_flashlight(
 fn handle_import_uvtorch(
     mut reader: MessageReader<FromClient<ExportClientComponent<UVTorch>>>,
     mut q_gear: Query<
-        (&Owner, &mut UVTorch, Option<&mut Toggleable>),
+        (&Owner, &mut UVTorch, Option<&mut Toggleable>, Option<&Position>),
         (Without<LocallyOwned>, With<Replicated>),
     >,
+    q_players: PlayerSoundOriginQuery,
+    mut ev_replicated_sound: MessageWriter<ToClients<ReplicatedSoundEvent>>,
 ) {
     for msg in reader.read() {
         let entity = msg.message.entity;
-        let Ok((owner, mut uvtorch, toggleable)) = q_gear.get_mut(entity) else {
+        let Ok((owner, mut uvtorch, toggleable, gear_pos)) = q_gear.get_mut(entity) else {
             warn!("handle_import_uvtorch: entity {:?} not found", entity);
             continue;
         };
@@ -283,6 +380,16 @@ fn handle_import_uvtorch(
             continue;
         }
         let enabled = msg.message.data.enabled;
+        if uvtorch.enabled != enabled {
+            emit_gear_toggle_sound(
+                &mut ev_replicated_sound,
+                enabled,
+                entity,
+                owner.0,
+                gear_pos,
+                &q_players,
+            );
+        }
         *uvtorch = msg.message.data.clone();
         if let Some(mut t) = toggleable {
             t.is_on = enabled;
@@ -293,13 +400,15 @@ fn handle_import_uvtorch(
 fn handle_import_redtorch(
     mut reader: MessageReader<FromClient<ExportClientComponent<RedTorch>>>,
     mut q_gear: Query<
-        (&Owner, &mut RedTorch, Option<&mut Toggleable>),
+        (&Owner, &mut RedTorch, Option<&mut Toggleable>, Option<&Position>),
         (Without<LocallyOwned>, With<Replicated>),
     >,
+    q_players: PlayerSoundOriginQuery,
+    mut ev_replicated_sound: MessageWriter<ToClients<ReplicatedSoundEvent>>,
 ) {
     for msg in reader.read() {
         let entity = msg.message.entity;
-        let Ok((owner, mut redtorch, toggleable)) = q_gear.get_mut(entity) else {
+        let Ok((owner, mut redtorch, toggleable, gear_pos)) = q_gear.get_mut(entity) else {
             warn!("handle_import_redtorch: entity {:?} not found", entity);
             continue;
         };
@@ -311,6 +420,16 @@ fn handle_import_redtorch(
             continue;
         }
         let enabled = msg.message.data.enabled;
+        if redtorch.enabled != enabled {
+            emit_gear_toggle_sound(
+                &mut ev_replicated_sound,
+                enabled,
+                entity,
+                owner.0,
+                gear_pos,
+                &q_players,
+            );
+        }
         *redtorch = msg.message.data.clone();
         if let Some(mut t) = toggleable {
             t.is_on = enabled;
@@ -320,11 +439,16 @@ fn handle_import_redtorch(
 
 fn handle_import_repellentflask(
     mut reader: MessageReader<FromClient<ExportClientComponent<RepellentFlask>>>,
-    mut q_gear: Query<(&Owner, &mut RepellentFlask), (Without<LocallyOwned>, With<Replicated>)>,
+    mut q_gear: Query<
+        (&Owner, &mut RepellentFlask, Option<&Position>),
+        (Without<LocallyOwned>, With<Replicated>),
+    >,
+    q_players: PlayerSoundOriginQuery,
+    mut ev_replicated_sound: MessageWriter<ToClients<ReplicatedSoundEvent>>,
 ) {
     for msg in reader.read() {
         let entity = msg.message.entity;
-        let Ok((owner, mut flask)) = q_gear.get_mut(entity) else {
+        let Ok((owner, mut flask, gear_pos)) = q_gear.get_mut(entity) else {
             warn!(
                 "handle_import_repellentflask: entity {:?} not found",
                 entity
@@ -338,10 +462,21 @@ fn handle_import_repellentflask(
             );
             continue;
         }
-        // Copy fields from the client message; re-derive `active` server-side
-        // to ensure it stays consistent regardless of what the client sent.
+        let was_active = flask.active;
         *flask = msg.message.data.clone();
-        flask.active = flask.qty > 0 && flask.liquid_content.is_some();
+        flask.qty = flask.qty.clamp(0, RepellentFlask::MAX_QTY);
+        flask.active = flask.active && flask.qty > 0 && flask.liquid_content.is_some();
+        if !was_active && flask.active {
+            emit_gear_sound(
+                &mut ev_replicated_sound,
+                "sounds/spray.ogg",
+                0.8,
+                entity,
+                owner.0,
+                gear_pos,
+                &q_players,
+            );
+        }
     }
 }
 
@@ -404,11 +539,16 @@ fn handle_import_quartz(
 /// on the send side and will not produce these messages.
 fn handle_import_toggleable(
     mut reader: MessageReader<FromClient<ExportClientComponent<Toggleable>>>,
-    mut q_gear: Query<(&Owner, &mut Toggleable), (Without<LocallyOwned>, With<Replicated>)>,
+    mut q_gear: Query<
+        (&Owner, &mut Toggleable, Option<&Position>),
+        (Without<LocallyOwned>, With<Replicated>),
+    >,
+    q_players: PlayerSoundOriginQuery,
+    mut ev_replicated_sound: MessageWriter<ToClients<ReplicatedSoundEvent>>,
 ) {
     for msg in reader.read() {
         let entity = msg.message.entity;
-        let Ok((owner, mut toggleable)) = q_gear.get_mut(entity) else {
+        let Ok((owner, mut toggleable, gear_pos)) = q_gear.get_mut(entity) else {
             warn!("handle_import_toggleable: entity {:?} not found", entity);
             continue;
         };
@@ -418,6 +558,16 @@ fn handle_import_toggleable(
                 entity
             );
             continue;
+        }
+        if toggleable.is_on != msg.message.data.is_on {
+            emit_gear_toggle_sound(
+                &mut ev_replicated_sound,
+                msg.message.data.is_on,
+                entity,
+                owner.0,
+                gear_pos,
+                &q_players,
+            );
         }
         *toggleable = msg.message.data;
     }
@@ -494,5 +644,188 @@ fn repellent_ghost_delta_tick(
                 .clamp(0.0, 1.0)
                 .max(ghost.repellent_misses_frame);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Resource, Default)]
+    struct OriginResult(Option<(Option<[f32; 3]>, bool)>);
+
+    fn run_lookup_system(
+        mut res: ResMut<OriginResult>,
+        q_gear: Query<(Entity, &Owner, Option<&Position>), Without<PlayerSprite>>,
+        q_players: PlayerSoundOriginQuery,
+    ) {
+        if let Ok((entity, owner, gear_pos)) = q_gear.single() {
+            res.0 = Some(resolve_gear_sound_origin(entity, owner.0, gear_pos, &q_players));
+        }
+    }
+
+    #[test]
+    fn resolve_gear_sound_origin_uses_owning_player_position_and_in_truck() {
+        let mut app = App::new();
+        app.init_resource::<OriginResult>();
+        app.add_systems(Update, run_lookup_system);
+
+        let owner_id = OwnerId::Client(Entity::from_bits(42));
+        let gear_entity = app
+            .world_mut()
+            .spawn((
+                Owner(owner_id),
+                Position {
+                    x: 1.0,
+                    y: 2.0,
+                    z: 0.0,
+                    visual_priority: 0.0,
+                },
+            ))
+            .id();
+
+        let pg = PlayerGear {
+            left_hand: Some(gear_entity),
+            ..default()
+        };
+
+        app.world_mut().spawn((
+            PlayerSprite::new(Default::default(), unreplicon_core::network_id::NetworkId(1)),
+            pg,
+            Owner(owner_id),
+            Position {
+                x: 17.5,
+                y: 24.25,
+                z: 0.0,
+                visual_priority: 0.0,
+            },
+            InTruck,
+        ));
+
+        app.update();
+
+        let got = app.world().resource::<OriginResult>().0;
+        assert_eq!(got, Some((Some([17.5, 24.25, 0.0]), true)));
+    }
+
+    #[test]
+    fn import_repellentflask_preserves_closed_full_state_and_emits_on_open() {
+        use uninvestigation_core::ghost::GhostType;
+
+        let mut app = App::new();
+        app.add_message::<FromClient<ExportClientComponent<RepellentFlask>>>();
+        app.add_message::<ToClients<ReplicatedSoundEvent>>();
+        app.add_systems(Update, handle_import_repellentflask);
+
+        let client_entity = app.world_mut().spawn_empty().id();
+        let owner_id = OwnerId::Client(client_entity);
+
+        let flask_entity = app
+            .world_mut()
+            .spawn((
+                Replicated,
+                Owner(owner_id),
+                RepellentFlask {
+                    liquid_content: None,
+                    active: false,
+                    qty: 0,
+                },
+            ))
+            .id();
+
+        app.world_mut().spawn((
+            PlayerSprite::new(Default::default(), unreplicon_core::network_id::NetworkId(2)),
+            PlayerGear {
+                right_hand: Some(flask_entity),
+                ..default()
+            },
+            Owner(owner_id),
+            Position {
+                x: 5.0,
+                y: 8.0,
+                z: 0.0,
+                visual_priority: 0.0,
+            },
+            InTruck,
+        ));
+
+        // 1. Closed non-empty flask (qty=400, active=false) stays closed and preserves 400 without u8 truncation.
+        app.world_mut().write_message(FromClient {
+            client_id: ClientId::Client(client_entity),
+            message: ExportClientComponent {
+                entity: flask_entity,
+                data: RepellentFlask {
+                    liquid_content: Some(GhostType::BeanSidhe),
+                    active: false,
+                    qty: RepellentFlask::MAX_QTY,
+                },
+            },
+        });
+        app.update();
+
+        let flask = app.world().get::<RepellentFlask>(flask_entity).unwrap();
+        assert!(!flask.active);
+        assert_eq!(flask.qty, 400);
+        assert_eq!(flask.liquid_content, Some(GhostType::BeanSidhe));
+        let sound_events = app
+            .world()
+            .resource::<Messages<ToClients<ReplicatedSoundEvent>>>();
+        assert!(sound_events.is_empty());
+
+        // 2. Transition from closed -> active emits spray sound with owning player's origin & InTruck.
+        app.world_mut().write_message(FromClient {
+            client_id: ClientId::Client(client_entity),
+            message: ExportClientComponent {
+                entity: flask_entity,
+                data: RepellentFlask {
+                    liquid_content: Some(GhostType::BeanSidhe),
+                    active: true,
+                    qty: RepellentFlask::MAX_QTY,
+                },
+            },
+        });
+        app.update();
+
+        let flask = app.world().get::<RepellentFlask>(flask_entity).unwrap();
+        assert!(flask.active);
+        assert_eq!(flask.qty, 400);
+
+        let mut sound_reader = app
+            .world_mut()
+            .resource_mut::<Messages<ToClients<ReplicatedSoundEvent>>>()
+            .drain()
+            .collect::<Vec<_>>();
+        assert_eq!(sound_reader.len(), 1);
+        let emitted = sound_reader.pop().unwrap();
+        assert_eq!(emitted.message.sound_file, "sounds/spray.ogg");
+        assert_eq!(emitted.message.position, Some([5.0, 8.0, 0.0]));
+        assert_eq!(
+            emitted.message.zone,
+            Some(untruck_core::components::in_truck::TRUCK_ACOUSTIC_ZONE)
+        );
+        assert_eq!(emitted.message.triggerer, owner_id);
+
+        // 3. Subsequent frame while already active does not re-emit spray sound.
+        app.world_mut().write_message(FromClient {
+            client_id: ClientId::Client(client_entity),
+            message: ExportClientComponent {
+                entity: flask_entity,
+                data: RepellentFlask {
+                    liquid_content: Some(GhostType::BeanSidhe),
+                    active: true,
+                    qty: 350,
+                },
+            },
+        });
+        app.update();
+
+        let flask = app.world().get::<RepellentFlask>(flask_entity).unwrap();
+        assert!(flask.active);
+        assert_eq!(flask.qty, 350);
+        assert!(
+            app.world()
+                .resource::<Messages<ToClients<ReplicatedSoundEvent>>>()
+                .is_empty()
+        );
     }
 }

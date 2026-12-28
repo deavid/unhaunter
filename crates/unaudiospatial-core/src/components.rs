@@ -22,6 +22,7 @@ pub struct SpatialAudioInstance {
     pub spawn_time: f32,
     pub spawn_frame: u32,
     pub position: Option<unspatial_core::position::Position>,
+    pub muffle_cutoff_cap_hz: Option<f32>,
 }
 
 #[derive(Component, Debug, Clone)]

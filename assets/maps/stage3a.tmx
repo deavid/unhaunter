@@ -17,6 +17,7 @@
   <property name="min_player_level" type="int" value="5"/>
   <property name="mission_reward_base" type="int" value="114"/>
   <property name="required_deposit" type="int" value="196"/>
+  <property name="usable_area_m2" type="int" value="48"/>
  </properties>
  <tileset firstgid="1" source="unhaunter_custom_tileset.tsx"/>
  <tileset firstgid="2" source="unhaunter_spritesheetA_3x3x3.tsx"/>

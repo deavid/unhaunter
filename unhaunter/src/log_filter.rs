@@ -105,10 +105,11 @@ const UNHAUNTER_CRATES: &[&str] = &[
 /// Capped at `debug` because their `trace` output is extremely high-volume.
 const NETWORKING_CRATES: &[&str] = &[
     "bevy_replicon",
-    "bevy_replicon_renet",
-    "bevy_renet",
-    "renet",
-    "renet_netcode",
+    "bevy_replicon_renet2",
+    "bevy_renet2",
+    "renet2",
+    "renet2_netcode",
+    "renetcode2",
 ];
 
 pub fn build_log_filter(verbose: u8) -> String {

@@ -22,6 +22,7 @@ uninput-core = { workspace = true }
 unnavigation-core = { workspace = true }
 uninteraction-core = { workspace = true }
 ungear-core = { workspace = true }
+ungearitems-core = { workspace = true }
 unaudiospatial-core = { workspace = true }
 unreplicon-core = { workspace = true }
 unspatial-core = { workspace = true }

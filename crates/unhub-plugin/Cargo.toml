@@ -18,6 +18,7 @@ uncommon-app-core = { workspace = true }
 unreplicon-core = { workspace = true }
 unmenu-core = { workspace = true }
 bevy_replicon = { workspace = true }
+bevy_renet2 = { workspace = true }
 
 unprofile-core = { workspace = true }
 reqwest = { workspace = true }

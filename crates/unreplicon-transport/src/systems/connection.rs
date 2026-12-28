@@ -15,10 +15,20 @@ use bevy_replicon::prelude::{ClientTriggerExt, ProtocolHash, RepliconChannels};
 use bevy_replicon_renet2::RenetChannelsExt;
 use bevy_replicon_renet2::renet2::ConnectionConfig;
 
+use uncommon_states_core::UIContextState;
 use unhub_client::tickets::{ConnectionTicket, encode_ticket};
 use unprofile_core::profile::RuntimeInstallationId;
 use unreplicon_core::messages::ConnectionTicketMessage;
-use unreplicon_core::resources::{AuthorityRole, DisconnectRequest, LobbyPresenceRole};
+use unreplicon_core::resources::{
+    AuthorityRole, DisconnectRequest, HostGone, LobbyPresenceRole, RoomIdentification,
+};
+
+/// Current wall-clock time since Unix epoch (WASM-safe via `web-time`).
+pub(crate) fn current_unix_time() -> std::time::Duration {
+    web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .unwrap_or_default()
+}
 
 /// Unique identifier for this game's protocol version.
 /// Clients and servers with different values cannot connect to each other.
@@ -39,10 +49,7 @@ pub(super) fn app_setup(app: &mut App) {
     app.add_systems(Update, startup_transport_system.run_if(condition));
     app.add_systems(Update, monitor_renet_client_status);
     app.add_systems(Update, monitor_renet_server_clients);
-    app.add_systems(
-        Update,
-        handle_disconnect_request.run_if(resource_exists::<LobbyPresenceRole>),
-    );
+    app.add_systems(Update, handle_disconnect_request);
     app.add_systems(Update, handle_hub_connection_request);
     app.add_systems(Update, send_ticket_on_connection);
 }
@@ -51,6 +58,9 @@ fn handle_disconnect_request(
     mut ev: MessageReader<DisconnectRequest>,
     mut commands: Commands,
     q_replicated: Query<Entity, With<bevy_replicon::prelude::Replicated>>,
+    netcode_transport: Option<ResMut<NetcodeClientTransport>>,
+    mut room_ident: Option<ResMut<RoomIdentification>>,
+    mut host_gone: Option<ResMut<HostGone>>,
 ) {
     if ev.is_empty() {
         return;
@@ -61,11 +71,24 @@ fn handle_disconnect_request(
         "DisconnectRequest received — tearing down client transport and resetting to offline authority"
     );
 
+    if let Some(mut transport) = netcode_transport {
+        transport.disconnect();
+    }
+
     commands.remove_resource::<RenetClient>();
     commands.remove_resource::<NetcodeClientTransport>();
+    commands.insert_resource(TransportConfig::Offline);
 
     for entity in q_replicated.iter() {
         commands.entity(entity).despawn();
+    }
+
+    if let Some(ref mut ident) = room_ident {
+        ident.code = None;
+        ident.secret = None;
+    }
+    if let Some(ref mut hg) = host_gone {
+        hg.0 = false;
     }
 
     commands.remove_resource::<LobbyPresenceRole>();
@@ -77,7 +100,6 @@ fn handle_hub_connection_request(
     mut commands: Commands,
     channels: Res<RepliconChannels>,
     installation_id: Option<Res<RuntimeInstallationId>>,
-    time: Res<Time>,
 ) {
     let Some(req) = ev.read().last() else {
         return;
@@ -88,7 +110,7 @@ fn handle_hub_connection_request(
         req.address
     );
 
-    let current_time = time.elapsed();
+    let current_time = current_unix_time();
 
     let connection_config =
         ConnectionConfig::from_channels(channels.server_configs(), channels.client_configs());
@@ -256,13 +278,12 @@ fn startup_transport_system(
     channels: Res<RepliconChannels>,
     installation_id: Option<Res<RuntimeInstallationId>>,
     mut commands: Commands,
-    time: Res<Time>,
 ) {
     info!(
         "startup_transport_system: initializing transport (config={:?})",
         transport_config
     );
-    let current_time = time.elapsed();
+    let current_time = current_unix_time();
 
     let connection_config =
         ConnectionConfig::from_channels(channels.server_configs(), channels.client_configs());
@@ -525,7 +546,12 @@ fn startup_transport_system(
     }
 }
 
-fn monitor_renet_client_status(client: Option<Res<RenetClient>>, mut last_state: Local<u8>) {
+fn monitor_renet_client_status(
+    client: Option<Res<RenetClient>>,
+    mut last_state: Local<u8>,
+    mut host_gone: Option<ResMut<HostGone>>,
+    ui_context: Option<Res<State<UIContextState>>>,
+) {
     let state: u8 = match client {
         None => 0,
         Some(ref client) => {
@@ -551,6 +577,21 @@ fn monitor_renet_client_status(client: Option<Res<RenetClient>>, mut last_state:
                     "RenetClient: DISCONNECTED from server (reason: {:?})",
                     reason
                 );
+                let in_active_session = ui_context.as_ref().is_none_or(|ctx| {
+                    matches!(
+                        ctx.get(),
+                        UIContextState::Lobby
+                            | UIContextState::MissionLoading
+                            | UIContextState::InGame
+                    )
+                });
+                if *last_state == 2
+                    && in_active_session
+                    && let Some(ref mut hg) = host_gone
+                {
+                    warn!("RenetClient: active session lost connection — setting HostGone(true)");
+                    hg.0 = true;
+                }
             }
             _ => {}
         }
@@ -639,4 +680,71 @@ fn send_ticket_on_connection(
 
     *ticket_sent = true;
     info!("Sent ConnectionTicketMessage");
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn test_80min_server_uptime_rejoin() {
+        let server_udp = UdpSocket::bind("127.0.0.1:0").expect("bind server UDP");
+        let server_addr = server_udp.local_addr().expect("server local_addr");
+        let client_udp = UdpSocket::bind("127.0.0.1:0").expect("bind client UDP");
+
+        let uptime = Duration::from_secs(4800);
+        let now = current_unix_time();
+        let server_start = now.saturating_sub(uptime);
+
+        let mut renet_server = RenetServer::new(ConnectionConfig::test());
+        let mut server_transport = NetcodeServerTransport::new(
+            ServerSetupConfig {
+                current_time: server_start,
+                max_clients: MAX_CLIENTS,
+                protocol_id: PROTOCOL_ID,
+                socket_addresses: vec![vec![server_addr]],
+                authentication: ServerAuthentication::Unsecure,
+            },
+            NativeSocket::new(server_udp).expect("server NativeSocket"),
+        )
+        .expect("NetcodeServerTransport::new");
+
+        // Advance server by 80 minutes of uptime before the client connects.
+        let _ = server_transport.update(uptime, &mut renet_server);
+
+        let mut renet_client = RenetClient::new(ConnectionConfig::test(), false);
+        let mut client_transport = NetcodeClientTransport::new(
+            current_unix_time(),
+            ClientAuthentication::Unsecure {
+                protocol_id: PROTOCOL_ID,
+                client_id: 12345,
+                server_addr,
+                user_data: None,
+                socket_id: 0,
+            },
+            NativeSocket::new(client_udp).expect("client NativeSocket"),
+        )
+        .expect("NetcodeClientTransport::new");
+
+        let dt = Duration::from_millis(50);
+        for _ in 0..40 {
+            let _ = client_transport.update(dt, &mut renet_client);
+            let _ = client_transport.send_packets(&mut renet_client);
+            std::thread::sleep(Duration::from_millis(1));
+            let _ = server_transport.update(dt, &mut renet_server);
+            server_transport.send_packets(&mut renet_server);
+            std::thread::sleep(Duration::from_millis(1));
+            if client_transport.is_connected() {
+                break;
+            }
+        }
+
+        assert!(
+            client_transport.is_connected(),
+            "client should connect cleanly after 80m server uptime; disconnect_reason={:?}",
+            client_transport.disconnect_reason()
+        );
+        assert_eq!(server_transport.connected_clients(), 1);
+    }
 }

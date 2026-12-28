@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <map version="1.10" tiledversion="1.11.1" class="UnhaunterMap1" orientation="isometric" renderorder="right-down" width="30" height="50" tilewidth="24" tileheight="12" infinite="0" nextlayerid="13" nextobjectid="1">
  <properties>
+  <property name="campaign_order" value="90B"/>
   <property name="display_name" value="Tutorial 02: Glass House"/>
+  <property name="flavor_text" value="An open glass training house built for practicing ghost tracking, lighting, and tool usage with clear sightlines."/>
+  <property name="location_name" value="Glass House Training Facility"/>
+  <property name="mission_reward_base" type="int" value="0"/>
+  <property name="required_deposit" type="int" value="0"/>
+  <property name="usable_area_m2" type="int" value="225"/>
  </properties>
  <tileset firstgid="1" source="unhaunter_spritesheetA_3x3x3.tsx"/>
  <tileset firstgid="265" source="unhaunter_spritesheetA_6x6x10.tsx"/>

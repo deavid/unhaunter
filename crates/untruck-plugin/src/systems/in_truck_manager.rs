@@ -1,13 +1,14 @@
 use bevy::prelude::*;
 use bevy_replicon::prelude::{SendMode, ToClients};
 use unaudiospatial_core::emitter::LocalAudioEmitter;
+use unaudiospatial_core::listener::AcousticZone;
 use unbehavior_core::behavior::{Behavior, Interactive};
 use uncommon_states_core::UIContextState;
 use unplayer_core::components::Hiding;
 use unplayer_core::components::PlayerSprite;
 use unreplicon_core::resources::{AuthorityRole, LocalPlayerRole};
 use unspatial_core::position::Position;
-use untruck_core::components::in_truck::InTruck;
+use untruck_core::components::in_truck::{InTruck, TRUCK_ACOUSTIC_ZONE};
 use untruck_core::events::truck::TruckAudioMessage;
 
 const MAX_VAN_ENTRY_DISTANCE: f32 = 1.5;
@@ -15,7 +16,7 @@ const MAX_VAN_ENTRY_DISTANCE: f32 = 1.5;
 fn on_intruck_added(trigger: On<Add, InTruck>, mut commands: Commands) {
     commands
         .entity(trigger.entity)
-        .insert(Hiding { hiding_spot: None });
+        .insert((Hiding { hiding_spot: None }, AcousticZone(TRUCK_ACOUSTIC_ZONE)));
 }
 
 fn emit_truck_audio(
@@ -99,7 +100,9 @@ fn on_intruck_added_authoritative_audio(
 }
 
 fn on_intruck_removed(trigger: On<Remove, InTruck>, mut commands: Commands) {
-    commands.entity(trigger.entity).remove::<Hiding>();
+    commands
+        .entity(trigger.entity)
+        .remove::<(Hiding, AcousticZone)>();
 }
 
 fn receive_truck_audio_broadcast(

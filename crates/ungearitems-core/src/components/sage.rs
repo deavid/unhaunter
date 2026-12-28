@@ -10,6 +10,10 @@ pub struct SageBundleData {
     pub consumed: bool,
 }
 
+impl SageBundleData {
+    pub const BURN_DURATION_SECS: f32 = 8.0;
+}
+
 #[derive(Component, Debug, Clone, Default, PartialEq)]
 pub struct SageBundleSkin {
     /// Timer for the burn duration.
@@ -23,7 +27,7 @@ pub struct SageBundleSkin {
 impl SageBundleSkin {
     pub fn new() -> Self {
         Self {
-            burn_timer: Timer::from_seconds(8.0, TimerMode::Once),
+            burn_timer: Timer::from_seconds(SageBundleData::BURN_DURATION_SECS, TimerMode::Once),
             smoke_produced: 0,
             smoke_spawn_progress: 0.0,
         }

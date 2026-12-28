@@ -283,6 +283,7 @@ tower-http = { version = "0.6", features = ["cors", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 chrono = { version = "0.4", features = ["serde"] }
+web-time = "1.1"
 futures = "0.3"
 tokio-util = { version = "0.7", features = ["codec"] }
 base64 = "0.22"

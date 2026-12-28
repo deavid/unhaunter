@@ -77,6 +77,11 @@ fn truckui_event_handle(
                         "EndMission: offline single-player path, writing MissionEvent::End directly"
                     );
                     ev_mission.write(MissionEvent::End);
+                    commands.spawn((FlatAudio {
+                        sound_file: "sounds/effects-dingdingding.ogg".to_string(),
+                        volume_multiplier: 1.0,
+                        category: AudioCategory::Effects,
+                    },));
                 } else {
                     ev_end_mission.write(RequestEndMission {
                         reason: MissionEndReason::TruckExitInitiated,
@@ -122,12 +127,6 @@ fn truckui_event_handle(
                             "REPELLENT: Craft repellent requested on authority node, but no MainPlayer found in truck!"
                         );
                     }
-
-                    commands.spawn((FlatAudio {
-                        sound_file: "sounds/effects-dingdingding.ogg".to_string(),
-                        volume_multiplier: 1.0,
-                        category: AudioCategory::Effects,
-                    },));
                 } else {
                     warn!(
                         "REPELLENT: CraftRepellent requested but no ghost type selected in journal"
