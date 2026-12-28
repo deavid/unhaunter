@@ -26,7 +26,7 @@ FINAL_OGG_PATH="$3"
 
 KOKORO_VOICE_MODEL="bf_emma"
 KOKORO_SPEED="0.9"
-FFMPEG_REVERB_IMPULSE="tools/text_to_speech/reverb-clap-room-2.wav" # Relative to project root
+FFMPEG_REVERB_IMPULSE="$SCRIPT_DIR/../reverb-clap-room-2.wav"
 
 # Ensure temp directory for WAV output exists
 # mkdir -p "$(dirname "$TEMP_WAV_PATH")"
