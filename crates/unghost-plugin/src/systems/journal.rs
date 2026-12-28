@@ -98,7 +98,11 @@ pub(crate) fn apply_journal_evidence_toggle(
     };
     for msg in reader.read() {
         let before = ghost_guess.clone();
-        if msg.discard {
+        if msg.discard && msg.mark_as_found {
+            // Idempotent force-discard (e.g. IncorrectRepellentHint): never XOR back off.
+            ghost_guess.evidences_missing.insert(msg.evidence);
+            ghost_guess.evidences_found.remove(&msg.evidence);
+        } else if msg.discard {
             if ghost_guess.evidences_missing.contains(&msg.evidence) {
                 ghost_guess.evidences_missing.remove(&msg.evidence);
             } else {
@@ -184,5 +188,48 @@ mod tests {
         guess2.ghosts_discarded.insert(GhostType::BeanSidhe);
         reconcile_ghost_guess_selection(&mut guess2, &difficulty);
         assert_eq!(guess2.ghost_type, None);
+    }
+
+    #[test]
+    fn force_discard_is_idempotent_while_ui_discard_toggles() {
+        let mut app = App::new();
+        app.insert_resource(CurrentDifficulty::new(Difficulty::StandardChallenge));
+        app.add_message::<JournalEvidenceToggled>();
+        let mut initial = GhostGuess::default();
+        initial.evidences_found.insert(Evidence::CPM500);
+        let gg_ent = app.world_mut().spawn((MissionGoalEntity, initial)).id();
+        app.add_systems(Update, apply_journal_evidence_toggle);
+
+        // First idempotent force-discard removes from found and inserts into missing.
+        app.world_mut().write_message(JournalEvidenceToggled {
+            evidence: Evidence::CPM500,
+            discard: true,
+            mark_as_found: true,
+        });
+        app.update();
+        let guess = app.world().get::<GhostGuess>(gg_ent).unwrap();
+        assert!(guess.evidences_missing.contains(&Evidence::CPM500));
+        assert!(!guess.evidences_found.contains(&Evidence::CPM500));
+
+        // Second idempotent force-discard must NOT XOR back off.
+        app.world_mut().write_message(JournalEvidenceToggled {
+            evidence: Evidence::CPM500,
+            discard: true,
+            mark_as_found: true,
+        });
+        app.update();
+        let guess = app.world().get::<GhostGuess>(gg_ent).unwrap();
+        assert!(guess.evidences_missing.contains(&Evidence::CPM500));
+        assert!(!guess.evidences_found.contains(&Evidence::CPM500));
+
+        // Normal UI discard (mark_as_found: false) still XOR-toggles back off.
+        app.world_mut().write_message(JournalEvidenceToggled {
+            evidence: Evidence::CPM500,
+            discard: true,
+            mark_as_found: false,
+        });
+        app.update();
+        let guess = app.world().get::<GhostGuess>(gg_ent).unwrap();
+        assert!(!guess.evidences_missing.contains(&Evidence::CPM500));
     }
 }

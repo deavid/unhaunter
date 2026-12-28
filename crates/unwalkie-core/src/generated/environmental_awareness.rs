@@ -335,12 +335,6 @@ impl EnvironmentalAwarenessConcept {
                     length_seconds: 9,
                 },
                 VoiceLineData {
-                    ogg_path: "walkie/generated/environmental_awareness/roomlightsongearneedsdark_02.ogg".to_string(),
-                    subtitle_text: "Trying to use the [UV torch / Video Cam] with all the lights on? You might be missing some of the more subtle details that way.".to_string(),
-                    tags: vec![WalkieTag::ContextualHint, WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::ReminderLow],
-                    length_seconds: 8,
-                },
-                VoiceLineData {
                     ogg_path: "walkie/generated/environmental_awareness/roomlightsongearneedsdark_03.ogg".to_string(),
                     subtitle_text: "For the best results with that piece of gear, you'll probably want to kill the main lights in the room.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::Guidance, WalkieTag::MediumLength],
@@ -362,12 +356,6 @@ impl EnvironmentalAwarenessConcept {
                     ogg_path: "walkie/generated/environmental_awareness/roomlightsongearneedsdark_06.ogg".to_string(),
                     subtitle_text: "Certain phenomena only show up properly in the dark. Might be worth hitting that light switch before you rely too much on that reading.".to_string(),
                     tags: vec![WalkieTag::ContextualHint, WalkieTag::Guidance, WalkieTag::MediumLength],
-                    length_seconds: 8,
-                },
-                VoiceLineData {
-                    ogg_path: "walkie/generated/environmental_awareness/roomlightsongearneedsdark_07.ogg".to_string(),
-                    subtitle_text: "The room lights could be interfering with what that [UV torch / Video Cam] can pick up. Try it in the pitch black.".to_string(),
-                    tags: vec![WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::ReminderMedium],
                     length_seconds: 8,
                 },
                 VoiceLineData {

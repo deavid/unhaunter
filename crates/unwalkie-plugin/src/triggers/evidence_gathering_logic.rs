@@ -6,13 +6,13 @@ use undifficulty_core::current_difficulty::CurrentDifficulty;
 use ungear_core::components::core::EvidenceSensor;
 use ungear_core::components::playergear::PlayerGear;
 use unghost_core::resources::haunt_state::HauntState;
+use uninvestigation_core::components::ghost_guess::GhostGuess;
 use uninvestigation_core::evidence::Evidence;
 use uninvestigation_core::resources::current_evidence_readings::CurrentEvidenceReadings;
-use unplayer_core::components::{MainPlayer, PlayerSprite};
+use unplayer_core::components::{MainPlayer, PlayerSpectating, PlayerSprite};
+use unreplicon_core::components::MissionGoalEntity;
 use untruck_core::components::in_truck::InTruck;
-use untruck_core::components::truck_ui_button::TruckUIButton;
-use untruck_core::types::truck_button::{TruckButtonState, TruckButtonType};
-use unwalkie_core::events::walkie_types::WalkieEvent;
+use unwalkie_core::events::walkie_types::{WalkieEvent, WalkieTalkingEvent};
 use unwalkie_core::messages::ProposeWalkieEvent;
 use unwalkie_core::resources::WalkiePlay;
 
@@ -25,44 +25,48 @@ struct IncorrectEvidenceMarkedState {
     emf5_incorrectly_marked_since: Option<f32>, // Timestamp when EMF5 was first detected as incorrectly marked
 }
 
+#[allow(clippy::too_many_arguments)]
 fn trigger_emf_non_emf5_fixation_system(
     time: Res<Time>,
     app_state: Res<State<UIContextState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
-    truck_button_query: Query<&TruckUIButton>,
+    mut ev_walkie_talking: MessageReader<WalkieTalkingEvent>,
+    q_gg: Query<&GhostGuess, With<MissionGoalEntity>>,
+    q_active_player: Query<(), (With<MainPlayer>, Without<PlayerSpectating>)>,
     haunt_state: Res<HauntState>,
     current_difficulty_res: Res<CurrentDifficulty>,
     mut incorrect_marker_state: Local<IncorrectEvidenceMarkedState>,
 ) {
-    let difficulty_info = &current_difficulty_res.0;
-    if !difficulty_info.is_tutorial_difficulty() {
-        return;
+    if ev_walkie_talking
+        .read()
+        .any(|e| matches!(e.event, WalkieEvent::EMFNonEMF5Fixation))
+    {
+        *incorrect_marker_state = IncorrectEvidenceMarkedState::default();
     }
 
-    // 1. System Run Condition Checks
-    if *app_state.get() != UIContextState::InGame {
-        // If not in the right state, reset the timer state
+    let difficulty_info = &current_difficulty_res.0;
+    if !difficulty_info.is_tutorial_difficulty()
+        || *app_state.get() != UIContextState::InGame
+        || q_active_player.is_empty()
+    {
         *incorrect_marker_state = IncorrectEvidenceMarkedState::default();
         return;
     }
 
+    let Some(ghost_guess) = q_gg.iter().next() else {
+        *incorrect_marker_state = IncorrectEvidenceMarkedState::default();
+        return;
+    };
+
     // 2. Check Journal State for EMF5
-    let mut emf5_button_is_pressed_in_journal = false;
-    for button_data in truck_button_query.iter() {
-        if button_data.class == TruckButtonType::Evidence(Evidence::EMFLevel5) {
-            if button_data.status == TruckButtonState::Pressed {
-                emf5_button_is_pressed_in_journal = true;
-            }
-            break; // Found the EMF5 button
-        }
-    }
+    let emf5_marked_in_journal = ghost_guess.evidences_found.contains(&Evidence::EMFLevel5);
 
     // 3. Check Actual Ghost Evidences
     let ghost_actually_has_emf5 = haunt_state.evidences.contains(&Evidence::EMFLevel5);
 
     // 4. Detect Conflict
-    let conflict_exists = emf5_button_is_pressed_in_journal && !ghost_actually_has_emf5;
+    let conflict_exists = emf5_marked_in_journal && !ghost_actually_has_emf5;
 
     // 5. Manage Timer and Trigger
     if conflict_exists {
@@ -74,16 +78,13 @@ fn trigger_emf_non_emf5_fixation_system(
             incorrect_marker_state.emf5_incorrectly_marked_since = Some(time.elapsed_secs());
         } else if let Some(start_time) = incorrect_marker_state.emf5_incorrectly_marked_since {
             let duration_of_conflict = time.elapsed_secs() - start_time;
-            if duration_of_conflict > DELAY_AFTER_INCORRECT_MARKING_SECONDS
-                && crate::triggers::net::walkie_set_or_propose(
+            if duration_of_conflict > DELAY_AFTER_INCORRECT_MARKING_SECONDS {
+                crate::triggers::net::walkie_set_or_propose(
                     unwalkie_core::events::walkie_types::WalkieEvent::EMFNonEMF5Fixation,
                     time.elapsed_secs_f64(),
                     &mut walkie_play,
                     &mut ev_propose,
-                )
-            {
-                // Hint was played, reset the state to prevent immediate re-trigger
-                *incorrect_marker_state = IncorrectEvidenceMarkedState::default();
+                );
             }
         }
     } else if incorrect_marker_state
@@ -102,48 +103,49 @@ struct ConflictingEvidenceTracker {
     conflict_active_since_timestamp: Option<f32>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn trigger_journal_conflicting_evidence_system(
     time: Res<Time>,
     app_state: Res<State<UIContextState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
-    truck_button_query: Query<&TruckUIButton>,
+    mut ev_walkie_talking: MessageReader<WalkieTalkingEvent>,
+    q_gg: Query<&GhostGuess, With<MissionGoalEntity>>,
+    q_active_player: Query<(), (With<MainPlayer>, Without<PlayerSpectating>)>,
     haunt_state: Res<HauntState>,
     mut tracker: Local<ConflictingEvidenceTracker>,
     current_difficulty_res: Res<CurrentDifficulty>,
 ) {
+    if ev_walkie_talking
+        .read()
+        .any(|e| matches!(e.event, WalkieEvent::JournalConflictingEvidence))
+    {
+        tracker.conflict_active_since_timestamp = None;
+    }
+
     // 1. System Run Condition Checks
-    if *app_state.get() != UIContextState::InGame {
-        // If not in the right state, reset the tracker
+    if *app_state.get() != UIContextState::InGame
+        || !current_difficulty_res.0.is_tutorial_difficulty()
+        || q_active_player.is_empty()
+    {
         *tracker = ConflictingEvidenceTracker::default();
         return;
     }
-    let difficulty_info = &current_difficulty_res.0;
-    if !difficulty_info.is_tutorial_difficulty() {
+
+    let Some(ghost_guess) = q_gg.iter().next() else {
+        *tracker = ConflictingEvidenceTracker::default();
         return;
-    }
+    };
 
     // 2. Check for Any Conflicting Evidence
-    // Only trigger if NO ghost in the current difficulty matches the selected evidence
-    let mut current_conflict_exists = false;
-    for button_data in truck_button_query.iter() {
-        if let TruckButtonType::Evidence(marked_evidence_type) = button_data.class {
-            let actual_ghost_has_this_evidence =
-                haunt_state.evidences.contains(&marked_evidence_type);
-
-            // Check if evidence is marked as found but is incorrect for the real ghost
-            if button_data.status == TruckButtonState::Pressed && !actual_ghost_has_this_evidence {
-                current_conflict_exists = true;
-                break;
-            }
-
-            // Check if evidence is discarded but is correct for the real ghost
-            if button_data.status == TruckButtonState::Discard && actual_ghost_has_this_evidence {
-                current_conflict_exists = true;
-                break;
-            }
-        }
-    }
+    let current_conflict_exists = ghost_guess
+        .evidences_found
+        .iter()
+        .any(|ev| !haunt_state.evidences.contains(ev))
+        || ghost_guess
+            .evidences_missing
+            .iter()
+            .any(|ev| haunt_state.evidences.contains(ev));
 
     // 3. Manage Timer and Trigger
     if current_conflict_exists {
@@ -155,17 +157,12 @@ fn trigger_journal_conflicting_evidence_system(
             if duration_of_conflict > CONFLICT_DURATION_THRESHOLD_SECONDS {
                 // TODO: Add PlayerProfileData check here.
                 // FIXME: Verification needed: Not sure if this trigger actually fires. Don't recall it having fired in testing.
-                if crate::triggers::net::walkie_set_or_propose(
+                crate::triggers::net::walkie_set_or_propose(
                     unwalkie_core::events::walkie_types::WalkieEvent::JournalConflictingEvidence,
                     time.elapsed_secs_f64(),
                     &mut walkie_play,
                     &mut ev_propose,
-                ) {
-                    // Hint was played, reset the timer to prevent immediate re-trigger for this same conflict.
-                    // The conflict might still exist, but we've hinted.
-                    // It will re-arm if the conflict resolves and then a *new* one appears.
-                    tracker.conflict_active_since_timestamp = None;
-                }
+                );
             }
         }
     } else {
@@ -186,26 +183,57 @@ struct ClearEvidenceTrackedState {
 const CLEAR_EVIDENCE_THRESHOLD_FOR_HINT: f32 = 0.5; // Renamed for clarity
 const TIME_VISIBLE_FOR_CKEY_HINT_SECONDS: f64 = 10.0;
 
+#[allow(clippy::too_many_arguments)]
 fn trigger_clear_evidence_no_action_ckey_system(
     time: Res<Time>,
     app_state: Res<State<UIContextState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
+    mut ev_walkie_talking: MessageReader<WalkieTalkingEvent>,
     evidence_readings: Res<CurrentEvidenceReadings>,
-    player_query: Query<(&PlayerSprite, &PlayerGear), With<MainPlayer>>,
+    q_gg: Query<&GhostGuess, With<MissionGoalEntity>>,
+    player_query: Query<
+        (&PlayerSprite, &PlayerGear),
+        (
+            With<MainPlayer>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
+    >,
     mut tracked_state: ResMut<ClearEvidenceTrackedState>,
     q_evidence_sensor: Query<&EvidenceSensor>,
 ) {
-    if *app_state.get() != UIContextState::InGame {
+    if ev_walkie_talking
+        .read()
+        .any(|e| matches!(e.event, WalkieEvent::ClearEvidenceFoundNoActionCKey))
+    {
+        tracked_state.tracked_clear_evidence.clear();
+    }
+
+    if *app_state.get() != UIContextState::InGame || player_query.is_empty() {
         tracked_state.tracked_clear_evidence.clear();
         return;
     }
+
+    let ghost_guess = q_gg.iter().next();
 
     for (_player_sprite, player_gear) in player_query.iter() {
         let current_time = time.elapsed_secs_f64();
         let mut to_remove: Vec<Evidence> = Vec::new();
 
         for evidence_type in all::<Evidence>() {
+            let already_marked = ghost_guess
+                .is_some_and(|gg| gg.evidences_found.contains(&evidence_type));
+            if already_marked {
+                if tracked_state
+                    .tracked_clear_evidence
+                    .contains_key(&evidence_type)
+                {
+                    to_remove.push(evidence_type);
+                }
+                continue;
+            }
+
             let mut is_evidence_clear_on_active_gear = false;
 
             let is_sensor_for_evidence = |entity: Option<Entity>| {
@@ -215,7 +243,7 @@ fn trigger_clear_evidence_no_action_ckey_system(
                     .unwrap_or(false)
             };
 
-            if is_sensor_for_evidence(player_gear.right_hand)
+            if is_sensor_for_evidence(player_gear.resolved_active_hand())
                 && let Some(reading) = evidence_readings.get_reading(evidence_type)
                 && reading.clarity >= CLEAR_EVIDENCE_THRESHOLD_FOR_HINT
             {
@@ -228,30 +256,12 @@ fn trigger_clear_evidence_no_action_ckey_system(
                     .entry(evidence_type)
                     .or_insert(current_time);
                 if current_time - *entry >= TIME_VISIBLE_FOR_CKEY_HINT_SECONDS {
-                    // Check if player pressed the journal assign key recently for *this* evidence type
-                    // This requires knowing which evidence is "targeted" by the key press,
-                    // which might be complex if not directly tied to active gear.
-                    // For now, assume if *any* assign key was pressed, it might be for this.
-                    // A more robust check would be needed.
-                    // The original diff for hint_acknowledge_system.rs was rejected, so we can't rely on that change.
-                    // Let's assume for now if the hint fires, it's valid.
-                    // A simple check: did the player recently press the "change evidence" key (C)?
-                    // This is not ideal as it's not "assign evidence".
-                    // This hint might be hard to implement correctly without better state tracking of journal interaction.
-
-                    // If we assume the player *hasn't* acknowledged it via C_KEY (which is hard to check here without more context
-                    // on how C_KEY interaction is recorded globally or against specific evidence), we'd fire the hint.
-                    if crate::triggers::net::walkie_set_or_propose(
+                    crate::triggers::net::walkie_set_or_propose(
                         WalkieEvent::ClearEvidenceFoundNoActionCKey,
                         current_time,
                         &mut walkie_play,
                         &mut ev_propose,
-                    ) {
-                        // info!("[Walkie] Triggered ClearEvidenceFoundNoActionCKey for {:?}.", evidence_type);
-                        // Mark this specific evidence as hinted to avoid re-triggering immediately
-                        // This could be done by removing it or updating its timestamp
-                        to_remove.push(evidence_type);
-                    }
+                    );
                 }
             } else {
                 // Evidence is no longer clear for this type, remove from tracking
@@ -275,20 +285,35 @@ struct NoActionTruckTrackedState {
 }
 const TIME_UNLOGGED_FOR_TRUCK_HINT_SECONDS: f64 = 45.0;
 
+#[allow(clippy::too_many_arguments)]
 fn trigger_clear_evidence_no_action_truck_system(
     time: Res<Time>,
     app_state: Res<State<UIContextState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
+    mut ev_walkie_talking: MessageReader<WalkieTalkingEvent>,
     evidence_readings: Res<CurrentEvidenceReadings>,
-    truck_button_query: Query<&TruckUIButton>,
+    q_gg: Query<&GhostGuess, With<MissionGoalEntity>>,
+    q_field_player: Query<(), (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>)>,
     mut tracked_state: ResMut<NoActionTruckTrackedState>,
 ) {
-    if *app_state.get() != UIContextState::InGame {
-        // Only trigger this hint when player is NOT in the truck
+    if ev_walkie_talking
+        .read()
+        .any(|e| matches!(e.event, WalkieEvent::ClearEvidenceFoundNoActionTruck))
+    {
+        tracked_state.tracked_for_no_action_truck.clear();
+    }
+
+    if *app_state.get() != UIContextState::InGame || q_field_player.is_empty() {
+        // Only trigger this hint when living MainPlayer is NOT in the truck
         tracked_state.tracked_for_no_action_truck.clear();
         return;
     }
+    let Some(ghost_guess) = q_gg.iter().next() else {
+        tracked_state.tracked_for_no_action_truck.clear();
+        return;
+    };
+
     let current_time = time.elapsed_secs_f64();
     let mut to_remove: Vec<Evidence> = Vec::new();
 
@@ -300,31 +325,20 @@ fn trigger_clear_evidence_no_action_truck_system(
             is_evidence_clear_globally = true;
         }
 
-        let mut player_already_marked_evidence = false;
-        for button_data in truck_button_query.iter() {
-            if button_data.class == TruckButtonType::Evidence(evidence_type) {
-                if button_data.status == TruckButtonState::Pressed {
-                    player_already_marked_evidence = true;
-                }
-                break;
-            }
-        }
+        let player_already_marked_evidence = ghost_guess.evidences_found.contains(&evidence_type);
 
         if is_evidence_clear_globally && !player_already_marked_evidence {
             let entry = tracked_state
                 .tracked_for_no_action_truck
                 .entry(evidence_type)
                 .or_insert(current_time);
-            if current_time - *entry >= TIME_UNLOGGED_FOR_TRUCK_HINT_SECONDS
-                && crate::triggers::net::walkie_set_or_propose(
+            if current_time - *entry >= TIME_UNLOGGED_FOR_TRUCK_HINT_SECONDS {
+                crate::triggers::net::walkie_set_or_propose(
                     WalkieEvent::ClearEvidenceFoundNoActionTruck,
                     current_time,
                     &mut walkie_play,
                     &mut ev_propose,
-                )
-            {
-                // info!("[Walkie] Triggered ClearEvidenceFoundNoActionTruck for {:?}.", evidence_type);
-                to_remove.push(evidence_type);
+                );
             }
         } else {
             // Evidence no longer clear, or player marked it
@@ -348,21 +362,32 @@ const TIME_IN_TRUCK_NO_JOURNAL_ACTION_SECONDS: f64 = 20.0;
 struct InTruckNoJournalActionState {
     time_entered_truck_with_unlogged_evidence: Option<f64>,
     hinted_this_truck_session: bool,
+    last_seen_guess: Option<GhostGuess>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn trigger_in_truck_with_evidence_no_journal_system(
     time: Res<Time>,
     app_state: Res<State<UIContextState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
+    mut ev_walkie_talking: MessageReader<WalkieTalkingEvent>,
     evidence_readings: Res<CurrentEvidenceReadings>,
-    truck_button_query: Query<&TruckUIButton>,
+    q_gg: Query<&GhostGuess, With<MissionGoalEntity>>,
     mut system_state: ResMut<InTruckNoJournalActionState>,
-    qp_in_truck: Query<&InTruck, With<MainPlayer>>,
+    qp_in_truck: Query<&InTruck, (With<MainPlayer>, Without<PlayerSpectating>)>,
 ) {
+    if ev_walkie_talking
+        .read()
+        .any(|e| matches!(e.event, WalkieEvent::InTruckWithEvidenceNoJournal))
+    {
+        system_state.hinted_this_truck_session = true;
+    }
+
     if *app_state.get() != UIContextState::InGame {
         system_state.time_entered_truck_with_unlogged_evidence = None;
         system_state.hinted_this_truck_session = false;
+        system_state.last_seen_guess = None;
         return;
     }
 
@@ -373,80 +398,55 @@ fn trigger_in_truck_with_evidence_no_journal_system(
             return; // Already hinted this session
         }
 
+        let Some(ghost_guess) = q_gg.iter().next() else {
+            return;
+        };
+
+        let player_interacted_with_journal_this_frame = system_state
+            .last_seen_guess
+            .as_ref()
+            .is_some_and(|prev| prev != ghost_guess);
+        system_state.last_seen_guess = Some(ghost_guess.clone());
+
         let mut unlogged_clear_evidence_count = 0;
-        let mut player_interacted_with_journal_this_frame = false;
 
         for evidence_type in all::<Evidence>() {
-            let mut is_evidence_clear = false;
-            if let Some(reading) = evidence_readings.get_reading(evidence_type)
-                && reading.clarity >= CLEAR_EVIDENCE_THRESHOLD_FOR_HINT
-            {
-                is_evidence_clear = true;
-            }
+            let is_evidence_clear = evidence_readings
+                .get_reading(evidence_type)
+                .is_some_and(|reading| reading.clarity >= CLEAR_EVIDENCE_THRESHOLD_FOR_HINT);
 
-            if is_evidence_clear {
-                let mut player_marked_this_evidence = false;
-                for button_data in truck_button_query.iter() {
-                    if button_data.class == TruckButtonType::Evidence(evidence_type) {
-                        if button_data.status == TruckButtonState::Pressed {
-                            player_marked_this_evidence = true;
-                        }
-                        // A more robust check: did the button state *change* this frame to Pressed?
-                        // This requires tracking previous state or listening to UI events.
-                        // For simplicity, if any evidence button is pressed now, consider it interaction.
-                        if truck_button_query.iter().any(|b| {
-                            b.status == TruckButtonState::Pressed
-                                && matches!(b.class, TruckButtonType::Evidence(_))
-                        }) {
-                            player_interacted_with_journal_this_frame = true;
-                        }
-                        break;
-                    }
-                }
-                if !player_marked_this_evidence {
-                    unlogged_clear_evidence_count += 1;
-                }
+            if is_evidence_clear && !ghost_guess.evidences_found.contains(&evidence_type) {
+                unlogged_clear_evidence_count += 1;
             }
         }
 
         if unlogged_clear_evidence_count >= MIN_EVIDENCE_COUNT_FOR_NO_JOURNAL_HINT {
-            if system_state
-                .time_entered_truck_with_unlogged_evidence
-                .is_none()
+            if player_interacted_with_journal_this_frame {
+                // Player interacted with journal while in truck; reset timer so they aren't nagged mid-edit
+                system_state.time_entered_truck_with_unlogged_evidence = None;
+            } else if let Some(time_entered) = system_state.time_entered_truck_with_unlogged_evidence
             {
-                system_state.time_entered_truck_with_unlogged_evidence = Some(current_time);
-            }
-
-            if let Some(time_entered) = system_state.time_entered_truck_with_unlogged_evidence {
-                if !player_interacted_with_journal_this_frame
-                    && (current_time - time_entered >= TIME_IN_TRUCK_NO_JOURNAL_ACTION_SECONDS)
-                {
+                if current_time - time_entered >= TIME_IN_TRUCK_NO_JOURNAL_ACTION_SECONDS {
                     // FIXME: Verification needed: Not sure if this trigger actually fires. Don't recall it having fired in testing.
-                    if crate::triggers::net::walkie_set_or_propose(
+                    crate::triggers::net::walkie_set_or_propose(
                         WalkieEvent::InTruckWithEvidenceNoJournal,
                         current_time,
                         &mut walkie_play,
                         &mut ev_propose,
-                    ) {
-                        // info!("[Walkie] Triggered InTruckWithEvidenceNoJournal.");
-                        system_state.hinted_this_truck_session = true;
-                        // system_state.time_entered_truck_with_unlogged_evidence = None; // Reset after hinting
-                    }
-                } else if player_interacted_with_journal_this_frame {
-                    // Player interacted, reset timer for this session, don't hint now
-                    system_state.time_entered_truck_with_unlogged_evidence = None;
-                    // system_state.hinted_this_truck_session = true; // Or mark as hinted because they took action
+                    );
                 }
+            } else {
+                system_state.time_entered_truck_with_unlogged_evidence = Some(current_time);
             }
         } else {
             // Not enough unlogged evidence, or all evidence logged
             system_state.time_entered_truck_with_unlogged_evidence = None;
-            // system_state.hinted_this_truck_session = false; // Allow re-hint if new unlogged evidence appears
         }
     } else {
-        // Not in InGameUiState::Truck
+        // Not in truck
         system_state.time_entered_truck_with_unlogged_evidence = None;
         system_state.hinted_this_truck_session = false;
+        system_state.last_seen_guess = None;
     }
 }
 
@@ -454,24 +454,44 @@ fn trigger_in_truck_with_evidence_no_journal_system(
 const CLEAR_EVIDENCE_CONFIRMATION_THRESHOLD: f32 = 0.5;
 
 /// Generic system to trigger "Evidence Confirmed" walkie events.
+#[allow(clippy::too_many_arguments)]
 fn trigger_evidence_confirmed_feedback_system(
     time: Res<Time>,
     app_state: Res<State<UIContextState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
+    mut ev_walkie_talking: MessageReader<WalkieTalkingEvent>,
     evidence_readings: Res<CurrentEvidenceReadings>,
-    truck_button_query: Query<&TruckUIButton>,
+    q_gg: Query<&GhostGuess, With<MissionGoalEntity>>,
+    q_active_player: Query<(), (With<MainPlayer>, Without<PlayerSpectating>)>,
     current_difficulty_res: Res<CurrentDifficulty>,
 ) {
+    for talking_ev in ev_walkie_talking.read() {
+        let confirmed_evidence = match talking_ev.event {
+            WalkieEvent::FreezingTempsEvidenceConfirmed => Some(Evidence::FreezingTemp),
+            WalkieEvent::FloatingOrbsEvidenceConfirmed => Some(Evidence::FloatingOrbs),
+            WalkieEvent::UVEctoplasmEvidenceConfirmed => Some(Evidence::UVEctoplasm),
+            WalkieEvent::EMFLevel5EvidenceConfirmed => Some(Evidence::EMFLevel5),
+            WalkieEvent::EVPEvidenceConfirmed => Some(Evidence::EVPRecording),
+            WalkieEvent::SpiritBoxEvidenceConfirmed => Some(Evidence::SpiritBox),
+            WalkieEvent::RLPresenceEvidenceConfirmed => Some(Evidence::RLPresence),
+            WalkieEvent::CPM500EvidenceConfirmed => Some(Evidence::CPM500),
+            _ => None,
+        };
+        if let Some(evidence_type) = confirmed_evidence {
+            walkie_play.set_evidence_hint(evidence_type, time.elapsed_secs_f64());
+        }
+    }
+
     let difficulty_info = &current_difficulty_res.0;
-    if !difficulty_info.is_tutorial_difficulty() {
+    if !difficulty_info.is_tutorial_difficulty()
+        || *app_state.get() != UIContextState::InGame
+        || q_active_player.is_empty()
+    {
         return;
     }
 
-    // System Run Condition
-    if *app_state.get() != UIContextState::InGame {
-        return;
-    }
+    let ghost_guess = q_gg.iter().next();
     use enum_iterator::all;
 
     for evidence_type in all::<Evidence>() {
@@ -481,19 +501,8 @@ fn trigger_evidence_confirmed_feedback_system(
         {
             // Evidence is currently clearly visible/audible
 
-            // Check if player has already marked this evidence in their journal
-            let mut player_already_marked_evidence = false;
-            for button_data in truck_button_query.iter() {
-                if button_data.class == TruckButtonType::Evidence(evidence_type) {
-                    if button_data.status == TruckButtonState::Pressed {
-                        player_already_marked_evidence = true;
-                    }
-                    break; // Found the button for this evidence type
-                }
-            }
-
-            // Skip hint if player has already acknowledged this evidence
-            if player_already_marked_evidence {
+            // Skip hint if player has already acknowledged this evidence in their journal
+            if ghost_guess.is_some_and(|gg| gg.evidences_found.contains(&evidence_type)) {
                 continue;
             }
 
@@ -512,16 +521,12 @@ fn trigger_evidence_confirmed_feedback_system(
             };
 
             if let Some(event_to_send) = walkie_event_to_send {
-                // Attempt to set the event. If successful, mark it in the tracker.
-                if crate::triggers::net::walkie_set_or_propose(
+                crate::triggers::net::walkie_set_or_propose(
                     event_to_send,
                     time.elapsed_secs_f64(),
                     &mut walkie_play,
                     &mut ev_propose,
-                ) {
-                    // info!("[Walkie] Triggered {:?} confirmation.", evidence_type);
-                    walkie_play.set_evidence_hint(evidence_type, time.elapsed_secs_f64());
-                }
+                );
             }
         }
     }
@@ -537,4 +542,162 @@ pub(crate) fn app_setup(app: &mut App) {
     app.add_systems(Update, trigger_clear_evidence_no_action_truck_system);
     app.add_systems(Update, trigger_in_truck_with_evidence_no_journal_system);
     app.add_systems(Update, trigger_evidence_confirmed_feedback_system);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+    use undifficulty_core::difficulty::Difficulty;
+
+    #[test]
+    fn emf_non_emf5_and_in_truck_journal_use_ghost_guess_and_ignore_spectators() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin));
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs(11)));
+        app.world_mut()
+            .resource_mut::<Time<Virtual>>()
+            .set_max_delta(Duration::from_secs(60));
+        app.init_state::<UIContextState>();
+        app.insert_resource(NextState::Pending(UIContextState::InGame));
+        app.insert_resource(WalkiePlay {
+            last_message_time: -10_000.0,
+            ..Default::default()
+        });
+        app.insert_resource(CurrentDifficulty(Difficulty::TutorialChapter2));
+        app.insert_resource(HauntState::default());
+        app.insert_resource(CurrentEvidenceReadings::default());
+        app.add_message::<ProposeWalkieEvent>();
+        app.add_message::<WalkieTalkingEvent>();
+        app_setup(&mut app);
+        app.update();
+
+        // Mark EMF5 in GhostGuess (no TruckUIButton needed) while HauntState has no EMF5
+        let mut guess = GhostGuess::default();
+        guess.evidences_found.insert(Evidence::EMFLevel5);
+        let guess_ent = app.world_mut().spawn((MissionGoalEntity, guess)).id();
+
+        // Spectating player should NOT trigger
+        let player = app
+            .world_mut()
+            .spawn((MainPlayer, PlayerSprite::default(), PlayerSpectating))
+            .id();
+        app.update();
+        app.update();
+        assert!(app
+            .world_mut()
+            .resource_mut::<Messages<ProposeWalkieEvent>>()
+            .drain()
+            .next()
+            .is_none());
+        assert_eq!(app.world().resource::<WalkiePlay>().event, None);
+
+        // Living MainPlayer -> EMFNonEMF5Fixation fires locally after >10s
+        app.world_mut()
+            .entity_mut(player)
+            .remove::<PlayerSpectating>();
+        app.update(); // starts conflict timer
+        app.update(); // +11s > 10s
+        let proposal_count = app
+            .world_mut()
+            .resource_mut::<Messages<ProposeWalkieEvent>>()
+            .drain()
+            .count();
+        assert_eq!(proposal_count, 0);
+        assert_eq!(
+            app.world().resource::<WalkiePlay>().event,
+            Some(WalkieEvent::EMFNonEMF5Fixation)
+        );
+
+        // Extend: evidences_missing conflict triggers JournalConflictingEvidence (Squad) for living MainPlayer
+        {
+            let mut g = app.world_mut().get_mut::<GhostGuess>(guess_ent).unwrap();
+            g.evidences_found.clear();
+            g.evidences_missing.insert(Evidence::FreezingTemp);
+        }
+        app.world_mut()
+            .resource_mut::<HauntState>()
+            .evidences
+            .insert(Evidence::FreezingTemp);
+        *app.world_mut().resource_mut::<WalkiePlay>() = WalkiePlay {
+            last_message_time: -10_000.0,
+            ..Default::default()
+        };
+        app.world_mut()
+            .resource_mut::<Messages<ProposeWalkieEvent>>()
+            .clear();
+
+        // While spectating, evidences_missing conflict must NOT trigger
+        app.world_mut().entity_mut(player).insert(PlayerSpectating);
+        for _ in 0..7 {
+            app.update();
+        }
+        assert!(app
+            .world_mut()
+            .resource_mut::<Messages<ProposeWalkieEvent>>()
+            .drain()
+            .next()
+            .is_none());
+
+        // Living MainPlayer -> after >60s (7 * 11s = 77s), emits JournalConflictingEvidence proposal
+        app.world_mut()
+            .entity_mut(player)
+            .remove::<PlayerSpectating>();
+        for _ in 0..7 {
+            app.update();
+        }
+        let proposals: Vec<_> = app
+            .world_mut()
+            .resource_mut::<Messages<ProposeWalkieEvent>>()
+            .drain()
+            .map(|e| e.event)
+            .collect();
+        assert_eq!(proposals, vec![WalkieEvent::JournalConflictingEvidence]);
+        assert_eq!(app.world().resource::<WalkiePlay>().event, None);
+
+        // Extend: InTruckWithEvidenceNoJournal uses GhostGuess + CurrentEvidenceReadings and ignores spectators
+        app.world_mut()
+            .get_mut::<GhostGuess>(guess_ent)
+            .unwrap()
+            .evidences_missing
+            .clear();
+        app.world_mut()
+            .resource_mut::<CurrentDifficulty>()
+            .0 = Difficulty::StandardChallenge;
+        {
+            let mut readings = app.world_mut().resource_mut::<CurrentEvidenceReadings>();
+            let idx = Evidence::FreezingTemp as usize;
+            readings.readings[idx].clarity = 0.8;
+        }
+        *app.world_mut().resource_mut::<WalkiePlay>() = WalkiePlay {
+            last_message_time: -10_000.0,
+            ..Default::default()
+        };
+        app.world_mut()
+            .entity_mut(player)
+            .insert((InTruck, PlayerSpectating));
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(app.world().resource::<WalkiePlay>().event, None);
+
+        // Living MainPlayer in truck with unlogged clear evidence >= 20s -> fires InTruckWithEvidenceNoJournal locally
+        app.world_mut()
+            .entity_mut(player)
+            .remove::<PlayerSpectating>();
+        for _ in 0..3 {
+            app.update();
+        }
+        let truck_proposals = app
+            .world_mut()
+            .resource_mut::<Messages<ProposeWalkieEvent>>()
+            .drain()
+            .count();
+        assert_eq!(truck_proposals, 0);
+        assert_eq!(
+            app.world().resource::<WalkiePlay>().event,
+            Some(WalkieEvent::InTruckWithEvidenceNoJournal)
+        );
+    }
 }

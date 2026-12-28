@@ -4,8 +4,9 @@ use uncommon_states_core::UIContextState;
 use ungear_core::components::playergear::PlayerGear;
 use ungear_core::types::gear::kind::GearKind;
 use unghost_core::resources::signals::GhostHuntSignals;
-use unplayer_core::components::{Hiding, MainPlayer, PlayerSprite};
+use unplayer_core::components::{Hiding, MainPlayer, PlayerSpectating, PlayerSprite};
 use unspatial_core::position::Position;
+use untruck_core::components::in_truck::InTruck;
 use unwalkie_core::messages::ProposeWalkieEvent;
 use unwalkie_core::resources::WalkiePlay;
 
@@ -19,7 +20,12 @@ fn trigger_hunt_warning_no_player_evasion_system(
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     q_player: Query<
         (&Position, Option<&Hiding>, &PlayerGear),
-        (With<PlayerSprite>, With<MainPlayer>),
+        (
+            With<PlayerSprite>,
+            With<MainPlayer>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
     >,
     hunt_signals: Res<GhostHuntSignals>,
     room_topology: Res<RoomTopology>,
@@ -28,7 +34,7 @@ fn trigger_hunt_warning_no_player_evasion_system(
     q_gear: Query<&GearKind>,
 ) {
     // 1. System Run Condition Checks
-    if *app_state.get() != UIContextState::InGame {
+    if *app_state.get() != UIContextState::InGame || q_player.is_empty() {
         if warning_timer.is_some() {
             *warning_timer = None;
             *player_pos_at_warning = None;
@@ -56,9 +62,10 @@ fn trigger_hunt_warning_no_player_evasion_system(
             }
         };
 
-        let has_repellent = player_gear.left_hand.map(check_gear).unwrap_or(false)
-            || player_gear.right_hand.map(check_gear).unwrap_or(false)
-            || player_gear.inventory.iter().any(|&e| check_gear(e));
+        let has_repellent = player_gear
+            .all_gear_entities()
+            .into_iter()
+            .any(check_gear);
 
         if has_repellent {
             if warning_timer.is_some() {

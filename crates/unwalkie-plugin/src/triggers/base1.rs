@@ -5,8 +5,9 @@ use undifficulty_core::current_difficulty::CurrentDifficulty;
 use ungear_core::components::playergear::PlayerGear;
 use ungear_core::types::gear::kind::GearKind;
 use unghost_core::resources::signals::GhostHuntSignals;
-use unplayer_core::components::MainPlayer;
+use unplayer_core::components::{MainPlayer, PlayerSpectating};
 use unspatial_core::position::Position;
+use untruck_core::components::in_truck::InTruck;
 use unwalkie_core::events::walkie_types::WalkieEvent;
 use unwalkie_core::messages::ProposeWalkieEvent;
 use unwalkie_core::resources::WalkiePlay;
@@ -17,14 +18,18 @@ use unwalkie_core::resources::WalkiePlay;
 fn player_forgot_equipment(
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
-    qp: Query<(&Position, &PlayerGear), With<MainPlayer>>,
+    qp: Query<
+        (&Position, &PlayerGear),
+        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+    >,
+    difficulty: Res<CurrentDifficulty>,
     room_topology: Res<RoomTopology>,
     mut stopwatch: Local<Stopwatch>,
     app_state: Res<State<UIContextState>>,
     time: Res<Time>,
 ) {
-    if app_state.get() != &UIContextState::InGame {
-        // We want to play this only when the player is in the game.
+    if app_state.get() != &UIContextState::InGame || !difficulty.0.is_tutorial_difficulty() {
+        // We want to play this only when the player is in the game during the tutorial.
         stopwatch.reset();
         return;
     }
@@ -39,8 +44,8 @@ fn player_forgot_equipment(
         let player_bpos = player_pos.to_board_position();
 
         if room_topology.room_tiles.get(&player_bpos).is_some() {
-            if player_gear.right_hand.is_some() {
-                // At least one player has an item, no need to remind anyone.
+            if !player_gear.all_gear_entities().is_empty() {
+                // At least one player has equipment, no need to remind anyone.
                 walkie_play.mark(WalkieEvent::GearInVan, time.elapsed_secs_f64());
                 stopwatch.reset();
                 return;
@@ -76,7 +81,10 @@ fn player_forgot_equipment(
 fn ghost_near_hunt(
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
-    qp: Query<(&Position, &PlayerGear), With<MainPlayer>>,
+    qp: Query<
+        (&Position, &PlayerGear),
+        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+    >,
     room_topology: Res<RoomTopology>,
     difficulty: Res<CurrentDifficulty>,
     hunt_signals: Res<GhostHuntSignals>,
@@ -98,9 +106,10 @@ fn ghost_near_hunt(
             }
         };
 
-        let has_repellent = player_gear.left_hand.map(check_gear).unwrap_or(false)
-            || player_gear.right_hand.map(check_gear).unwrap_or(false)
-            || player_gear.inventory.iter().any(|&e| check_gear(e));
+        let has_repellent = player_gear
+            .all_gear_entities()
+            .into_iter()
+            .any(check_gear);
 
         if has_repellent {
             return;

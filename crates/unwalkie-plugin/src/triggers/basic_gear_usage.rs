@@ -1,23 +1,75 @@
 // In unwalkie/src/triggers/basic_gear_usage.rs
 
 use bevy::prelude::*;
+use bevy_platform::collections::HashMap;
 use unboard_core::resources::roomdb::RoomTopology;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use ungear_core::components::core::Battery;
 use ungear_core::components::playergear::PlayerGear;
 use ungear_core::types::gear::kind::GearKind;
+use ungearitems_core::components::flashlight::{Flashlight, FlashlightStatus};
 use unghost_core::resources::haunt_state::HauntState;
 use unghost_core::resources::signals::GhostHuntSignals;
-use uninput_core::components::PlayerInputMapping;
 use uninteraction_core::interaction::Toggleable;
 use uninvestigation_core::evidence::Evidence;
-use unplayer_core::components::{MainPlayer, PlayerSprite};
+use unplayer_core::components::{MainPlayer, PlayerSpectating, PlayerSprite};
 
 use uncommon_states_core::UIContextState;
 use unspatial_core::position::Position;
+use untruck_core::components::in_truck::InTruck;
 use unwalkie_core::events::walkie_types::WalkieEvent;
 use unwalkie_core::messages::ProposeWalkieEvent;
 use unwalkie_core::resources::WalkiePlay; // Core walkie types
+
+fn is_gear_active(toggle: &Toggleable, flashlight: Option<&Flashlight>) -> bool {
+    toggle.is_on || flashlight.is_some_and(|f| f.status != FlashlightStatus::Off)
+}
+
+#[derive(Default)]
+struct GearTransitionState {
+    initialized: bool,
+    last_active_hand: Option<Entity>,
+    last_gear_on: HashMap<Entity, bool>,
+}
+
+impl GearTransitionState {
+    fn reset(&mut self) {
+        self.initialized = false;
+        self.last_active_hand = None;
+        self.last_gear_on.clear();
+    }
+
+    /// Observes domain state transitions (`resolved_active_hand()` changing or any
+    /// carried gear's active/lit state transitioning `false -> true`) and returns
+    /// `(switched_hand, activated_gear)`.
+    fn observe(
+        &mut self,
+        player_gear: &PlayerGear,
+        q_gear: &Query<(&GearKind, &Toggleable, Option<&Battery>, Option<&Flashlight>)>,
+    ) -> (bool, bool) {
+        let current_hand = player_gear.resolved_active_hand();
+        let switched_hand = self.initialized && self.last_active_hand != current_hand;
+        self.last_active_hand = current_hand;
+
+        let mut activated_gear = false;
+        let mut next_gear_on = HashMap::new();
+        for entity in player_gear.all_gear_entities() {
+            if let Ok((_, toggle, _, flashlight)) = q_gear.get(entity) {
+                let is_on = is_gear_active(toggle, flashlight);
+                if self.initialized
+                    && self.last_gear_on.get(&entity).copied() == Some(false)
+                    && is_on
+                {
+                    activated_gear = true;
+                }
+                next_gear_on.insert(entity, is_on);
+            }
+        }
+        self.last_gear_on = next_gear_on;
+        self.initialized = true;
+        (switched_hand, activated_gear)
+    }
+}
 
 // Local struct to track the state for this specific trigger
 #[derive(Debug, PartialEq, Clone)] // Added Clone for easier assignment
@@ -26,25 +78,27 @@ struct RightHandGearStateTracker {
     inactive_duration: f32, // How long it's been in hand, inactive, and trigger key not pressed.
 }
 
+#[allow(clippy::too_many_arguments)]
 fn trigger_gear_selected_not_activated_system(
     time: Res<Time>,
     app_state: Res<State<UIContextState>>,
     room_topology: Res<RoomTopology>,
-    keyboard_input: Res<ButtonInput<KeyCode>>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
-    player_query: Query<(&PlayerInputMapping, &PlayerGear, &Position), With<MainPlayer>>,
-    q_gear: Query<(&GearKind, &Toggleable, Option<&Battery>)>,
+    player_query: Query<
+        (&PlayerGear, &Position),
+        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+    >,
+    q_gear: Query<(&GearKind, &Toggleable, Option<&Battery>, Option<&Flashlight>)>,
     mut tracker: Local<Option<RightHandGearStateTracker>>,
     mut r_triggered: Local<i32>,
+    mut gear_transitions: Local<GearTransitionState>,
 ) {
     // 1. Check Global Conditions (InGame, Player inside location)
     if *app_state.get() != UIContextState::InGame {
-        if tracker.is_some() {
-            // Only reset if there was a tracker
-            *tracker = None;
-            *r_triggered = 0;
-        }
+        *tracker = None;
+        *r_triggered = 0;
+        gear_transitions.reset();
         return;
     }
 
@@ -52,7 +106,15 @@ fn trigger_gear_selected_not_activated_system(
     let mut current_gear_kind = GearKind::None;
     let mut reset_timer_this_frame = false;
 
-    for (input_mapping, player_gear, player_pos) in player_query.iter() {
+    for (player_gear, player_pos) in player_query.iter() {
+        let (switched_hand, activated_gear) = gear_transitions.observe(player_gear, &q_gear);
+        if activated_gear {
+            *r_triggered += 1;
+            reset_timer_this_frame = true;
+        } else if switched_hand {
+            reset_timer_this_frame = true;
+        }
+
         if room_topology
             .room_tiles
             .get(&player_pos.to_board_position())
@@ -61,12 +123,13 @@ fn trigger_gear_selected_not_activated_system(
             continue;
         }
 
-        // 2. Inspect Right-Hand Gear & Check if it's an Evidence Tool
-        let Some(right_hand_entity) = player_gear.right_hand else {
+        // 2. Inspect Active-Hand Gear & Check if it's an Evidence Tool
+        let Some(right_hand_entity) = player_gear.resolved_active_hand() else {
             continue;
         };
 
-        let Ok((gear_kind, toggle, battery_opt)) = q_gear.get(right_hand_entity) else {
+        let Ok((gear_kind, toggle, battery_opt, flashlight_opt)) = q_gear.get(right_hand_entity)
+        else {
             continue;
         };
 
@@ -86,19 +149,17 @@ fn trigger_gear_selected_not_activated_system(
             true
         };
 
-        if !can_enable || toggle.is_on {
+        if !can_enable || is_gear_active(toggle, flashlight_opt) {
             continue;
         }
 
         any_player_matches = true;
         current_gear_kind = *gear_kind;
-
-        if keyboard_input.just_pressed(input_mapping.controls.right_hand_trigger) {
-            // [R] key
-            reset_timer_this_frame = true;
-            *r_triggered += 1;
-        }
         break;
+    }
+
+    if player_query.is_empty() {
+        gear_transitions.reset();
     }
 
     if !any_player_matches {
@@ -109,27 +170,22 @@ fn trigger_gear_selected_not_activated_system(
     }
 
     // 4. Manage Tracker State & Timer
-    if keyboard_input.just_pressed(KeyCode::KeyR) {
-        // [R] key - This is redundant now but keeping it for context if needed,
-        // actually r_triggered is already updated.
-    }
-
     match tracker.as_mut() {
         Some(current_tracker_mut) => {
             if current_tracker_mut.gear_kind != current_gear_kind || reset_timer_this_frame {
-                // Gear changed, or player pressed [R] -> reset the tracker for the new/current gear.
+                // Gear changed or player activated/switched gear -> reset tracker
                 *current_tracker_mut = RightHandGearStateTracker {
                     gear_kind: current_gear_kind,
                     inactive_duration: 0.0,
                 };
             } else {
-                // Same gear, not enabled, trigger key not just pressed -> increment duration.
+                // Same gear, not enabled, no activation/switch -> increment duration.
                 current_tracker_mut.inactive_duration += time.delta_secs();
             }
         }
         None => {
             // No tracker existed, or it was reset. Initialize for the current gear.
-            // Don't start timer if [R] was just pressed.
+            // Don't start timer on the frame of an activation/switch transition.
             if !reset_timer_this_frame {
                 *tracker = Some(RightHandGearStateTracker {
                     gear_kind: current_gear_kind,
@@ -166,24 +222,30 @@ struct IneffectiveToolInHotspotTracker {
     duration_in_hotspot_with_ineffective_tool_active: f32,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn trigger_did_not_switch_starting_gear_in_hotspot_system(
     time: Res<Time>,
     app_state: Res<State<UIContextState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
-    player_query: Query<(&PlayerSprite, &PlayerGear, &Position), With<MainPlayer>>,
+    player_query: Query<
+        (&PlayerSprite, &PlayerGear, &Position),
+        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+    >,
     hunt_signals: Res<GhostHuntSignals>,
     haunt_state: Res<HauntState>, // For actual ghost evidences & fallback breach_pos
     room_topology: Res<RoomTopology>,
     difficulty: Res<CurrentDifficulty>,
-    q_gear: Query<(&GearKind, &Toggleable)>,
+    q_gear: Query<(&GearKind, &Toggleable, Option<&Battery>, Option<&Flashlight>)>,
     mut tracker: Local<Option<IneffectiveToolInHotspotTracker>>,
+    mut gear_transitions: Local<GearTransitionState>,
 ) {
     // 1. System Run Condition & Chapter Check
     if *app_state.get() != UIContextState::InGame {
         if tracker.is_some() {
             *tracker = None;
         }
+        gear_transitions.reset();
         return;
     }
     let current_chapter_index = difficulty.0.index();
@@ -192,7 +254,12 @@ fn trigger_did_not_switch_starting_gear_in_hotspot_system(
         if tracker.is_some() {
             *tracker = None;
         } // Reset if chapter is too high
+        gear_transitions.reset();
         return;
+    }
+
+    if player_query.is_empty() {
+        gear_transitions.reset();
     }
 
     // 2. Get Ghost Info
@@ -207,8 +274,14 @@ fn trigger_did_not_switch_starting_gear_in_hotspot_system(
 
     let mut any_in_hotspot_with_ineffective_tool = false;
     let mut current_tool_kind = GearKind::None;
+    let mut reset_timer_this_frame = false;
 
     for (_player_sprite, player_gear, player_pos) in player_query.iter() {
+        let (switched_hand, activated_gear) = gear_transitions.observe(player_gear, &q_gear);
+        if switched_hand || activated_gear {
+            reset_timer_this_frame = true;
+        }
+
         for (ghost_spawn_bpos, current_ghost_live_pos_opt) in &ghost_targets {
             // 3. Hotspot Check
             let player_bpos = player_pos.to_board_position();
@@ -251,11 +324,11 @@ fn trigger_did_not_switch_starting_gear_in_hotspot_system(
                 continue;
             }
 
-            // 4. Inspect Right-Hand Gear
-            let Some(right_hand_entity) = player_gear.right_hand else {
+            // 4. Inspect Active-Hand Gear
+            let Some(right_hand_entity) = player_gear.resolved_active_hand() else {
                 continue;
             };
-            let Ok((gear_kind, toggle)) = q_gear.get(right_hand_entity) else {
+            let Ok((gear_kind, toggle, _, flashlight_opt)) = q_gear.get(right_hand_entity) else {
                 continue;
             };
             let tool_kind = *gear_kind;
@@ -263,7 +336,7 @@ fn trigger_did_not_switch_starting_gear_in_hotspot_system(
             if tool_kind != GearKind::Thermometer && tool_kind != GearKind::EMFMeter {
                 continue;
             }
-            if !toggle.is_on {
+            if !is_gear_active(toggle, flashlight_opt) {
                 continue;
             }
 
@@ -277,7 +350,7 @@ fn trigger_did_not_switch_starting_gear_in_hotspot_system(
                 continue;
             }
 
-            // 6. Check if Player Has the *Other* Starting Tool
+            // 6. Check if Player Has the *Other* Starting Tool on their Belt (cycleable via [Q]/[1]-[4]/scroll; exclude zipped backpack!)
             let other_tool_kind = if tool_kind == GearKind::Thermometer {
                 GearKind::EMFMeter
             } else {
@@ -285,22 +358,13 @@ fn trigger_did_not_switch_starting_gear_in_hotspot_system(
             };
 
             let mut player_has_other_tool = false;
-            // Check left hand
-            if let Some(e) = player_gear.left_hand
-                && let Ok((k, _)) = q_gear.get(e)
-                && *k == other_tool_kind
-            {
-                player_has_other_tool = true;
-            }
-            // Check inventory
-            if !player_has_other_tool {
-                for e in &player_gear.inventory {
-                    if let Ok((k, _)) = q_gear.get(*e)
-                        && *k == other_tool_kind
-                    {
-                        player_has_other_tool = true;
-                        break;
-                    }
+            for e in player_gear.belt.iter().copied().flatten() {
+                if Some(e) != Some(right_hand_entity)
+                    && let Ok((k, _, _, _)) = q_gear.get(e)
+                    && *k == other_tool_kind
+                {
+                    player_has_other_tool = true;
+                    break;
                 }
             }
 
@@ -315,7 +379,7 @@ fn trigger_did_not_switch_starting_gear_in_hotspot_system(
         }
     }
 
-    if !any_in_hotspot_with_ineffective_tool {
+    if !any_in_hotspot_with_ineffective_tool || reset_timer_this_frame {
         if tracker.is_some() {
             *tracker = None;
         }
@@ -369,52 +433,57 @@ struct GearCycleUsageTracker {
     time_since_last_q_press: f32,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn trigger_did_not_cycle_to_other_gear_system(
     time: Res<Time>,
     app_state: Res<State<UIContextState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
-    player_query: Query<(&PlayerInputMapping, &PlayerGear, &Position), With<MainPlayer>>,
+    player_query: Query<
+        (&PlayerGear, &Position),
+        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+    >,
     room_topology: Res<RoomTopology>,
-    keyboard_input: Res<ButtonInput<KeyCode>>,
     difficulty: Res<CurrentDifficulty>,
     hunt_signals: Res<GhostHuntSignals>,
-    q_gear: Query<(&GearKind, &Toggleable, Option<&Battery>)>,
+    q_gear: Query<(&GearKind, &Toggleable, Option<&Battery>, Option<&Flashlight>)>,
     mut tracker: Local<GearCycleUsageTracker>, // No Option, always track
+    mut gear_transitions: Local<GearTransitionState>,
 ) {
     // 1. System Run Condition & Chapter Check
     if *app_state.get() != UIContextState::InGame {
         *tracker = GearCycleUsageTracker::default(); // Reset on state change
+        gear_transitions.reset();
         return;
     }
     let current_chapter_index = difficulty.0.index();
     if current_chapter_index < MIN_CHAPTER_FOR_CYCLE_HINT {
         *tracker = GearCycleUsageTracker::default();
+        gear_transitions.reset();
         return;
     }
 
     // 2. Get Player Info & Location Check
-    let mut any_player_in_room = false;
-    let mut matched_player_info: Option<(&PlayerInputMapping, &PlayerGear)> = None;
+    let mut matched_player_gear: Option<&PlayerGear> = None;
 
-    for (input_mapping, player_gear, player_pos) in player_query.iter() {
+    for (player_gear, player_pos) in player_query.iter() {
         if room_topology
             .room_tiles
             .get(&player_pos.to_board_position())
             .is_some()
         {
-            any_player_in_room = true;
-            matched_player_info = Some((input_mapping, player_gear));
+            matched_player_gear = Some(player_gear);
             break;
         }
     }
 
-    if !any_player_in_room {
+    let Some(player_gear) = matched_player_gear else {
         *tracker = GearCycleUsageTracker::default();
+        gear_transitions.reset();
         return;
-    }
+    };
 
-    let (input_mapping, player_gear) = matched_player_info.unwrap();
+    let (switched_hand, activated_gear) = gear_transitions.observe(player_gear, &q_gear);
 
     // Check if any ghost is currently hunting - pause tracking if so
     if hunt_signals.any_hunting {
@@ -422,9 +491,8 @@ fn trigger_did_not_cycle_to_other_gear_system(
         return;
     }
 
-    // 3. Manage Tracker - time_since_last_q_press
-    if keyboard_input.just_pressed(input_mapping.controls.cycle) {
-        // [Q] key
+    // 3. Manage Tracker - time_since_last_q_press (reset on any active-hand switch)
+    if switched_hand {
         tracker.time_since_last_q_press = 0.0;
     } else {
         tracker.time_since_last_q_press += time.delta_secs();
@@ -433,17 +501,28 @@ fn trigger_did_not_cycle_to_other_gear_system(
     // 4. Manage Tracker - time_with_current_tool_continuously_active
     let mut current_right_tool_kind = GearKind::None;
     let mut is_current_tool_an_active_evidence_tool = false;
+    let right_hand_opt = player_gear.resolved_active_hand();
 
-    if let Some(right_hand_entity) = player_gear.right_hand
-        && let Ok((kind, toggle, _)) = q_gear.get(right_hand_entity)
+    if let Some(right_hand_entity) = right_hand_opt
+        && let Ok((kind, toggle, _, flashlight_opt)) = q_gear.get(right_hand_entity)
     {
         current_right_tool_kind = *kind;
-        if *kind != GearKind::None && Evidence::try_from(kind).is_ok() && toggle.is_on {
+        if *kind != GearKind::None
+            && Evidence::try_from(kind).is_ok()
+            && is_gear_active(toggle, flashlight_opt)
+        {
             is_current_tool_an_active_evidence_tool = true;
         }
     }
 
-    if is_current_tool_an_active_evidence_tool {
+    if activated_gear || switched_hand {
+        tracker.time_with_current_tool_continuously_active = 0.0;
+        tracker.right_hand_tool_active = if is_current_tool_an_active_evidence_tool {
+            Some(current_right_tool_kind)
+        } else {
+            None
+        };
+    } else if is_current_tool_an_active_evidence_tool {
         if tracker.right_hand_tool_active == Some(current_right_tool_kind) {
             tracker.time_with_current_tool_continuously_active += time.delta_secs();
         } else {
@@ -457,7 +536,7 @@ fn trigger_did_not_cycle_to_other_gear_system(
         tracker.time_with_current_tool_continuously_active = 0.0;
     }
 
-    // 5. Check for Other Usable Evidence Tools
+    // 5. Check for Other Usable Evidence Tools on the Belt (belt-only [Q] excludes zipped-away backpack!)
     if !is_current_tool_an_active_evidence_tool {
         // Only proceed if current tool is an active evidence one
         return;
@@ -466,7 +545,10 @@ fn trigger_did_not_cycle_to_other_gear_system(
     let mut has_other_usable_evidence_tools = false;
 
     let check_gear = |entity: Entity| -> bool {
-        if let Ok((kind, _, battery_opt)) = q_gear.get(entity)
+        if Some(entity) == right_hand_opt {
+            return false;
+        }
+        if let Ok((kind, _, battery_opt, _)) = q_gear.get(entity)
             && *kind != GearKind::None &&
                *kind != current_right_tool_kind && // Different tool
                Evidence::try_from(kind).is_ok()
@@ -480,24 +562,15 @@ fn trigger_did_not_cycle_to_other_gear_system(
         false
     };
 
-    // Check left hand
-    if let Some(e) = player_gear.left_hand
-        && check_gear(e)
-    {
-        has_other_usable_evidence_tools = true;
-    }
-    // Check inventory if still no other tool found
-    if !has_other_usable_evidence_tools {
-        for e in &player_gear.inventory {
-            if check_gear(*e) {
-                has_other_usable_evidence_tools = true;
-                break;
-            }
+    for e in player_gear.belt.iter().copied().flatten() {
+        if check_gear(e) {
+            has_other_usable_evidence_tools = true;
+            break;
         }
     }
 
     if !has_other_usable_evidence_tools {
-        return; // No other distinct, usable evidence tools to cycle to
+        return; // No other distinct, usable evidence tools on belt to cycle to
     }
     // 6. Trigger Condition
     // FIXME: Verification needed: Not sure if this trigger actually fires. Don't recall it having fired in testing.
@@ -517,10 +590,259 @@ fn trigger_did_not_cycle_to_other_gear_system(
 }
 
 pub(crate) fn app_setup(app: &mut App) {
-    app.add_systems(Update, trigger_gear_selected_not_activated_system);
     app.add_systems(
         Update,
-        trigger_did_not_switch_starting_gear_in_hotspot_system,
+        (
+            trigger_gear_selected_not_activated_system,
+            trigger_did_not_switch_starting_gear_in_hotspot_system,
+            trigger_did_not_cycle_to_other_gear_system,
+        ),
     );
-    app.add_systems(Update, trigger_did_not_cycle_to_other_gear_system);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+    use undifficulty_core::difficulty::Difficulty;
+    use ungear_core::components::playergear::ActiveHandSlot;
+    use unspatial_core::boardposition::BoardPosition;
+
+    #[test]
+    fn did_not_cycle_ignores_zipped_backpack_and_resets_on_domain_hand_switch_and_activation() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin));
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs(25)));
+        app.world_mut()
+            .resource_mut::<Time<Virtual>>()
+            .set_max_delta(Duration::from_secs(60));
+        app.init_state::<UIContextState>();
+        app.insert_resource(NextState::Pending(UIContextState::InGame));
+        app.insert_resource(WalkiePlay {
+            last_message_time: -10_000.0,
+            ..Default::default()
+        });
+        app.insert_resource(CurrentDifficulty(Difficulty::TutorialChapter3));
+        app.insert_resource(GhostHuntSignals::default());
+        app.insert_resource(HauntState::default());
+        app.add_message::<ProposeWalkieEvent>();
+
+        let mut room_topology = RoomTopology::default();
+        room_topology
+            .room_tiles
+            .insert(BoardPosition::from_ndidx((20, 20, 0)), "Kitchen".to_string());
+        app.insert_resource(room_topology);
+        app_setup(&mut app);
+        app.update();
+
+        // Active EMF on belt[0], Thermometer zipped in backpack[0] (NOT on belt!)
+        let emf = app
+            .world_mut()
+            .spawn((GearKind::EMFMeter, Toggleable { is_on: true }))
+            .id();
+        let thermo = app
+            .world_mut()
+            .spawn((GearKind::Thermometer, Toggleable { is_on: false }))
+            .id();
+
+        let mut gear = PlayerGear::default();
+        gear.belt[0] = Some(emf);
+        gear.backpack[0] = Some(thermo);
+        gear.active_slot = Some(ActiveHandSlot::Belt(0));
+        gear.sync_legacy_mirrors();
+
+        let player = app
+            .world_mut()
+            .spawn((
+                Position::new_i64(20, 20, 0),
+                MainPlayer,
+                PlayerSprite::default(),
+                gear,
+            ))
+            .id();
+
+        // Even after 125s (5 * 25s), must NOT suggest [Q] cycle because Thermometer is in backpack, not belt!
+        for _ in 0..5 {
+            app.update();
+        }
+        assert!(app
+            .world_mut()
+            .resource_mut::<Messages<ProposeWalkieEvent>>()
+            .drain()
+            .next()
+            .is_none());
+        assert_eq!(app.world().resource::<WalkiePlay>().event, None);
+
+        // Move Thermometer onto belt[1] and switch active hand to thermo -> back to emf (domain hand change resets timers)
+        {
+            let mut pgear = app.world_mut().get_mut::<PlayerGear>(player).unwrap();
+            pgear.backpack[0] = None;
+            pgear.belt[1] = Some(thermo);
+            pgear.active_slot = Some(ActiveHandSlot::Belt(1));
+            pgear.sync_legacy_mirrors();
+        }
+        app.update();
+        {
+            let mut pgear = app.world_mut().get_mut::<PlayerGear>(player).unwrap();
+            pgear.active_slot = Some(ActiveHandSlot::Belt(0));
+            pgear.sync_legacy_mirrors();
+        }
+        app.update(); // active = 0s, since_q = 0s
+
+        // Advance 3 frames (75s), then switch active hand to belt[1] and back to belt[0] to reset since_q
+        for _ in 0..3 {
+            app.update();
+        }
+        {
+            let mut pgear = app.world_mut().get_mut::<PlayerGear>(player).unwrap();
+            pgear.active_slot = Some(ActiveHandSlot::Belt(1));
+            pgear.sync_legacy_mirrors();
+        }
+        app.update(); // resolved_active_hand() changed -> since_q = 0s
+        {
+            let mut pgear = app.world_mut().get_mut::<PlayerGear>(player).unwrap();
+            pgear.active_slot = Some(ActiveHandSlot::Belt(0));
+            pgear.sync_legacy_mirrors();
+        }
+        app.update();
+        assert!(app
+            .world_mut()
+            .resource_mut::<Messages<ProposeWalkieEvent>>()
+            .drain()
+            .next()
+            .is_none());
+        assert_eq!(app.world().resource::<WalkiePlay>().event, None);
+
+        // Advance 2 frames (50s), then deactivate & reactivate thermo on belt (Toggleable.is_on false -> true)
+        app.update();
+        app.update();
+        app.world_mut()
+            .get_mut::<Toggleable>(thermo)
+            .unwrap()
+            .is_on = true;
+        app.update(); // activated_gear = true -> active = 0s (since_q = 75s)
+        assert!(app
+            .world_mut()
+            .resource_mut::<Messages<ProposeWalkieEvent>>()
+            .drain()
+            .next()
+            .is_none());
+        assert_eq!(app.world().resource::<WalkiePlay>().event, None);
+
+        // Spectating player must NOT trigger even after 125s
+        app.world_mut().entity_mut(player).insert(PlayerSpectating);
+        for _ in 0..5 {
+            app.update();
+        }
+        assert!(app
+            .world_mut()
+            .resource_mut::<Messages<ProposeWalkieEvent>>()
+            .drain()
+            .next()
+            .is_none());
+        assert_eq!(app.world().resource::<WalkiePlay>().event, None);
+
+        // Remove PlayerSpectating and let 5 frames pass (125s > 90s active & > 75s since switch) -> fires DidNotCycleToOtherGear
+        app.world_mut()
+            .entity_mut(player)
+            .remove::<PlayerSpectating>();
+        for _ in 0..5 {
+            app.update();
+        }
+        let proposals = app
+            .world_mut()
+            .resource_mut::<Messages<ProposeWalkieEvent>>()
+            .drain()
+            .count();
+        assert_eq!(proposals, 0);
+        assert_eq!(
+            app.world().resource::<WalkiePlay>().event,
+            Some(WalkieEvent::DidNotCycleToOtherGear)
+        );
+    }
+
+    #[test]
+    fn gear_selected_not_activated_tracks_domain_activation_and_resets_r_triggered_on_exit() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin));
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs(6)));
+        app.world_mut()
+            .resource_mut::<Time<Virtual>>()
+            .set_max_delta(Duration::from_secs(60));
+        app.init_state::<UIContextState>();
+        app.insert_resource(NextState::Pending(UIContextState::InGame));
+        app.insert_resource(WalkiePlay {
+            last_message_time: -10_000.0,
+            ..Default::default()
+        });
+        app.add_message::<ProposeWalkieEvent>();
+
+        let mut room_topology = RoomTopology::default();
+        room_topology
+            .room_tiles
+            .insert(BoardPosition::from_ndidx((5, 5, 0)), "Hall".to_string());
+        app.insert_resource(room_topology);
+        app.add_systems(Update, trigger_gear_selected_not_activated_system);
+        app.update();
+
+        let emf = app
+            .world_mut()
+            .spawn((GearKind::EMFMeter, Toggleable { is_on: false }))
+            .id();
+        let flashlight = app
+            .world_mut()
+            .spawn((
+                GearKind::Flashlight,
+                Toggleable { is_on: false },
+                Flashlight {
+                    status: FlashlightStatus::Off,
+                },
+            ))
+            .id();
+        let mut gear = PlayerGear::default();
+        gear.belt[0] = Some(emf);
+        gear.belt[1] = Some(flashlight);
+        gear.active_slot = Some(ActiveHandSlot::Belt(0));
+        gear.sync_legacy_mirrors();
+
+        app.world_mut().spawn((
+            Position::new_i64(5, 5, 0),
+            MainPlayer,
+            PlayerSprite::default(),
+            gear,
+        ));
+
+        // Activate flashlight via domain state (status != Off) -> increments r_triggered (threshold becomes 60s)
+        app.update(); // initializes gear_transitions + tracker (0s)
+        app.world_mut()
+            .get_mut::<Flashlight>(flashlight)
+            .unwrap()
+            .status = FlashlightStatus::Low;
+        app.update(); // activated_gear -> r_triggered == 1, resets tracker
+
+        // Wait 24s (4 frames * 6s) -> >= 10s base threshold, < 60s scaled threshold -> must NOT fire
+        for _ in 0..4 {
+            app.update();
+        }
+        assert!(app.world().resource::<WalkiePlay>().event.is_none());
+
+        // Leave InGame while tracker could be None (e.g. switch to active flashlight first), then re-enter InGame:
+        // r_triggered must reset to 0 even when tracker was None!
+        app.world_mut().get_mut::<Toggleable>(emf).unwrap().is_on = true;
+        app.update(); // tracker becomes None
+        app.insert_resource(NextState::Pending(UIContextState::MainMenu));
+        app.update();
+        app.insert_resource(NextState::Pending(UIContextState::InGame));
+        app.world_mut().get_mut::<Toggleable>(emf).unwrap().is_on = false;
+        app.update(); // enter InGame, initializes tracker (0s) with r_triggered == 0
+
+        // After 12s (2 frames * 6s >= 10s), fires GearSelectedNotActivated immediately because r_triggered reset to 0
+        app.update();
+        app.update();
+        assert_eq!(
+            app.world().resource::<WalkiePlay>().event,
+            Some(WalkieEvent::GearSelectedNotActivated)
+        );
+    }
 }

@@ -7,21 +7,12 @@ use untruck_core::components::truck_ui_markers::TruckUIGhostGuess;
 use untruck_core::journal::ForceDiscardEvidenceEvent;
 use untruck_core::types::truck_button::{TruckButtonState, TruckButtonType};
 
-/// System that handles ForceDiscardEvidenceEvents even when not in truck
+/// System that handles ForceDiscardEvidenceEvents even when not in truck.
+/// Only locks the local UI button; `AuthorityRole` owns mutating `GhostGuess`.
 fn force_discard_evidence_system(
     mut interaction_query: Query<&mut TruckUIButton, With<Button>>,
     mut ev_force_discard: MessageReader<ForceDiscardEvidenceEvent>,
-    mut q_gg: Query<&mut GhostGuess, With<MissionGoalEntity>>,
 ) {
-    if ev_force_discard.is_empty() {
-        return;
-    }
-    let Ok(mut gg) = q_gg.single_mut() else {
-        error!(
-            "Journal: Received ForceDiscardEvidenceEvent but MissionGoalEntity (GhostGuess) is missing!"
-        );
-        return;
-    };
     for event in ev_force_discard.read() {
         debug!(
             "Journal: Received ForceDiscardEvidenceEvent for {:?}",
@@ -45,11 +36,8 @@ fn force_discard_evidence_system(
         }
 
         if button_found {
-            // Update the model to reflect the discarded state
-            gg.evidences_found.remove(&event.0);
-            gg.evidences_missing.insert(event.0);
             debug!(
-                "Journal: ForceDiscardEvidenceEvent processed for {:?}",
+                "Journal: ForceDiscardEvidenceEvent locked UI button for {:?}",
                 event.0
             );
         } else {

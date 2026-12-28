@@ -9,7 +9,10 @@ use uninvestigation_core::resources::potential_id_timer::{PotentialIDData, Poten
 use unprofile_core::profile::PlayerProfileData;
 use unreplicon_core::components::MissionGoalEntity;
 use unwalkie_core::messages::ProposeWalkieEvent;
-use unwalkie_core::{events::walkie_types::WalkieEvent, resources::WalkiePlay};
+use unwalkie_core::{
+    events::walkie_types::{WalkieEvent, WalkieTalkingEvent},
+    resources::WalkiePlay,
+};
 
 // PotentialIDTimer struct definition removed from here
 
@@ -21,8 +24,19 @@ fn potential_id_prompt_system(
     difficulty: Res<CurrentDifficulty>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
+    mut ev_walkie_talking: MessageReader<WalkieTalkingEvent>,
     time: Res<Time>,
 ) {
+    if ev_walkie_talking
+        .read()
+        .any(|e| matches!(e.event, WalkieEvent::PotentialGhostIDWithNewEvidence))
+        && let Some(ref potential_data) = timer.data
+    {
+        walkie_play.evidence_hinted_not_logged_via_walkie =
+            Some((potential_data.evidence, time.elapsed_secs_f64()));
+        timer.data = None;
+    }
+
     let difficulty_info = &difficulty.0;
     if !difficulty_info.is_tutorial_difficulty() {
         return;
@@ -52,6 +66,9 @@ fn potential_id_prompt_system(
             let mut possible_ghosts_recheck = Vec::new();
 
             for ghost_candidate in mission_ghosts {
+                if ghost_guess.ghosts_discarded.contains(&ghost_candidate) {
+                    continue;
+                }
                 let mut is_compatible = true;
                 for found_ev in &simulated_found_evidences {
                     if !ghost_candidate.evidences().contains(found_ev) {
@@ -102,6 +119,9 @@ fn potential_id_prompt_system(
                 let mut possible_ghosts = Vec::new();
 
                 for ghost_candidate in mission_ghosts {
+                    if ghost_guess.ghosts_discarded.contains(&ghost_candidate) {
+                        continue;
+                    }
                     let mut is_compatible = true;
                     for found_ev in &simulated_found_evidences {
                         if !ghost_candidate.evidences().contains(found_ev) {
@@ -163,28 +183,12 @@ fn potential_id_prompt_system(
                 .unwrap_or(0);
 
             if current_ack_count == initial_ack_count {
-                let event_triggered = crate::triggers::net::walkie_set_or_propose(
+                crate::triggers::net::walkie_set_or_propose(
                     WalkieEvent::PotentialGhostIDWithNewEvidence,
                     time.elapsed_secs_f64(),
                     &mut walkie_play,
                     &mut ev_propose,
                 );
-
-                if event_triggered {
-                    walkie_play.evidence_hinted_not_logged_via_walkie =
-                        Some((timed_evidence, time.elapsed_secs_f64()));
-                    // info!(
-                    //     "Walkie prompt for potential ID triggered for {:?}. Ghost: {:?}",
-                    //     timed_evidence,
-                    //     potential_ghost.name()
-                    // );
-                    timer.data = None; // Clear timer after firing
-                } else {
-                    // info!(
-                    //     "Walkie event for potential ID (timed_evidence: {:?}) not set (cooldown or other reason). Timer remains for now.",
-                    //      timed_evidence
-                    // );
-                }
             } else {
                 // info!(
                 //     "Player acknowledged evidence {:?} on gear (current_ack_count: {}, initial_ack_count: {}). Clearing potential ID timer.",

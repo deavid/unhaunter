@@ -1,15 +1,18 @@
 use bevy::prelude::*;
+use bevy_platform::collections::{HashMap, HashSet};
 use unboard_core::resources::roomdb::RoomTopology;
 use uncommon_states_core::UIContextState;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
+use unfog_core::miasma::MiasmaGrid;
 use ungear_core::components::playergear::PlayerGear;
 use ungear_core::types::gear::kind::GearKind;
 use ungearitems_core::components::quartz::QuartzStoneData;
 use ungearitems_core::components::sage::SageBundleData;
 use unghost_core::components::logic::ghost_sprite::GhostSprite;
 use unghost_core::resources::signals::GhostHuntSignals;
-use unplayer_core::components::{MainPlayer, PlayerSprite};
+use unplayer_core::components::{MainPlayer, PlayerSpectating, PlayerSprite};
 use unspatial_core::position::Position;
+use untruck_core::components::in_truck::InTruck;
 use untruck_core::truckgear::TruckGear;
 use unwalkie_core::messages::ProposeWalkieEvent;
 use unwalkie_core::resources::WalkiePlay;
@@ -18,38 +21,39 @@ use unwalkie_core::resources::WalkiePlay;
 fn quartz_cracked_feedback(
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
-    qp: Query<(&PlayerSprite, &Position, &PlayerGear)>,
+    qp: Query<
+        (&PlayerSprite, &Position, &PlayerGear),
+        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+    >,
     q_quartz: Query<&QuartzStoneData>,
     room_topology: Res<RoomTopology>,
     app_state: Res<State<UIContextState>>,
     time: Res<Time>,
-    mut last_cracks: Local<Option<u8>>,
+    mut last_cracks: Local<HashMap<Entity, u8>>,
 ) {
     if app_state.get() != &UIContextState::InGame {
-        *last_cracks = None;
+        last_cracks.clear();
         return;
     }
     let Some((_player, pos, gear)) = qp.iter().next() else {
+        last_cracks.clear();
         return;
     };
     let player_bpos = pos.to_board_position();
     if room_topology.room_tiles.get(&player_bpos).is_none() {
-        *last_cracks = None;
+        last_cracks.clear();
         return;
     }
-    let gear_iter = gear
-        .left_hand
-        .iter()
-        .chain(gear.right_hand.iter())
-        .chain(gear.inventory.iter());
 
-    for entity in gear_iter {
-        if let Ok(quartz) = q_quartz.get(*entity) {
-            if let Some(prev) = *last_cracks
+    let carried = gear.all_gear_entities();
+    last_cracks.retain(|entity, _| carried.contains(entity));
+
+    for entity in carried {
+        if let Ok(quartz) = q_quartz.get(entity) {
+            if let Some(&prev) = last_cracks.get(&entity)
                 && quartz.cracks > prev
                 && quartz.cracks < 4
             {
-                // FIXME: Verification needed: Not sure if this trigger actually fires. Don't recall it having fired in testing.
                 crate::triggers::net::walkie_set_or_propose(
                     unwalkie_core::events::walkie_types::WalkieEvent::QuartzCrackedFeedback,
                     time.elapsed_secs_f64(),
@@ -57,7 +61,7 @@ fn quartz_cracked_feedback(
                     &mut ev_propose,
                 );
             }
-            *last_cracks = Some(quartz.cracks);
+            last_cracks.insert(entity, quartz.cracks);
         }
     }
 }
@@ -66,15 +70,18 @@ fn quartz_cracked_feedback(
 fn quartz_shattered_feedback(
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
-    qp: Query<(&PlayerSprite, &Position, &PlayerGear)>,
+    qp: Query<
+        (&PlayerSprite, &Position, &PlayerGear),
+        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+    >,
     q_quartz: Query<&QuartzStoneData>,
     room_topology: Res<RoomTopology>,
     app_state: Res<State<UIContextState>>,
     time: Res<Time>,
-    mut shattered: Local<bool>,
+    mut shattered_entities: Local<HashSet<Entity>>,
 ) {
     if app_state.get() != &UIContextState::InGame {
-        *shattered = false;
+        shattered_entities.clear();
         return;
     }
     let Some((_player, pos, gear)) = qp.iter().next() else {
@@ -82,28 +89,21 @@ fn quartz_shattered_feedback(
     };
     let player_bpos = pos.to_board_position();
     if room_topology.room_tiles.get(&player_bpos).is_none() {
-        *shattered = false;
         return;
     }
-    let gear_iter = gear
-        .left_hand
-        .iter()
-        .chain(gear.right_hand.iter())
-        .chain(gear.inventory.iter());
 
-    for entity in gear_iter {
-        if let Ok(quartz) = q_quartz.get(*entity)
+    for entity in gear.all_gear_entities() {
+        if let Ok(quartz) = q_quartz.get(entity)
             && quartz.cracks >= 4
-            && !*shattered
-        {
-            // FIXME: Verification needed: Not sure if this trigger actually fires. Don't recall it having fired in testing.
-            crate::triggers::net::walkie_set_or_propose(
+            && !shattered_entities.contains(&entity)
+            && crate::triggers::net::walkie_set_or_propose(
                 unwalkie_core::events::walkie_types::WalkieEvent::QuartzShatteredFeedback,
                 time.elapsed_secs_f64(),
                 &mut walkie_play,
                 &mut ev_propose,
-            );
-            *shattered = true;
+            )
+        {
+            shattered_entities.insert(entity);
         }
     }
 }
@@ -113,7 +113,15 @@ fn trigger_quartz_unused_in_relevant_situation_system(
     app_state: Res<State<UIContextState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
-    player_query: Query<(&PlayerGear, &Position), (With<PlayerSprite>, With<MainPlayer>)>,
+    player_query: Query<
+        (&PlayerGear, &Position),
+        (
+            With<PlayerSprite>,
+            With<MainPlayer>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
+    >,
     hunt_signals: Res<GhostHuntSignals>,
     difficulty: Res<CurrentDifficulty>,
     truck_gear: Option<Res<TruckGear>>,
@@ -191,7 +199,15 @@ fn trigger_sage_unused_in_relevant_situation_system(
     app_state: Res<State<UIContextState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
-    player_query: Query<(&PlayerGear, &Position), (With<PlayerSprite>, With<MainPlayer>)>,
+    player_query: Query<
+        (&PlayerGear, &Position),
+        (
+            With<PlayerSprite>,
+            With<MainPlayer>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
+    >,
     hunt_signals: Res<GhostHuntSignals>,
     difficulty: Res<CurrentDifficulty>,
     truck_gear: Option<Res<TruckGear>>,
@@ -305,129 +321,129 @@ fn trigger_sage_unused_in_relevant_situation_system(
 }
 
 const MIN_EFFECTIVE_SAGE_CALM_INCREASE: f32 = 5.0; // Seconds of calm_time added to be "effective"
+const MIN_EFFECTIVE_SAGE_MIASMA_PRESSURE: f32 = 500.0; // Local miasma pressure threshold above baseline room pressure
 const SAGE_TRACKING_TIMEOUT_SECONDS: f32 = 15.0; // A bit longer than sage burn time
 
 #[derive(Default, Clone, Debug)]
-struct SageEffectivenessTracker {
-    player_entity_id: Option<Entity>, // Track which player's sage
+struct SageBurnTrack {
     sage_activated_game_time: f32,
-    initial_ghost_calm_time_secs: f32,
-    is_tracking_this_sage_burn: bool,
+    prev_ghost_calms: HashMap<Entity, f32>,
+    positive_calm_gain: f32,
+    hit_calm_cap: bool,
+    had_local_miasma: bool,
 }
 
+fn has_local_miasma_above_threshold(
+    miasma_grid: Option<&MiasmaGrid>,
+    pos: Option<&Position>,
+) -> bool {
+    let (Some(miasma), Some(pos)) = (miasma_grid, pos) else {
+        return false;
+    };
+    let bpos = pos.to_board_position();
+    bpos.ndidx_checked(miasma.pressure_field.dim())
+        .and_then(|idx| miasma.pressure_field.get(idx).copied())
+        .is_some_and(|pressure| pressure >= MIN_EFFECTIVE_SAGE_MIASMA_PRESSURE)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn trigger_sage_activated_ineffectively_system(
     time: Res<Time>,
     app_state: Res<State<UIContextState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
-    player_query: Query<(Entity, &PlayerGear), (With<PlayerSprite>, With<MainPlayer>)>, // Added Entity to ID player
-    ghost_query: Query<&GhostSprite>,
+    player_query: Query<
+        (&PlayerGear, Option<&Position>),
+        (
+            With<PlayerSprite>,
+            With<MainPlayer>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
+    >,
+    ghost_query: Query<(Entity, &GhostSprite)>,
     difficulty: Res<CurrentDifficulty>,
-    mut tracker: Local<SageEffectivenessTracker>,
+    miasma_grid: Option<Res<MiasmaGrid>>,
+    mut active_burns: Local<HashMap<Entity, SageBurnTrack>>,
     q_gear: Query<&GearKind>,
-    q_sage: Query<&SageBundleData>,
+    q_sage: Query<(&SageBundleData, Option<&Position>)>,
 ) {
     // 1. System Run Condition & Chapter Check & Reset conditions
-    if *app_state.get() != UIContextState::InGame {
-        if tracker.is_tracking_this_sage_burn {
-            *tracker = SageEffectivenessTracker::default();
-        }
-        return;
-    }
-    let current_chapter_index = difficulty.0.index();
-    if current_chapter_index < 4 {
-        if tracker.is_tracking_this_sage_burn {
-            *tracker = SageEffectivenessTracker::default();
-        }
+    if *app_state.get() != UIContextState::InGame || difficulty.0.index() < 4 {
+        active_burns.clear();
         return;
     }
 
-    // 2. Get Player & Ghost Info
-    let mut _any_player_handled = false;
-    for (player_entity, player_gear) in player_query.iter() {
-        for ghost_sprite in ghost_query.iter() {
-            _any_player_handled = true;
-            // 3. Find Sage in Player's Gear
-            let mut current_sage_data: Option<&SageBundleData> = None;
-            let gear_iter = player_gear
-                .left_hand
-                .iter()
-                .chain(player_gear.right_hand.iter())
-                .chain(player_gear.inventory.iter());
+    let Some((player_gear, player_pos)) = player_query.iter().next() else {
+        active_burns.clear();
+        return;
+    };
 
-            for entity in gear_iter {
-                if let Ok(kind) = q_gear.get(*entity)
-                    && *kind == GearKind::SageBundle
-                    && let Ok(sage_data) = q_sage.get(*entity)
-                {
-                    current_sage_data = Some(sage_data);
-                    break;
+    let carried_sage: Vec<Entity> = player_gear
+        .all_gear_entities()
+        .into_iter()
+        .filter(|&e| q_gear.get(e).is_ok_and(|k| *k == GearKind::SageBundle))
+        .collect();
+
+    // Prune burns for sage bundles no longer carried
+    active_burns.retain(|sage_ent, _| carried_sage.contains(sage_ent));
+
+    let now = time.elapsed_secs();
+
+    for sage_entity in carried_sage {
+        let Ok((sage_data, sage_pos)) = q_sage.get(sage_entity) else {
+            continue;
+        };
+
+        if sage_data.is_active && !sage_data.consumed {
+            let track = active_burns
+                .entry(sage_entity)
+                .or_insert_with(|| SageBurnTrack {
+                    sage_activated_game_time: now,
+                    prev_ghost_calms: ghost_query
+                        .iter()
+                        .map(|(ge, g)| (ge, g.calm_time_secs))
+                        .collect(),
+                    positive_calm_gain: 0.0,
+                    hit_calm_cap: ghost_query.iter().any(|(_, g)| g.calm_time_secs >= 29.5),
+                    had_local_miasma: false,
+                });
+
+            if has_local_miasma_above_threshold(miasma_grid.as_deref(), sage_pos.or(player_pos)) {
+                track.had_local_miasma = true;
+            }
+
+            // Accumulate positive calm gains across ghosts so prior calm decay does not mask effectiveness
+            for (ghost_ent, ghost_sprite) in ghost_query.iter() {
+                let prev = track
+                    .prev_ghost_calms
+                    .insert(ghost_ent, ghost_sprite.calm_time_secs)
+                    .unwrap_or(ghost_sprite.calm_time_secs);
+                let delta = ghost_sprite.calm_time_secs - prev;
+                if delta > 0.0 {
+                    track.positive_calm_gain += delta;
+                }
+                if ghost_sprite.calm_time_secs >= 29.5 {
+                    track.hit_calm_cap = true;
                 }
             }
 
-            let Some(sage_data) = current_sage_data else {
-                // Player is not holding sage, or it's not the right type somehow.
-                // If we were tracking, and now they don't have sage (e.g. dropped), reset.
-                if tracker.is_tracking_this_sage_burn
-                    && tracker.player_entity_id == Some(player_entity)
-                {
-                    *tracker = SageEffectivenessTracker::default();
-                    return;
-                }
-                continue;
-            };
-
-            // 4. Manage Tracker State
-            if sage_data.is_active && !sage_data.consumed {
-                // Sage is currently burning
-                if !tracker.is_tracking_this_sage_burn
-                    || tracker.player_entity_id != Some(player_entity)
-                {
-                    // Start tracking this new burn, or re-track if player changed
-                    *tracker = SageEffectivenessTracker {
-                        player_entity_id: Some(player_entity),
-                        sage_activated_game_time: time.elapsed_secs(),
-                        initial_ghost_calm_time_secs: ghost_sprite.calm_time_secs,
-                        is_tracking_this_sage_burn: true,
-                    };
-                }
-                // else, already tracking this burn, just let it continue
-            } else {
-                // Sage is NOT currently active (either consumed or not lit)
-                if tracker.is_tracking_this_sage_burn
-                    && tracker.player_entity_id == Some(player_entity)
-                {
-                    // Sage was being tracked for this player, and now it's no longer active.
-                    // This means it was either consumed or deactivated (e.g. player dropped/stowed it).
-                    // If it was consumed, this is when we check effectiveness.
-                    if sage_data.consumed {
-                        // Check the consumed flag
-                        let calm_increase =
-                            ghost_sprite.calm_time_secs - tracker.initial_ghost_calm_time_secs;
-                        if calm_increase < MIN_EFFECTIVE_SAGE_CALM_INCREASE {
-                            // FIXME: Verification needed: Not sure if this trigger actually fires. Don't recall it having fired in testing.
-                            crate::triggers::net::walkie_set_or_propose(
-                                unwalkie_core::events::walkie_types::WalkieEvent::SageActivatedIneffectively,
-                                time.elapsed_secs_f64(),
-                                &mut walkie_play,
-                                &mut ev_propose,
-                            );
-                        }
-                    }
-                    // Whether consumed or just deactivated, stop tracking this specific burn.
-                    *tracker = SageEffectivenessTracker::default();
-                }
-                // else, wasn't tracking or tracking for a different player, do nothing.
+            if now - track.sage_activated_game_time > SAGE_TRACKING_TIMEOUT_SECONDS {
+                active_burns.remove(&sage_entity);
             }
-
-            // Timeout for safety: if sage has been "active" for too long in tracker, reset.
-            if tracker.is_tracking_this_sage_burn
-                && time.elapsed_secs() - tracker.sage_activated_game_time
-                    > SAGE_TRACKING_TIMEOUT_SECONDS
-            {
-                // info!("Sage tracking timed out for player {:?}. Resetting.", tracker.player_entity_id);
-                *tracker = SageEffectivenessTracker::default();
-            }
+        } else if let Some(track) = active_burns.remove(&sage_entity)
+            && sage_data.consumed
+            && !ghost_query.is_empty()
+            && !track.hit_calm_cap
+            && !track.had_local_miasma
+            && track.positive_calm_gain < MIN_EFFECTIVE_SAGE_CALM_INCREASE
+        {
+            crate::triggers::net::walkie_set_or_propose(
+                unwalkie_core::events::walkie_types::WalkieEvent::SageActivatedIneffectively,
+                time.elapsed_secs_f64(),
+                &mut walkie_play,
+                &mut ev_propose,
+            );
         }
     }
 }
@@ -475,7 +491,15 @@ fn trigger_sage_unused_defensively_during_hunt_system(
     app_state: Res<State<UIContextState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
-    player_query: Query<&PlayerGear, (With<PlayerSprite>, With<MainPlayer>)>,
+    player_query: Query<
+        &PlayerGear,
+        (
+            With<PlayerSprite>,
+            With<MainPlayer>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
+    >,
     hunt_signals: Res<GhostHuntSignals>,
     difficulty: Res<CurrentDifficulty>,
     mut tracker: ResMut<HuntSageUsageTracker>, // Use ResMut for the tracker
@@ -582,4 +606,286 @@ pub(crate) fn app_setup(app: &mut App) {
             trigger_sage_unused_defensively_during_hunt_system
                 .after(reset_hunt_sage_tracker_on_mission_change),
         );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+    use undifficulty_core::difficulty::Difficulty;
+    use ungear_core::components::playergear::ActiveHandSlot;
+    use unspatial_core::boardposition::BoardPosition;
+    use unwalkie_core::events::walkie_types::WalkieEvent;
+
+    #[test]
+    fn multi_stone_quartz_does_not_oscillate_and_shatter_fires_once_per_stone() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin));
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs(6)));
+        app.init_state::<UIContextState>();
+        app.insert_resource(NextState::Pending(UIContextState::InGame));
+        app.insert_resource(WalkiePlay::default());
+        app.add_message::<ProposeWalkieEvent>();
+
+        let mut room_topology = RoomTopology::default();
+        room_topology
+            .room_tiles
+            .insert(BoardPosition::from_ndidx((1, 1, 0)), "Study".to_string());
+        app.insert_resource(room_topology);
+        app.add_systems(Update, (quartz_cracked_feedback, quartz_shattered_feedback));
+        app.update();
+
+        // Two quartz stones in inventory with different initial crack counts (0 and 2)
+        let q1 = app.world_mut().spawn(QuartzStoneData { cracks: 0 }).id();
+        let q2 = app.world_mut().spawn(QuartzStoneData { cracks: 2 }).id();
+
+        let mut gear = PlayerGear::default();
+        gear.belt[0] = Some(q1);
+        gear.belt[1] = Some(q2);
+        gear.active_slot = Some(ActiveHandSlot::Belt(0));
+        gear.sync_legacy_mirrors();
+
+        let player = app
+            .world_mut()
+            .spawn((
+                Position::new_i64(1, 1, 0),
+                MainPlayer,
+                PlayerSprite::default(),
+                gear,
+            ))
+            .id();
+
+        // Baseline frame + multiple steady frames: must NOT fire from stone1 vs stone2 difference
+        app.update();
+        app.update();
+        assert!(app
+            .world_mut()
+            .resource_mut::<Messages<ProposeWalkieEvent>>()
+            .drain()
+            .next()
+            .is_none());
+        assert_eq!(app.world().resource::<WalkiePlay>().event, None);
+
+        // Stone 1 cracks from 0 -> 1 -> fires QuartzCrackedFeedback locally without proposing
+        app.world_mut().get_mut::<QuartzStoneData>(q1).unwrap().cracks = 1;
+        app.update();
+        let cracked_proposals = app
+            .world_mut()
+            .resource_mut::<Messages<ProposeWalkieEvent>>()
+            .drain()
+            .count();
+        assert_eq!(cracked_proposals, 0);
+        assert_eq!(
+            app.world().resource::<WalkiePlay>().event,
+            Some(WalkieEvent::QuartzCrackedFeedback)
+        );
+
+        // Clear active playback state before next trigger phase (playback system is not registered)
+        {
+            let mut wp = app.world_mut().resource_mut::<WalkiePlay>();
+            wp.event = None;
+            wp.priority_bar = 0.0;
+        }
+
+        // Stone 2 shatters (>=4) -> fires QuartzShatteredFeedback once locally, even after stepping out and back in
+        app.world_mut().get_mut::<QuartzStoneData>(q2).unwrap().cracks = 4;
+        app.update();
+        let shattered_proposals = app
+            .world_mut()
+            .resource_mut::<Messages<ProposeWalkieEvent>>()
+            .drain()
+            .count();
+        assert_eq!(shattered_proposals, 0);
+        assert_eq!(
+            app.world().resource::<WalkiePlay>().event,
+            Some(WalkieEvent::QuartzShatteredFeedback)
+        );
+
+        // Step outside then re-enter with the same shattered stone -> must NOT re-trigger
+        app.world_mut()
+            .entity_mut(player)
+            .insert(Position::new_i64(99, 99, 0));
+        app.update();
+        *app.world_mut().resource_mut::<WalkiePlay>() = WalkiePlay::default();
+        app.world_mut()
+            .entity_mut(player)
+            .insert(Position::new_i64(1, 1, 0));
+        app.update();
+        assert!(app
+            .world_mut()
+            .resource_mut::<Messages<ProposeWalkieEvent>>()
+            .drain()
+            .next()
+            .is_none());
+        assert_eq!(app.world().resource::<WalkiePlay>().event, None);
+    }
+
+    #[test]
+    fn sage_effective_with_second_bundle_and_calm_decay_does_not_false_fire() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin));
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs(1)));
+        app.init_state::<UIContextState>();
+        app.insert_resource(NextState::Pending(UIContextState::InGame));
+        app.insert_resource(WalkiePlay::default());
+        app.insert_resource(CurrentDifficulty(Difficulty::TutorialChapter5));
+        app.add_message::<ProposeWalkieEvent>();
+        app.add_systems(Update, trigger_sage_activated_ineffectively_system);
+        app.update();
+
+        // Slot 0 has an inactive sage; slot 1 has the active sage (tests multi-sage break bug)
+        let s0 = app
+            .world_mut()
+            .spawn((
+                GearKind::SageBundle,
+                SageBundleData {
+                    is_active: false,
+                    consumed: false,
+                },
+            ))
+            .id();
+        let s1 = app
+            .world_mut()
+            .spawn((
+                GearKind::SageBundle,
+                SageBundleData {
+                    is_active: true,
+                    consumed: false,
+                },
+            ))
+            .id();
+
+        let mut gear = PlayerGear::default();
+        gear.belt[0] = Some(s0);
+        gear.belt[1] = Some(s1);
+        gear.active_slot = Some(ActiveHandSlot::Belt(1));
+        gear.sync_legacy_mirrors();
+
+        app.world_mut()
+            .spawn((MainPlayer, PlayerSprite::default(), gear));
+        let ghost = app
+            .world_mut()
+            .spawn(GhostSprite {
+                calm_time_secs: 10.0,
+                ..Default::default()
+            })
+            .id();
+
+        app.update(); // initial calm=10.0
+        // Calm decays down to 4.0, then sage calms ghost up to 11.0 (+7.0 positive gain, even though end-initial = +1.0 < 5.0)
+        app.world_mut()
+            .get_mut::<GhostSprite>(ghost)
+            .unwrap()
+            .calm_time_secs = 4.0;
+        app.update();
+        app.world_mut()
+            .get_mut::<GhostSprite>(ghost)
+            .unwrap()
+            .calm_time_secs = 11.0;
+        app.update();
+
+        // Burn finishes
+        {
+            let mut sage = app.world_mut().get_mut::<SageBundleData>(s1).unwrap();
+            sage.is_active = false;
+            sage.consumed = true;
+        }
+        app.update();
+
+        assert!(
+            app.world_mut()
+                .resource_mut::<Messages<ProposeWalkieEvent>>()
+                .drain()
+                .next()
+                .is_none(),
+            "effective sage with prior calm decay must not false-fire SageActivatedIneffectively"
+        );
+        assert!(
+            app.world().resource::<WalkiePlay>().event.is_none(),
+            "effective sage with prior calm decay must leave WalkiePlay.event None"
+        );
+    }
+
+    #[test]
+    fn sage_burned_in_local_miasma_above_threshold_does_not_false_fire() {
+        use unlight_core::resources::light_grid::LightGrid;
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin));
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs(1)));
+        app.init_state::<UIContextState>();
+        app.insert_resource(NextState::Pending(UIContextState::InGame));
+        app.insert_resource(WalkiePlay {
+            last_message_time: -10_000.0,
+            ..Default::default()
+        });
+        app.insert_resource(CurrentDifficulty(Difficulty::TutorialChapter5));
+        let pressure_field = LightGrid::default().light_field.mapv(|_| 800.0_f32);
+        app.insert_resource(MiasmaGrid {
+            pressure_field,
+            ..Default::default()
+        });
+        app.add_message::<ProposeWalkieEvent>();
+        app.add_systems(Update, trigger_sage_activated_ineffectively_system);
+        app.update();
+
+        let sage = app
+            .world_mut()
+            .spawn((
+                GearKind::SageBundle,
+                SageBundleData {
+                    is_active: true,
+                    consumed: false,
+                },
+                Position::new_i64(0, 0, 0),
+            ))
+            .id();
+
+        let mut gear = PlayerGear::default();
+        gear.belt[0] = Some(sage);
+        gear.active_slot = Some(ActiveHandSlot::Belt(0));
+        gear.sync_legacy_mirrors();
+
+        app.world_mut().spawn((
+            MainPlayer,
+            PlayerSprite::default(),
+            Position::new_i64(0, 0, 0),
+            gear,
+        ));
+        app.world_mut().spawn(GhostSprite {
+            calm_time_secs: 0.0,
+            ..Default::default()
+        });
+
+        // Frame 1: Sage burns in local miasma above threshold with 0.0 calm increase
+        app.update();
+
+        // Frame 2: Miasma clears mid-burn; had_local_miasma must remain latched
+        app.world_mut()
+            .resource_mut::<MiasmaGrid>()
+            .pressure_field[(0, 0, 0)] = 0.0;
+        app.update();
+
+        // Frame 3: Burn finishes with 0.0 total calm increase -> must NOT warn
+        {
+            let mut s = app.world_mut().get_mut::<SageBundleData>(sage).unwrap();
+            s.is_active = false;
+            s.consumed = true;
+        }
+        app.update();
+
+        assert!(
+            app.world_mut()
+                .resource_mut::<Messages<ProposeWalkieEvent>>()
+                .drain()
+                .next()
+                .is_none(),
+            "sage clearing local miasma must not emit ProposeWalkieEvent"
+        );
+        assert!(
+            app.world().resource::<WalkiePlay>().event.is_none(),
+            "sage clearing local miasma must leave WalkiePlay.event None"
+        );
+    }
 }

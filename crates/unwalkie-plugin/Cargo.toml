@@ -21,10 +21,12 @@ uninteraction-core = { workspace = true }
 undifficulty-core = { workspace = true }
 uncommon-app-core = { workspace = true }
 unlight-core = { workspace = true }
+unfog-core = { workspace = true }
 ungear-core = { workspace = true }
 ungearitems-core = { workspace = true }
 unwalkie-core = { workspace = true }
 unprofile-core = { workspace = true }
+unsettings-core = { workspace = true }
 unlocomotion-core = { workspace = true }
 untruck-core = { workspace = true }
 unplayer-core = { workspace = true }
@@ -39,6 +41,7 @@ unaudiospatial-core = { workspace = true }
 
 bevy = { workspace = true }
 bevy_replicon = { workspace = true }
+bevy_seedling = { workspace = true }
 bevy_platform = { workspace = true }
 rand = { workspace = true }
 bevy-persistent = { workspace = true }

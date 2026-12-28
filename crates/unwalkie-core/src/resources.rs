@@ -1,4 +1,4 @@
-use crate::events::walkie_types::WalkieEvent;
+use crate::events::walkie_types::{WalkieEvent, WalkieRepeatBehavior};
 use bevy::prelude::*;
 use bevy_platform::collections::HashMap;
 use rand::prelude::*;
@@ -70,7 +70,6 @@ impl WalkiePlay {
             );
             return false;
         }
-        self.urgent_pending = false;
         let mut count = 0;
         if let Some(event_stats) = self.played_events.get(&event) {
             count = event_stats.count + event_stats.other_count;
@@ -102,52 +101,58 @@ impl WalkiePlay {
             return false;
         }
 
+        // Check active playback before rolling dice or mutating priority_bar.
+        let is_urgent_preempt = if self.event.is_some() {
+            if self.is_urgent_override(&event) {
+                true
+            } else {
+                debug!(
+                    "WalkiePlay: rejected {:?}: already playing {:?}",
+                    event, self.event
+                );
+                return false;
+            }
+        } else {
+            false
+        };
+
         if self.priority_bar < effective_priority.value() {
             self.priority_bar = self.priority_bar * 0.8 + effective_priority.value() * 0.199;
         }
 
         count += 1;
-        let mut rng = random_seed::rng();
-        let max_dice_value = saved_count * saved_count.clamp(0, 4);
-        let dice_threshold = repeat_behavior.dice_threshold();
-        let dice = rng.random_range(0..=max_dice_value);
-        if dice > dice_threshold {
-            // Skip playing this event, played too many times.
-            debug!(
-                "WalkiePlay: skipped: {:?}  play dice: {}/{} (threshold: {})",
-                event, dice, max_dice_value, dice_threshold
-            );
-            let event_stats = self.played_events.entry(event).or_default();
-            event_stats.last_played = time;
-            event_stats.other_count += 1;
+        if !matches!(repeat_behavior, WalkieRepeatBehavior::AlwaysRepeat) {
+            let mut rng = random_seed::rng();
+            let max_dice_value = saved_count * saved_count.clamp(0, 4);
+            let dice_threshold = repeat_behavior.dice_threshold();
+            let dice = rng.random_range(0..=max_dice_value);
+            if dice > dice_threshold {
+                // Skip playing this event, played too many times.
+                debug!(
+                    "WalkiePlay: skipped: {:?}  play dice: {}/{} (threshold: {})",
+                    event, dice, max_dice_value, dice_threshold
+                );
+                let event_stats = self.played_events.entry(event).or_default();
+                event_stats.last_played = time;
+                event_stats.other_count += 1;
 
-            return true;
-        }
-        if let Some(in_event) = &self.event {
-            // Calculate effective priority for the current in-progress event for comparison
-            let in_event_saved_count = self
-                .other_mission_event_count
-                .get(in_event)
-                .copied()
-                .unwrap_or_default();
-            let in_event_effective_priority = in_event.effective_priority(in_event_saved_count);
-
-            if effective_priority.value() > in_event_effective_priority.value() * 50.0
-                && effective_priority.value() > 5.0
-            {
-                self.urgent_pending = true;
+                return true;
             }
             debug!(
-                "WalkiePlay: rejected {:?}: already playing {:?}",
-                event, in_event
+                "WalkiePlay: {:?} - play dice: {}/{} (threshold: {})",
+                event, dice, max_dice_value, dice_threshold
             );
-            return false;
         }
 
-        debug!(
-            "WalkiePlay: {:?} - play dice: {}/{} (threshold: {})",
-            event, dice, max_dice_value, dice_threshold
-        );
+        if is_urgent_preempt {
+            // Revert the interrupted event's consumption so it can replay later,
+            // then immediately queue the urgent event and flag active audio for despawn.
+            self.interrupt_active_for_urgent();
+            self.urgent_pending = true;
+        } else {
+            self.urgent_pending = false;
+        }
+
         info!("WALKIE_PLAY: queuing event {:?}", event);
         self.event = Some(event.clone());
         self.played_events.insert(
@@ -163,6 +168,59 @@ impl WalkiePlay {
         self.current_voice_line = None;
         self.current_seed = random_seed::heavy_rng_seed();
         true
+    }
+
+    /// Returns `true` if `incoming` has high enough priority to urgently interrupt the active line.
+    pub fn is_urgent_override(&self, incoming: &WalkieEvent) -> bool {
+        let Some(in_event) = &self.event else {
+            return false;
+        };
+        let incoming_saved = self
+            .other_mission_event_count
+            .get(incoming)
+            .copied()
+            .unwrap_or_default();
+        let incoming_priority = incoming.effective_priority(incoming_saved);
+
+        let in_saved = self
+            .other_mission_event_count
+            .get(in_event)
+            .copied()
+            .unwrap_or_default();
+        let in_priority = in_event.effective_priority(in_saved);
+
+        incoming_priority.value() > in_priority.value() * 50.0 && incoming_priority.value() > 5.0
+    }
+
+    /// Cancels the currently active event because an urgent event is pending, reverting
+    /// its `played_events` consumption so it can replay once the channel is free.
+    pub fn interrupt_active_for_urgent(&mut self) {
+        if let Some(interrupted_event) = self.event.take() {
+            let mut remove = false;
+            if let Some(stats) = self.played_events.get_mut(&interrupted_event) {
+                if stats.count > 1 {
+                    stats.count -= 1;
+                    stats.last_played = 0.0;
+                } else {
+                    remove = true;
+                }
+            }
+            if remove {
+                self.played_events.remove(&interrupted_event);
+            }
+        }
+        self.state = None;
+        self.current_voice_line = None;
+        self.urgent_pending = false;
+    }
+
+    /// Decays `priority_bar` per frame toward zero without dirtying change detection when idle.
+    pub fn decay_priority_bar(&mut self) {
+        if self.priority_bar > 1e-6 {
+            self.priority_bar /= 1.2;
+        } else if self.priority_bar != 0.0 {
+            self.priority_bar = 0.0;
+        }
     }
 
     /// Marks the event as played, even tough it wasn't. This is a the condition is already met and this makes no sense to trigger later.
@@ -243,8 +301,8 @@ impl WalkiePlay {
     /// event for local audio. Returns `true` if the checks passed and a `ProposeWalkieEvent`
     /// should be sent to the server. Updates `played_events.last_played` to prevent proposal spam.
     pub fn set_client_propose(&mut self, event: WalkieEvent, time: f64) -> bool {
-        // Don't propose while the walkie is currently playing something.
-        if self.event.is_some() {
+        // Don't propose non-urgent events while the walkie is currently playing something.
+        if self.event.is_some() && !self.is_urgent_override(&event) {
             return false;
         }
 
@@ -284,10 +342,8 @@ impl WalkiePlay {
         {
             return false;
         }
-        if self.priority_bar < effective_priority.value() {
-            self.priority_bar = self.priority_bar * 0.8 + effective_priority.value() * 0.199;
-        }
         // Update last_proposed_time to prevent proposal spam while waiting for the server to respond.
+        // Do not mutate priority_bar here; authority set() and broadcast set_forced() own it.
         self.last_proposed_time.insert(event, time);
         true
     }
@@ -295,6 +351,15 @@ impl WalkiePlay {
     /// Force-queue an event for local audio playback (called when the server broadcasts a
     /// `BroadcastWalkieEvent`). Bypasses all cooldown checks.
     pub fn set_forced(&mut self, event: WalkieEvent, time: f64, seed: u64) {
+        let saved_count = self
+            .other_mission_event_count
+            .get(&event)
+            .copied()
+            .unwrap_or_default();
+        let effective_priority = event.effective_priority(saved_count);
+        if self.priority_bar < effective_priority.value() {
+            self.priority_bar = self.priority_bar * 0.8 + effective_priority.value() * 0.199;
+        }
         let count = self
             .played_events
             .get(&event)
@@ -313,6 +378,7 @@ impl WalkiePlay {
         self.state = None;
         self.current_voice_line = None;
         self.current_seed = seed;
+        self.urgent_pending = false;
         // last_message_time is updated when playback ends in walkie_play.rs
     }
 }
@@ -322,4 +388,57 @@ pub enum WalkieSoundState {
     Intro,
     Talking,
     Outro,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use uninvestigation_core::evidence::Evidence;
+
+    #[test]
+    fn always_repeat_is_never_skipped_by_dice_roll() {
+        for _ in 0..50 {
+            let mut wp = WalkiePlay::default();
+            let ev = WalkieEvent::IncorrectRepellentHint(Evidence::FreezingTemp);
+            wp.other_mission_event_count.insert(ev.clone(), 10);
+            assert!(wp.set(ev.clone(), 100.0));
+            assert_eq!(wp.event, Some(ev));
+        }
+    }
+
+    #[test]
+    fn client_propose_does_not_mutate_priority_bar_and_forced_updates_it() {
+        let mut wp = WalkiePlay::default();
+        let ev = WalkieEvent::IncorrectRepellentHint(Evidence::EMFLevel5);
+
+        assert!(wp.set_client_propose(ev.clone(), 100.0));
+        assert_eq!(wp.priority_bar, 0.0);
+
+        wp.set_forced(ev, 100.1, 42);
+        assert!(wp.priority_bar > 0.0);
+    }
+
+    #[test]
+    fn urgent_event_preempts_active_low_priority_event_and_reverts_stats() {
+        let mut wp = WalkiePlay::default();
+        let low = WalkieEvent::GearInVan;
+        let urgent = WalkieEvent::HuntWarningNoPlayerEvasion;
+
+        assert!(wp.set(low.clone(), 100.0));
+        assert_eq!(wp.event, Some(low.clone()));
+        assert!(wp.played_events.contains_key(&low));
+
+        // Non-urgent event while playing must be rejected without mutating active event.
+        assert!(!wp.set(WalkieEvent::PlayerStuckAtStart, 101.0));
+        assert_eq!(wp.event, Some(low.clone()));
+
+        // Client propose must also allow urgent override while low-priority event is active.
+        assert!(wp.set_client_propose(urgent.clone(), 101.0));
+
+        // Urgent event preempts immediately, reverts interrupted event's stats, and sets urgent_pending.
+        assert!(wp.set(urgent.clone(), 101.0));
+        assert_eq!(wp.event, Some(urgent));
+        assert!(wp.urgent_pending);
+        assert!(!wp.played_events.contains_key(&low));
+    }
 }

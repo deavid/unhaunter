@@ -23,8 +23,10 @@ pub(crate) fn update_walkie_stats(
             .walkie_event_stats
             .entry(event_id.clone())
             .or_default();
-        if now - stats.last_played_at_time < 5.0 {
-            // If the event was played recently, do not update the stats
+        let elapsed = now - stats.last_played_at_time;
+        if (0.0..5.0).contains(&elapsed) {
+            // If the event was played recently (and the clock didn't move backwards
+            // across an incomplete session), do not update the stats.
             return;
         }
         // Update stats

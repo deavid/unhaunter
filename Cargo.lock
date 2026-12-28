@@ -9584,8 +9584,13 @@ name = "unwalkie-logic"
 version = "0.4.0-dev"
 dependencies = [
  "bevy",
+ "bevy_platform",
  "bevy_replicon",
+ "unghost-core",
+ "uninvestigation-core",
+ "unmission-core",
  "unreplicon-core",
+ "unspatial-core",
  "unwalkie-core",
 ]
 
@@ -9597,6 +9602,7 @@ dependencies = [
  "bevy-persistent",
  "bevy_platform",
  "bevy_replicon",
+ "bevy_seedling",
  "enum-iterator",
  "rand 0.10.1",
  "unaudiospatial-core",
@@ -9605,6 +9611,7 @@ dependencies = [
  "uncommon-app-core",
  "uncommon-states-core",
  "undifficulty-core",
+ "unfog-core",
  "ungear-core",
  "ungearitems-core",
  "unghost-core",
@@ -9619,6 +9626,7 @@ dependencies = [
  "unprofile-core",
  "unrender-std",
  "unreplicon-core",
+ "unsettings-core",
  "unspatial-core",
  "untruck-core",
  "unvitals-core",

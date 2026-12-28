@@ -271,8 +271,15 @@ impl WalkieEvent {
     /// This function returns hint text to display to the player for various events.
     /// These hints are displayed alongside the walkie-talkie voice to help guide the player
     /// on what controls or actions they should take.
-    pub fn get_on_screen_actionable_hint_text(&self) -> &'static str {
-        match &self {
+    pub fn get_on_screen_actionable_hint_text(&self) -> std::borrow::Cow<'static, str> {
+        use std::borrow::Cow;
+        if let WalkieEvent::IncorrectRepellentHint(evidence) = self {
+            return Cow::Owned(format!(
+                "Journal Updated: {} has been ruled out as a possibility.",
+                evidence.name()
+            ));
+        }
+        Cow::Borrowed(match &self {
             // --- Base1 ---
             WalkieEvent::GearInVan => "Return to van; check Loadout tab for gear.",
             WalkieEvent::GhostNearHunt => {
@@ -302,7 +309,9 @@ impl WalkieEvent {
                 }
             },
             WalkieEvent::GearExplanation(gear_kind) => match gear_kind {
-                GearKind::Flashlight => "Flashlight: [TAB] to toggle modes. High-beam overheats.",
+                GearKind::Flashlight => {
+                    "Flashlight: [R], Right-Click, or its belt key to toggle modes. High-beam overheats."
+                }
                 GearKind::Thermometer => "Thermometer: Detects Freezing Temps (<0°C).",
                 GearKind::EMFMeter => "EMF Meter: Reads energy. \"EMF5\" is key evidence.",
                 GearKind::UVTorch => "UV Torch: Makes some ghosts turn green.",
@@ -311,7 +320,7 @@ impl WalkieEvent {
                 }
                 GearKind::Recorder => "Digital Recorder: Record for EVPs (ghost voices).",
                 GearKind::GeigerCounter => "Geiger Counter: Finds High Radiation (>500cpm).",
-                GearKind::SpiritBox => "Spirit Box: Some ghosts talk throught it.",
+                GearKind::SpiritBox => "Spirit Box: Some ghosts talk through it.",
                 GearKind::RedTorch => "Red Torch: Some ghosts glow orange under it.",
                 GearKind::Salt => "Salt: Place to track the ghost (UV might be needed).",
                 GearKind::QuartzStone => "Quartz Stone: Hold for protection. Cracks/shatters.",
@@ -335,7 +344,7 @@ impl WalkieEvent {
 
             // --- Environmental Awareness ---
             WalkieEvent::DarkRoomNoLightUsed => {
-                "Dark! Use Flashlight [Tab] or find a room light switch [E]."
+                "Dark! Equip and toggle Flashlight ([1]–[4] / [R]) or find a room light switch [E]."
             }
             WalkieEvent::BreachShowcase => {
                 "The shimmering distortion is the Ghost Breach, its entry point."
@@ -349,7 +358,9 @@ impl WalkieEvent {
             WalkieEvent::ThermometerNonFreezingFixation => {
                 "Journal Check: Cold is good, but <0°C is \'Freezing Temps\' evidence."
             }
-            WalkieEvent::GearSelectedNotActivated => "Activate gear in your right hand with [R].",
+            WalkieEvent::GearSelectedNotActivated => {
+                "Activate equipped gear with [R], Right-Click, or tapping its belt key."
+            }
 
             // --- Player Wellbeing ---
             WalkieEvent::LowHealthGeneralWarning => "Health low! Return to the van to recover.",
@@ -360,7 +371,7 @@ impl WalkieEvent {
                 "Sanity dropping in darkness! Find light or return to truck."
             }
             WalkieEvent::SanityDroppedBelowThresholdGhost => {
-                "Sanity dropping near ghost! Increase distance or use Quartz."
+                "Sanity dropping near ghost! Increase distance or return to the truck."
             }
 
             // --- Consumables and Defense ---
@@ -386,7 +397,7 @@ impl WalkieEvent {
 
             // --- Repellent and Expulsion Events ---
             WalkieEvent::GhostExpelledPlayerLingers => {
-                "Ghost gone! Return to van and select \'End Mission\'.."
+                "Ghost gone! Return to van and select 'End Mission'."
             }
             WalkieEvent::HasRepellentEntersLocation => {
                 "Repellent equipped! Use [R] to open the bottle and ensure to be close to the ghost."
@@ -406,13 +417,13 @@ impl WalkieEvent {
 
             // --- Basic Gear Usage (continued) & Journal Logic ---
             WalkieEvent::DidNotSwitchStartingGearInHotspot => {
-                "Current tool ineffective here. Try your other starting tool with [Q]."
+                "Current tool ineffective here. Try another tool with [1]–[4], [Q], or scroll wheel."
             }
             WalkieEvent::DidNotCycleToOtherGear => {
-                "Stuck on one tool? Press [Q] to cycle to other gear."
+                "Stuck on one tool? Press [1]–[4], [Q], or scroll wheel to switch gear."
             }
             WalkieEvent::JournalPointsToOneGhostNoCraft => {
-                "Journal identified ghost! Go to truck and \'Craft Repellent\'.."
+                "Journal identified ghost! Go to truck and 'Craft Repellent'."
             }
             WalkieEvent::EMFNonEMF5Fixation => {
                 "Journal Check: EMF activity noted, but EMF Level 5 is the specific evidence."
@@ -458,7 +469,7 @@ impl WalkieEvent {
                 "Evidence found! Log it in the Journal in the truck."
             }
             WalkieEvent::InTruckWithEvidenceNoJournal => {
-                "New evidence collected. Go to the truck and update your findings."
+                "New evidence collected. Open the Journal tab here in the truck to log your findings."
             }
             WalkieEvent::HuntWarningNoPlayerEvasion => {
                 "Hunt starting! Hide or run! Press and Hold [E] near big furniture to hide."
@@ -469,21 +480,8 @@ impl WalkieEvent {
             WalkieEvent::PlayerLeavesTruckWithoutChangingLoadout => {
                 "Remember to check the Loadout tab in the truck to equip different gear."
             }
-            WalkieEvent::IncorrectRepellentHint(evidence) => {
-                // This will be dynamically formatted by the caller or a helper.
-                // For now, return a generic placeholder or a format string.
-                // The actual formatting will happen in the trigger system or WalkiePlay.
-                // However, the plan asks for the formatted string here.
-                // Let's assume a helper function `format_evidence_name` exists for now.
-                Box::leak(
-                    format!(
-                        "Journal Updated: {} has been ruled out as a possibility.",
-                        evidence.name()
-                    )
-                    .into_boxed_str(),
-                )
-            }
-        }
+            WalkieEvent::IncorrectRepellentHint(_) => unreachable!("handled above as Cow::Owned"),
+        })
     }
 
     /// Maps an Evidence enum to the corresponding IncorrectRepellentHintConcept variant
