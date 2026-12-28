@@ -6,7 +6,7 @@ use tokio_util::codec::{Framed, LinesCodec};
 use tracing::{error, info, warn};
 use unhub_client::protocol::ProcManMessage;
 
-pub async fn run_hub_comm(manager: Arc<ServerManager>) -> anyhow::Result<()> {
+pub(crate) async fn run_hub_comm(manager: Arc<ServerManager>) -> anyhow::Result<()> {
     let hub_addr = manager.config.hub_addr.clone();
 
     loop {
@@ -42,14 +42,11 @@ async fn handle_hub_connection(
                 rooms_summary.push(unhub_client::protocol::RoomSummary {
                     code: code.clone(),
                     port: s.port,
-                    game_version: unhub_client::GAME_VERSION.to_string(),
+                    game_version: s.game_version.clone(),
                     secret: secret.clone(),
                     state: s.state,
                     player_count: s.player_count,
-                    metadata: unhub_client::protocol::RoomMetadata {
-                        map: "".into(),
-                        difficulty: "".into(),
-                    },
+                    metadata: s.metadata.clone(),
                     server_id: manager.config.installation_id,
                     cert_hash: s.cert_hash.clone(),
                 });
@@ -91,7 +88,13 @@ async fn handle_hub_connection(
         _ => return Err(anyhow::anyhow!("Connection closed during handshake")),
     }
 
-    let mut heartbeat_interval = tokio::time::interval(std::time::Duration::from_secs(60));
+    let heartbeat_secs = std::env::var("UNPROCMAN_HEARTBEAT_SECS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(60)
+        .max(1);
+    let mut heartbeat_interval =
+        tokio::time::interval(std::time::Duration::from_secs(heartbeat_secs));
     loop {
         tokio::select! {
             Some(msg) = rx.recv() => {
@@ -107,11 +110,11 @@ async fn handle_hub_connection(
                         rooms.push(unhub_client::protocol::RoomSummary {
                             code: code.clone(),
                             port: s.port,
-                            game_version: unhub_client::GAME_VERSION.to_string(),
+                            game_version: s.game_version.clone(),
                             secret: secret.clone(),
                             state: s.state,
                             player_count: s.player_count,
-                            metadata: unhub_client::protocol::RoomMetadata { map: "".into(), difficulty: "".into() },
+                            metadata: s.metadata.clone(),
                             server_id: manager.config.installation_id,
                             cert_hash: s.cert_hash.clone(),
                         });

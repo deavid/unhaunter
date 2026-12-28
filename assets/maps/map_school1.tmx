@@ -1,8 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <map version="1.10" tiledversion="1.11.1" class="UnhaunterMap1" orientation="isometric" renderorder="right-down" width="128" height="128" tilewidth="24" tileheight="12" infinite="0" nextlayerid="12" nextobjectid="1">
  <properties>
+  <property name="campaign_order" value="50D"/>
   <property name="display_name" value="99 Unicorn Way University"/>
+  <property name="flavor_text" value="A sprawling university campus building where janitors refuse to work the night shift after strange echoing disturbances."/>
+  <property name="location_address" value="99 Unicorn Way"/>
+  <property name="location_name" value="Unicorn Way University"/>
+  <property name="map_preview_image" value="maps/previews/map_school1.png"/>
   <property name="min_player_level" type="int" value="10"/>
+  <property name="mission_reward_base" type="int" value="1500"/>
+  <property name="required_deposit" type="int" value="0"/>
+  <property name="usable_area_m2" type="int" value="2475"/>
  </properties>
  <tileset firstgid="1" source="unhaunter_spritesheetA_3x3x3.tsx"/>
  <tileset firstgid="265" source="unhaunter_spritesheetA_6x6x10.tsx"/>

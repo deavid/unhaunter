@@ -30,6 +30,13 @@ unghost-core = { workspace = true }
 uninvestigation-core = { workspace = true }
 unmapload-core = { workspace = true }
 unaudiospatial-core = { workspace = true }
+unboard-core = { workspace = true }
+unbehavior-core = { workspace = true }
+unspatial-core = { workspace = true }
+unfog-core = { workspace = true }
+unthermal-core = { workspace = true }
+unsoundfield-core = { workspace = true }
+uninteraction-core = { workspace = true }
 
 bevy = { workspace = true }
 bevy_asset_loader = { workspace = true }

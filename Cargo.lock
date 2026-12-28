@@ -7909,9 +7909,55 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "214ca0b2191785cbc06209b9ca1861e048e39b5ba33574b3cedd58363d5bb5f6"
 
 [[package]]
+name = "unagent-core"
+version = "0.4.0-dev"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "unagent-plugin"
+version = "0.4.0-dev"
+dependencies = [
+ "axum",
+ "bevy",
+ "bevy_seedling",
+ "crossbeam-channel",
+ "image",
+ "serde",
+ "serde_json",
+ "tokio",
+ "unagent-core",
+ "unaudiospatial-core",
+ "unbehavior-core",
+ "unboard-core",
+ "uncommon-states-core",
+ "undifficulty-core",
+ "unfog-core",
+ "ungear-core",
+ "ungearitems-core",
+ "unghost-core",
+ "uninput-core",
+ "uninteraction-core",
+ "uninvestigation-core",
+ "unlight-core",
+ "unmenu-core",
+ "unmission-core",
+ "unnavigation-core",
+ "unplayer-core",
+ "unreplicon-core",
+ "unspatial-core",
+ "unsquadradio-core",
+ "untruck-core",
+ "unvitals-core",
+ "unwalkie-core",
+]
+
+[[package]]
 name = "unassetidx-updater"
 version = "0.1.0"
 dependencies = [
+ "uncommon-app-core",
  "walkdir",
 ]
 
@@ -7931,9 +7977,12 @@ dependencies = [
  "bevy_seedling",
  "ndarray",
  "unaudiobg-core",
+ "unaudiospatial-core",
  "unboard-core",
  "uncommon-states-core",
+ "unmission-core",
  "unplayer-core",
+ "unreplicon-core",
  "unsettings-core",
  "unspatial-core",
  "unvitals-core",
@@ -7960,6 +8009,7 @@ dependencies = [
  "unaudiospatial-core",
  "uncommon-states-core",
  "unmetrics-core",
+ "unreplicon-core",
  "unsettings-core",
  "unspatial-core",
 ]
@@ -8023,9 +8073,9 @@ dependencies = [
  "uncommon-states-core",
  "undifficulty-core",
  "unmaphub-core",
- "unmapload-core",
  "unmenu-core",
  "unprofile-core",
+ "unreplicon-core",
  "untmxmap-core",
 ]
 
@@ -8149,7 +8199,9 @@ dependencies = [
  "uninput-core",
  "unmission-core",
  "unplayer-core",
+ "unrender-std",
  "unsettings-core",
+ "unspatial-core",
  "unvitals-core",
  "unwalkie-core",
 ]
@@ -8204,15 +8256,16 @@ version = "0.4.0-dev"
 dependencies = [
  "bevy",
  "bevy-persistent",
+ "bevy_asset_loader",
  "bevy_platform",
  "ndarray",
  "rand 0.10.1",
+ "unaudiospatial-core",
  "unbehavior-core",
  "unboard-core",
  "uncommon-app-core",
  "uncommon-states-core",
  "unfog-core",
- "unghost-core",
  "unlight-core",
  "unmetrics-core",
  "unmission-core",
@@ -8220,7 +8273,9 @@ dependencies = [
  "unplayer-core",
  "unrender-std",
  "unsettings-core",
+ "unsoundfield-core",
  "unspatial-core",
+ "unthermal-core",
 ]
 
 [[package]]
@@ -8253,6 +8308,7 @@ dependencies = [
  "bevy",
  "bevy_asset_loader",
  "bevy_replicon",
+ "ndarray",
  "unbehavior-core",
  "unboard-core",
  "uncommon-app-core",
@@ -8260,6 +8316,7 @@ dependencies = [
  "undifficulty-core",
  "ungear-core",
  "ungearitems-core",
+ "uninteraction-core",
  "unlight-core",
  "unmetrics-core",
  "unmission-core",
@@ -8307,12 +8364,14 @@ dependencies = [
  "uninvestigation-core",
  "unlight-core",
  "unmetrics-core",
+ "unplayer-core",
  "unprofile-core",
  "unrender-std",
  "unreplicon-core",
  "unsoundfield-core",
  "unspatial-core",
  "unthermal-core",
+ "untruck-core",
 ]
 
 [[package]]
@@ -8346,6 +8405,8 @@ dependencies = [
  "uncommon-app-core",
  "uncommon-states-core",
  "undifficulty-core",
+ "unfog-core",
+ "ungear-core",
  "ungearitems-core",
  "unghost-core",
  "uninteraction-core",
@@ -8381,6 +8442,7 @@ dependencies = [
  "unmetrics-core",
  "unmission-core",
  "unnoise-core",
+ "unplayer-core",
  "unrender-std",
  "unreplicon-core",
  "unsettings-core",
@@ -8394,19 +8456,26 @@ name = "unhaunter"
 version = "0.4.0-dev"
 dependencies = [
  "bevy",
+ "bevy-persistent",
  "bevy_replicon",
  "bevy_seedling",
  "clap",
  "getrandom 0.2.17",
  "getrandom 0.3.4",
  "getrandom 0.4.2",
+ "image",
  "serde_json",
+ "unagent-core",
+ "unagent-plugin",
  "unassetidx-updater",
  "unaudiobg-plugin",
  "unaudiospatial-plugin",
+ "unbehavior-core",
+ "unboard-core",
  "unboard-plugin",
  "uncampaign-plugin",
  "uncareer-plugin",
+ "unclassic-mode-core",
  "unclassic-mode-gameplay-plugin",
  "unclassic-mode-orchestrator-plugin",
  "unclassic-mode-render-plugin",
@@ -8415,17 +8484,22 @@ dependencies = [
  "uncommon-states-core",
  "undifficulty-core",
  "undifficulty-plugin",
+ "unfog-core",
  "unfog-plugin",
  "unfps-plugin",
+ "ungear-core",
  "ungear-plugin",
  "ungearitems-plugin",
+ "unghost-core",
  "unghost-logic",
  "unghost-presentation",
  "unhaunter-gearitems-logic",
  "unhub-plugin",
  "uninput-plugin",
+ "uninteraction-core",
  "uninteraction-plugin",
  "uninventory-plugin",
+ "unlight-core",
  "unlight-plugin",
  "unlight-presentation",
  "unlobby-plugin",
@@ -8433,6 +8507,7 @@ dependencies = [
  "unmainmenu-plugin",
  "unmanual-plugin",
  "unmaphub-plugin",
+ "unmapload-core",
  "unmapload-plugin",
  "unmenu-plugin",
  "unmenusettings-plugin",
@@ -8443,22 +8518,31 @@ dependencies = [
  "unnpc-plugin",
  "unpause-plugin",
  "unpicking-plugin",
+ "unplayer-core",
  "unplayer-plugin",
  "unprofile-plugin",
  "unrender-plugin",
+ "unrender-std",
+ "unreplicon-core",
  "unreplicon-plugin",
  "unreplicon-transport",
+ "unsettings-core",
  "unsettings-plugin",
  "unsoundfield-plugin",
+ "unspatial-core",
  "unspatial-plugin",
+ "unsquadradio-plugin",
  "unsummary-plugin",
  "unthermal-plugin",
+ "untmxmap-core",
  "untmxmap-plugin",
  "untruck-plugin",
  "untruckui-plugin",
  "unvitals-plugin",
+ "unwalkie-core",
  "unwalkie-logic",
  "unwalkie-plugin",
+ "unworldaudio-plugin",
  "wasm-bindgen",
 ]
 
@@ -8469,6 +8553,7 @@ dependencies = [
  "bevy",
  "bevy_replicon",
  "enum-iterator",
+ "ndarray",
  "rand 0.10.1",
  "unboard-core",
  "uncommon-app-core",
@@ -8480,6 +8565,7 @@ dependencies = [
  "unghost-core",
  "uninteraction-core",
  "unmetrics-core",
+ "unmission-core",
  "unreplicon-core",
  "unspatial-core",
 ]
@@ -8527,6 +8613,7 @@ name = "unhub-plugin"
 version = "0.4.0-dev"
 dependencies = [
  "bevy",
+ "bevy_renet2",
  "bevy_replicon",
  "crossbeam-channel",
  "rand 0.10.1",
@@ -8600,6 +8687,7 @@ dependencies = [
  "bevy-persistent",
  "unclassic-mode-core",
  "uncommon-states-core",
+ "ungear-core",
  "uninput-core",
  "unmission-core",
  "unnavigation-core",
@@ -8624,10 +8712,12 @@ version = "0.4.0-dev"
 dependencies = [
  "bevy",
  "bevy_replicon",
+ "ndarray",
  "unaudiospatial-core",
  "unbehavior-core",
  "unboard-core",
  "uncommon-states-core",
+ "unfog-core",
  "uninteraction-core",
  "unmapload-core",
  "unmission-core",
@@ -8646,7 +8736,9 @@ dependencies = [
  "unboard-core",
  "uncommon-states-core",
  "ungear-core",
+ "ungearitems-core",
  "uninput-core",
+ "uninteraction-core",
  "unlocomotion-core",
  "unplayer-core",
  "unrender-std",
@@ -8785,13 +8877,17 @@ version = "0.4.0-dev"
 dependencies = [
  "bevy",
  "bevy_replicon",
+ "rand 0.10.1",
+ "unaudiospatial-core",
  "unbehavior-core",
+ "unboard-core",
  "uncommon-states-core",
  "undifficulty-core",
  "ungear-core",
  "uninput-core",
  "uninteraction-core",
  "unlocomotion-core",
+ "unmission-core",
  "unnavigation-core",
  "unnpc-core",
  "unplayer-core",
@@ -9037,10 +9133,12 @@ dependencies = [
  "bevy_asset_loader",
  "uncommon-app-core",
  "uncommon-states-core",
+ "ungear-core",
  "uninput-core",
  "unmission-core",
  "unrender-std",
  "unreplicon-core",
+ "unsquadradio-core",
 ]
 
 [[package]]
@@ -9085,6 +9183,7 @@ dependencies = [
  "unboard-core",
  "uncommon-states-core",
  "ungear-core",
+ "ungearitems-core",
  "uninput-core",
  "uninteraction-core",
  "unlocomotion-core",
@@ -9095,6 +9194,21 @@ dependencies = [
  "unreplicon-core",
  "unspatial-core",
  "untruck-core",
+]
+
+[[package]]
+name = "unplaytest"
+version = "0.4.0-dev"
+dependencies = [
+ "anyhow",
+ "clap",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "unagent-core",
+ "unhub-client",
+ "uuid",
 ]
 
 [[package]]
@@ -9218,10 +9332,12 @@ dependencies = [
  "renet2_netcode",
  "serde_json",
  "tokio",
+ "uncommon-states-core",
  "unhub-client",
  "unprofile-core",
  "unreplicon-core",
  "url",
+ "web-time",
 ]
 
 [[package]]
@@ -9292,6 +9408,33 @@ dependencies = [
  "unmetrics-core",
  "unrender-std",
  "unspatial-core",
+]
+
+[[package]]
+name = "unsquadradio-core"
+version = "0.4.0-dev"
+dependencies = [
+ "bevy",
+ "serde",
+ "uuid",
+]
+
+[[package]]
+name = "unsquadradio-plugin"
+version = "0.4.0-dev"
+dependencies = [
+ "bevy",
+ "bevy_replicon",
+ "unaudiospatial-core",
+ "unboard-core",
+ "uncommon-app-core",
+ "uncommon-states-core",
+ "uninput-core",
+ "unplayer-core",
+ "unreplicon-core",
+ "unspatial-core",
+ "unsquadradio-core",
+ "untruck-core",
 ]
 
 [[package]]
@@ -9382,6 +9525,7 @@ dependencies = [
  "bevy",
  "bevy_asset_loader",
  "serde",
+ "ungear-core",
  "uninvestigation-core",
  "unspatial-core",
 ]
@@ -9398,7 +9542,6 @@ dependencies = [
  "uncommon-states-core",
  "undifficulty-core",
  "ungear-core",
- "ungearitems-core",
  "uninput-core",
  "uninvestigation-core",
  "unmapload-core",
@@ -9418,14 +9561,18 @@ dependencies = [
  "bevy_asset_loader",
  "bevy_platform",
  "unaudiospatial-core",
+ "unbehavior-core",
+ "unboard-core",
  "unclassic-mode-core",
  "uncommon-app-core",
  "uncommon-states-core",
  "undifficulty-core",
+ "unfog-core",
  "ungear-core",
  "ungearitems-core",
  "unghost-core",
  "uninput-core",
+ "uninteraction-core",
  "uninvestigation-core",
  "unmapload-core",
  "unmission-core",
@@ -9433,6 +9580,9 @@ dependencies = [
  "unprofile-core",
  "unrender-std",
  "unreplicon-core",
+ "unsoundfield-core",
+ "unspatial-core",
+ "unthermal-core",
  "untruck-core",
  "unvitals-core",
  "unwalkie-core",
@@ -9497,8 +9647,13 @@ name = "unwalkie-logic"
 version = "0.4.0-dev"
 dependencies = [
  "bevy",
+ "bevy_platform",
  "bevy_replicon",
+ "unghost-core",
+ "uninvestigation-core",
+ "unmission-core",
  "unreplicon-core",
+ "unspatial-core",
  "unwalkie-core",
 ]
 
@@ -9510,6 +9665,7 @@ dependencies = [
  "bevy-persistent",
  "bevy_platform",
  "bevy_replicon",
+ "bevy_seedling",
  "enum-iterator",
  "rand 0.10.1",
  "unaudiospatial-core",
@@ -9518,6 +9674,7 @@ dependencies = [
  "uncommon-app-core",
  "uncommon-states-core",
  "undifficulty-core",
+ "unfog-core",
  "ungear-core",
  "ungearitems-core",
  "unghost-core",
@@ -9532,6 +9689,7 @@ dependencies = [
  "unprofile-core",
  "unrender-std",
  "unreplicon-core",
+ "unsettings-core",
  "unspatial-core",
  "untruck-core",
  "unvitals-core",
@@ -9543,6 +9701,26 @@ name = "unwalkie-types"
 version = "0.4.0-dev"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "unworldaudio-plugin"
+version = "0.4.0-dev"
+dependencies = [
+ "bevy",
+ "bevy-persistent",
+ "bevy_seedling",
+ "rand 0.10.1",
+ "unaudiospatial-core",
+ "unbehavior-core",
+ "unboard-core",
+ "uncommon-states-core",
+ "unmission-core",
+ "unplayer-core",
+ "unreplicon-core",
+ "unsettings-core",
+ "unspatial-core",
+ "unthermal-core",
 ]
 
 [[package]]

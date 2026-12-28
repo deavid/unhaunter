@@ -33,8 +33,23 @@ struct Args {
     #[clap(long, action)]
     mute: bool,
 
+    #[clap(long, action)]
+    low_graphics: bool,
+
     #[clap(long)]
     hub_url: Option<String>,
+
+    #[clap(long)]
+    agent_port: Option<u16>,
+
+    #[clap(long, action)]
+    agent_audio_capture: bool,
+
+    #[clap(long, action)]
+    headless_client: bool,
+
+    #[clap(long)]
+    render_preview: Option<String>,
 }
 
 fn main() {
@@ -59,7 +74,7 @@ fn main() {
             ticket: None,
         }
     } else {
-        unhaunter::app_args::CliNetMode::Offline
+        unhaunter::app_args::CliNetMode::Solo
     };
 
     if let Some(diff_str) = args
@@ -74,14 +89,26 @@ fn main() {
     }
     // ------------------
 
+    if args.render_preview.is_some() && args.map.is_none() {
+        eprintln!("ERROR: --render-preview requires --map <MAP_PATH>");
+        std::process::exit(1);
+    }
+
     unhaunter::wasm::app_run(AppArgs {
         verbose: args.verbose,
         mute: args.mute,
+        low_graphics: args.low_graphics,
         include_draft_maps: args.draft_maps,
         net_mode,
         installation_id_file: args.installation_id_file,
         dedicated: false,
+        embedded: false,
         procman_channel: None,
         hub_url: args.hub_url,
+        agent_port: args.agent_port,
+        agent_audio_capture: args.agent_audio_capture,
+        headless_client: args.headless_client,
+        map_path: args.map,
+        render_preview: args.render_preview,
     });
 }

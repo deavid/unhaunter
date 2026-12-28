@@ -22,7 +22,6 @@ use unlight_core::components::LightEmitter;
 use unlight_core::types::light_type::LightType;
 use unreplicon_core::noop::{noop_remove, noop_write};
 use unreplicon_core::ownership::LocallyOwned;
-use unreplicon_core::resources::AuthorityRole;
 
 use crate::components::compass::Compass;
 use crate::components::emfmeter::EMFMeter;
@@ -38,7 +37,7 @@ use crate::components::thermalimager::ThermalImager;
 use crate::components::uvtorch::{UVTorch, UVTorchSkin};
 use crate::components::videocam::Videocam;
 
-pub(crate) fn register_all(app: &mut App) {
+pub(crate) fn register_all_gear(app: &mut App, dedicated: bool) {
     app.replicate::<Flashlight>();
     app.replicate::<UVTorch>();
     app.replicate::<RedTorch>();
@@ -56,8 +55,12 @@ pub(crate) fn register_all(app: &mut App) {
     app.set_marker_fns::<LocallyOwned, SageBundleData>(noop_write::<SageBundleData>, noop_remove);
     app.set_marker_fns::<LocallyOwned, QuartzStoneData>(noop_write::<QuartzStoneData>, noop_remove);
 
-    let is_authority = app.world().get_resource::<AuthorityRole>().is_some();
     let mut registry = app.world_mut().resource_mut::<GearSpawnerRegistry>();
+    register_gear_builders(&mut registry, dedicated);
+}
+
+fn register_gear_builders(registry: &mut GearSpawnerRegistry, dedicated: bool) {
+    let skip_client_skins = dedicated;
 
     registry.register(
         GearKind::Flashlight,
@@ -92,7 +95,7 @@ pub(crate) fn register_all(app: &mut App) {
             cmd.insert(InteractableByGhost);
             cmd.insert(Collision);
             cmd.insert_if_new(Flashlight::default());
-            if !is_authority {
+            if !skip_client_skins {
                 cmd.insert(FlashlightSkin::default());
             }
         },
@@ -127,7 +130,7 @@ pub(crate) fn register_all(app: &mut App) {
             cmd.insert(EquipmentPosition::Stowed);
             cmd.insert(InteractableByGhost);
             cmd.insert(Collision);
-            if !is_authority {
+            if !skip_client_skins {
                 cmd.insert(Thermometer::default());
             }
         },
@@ -162,7 +165,7 @@ pub(crate) fn register_all(app: &mut App) {
             cmd.insert(EquipmentPosition::Stowed);
             cmd.insert(InteractableByGhost);
             cmd.insert(Collision);
-            if !is_authority {
+            if !skip_client_skins {
                 cmd.insert(EMFMeter::default());
             }
         },
@@ -202,7 +205,7 @@ pub(crate) fn register_all(app: &mut App) {
             cmd.insert(EquipmentPosition::Stowed);
             cmd.insert(InteractableByGhost);
             cmd.insert(Collision);
-            if !is_authority {
+            if !skip_client_skins {
                 cmd.insert(Recorder::default());
             }
         },
@@ -237,7 +240,7 @@ pub(crate) fn register_all(app: &mut App) {
             cmd.insert(EquipmentPosition::Stowed);
             cmd.insert(InteractableByGhost);
             cmd.insert(Collision);
-            if !is_authority {
+            if !skip_client_skins {
                 cmd.insert(GeigerCounter::default());
             }
         },
@@ -260,7 +263,7 @@ pub(crate) fn register_all(app: &mut App) {
             });
             cmd.insert(PerceivedClarity::default());
             cmd.insert(LightEmitter {
-                power: 10.0,
+                power: 20.0,
                 color: Color::srgb(0.60, 0.25, 1.00),
                 light_type: LightType::UltraViolet,
             });
@@ -278,7 +281,7 @@ pub(crate) fn register_all(app: &mut App) {
             cmd.insert(InteractableByGhost);
             cmd.insert(Collision);
             cmd.insert_if_new(UVTorch::default());
-            if !is_authority {
+            if !skip_client_skins {
                 cmd.insert(UVTorchSkin::default());
             }
         },
@@ -291,7 +294,7 @@ pub(crate) fn register_all(app: &mut App) {
             description: "Detects charged particles in the air. Ghost leave a trace as they move and this tool may help following the ghost.".into(),
             sprite_idx: GearSpriteID::IonMeterOff.to_visual_key(),
         },
-        |cmd| {
+        move |cmd| {
             cmd.insert(ItemName::new("Ion Meter"));
             cmd.insert(ItemDescription::new("Detects charged particles in the air. Ghost leave a trace as they move and this tool may help following the ghost."));
             cmd.insert(GearSprite(GearSpriteID::IonMeterOff.to_visual_key()));
@@ -309,7 +312,9 @@ pub(crate) fn register_all(app: &mut App) {
             cmd.insert(EquipmentPosition::Stowed);
             cmd.insert(InteractableByGhost);
             cmd.insert(Collision);
-            cmd.insert(IonMeter::default());
+            if !skip_client_skins {
+                cmd.insert(IonMeter::default());
+            }
         },
     );
 
@@ -342,7 +347,7 @@ pub(crate) fn register_all(app: &mut App) {
             cmd.insert(EquipmentPosition::Stowed);
             cmd.insert(InteractableByGhost);
             cmd.insert(Collision);
-            if !is_authority {
+            if !skip_client_skins {
                 cmd.insert(SpiritBox::default());
             }
         },
@@ -373,7 +378,7 @@ pub(crate) fn register_all(app: &mut App) {
             cmd.insert(EquipmentPosition::Stowed);
             cmd.insert(InteractableByGhost);
             cmd.insert(Collision);
-            if !is_authority {
+            if !skip_client_skins {
                 cmd.insert(ThermalImager::default());
             }
         },
@@ -395,7 +400,7 @@ pub(crate) fn register_all(app: &mut App) {
                 evidence: Evidence::RLPresence,
             });
             cmd.insert(LightEmitter {
-                power: 4.0,
+                power: 8.0,
                 color: Color::srgb(1.0, 0.20, 0.07),
                 light_type: LightType::Red,
             });
@@ -413,7 +418,7 @@ pub(crate) fn register_all(app: &mut App) {
             cmd.insert(InteractableByGhost);
             cmd.insert(Collision);
             cmd.insert_if_new(RedTorch::default());
-            if !is_authority {
+            if !skip_client_skins {
                 cmd.insert(RedTorchSkin::default());
             }
         },
@@ -426,7 +431,7 @@ pub(crate) fn register_all(app: &mut App) {
             description: "Takes photos, hopefully of something paranormal.".into(),
             sprite_idx: GearSpriteID::Photocam.to_visual_key(),
         },
-        |cmd| {
+        move |cmd| {
             cmd.insert(ItemName::new("Photo Camera"));
             cmd.insert(ItemDescription::new(
                 "Takes photos, hopefully of something paranormal.",
@@ -446,7 +451,9 @@ pub(crate) fn register_all(app: &mut App) {
             cmd.insert(EquipmentPosition::Stowed);
             cmd.insert(InteractableByGhost);
             cmd.insert(Collision);
-            cmd.insert(Photocam::default());
+            if !skip_client_skins {
+                cmd.insert(Photocam::default());
+            }
         },
     );
 
@@ -457,7 +464,7 @@ pub(crate) fn register_all(app: &mut App) {
             description: "Measures the Earth's magnetic field, and sometimes the ghost.".into(),
             sprite_idx: GearSpriteID::Compass.to_visual_key(),
         },
-        |cmd| {
+        move |cmd| {
             cmd.insert(ItemName::new("Compass"));
             cmd.insert(ItemDescription::new(
                 "Measures the Earth's magnetic field, and sometimes the ghost.",
@@ -469,7 +476,9 @@ pub(crate) fn register_all(app: &mut App) {
             cmd.insert(EquipmentPosition::Stowed);
             cmd.insert(InteractableByGhost);
             cmd.insert(Collision);
-            cmd.insert(Compass::default());
+            if !skip_client_skins {
+                cmd.insert(Compass::default());
+            }
         },
     );
 
@@ -502,7 +511,7 @@ pub(crate) fn register_all(app: &mut App) {
             cmd.insert(EquipmentPosition::Stowed);
             cmd.insert(InteractableByGhost);
             cmd.insert(Collision);
-            if !is_authority {
+            if !skip_client_skins {
                 cmd.insert(EStaticMeter::default());
             }
         },
@@ -542,7 +551,7 @@ pub(crate) fn register_all(app: &mut App) {
             cmd.insert(EquipmentPosition::Stowed);
             cmd.insert(InteractableByGhost);
             cmd.insert(Collision);
-            if !is_authority {
+            if !skip_client_skins {
                 cmd.insert(Videocam::default());
             }
         },
@@ -573,7 +582,7 @@ pub(crate) fn register_all(app: &mut App) {
             cmd.insert(EquipmentPosition::Stowed);
             cmd.insert(InteractableByGhost);
             cmd.insert(Collision);
-            if !is_authority {
+            if !skip_client_skins {
                 cmd.insert(MotionSensor::default());
             }
         },
@@ -616,7 +625,7 @@ pub(crate) fn register_all(app: &mut App) {
             cmd.insert(InteractableByGhost);
             cmd.insert(Collision);
             cmd.insert_if_new(QuartzStoneData::default());
-            if !is_authority {
+            if !skip_client_skins {
                 cmd.insert(QuartzStoneSkin::default());
             }
         },
@@ -659,9 +668,105 @@ pub(crate) fn register_all(app: &mut App) {
             cmd.insert(InteractableByGhost);
             cmd.insert(Collision);
             cmd.insert_if_new(SageBundleData::default());
-            if !is_authority {
+            if !skip_client_skins {
                 cmd.insert(SageBundleSkin::new());
             }
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spawn_all_kinds(dedicated: bool) -> (App, Vec<(GearKind, Entity)>) {
+        let mut app = App::new();
+        let mut registry = GearSpawnerRegistry::default();
+        register_gear_builders(&mut registry, dedicated);
+
+        let kinds = [
+            GearKind::Flashlight,
+            GearKind::Thermometer,
+            GearKind::EMFMeter,
+            GearKind::Recorder,
+            GearKind::GeigerCounter,
+            GearKind::UVTorch,
+            GearKind::IonMeter,
+            GearKind::SpiritBox,
+            GearKind::ThermalImager,
+            GearKind::RedTorch,
+            GearKind::Photocam,
+            GearKind::Compass,
+            GearKind::EStaticMeter,
+            GearKind::Videocam,
+            GearKind::MotionSensor,
+            GearKind::QuartzStone,
+            GearKind::SageBundle,
+        ];
+
+        let mut entities = Vec::new();
+        {
+            let mut commands = app.world_mut().commands();
+            for kind in kinds {
+                let entity = registry.spawn(&mut commands, kind);
+                entities.push((kind, entity));
+            }
+        }
+        app.insert_resource(registry);
+        app.update();
+        (app, entities)
+    }
+
+    #[test]
+    fn dedicated_omits_client_skins_and_sensors_while_client_attaches_them() {
+        let (ded_app, ded_entities) = spawn_all_kinds(true);
+        let ded_world = ded_app.world();
+        for (kind, entity) in ded_entities {
+            match kind {
+                GearKind::Flashlight => assert!(ded_world.get::<FlashlightSkin>(entity).is_none()),
+                GearKind::Thermometer => assert!(ded_world.get::<Thermometer>(entity).is_none()),
+                GearKind::EMFMeter => assert!(ded_world.get::<EMFMeter>(entity).is_none()),
+                GearKind::Recorder => assert!(ded_world.get::<Recorder>(entity).is_none()),
+                GearKind::GeigerCounter => assert!(ded_world.get::<GeigerCounter>(entity).is_none()),
+                GearKind::UVTorch => assert!(ded_world.get::<UVTorchSkin>(entity).is_none()),
+                GearKind::IonMeter => assert!(ded_world.get::<IonMeter>(entity).is_none()),
+                GearKind::SpiritBox => assert!(ded_world.get::<SpiritBox>(entity).is_none()),
+                GearKind::ThermalImager => assert!(ded_world.get::<ThermalImager>(entity).is_none()),
+                GearKind::RedTorch => assert!(ded_world.get::<RedTorchSkin>(entity).is_none()),
+                GearKind::Photocam => assert!(ded_world.get::<Photocam>(entity).is_none()),
+                GearKind::Compass => assert!(ded_world.get::<Compass>(entity).is_none()),
+                GearKind::EStaticMeter => assert!(ded_world.get::<EStaticMeter>(entity).is_none()),
+                GearKind::Videocam => assert!(ded_world.get::<Videocam>(entity).is_none()),
+                GearKind::MotionSensor => assert!(ded_world.get::<MotionSensor>(entity).is_none()),
+                GearKind::QuartzStone => assert!(ded_world.get::<QuartzStoneSkin>(entity).is_none()),
+                GearKind::SageBundle => assert!(ded_world.get::<SageBundleSkin>(entity).is_none()),
+                _ => unreachable!(),
+            }
+        }
+
+        let (cli_app, cli_entities) = spawn_all_kinds(false);
+        let cli_world = cli_app.world();
+        for (kind, entity) in cli_entities {
+            match kind {
+                GearKind::Flashlight => assert!(cli_world.get::<FlashlightSkin>(entity).is_some()),
+                GearKind::Thermometer => assert!(cli_world.get::<Thermometer>(entity).is_some()),
+                GearKind::EMFMeter => assert!(cli_world.get::<EMFMeter>(entity).is_some()),
+                GearKind::Recorder => assert!(cli_world.get::<Recorder>(entity).is_some()),
+                GearKind::GeigerCounter => assert!(cli_world.get::<GeigerCounter>(entity).is_some()),
+                GearKind::UVTorch => assert!(cli_world.get::<UVTorchSkin>(entity).is_some()),
+                GearKind::IonMeter => assert!(cli_world.get::<IonMeter>(entity).is_some()),
+                GearKind::SpiritBox => assert!(cli_world.get::<SpiritBox>(entity).is_some()),
+                GearKind::ThermalImager => assert!(cli_world.get::<ThermalImager>(entity).is_some()),
+                GearKind::RedTorch => assert!(cli_world.get::<RedTorchSkin>(entity).is_some()),
+                GearKind::Photocam => assert!(cli_world.get::<Photocam>(entity).is_some()),
+                GearKind::Compass => assert!(cli_world.get::<Compass>(entity).is_some()),
+                GearKind::EStaticMeter => assert!(cli_world.get::<EStaticMeter>(entity).is_some()),
+                GearKind::Videocam => assert!(cli_world.get::<Videocam>(entity).is_some()),
+                GearKind::MotionSensor => assert!(cli_world.get::<MotionSensor>(entity).is_some()),
+                GearKind::QuartzStone => assert!(cli_world.get::<QuartzStoneSkin>(entity).is_some()),
+                GearKind::SageBundle => assert!(cli_world.get::<SageBundleSkin>(entity).is_some()),
+                _ => unreachable!(),
+            }
+        }
+    }
 }

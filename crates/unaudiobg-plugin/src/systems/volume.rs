@@ -4,6 +4,7 @@ use bevy_seedling::prelude::*;
 use ndarray::s;
 use unboard_core::resources::roomdb::RoomTopology;
 use unboard_core::resources::visibility_data::VisibilityData;
+use unmission_core::resources::HauntingClearedState;
 use unplayer_core::components::{MainPlayer, PlayerSpectating};
 use unsettings_core::audio::AudioSettings;
 use unspatial_core::boardposition::BoardPosition;
@@ -13,6 +14,7 @@ use unvitals_core::components::PlayerVitals;
 use unaudiobg_core::components::{GameSound, SoundType};
 use unaudiobg_core::mute::AmbientMuteController;
 use unaudiobg_core::smooth::smooth_volume;
+use unaudiospatial_core::emitter::LocalAudioEmitter;
 
 /// Calculates the ambient sound volumes based on player visibility.
 ///
@@ -83,6 +85,26 @@ fn calculate_ambient_sound_volumes(
     (house_volume, street_volume)
 }
 
+pub(crate) fn apply_exhale_ambient_targets(
+    house_volume: f32,
+    street_volume: f32,
+    haunting_cleared: bool,
+) -> (f32, f32) {
+    if haunting_cleared {
+        (0.0, street_volume.max(2.5))
+    } else {
+        (house_volume, street_volume)
+    }
+}
+
+pub(crate) fn exhale_ambient_speeds(haunting_cleared: bool) -> (f32, f32) {
+    if haunting_cleared {
+        (2.0, 0.9)
+    } else {
+        (0.4, 0.4)
+    }
+}
+
 /// System that updates ambient sound volumes based on player visibility,
 /// audio settings, and mute effects.
 ///
@@ -109,17 +131,32 @@ pub(crate) fn update_ambient_sound_volumes(
     room_topology: Res<RoomTopology>,
     audio_settings: Res<Persistent<AudioSettings>>,
     ambient_mute_controller: Res<AmbientMuteController>,
-    time: Res<Time>,
+    haunting_cleared: Option<Res<HauntingClearedState>>,
+    mut prev_cleared: Local<bool>,
+    mut local_audio: LocalAudioEmitter,
 ) {
+    let dt_secs = local_audio.time.delta_secs();
+
     // Get player position and viewer data
     let Ok((player_pos, vitals, visibility_data, is_spectating)) = player_query.single() else {
         return;
     };
     let player_bpos = player_pos.to_board_position();
 
+    let now_cleared = haunting_cleared.is_some_and(|h| h.cleared);
+    if !*prev_cleared && now_cleared {
+        local_audio.play_audio_nopos(
+            "third_party_cc0/sounds/exhale_air_release.ogg".to_string(),
+            0.55,
+        );
+    }
+    *prev_cleared = now_cleared;
+
     // Calculate the base ambient volumes
     let (house_volume, street_volume) =
         calculate_ambient_sound_volumes(visibility_data, &room_topology, &player_bpos);
+    let (house_volume, street_volume) =
+        apply_exhale_ambient_targets(house_volume, street_volume, now_cleared);
 
     // Calculate HeartBeat volume based on health (analog/fuzzy logic)
     // HeartBeat should get louder as health gets lower
@@ -154,16 +191,14 @@ pub(crate) fn update_ambient_sound_volumes(
 
     // Volume scaling factors
     let volume_factor = 2.0 * master_volume_setting * ambient_volume_setting;
-
-    // Unified perceptual smoothing: 2.0 perceptual units per second (0 to 1 in 500ms) for most sounds
-    let dt_secs = time.delta_secs();
+    let (house_speed, street_speed) = exhale_ambient_speeds(now_cleared);
 
     // Update each ambient sound entity
     for (game_sound, effects) in &game_sound_query {
         if let Ok(mut volume_node) = q_volume.get_effect_mut(effects) {
             let (base_volume, speed) = match game_sound.class {
-                SoundType::BackgroundHouse => (house_volume, 0.4), // 5x slower (2.5s)
-                SoundType::BackgroundStreet => (street_volume, 0.4), // 5x slower (2.5s)
+                SoundType::BackgroundHouse => (house_volume, house_speed),
+                SoundType::BackgroundStreet => (street_volume, street_speed),
                 SoundType::HeartBeat => (heartbeat_volume, 2.0),
                 SoundType::Insane => (insane_volume, 2.0),
             };

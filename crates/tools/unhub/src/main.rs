@@ -31,6 +31,12 @@ async fn main() -> anyhow::Result<()> {
     let stats_log_path = config.stats_log_path.clone().map(std::path::PathBuf::from);
 
     let state = HubState::new(config);
+    if state.debug_rooms_enabled
+        && let Some(ref key) = state.debug_rooms_key
+    {
+        println!("UNHUB_DEBUG_KEY={key}");
+        tracing::info!("UNHUB_EXPOSE_ROOMS=1 enabled; private room introspection requires ?include_private=true and X-Unhub-Debug-Key header");
+    }
 
     // Write a boot line to the stats log immediately.
     if let Some(ref path) = stats_log_path {
@@ -67,6 +73,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/health", get(api::health))
         .route("/v1/ping", post(api::ping))
         .route("/v1/challenge", post(api::challenge))
+        .route("/v1/rooms", get(api::list_rooms))
         .route("/v1/rooms/create", post(api::create_room))
         .route("/v1/rooms/join/{code}", post(api::join_room))
         .layer(cors)

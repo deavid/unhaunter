@@ -1,12 +1,17 @@
+pub(crate) mod belt_and_backpack;
+
 use bevy::prelude::*;
+use unaudiospatial_core::components::FlatAudio;
 use unaudiospatial_core::emitter::LocalAudioEmitter;
 use unbehavior_core::behavior::Behavior;
 use unbehavior_core::components::FloorItemCollidable;
 use unboard_core::entity::GameSprite;
 use unboard_core::resources::board_topology::BoardCollisionField;
 use ungear_core::components::deployedgear::DeployedGear;
-use ungear_core::components::playergear::PlayerGear;
-use ungear_core::messages::PlayerGearAudioMessage;
+use ungear_core::components::playergear::{BELT_SLOT_COUNT, PlayerGear};
+use ungear_core::drop_placement::find_drop_position;
+use ungear_core::messages::{BeltAction, PlayerGearAudioMessage, RequestBeltAction};
+use ungear_core::resources::backpack::BeltUiFeedbackState;
 use ungear_core::resources::spawner::GearMarker;
 use ungear_core::types::gear::equipment::{EquipmentPosition, Hand};
 use ungear_core::types::gear::kind::GearKind;
@@ -24,13 +29,7 @@ pub(crate) fn sync_inventory_position_to_holder(
     mut q_gear: Query<&mut Position, (With<GearMarker>, Without<PlayerSprite>)>,
 ) {
     for (player_pos, player_gear) in q_player.iter() {
-        if let Some(mut gear_pos) = player_gear.left_hand.and_then(|e| q_gear.get_mut(e).ok()) {
-            *gear_pos = *player_pos;
-        }
-        if let Some(mut gear_pos) = player_gear.right_hand.and_then(|e| q_gear.get_mut(e).ok()) {
-            *gear_pos = *player_pos;
-        }
-        for &e in &player_gear.inventory {
+        for e in player_gear.all_gear_entities() {
             if let Ok(mut gear_pos) = q_gear.get_mut(e) {
                 *gear_pos = *player_pos;
             }
@@ -55,6 +54,8 @@ pub(crate) fn sync_held_object_position_to_holder(
 }
 
 pub(crate) fn queue_pickup_request(
+    mut commands: Commands,
+    board_collision: Res<BoardCollisionField>,
     mut players: Query<(&PlayerGear, &Position, &mut PlayerInput), With<MainPlayer>>,
     pickables: Query<
         (Entity, &Position, Option<&GearKind>, Option<&Behavior>),
@@ -78,11 +79,40 @@ pub(crate) fn queue_pickup_request(
 
             if let Some((entity, _pos, gear_kind, behavior)) = closest {
                 if gear_kind.is_some() {
-                    let can_grab_gear =
-                        player_gear.right_hand.is_none() || player_gear.inventory.len() < 2;
-                    if can_grab_gear {
-                        writer_grab.write(RequestGrab { entity });
+                    // Belt slot first, else Overflow Hand — only strip LocallyOwned on any
+                    // existing overflow item when the belt is full (so Replicon's noop_write
+                    // doesn't suppress incoming Position/DeployedGear/FloorItemCollidable on displacement).
+                    if player_gear.is_belt_full() && player_gear.overflow_entity().is_some() {
+                        let floor_positions: Vec<Position> = pickables
+                            .iter()
+                            .filter(|(e, _, _, _)| *e != entity)
+                            .map(|(_, p, _, _)| *p)
+                            .collect();
+                        if find_drop_position(
+                            player_pos,
+                            |p| {
+                                let bpos = p.to_board_position();
+                                board_collision
+                                    .0
+                                    .get(bpos.ndidx())
+                                    .is_some_and(|c| c.player_free)
+                            },
+                            &floor_positions,
+                        )
+                        .is_none()
+                        {
+                            FlatAudio::play_ui(
+                                &mut commands,
+                                "sounds/effects-chirp-click.ogg",
+                                0.22,
+                            );
+                            continue;
+                        }
+                        if let Some(ovf_ent) = player_gear.overflow_entity() {
+                            commands.entity(ovf_ent).remove::<LocallyOwned>();
+                        }
                     }
+                    writer_grab.write(RequestGrab { entity });
                 } else if let Some(behavior) = behavior
                     && behavior.p.object.pickable
                     && player_gear.held_item.is_none()
@@ -94,10 +124,31 @@ pub(crate) fn queue_pickup_request(
     }
 }
 
+/// Resolves the drop facing direction from cursor aim, falling back to locomotion movement
+/// only when cursor aim magnitude is near zero.
+pub(crate) fn resolve_drop_direction(aim: &Direction, movement: &Direction) -> Direction {
+    let aim_len_sq = aim.dx * aim.dx + aim.dy * aim.dy;
+    if aim_len_sq.is_finite() && aim_len_sq > 1e-4 {
+        let inv = aim_len_sq.sqrt().recip();
+        Direction {
+            dx: aim.dx * inv,
+            dy: aim.dy * inv,
+            dz: 0.0,
+        }
+    } else {
+        Direction {
+            dx: movement.dx,
+            dy: movement.dy,
+            dz: movement.dz,
+        }
+    }
+}
+
 pub(crate) fn queue_drop_request(
     mut players: Query<(
         &mut PlayerGear,
         &Position,
+        &Direction,
         &mut PlayerInput,
         &PlayerLocomotionState,
     )>,
@@ -106,52 +157,44 @@ pub(crate) fn queue_drop_request(
     pickables: Query<&Position, (With<FloorItemCollidable>, Without<PlayerSprite>)>,
     mut writer_drop: MessageWriter<RequestDrop>,
 ) {
-    for (mut player_gear, player_pos, mut player_input, player_loco) in players.iter_mut() {
+    for (mut player_gear, player_pos, player_dir, mut player_input, player_loco) in
+        players.iter_mut()
+    {
         if player_input.drop {
             player_input.drop = false;
-            // Check if the tile is free
-            let bpos = player_pos.to_board_position();
-            let is_free = board_collision
-                .0
-                .get(bpos.ndidx())
-                .map(|c| c.player_free)
-                .unwrap_or(false);
-
-            if !is_free {
+            let floor_positions: Vec<Position> = pickables.iter().copied().collect();
+            let Some(drop_pos) = find_drop_position(
+                player_pos,
+                |p| {
+                    let bpos = p.to_board_position();
+                    board_collision
+                        .0
+                        .get(bpos.ndidx())
+                        .is_some_and(|c| c.player_free)
+                },
+                &floor_positions,
+            ) else {
+                FlatAudio::play_ui(&mut commands, "sounds/effects-chirp-click.ogg", 0.22);
                 continue;
-            }
-
-            // Check for pile-ups
-            let is_obstructed = pickables.iter().any(|pos| pos.distance(player_pos) < 0.5);
-            if is_obstructed {
-                continue;
-            }
+            };
 
             let mut dropped_gear = false;
             let entity = if let Some(held) = player_gear.held_item.take() {
+                player_gear.sync_legacy_mirrors();
                 held.entity
-            } else if let Some(right_hand) = player_gear.right_hand.take() {
-                dropped_gear = true;
-                right_hand
             } else {
-                continue;
+                let Some(gear_ent) = player_gear.resolved_active_hand() else {
+                    continue;
+                };
+                player_gear.remove_entity(gear_ent);
+                dropped_gear = true;
+                gear_ent
             };
 
             // Remove LocallyOwned - the server dictates inventory slots.
             commands.entity(entity).remove::<LocallyOwned>();
 
-            let drop_direction = Direction {
-                dx: player_loco.movement.dx,
-                dy: player_loco.movement.dy,
-                dz: player_loco.movement.dz,
-            };
-            // Use the player's actual z (floor level) for both gear and furniture.
-            let drop_pos = Position {
-                x: player_pos.x,
-                y: player_pos.y,
-                z: player_pos.z,
-                ..*player_pos
-            };
+            let drop_direction = resolve_drop_direction(player_dir, &player_loco.movement);
             commands
                 .entity(entity)
                 .insert((FloorItemCollidable, drop_pos, drop_direction));
@@ -165,21 +208,9 @@ pub(crate) fn queue_drop_request(
             }
             writer_drop.write(RequestDrop {
                 entity,
-                position: [player_pos.x, player_pos.y, player_pos.z],
-                direction: [
-                    player_loco.movement.dx,
-                    player_loco.movement.dy,
-                    player_loco.movement.dz,
-                ],
+                position: [drop_pos.x, drop_pos.y, drop_pos.z],
+                direction: [drop_direction.dx, drop_direction.dy, drop_direction.dz],
             });
-
-            if dropped_gear && !player_gear.inventory.is_empty() {
-                let next_item = player_gear.inventory.remove(0);
-                player_gear.right_hand = Some(next_item);
-                commands
-                    .entity(next_item)
-                    .insert(EquipmentPosition::Hand(Hand::Right));
-            }
         }
     }
 }
@@ -213,67 +244,99 @@ pub(crate) fn strip_visuals_from_grabbed_gear(
 }
 
 pub(crate) fn cycle_inventory(
-    mut players: Query<(&mut PlayerGear, &mut PlayerInput)>,
+    mut players: Query<(&mut PlayerGear, &Position, &mut PlayerInput, Option<&MainPlayer>)>,
+    board_collision: Res<BoardCollisionField>,
+    pickables: Query<&Position, (With<FloorItemCollidable>, Without<PlayerSprite>)>,
     mut commands: Commands,
+    mut writer_belt: MessageWriter<RequestBeltAction>,
+    mut feedback: Option<ResMut<BeltUiFeedbackState>>,
 ) {
-    for (mut player_gear, mut player_input) in players.iter_mut() {
-        if player_input.inventory_cycle {
+    for (mut player_gear, player_pos, mut player_input, main_player) in players.iter_mut() {
+        let dir = if player_input.inventory_cycle {
             player_input.inventory_cycle = false;
-            if let Some(entity) = player_gear.right_hand.take() {
-                player_gear.inventory.push(entity);
-                commands.entity(entity).insert(EquipmentPosition::Stowed);
-            }
-            if !player_gear.inventory.is_empty() {
-                let entity = player_gear.inventory.remove(0);
-                player_gear.right_hand = Some(entity);
-                commands
-                    .entity(entity)
-                    .insert(EquipmentPosition::Hand(Hand::Right));
-            }
-        }
-
-        if player_input.inventory_cycle_prev {
+            1_isize
+        } else if player_input.inventory_cycle_prev {
             player_input.inventory_cycle_prev = false;
-            if let Some(entity) = player_gear.right_hand.take() {
-                player_gear.inventory.insert(0, entity);
-                commands.entity(entity).insert(EquipmentPosition::Stowed);
-            }
-            if let Some(entity) = player_gear.inventory.pop() {
-                player_gear.right_hand = Some(entity);
+            -1_isize
+        } else {
+            continue;
+        };
+
+        let cur = match player_gear.active_belt_index() {
+            Some(i) => i as isize,
+            None if dir > 0 => -1,
+            None => 0,
+        };
+        for step in 1..=BELT_SLOT_COUNT as isize {
+            let idx = (cur + step * dir).rem_euclid(BELT_SLOT_COUNT as isize) as usize;
+            if let Some(entity) = player_gear.belt[idx] {
+                if player_gear.active_belt_index() == Some(idx) {
+                    break;
+                }
+                if player_gear.overflow_entity().is_some() {
+                    let floor_positions: Vec<Position> = pickables.iter().copied().collect();
+                    if find_drop_position(
+                        player_pos,
+                        |p| {
+                            let bpos = p.to_board_position();
+                            board_collision
+                                .0
+                                .get(bpos.ndidx())
+                                .is_some_and(|c| c.player_free)
+                        },
+                        &floor_positions,
+                    )
+                    .is_none()
+                    {
+                        if main_player.is_some() {
+                            FlatAudio::play_ui(
+                                &mut commands,
+                                "sounds/effects-chirp-click.ogg",
+                                0.22,
+                            );
+                        }
+                        break;
+                    }
+                }
+                let prev = player_gear.resolved_active_hand();
+                let (_eq, displaced_overflow) = player_gear.draw_belt_slot(idx);
+                if let Some(ovf_ent) = displaced_overflow {
+                    commands.entity(ovf_ent).remove::<LocallyOwned>();
+                }
+                if let Some(pe) = prev
+                    && Some(pe) != displaced_overflow
+                {
+                    commands.entity(pe).insert(EquipmentPosition::Stowed);
+                }
                 commands
                     .entity(entity)
                     .insert(EquipmentPosition::Hand(Hand::Right));
+                writer_belt.write(RequestBeltAction {
+                    slot: idx as u8,
+                    action: BeltAction::DrawOrToggle,
+                });
+                if main_player.is_some() {
+                    if let Some(fb) = feedback.as_deref_mut() {
+                        fb.trigger_select(idx);
+                    }
+                    FlatAudio::play_ui(&mut commands, "sounds/item-pickup-whoosh.ogg", 0.42);
+                }
+                break;
             }
         }
     }
 }
 
-pub(crate) fn swap_hand_equipment(
-    mut players: Query<(&mut PlayerGear, &mut PlayerInput)>,
-    mut commands: Commands,
-) {
-    for (mut player_gear, mut player_input) in players.iter_mut() {
+pub(crate) fn swap_hand_equipment(mut players: Query<&mut PlayerInput>) {
+    // Hand swapping is retired under the type-locked tool belt spec (Left = light, Right = tool).
+    for mut player_input in players.iter_mut() {
         if player_input.inventory_swap {
             player_input.inventory_swap = false;
-            let tmp = player_gear.left_hand;
-            player_gear.left_hand = player_gear.right_hand;
-            player_gear.right_hand = tmp;
-            if let Some(e) = player_gear.left_hand {
-                commands
-                    .entity(e)
-                    .insert(EquipmentPosition::Hand(Hand::Left));
-            }
-            if let Some(e) = player_gear.right_hand {
-                commands
-                    .entity(e)
-                    .insert(EquipmentPosition::Hand(Hand::Right));
-            }
         }
     }
 }
 
 /// When a player dies (PlayerDiedEvent fires), despawn all their gear (Authoritative only).
-/// This moves the gear cleanup responsibility from the Vitals domain to the Inventory domain.
 pub(crate) fn despawn_gear_on_player_death(
     mut reader: MessageReader<unvitals_core::events::PlayerDiedEvent>,
     mut q_players: Query<(&PlayerSprite, &mut PlayerGear)>,
@@ -285,22 +348,14 @@ pub(crate) fn despawn_gear_on_player_death(
     }
 
     for msg in reader.read() {
-        // When a player dies, despawn all their gear (Authoritative only)
         for (sprite, mut gear) in q_players.iter_mut() {
             if sprite.network_id == msg.id {
-                if let Some(e) = gear.left_hand {
+                for e in gear.all_gear_entities() {
                     commands.entity(e).despawn();
-                }
-                if let Some(e) = gear.right_hand {
-                    commands.entity(e).despawn();
-                }
-                for e in gear.inventory.iter() {
-                    commands.entity(*e).despawn();
                 }
                 if let Some(h) = &gear.held_item {
                     commands.entity(h.entity).despawn();
                 }
-                // Empty the inventory
                 *gear = PlayerGear::default();
             }
         }
@@ -311,26 +366,27 @@ fn client_sync_inventory_state(
     q_player: Query<&PlayerGear, (With<LocallyOwned>, Changed<PlayerGear>)>,
     mut commands: Commands,
 ) {
-    // NOTE: we filter by "Changed" because otherwise we would be constantly rewritting and on top of that if we want
-    // to despawn the entities here it would have been receiving commands constantly.
     for gear in q_player.iter() {
-        if let Some(e) = gear.left_hand {
-            commands.entity(e).insert((
-                EquipmentPosition::Hand(Hand::Left),
-                LocallyOwned,
-                SimulationAuthorized,
-            ));
-        }
-        if let Some(e) = gear.right_hand {
+        let active = gear.resolved_active_hand();
+        if let Some(e) = active {
             commands.entity(e).insert((
                 EquipmentPosition::Hand(Hand::Right),
                 LocallyOwned,
                 SimulationAuthorized,
             ));
         }
-        for &e in &gear.inventory {
+        for e in gear.belt.iter().copied().flatten() {
+            if Some(e) != active {
+                commands.entity(e).insert((
+                    EquipmentPosition::Stowed,
+                    LocallyOwned,
+                    SimulationAuthorized,
+                ));
+            }
+        }
+        for e in gear.backpack.iter().copied().flatten() {
             commands.entity(e).insert((
-                EquipmentPosition::Stowed,
+                EquipmentPosition::Backpacked,
                 LocallyOwned,
                 SimulationAuthorized,
             ));
@@ -352,29 +408,28 @@ fn client_cleanup_orphaned_shields(
         return;
     };
 
-    // Build a list of everything actually in our pockets
-    let mut in_pockets = vec![];
-    if let Some(e) = gear.left_hand {
-        in_pockets.push(e);
-    }
-    if let Some(e) = gear.right_hand {
-        in_pockets.push(e);
-    }
-    in_pockets.extend(gear.inventory.iter());
-    if let Some(held) = &gear.held_item {
-        in_pockets.push(held.entity);
-    }
-
-    // If an item has our shield but isn't in our pockets, strip the shield
     for entity in q_shielded.iter() {
-        if !in_pockets.contains(&entity) {
+        if !gear.contains_entity(entity) {
             commands.entity(entity).remove::<LocallyOwned>();
         }
     }
 }
 
+fn reset_backpack_ui_on_exit(
+    mut backpack_ui: Option<ResMut<ungear_core::resources::backpack::BackpackUiState>>,
+    mut feedback: Option<ResMut<BeltUiFeedbackState>>,
+) {
+    if let Some(bp) = backpack_ui.as_mut() {
+        bp.close_and_cancel();
+    }
+    if let Some(fb) = feedback.as_mut() {
+        *fb.as_mut() = BeltUiFeedbackState::default();
+    }
+}
+
 pub(crate) fn app_setup(app: &mut App) {
     use uncommon_states_core::UIContextState;
+    app.add_systems(OnExit(UIContextState::InGame), reset_backpack_ui_on_exit);
     app.add_systems(
         Update,
         (
@@ -382,6 +437,13 @@ pub(crate) fn app_setup(app: &mut App) {
             sync_held_object_position_to_holder,
         )
             .run_if(in_state(UIContextState::InGame)),
+    );
+    app.add_systems(
+        Update,
+        belt_and_backpack::belt_and_backpack_system
+            .after(uninput_core::PlayerInputSet)
+            .run_if(in_state(UIContextState::InGame))
+            .run_if(resource_exists::<unreplicon_core::resources::LocalPlayerRole>),
     );
     app.add_systems(
         Update,
@@ -410,4 +472,38 @@ pub(crate) fn app_setup(app: &mut App) {
         )
             .run_if(in_state(UIContextState::InGame)),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_drop_direction_prefers_cursor_aim_and_falls_back_to_movement() {
+        let aim = Direction {
+            dx: 3.0,
+            dy: 4.0,
+            dz: 0.0,
+        };
+        let move_zero = Direction::zero();
+        let d = resolve_drop_direction(&aim, &move_zero);
+        assert!((d.dx - 0.6).abs() < 1e-4);
+        assert!((d.dy - 0.8).abs() < 1e-4);
+        assert_eq!(d.dz, 0.0);
+
+        // Near-zero cursor aim falls back to locomotion movement.
+        let aim_tiny = Direction {
+            dx: 0.001,
+            dy: -0.001,
+            dz: 0.0,
+        };
+        let move_dir = Direction {
+            dx: 0.0,
+            dy: -1.0,
+            dz: 0.0,
+        };
+        let fallback = resolve_drop_direction(&aim_tiny, &move_dir);
+        assert_eq!(fallback.dx, 0.0);
+        assert_eq!(fallback.dy, -1.0);
+    }
 }

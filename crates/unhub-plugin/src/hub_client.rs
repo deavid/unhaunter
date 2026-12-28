@@ -5,8 +5,8 @@ use bevy_replicon::prelude::ProtocolHash;
 use crossbeam_channel::{Receiver, Sender};
 use std::future::Future;
 use unhub_client::protocol::{
-    ChallengeRequest, ChallengeResponse, CreateRoomRequest, CreateRoomResponse, JoinRoomRequest,
-    JoinRoomResponse, MultiplayerStatus, PingRequest, PingResponse,
+    ChallengeRequest, ChallengeResponse, CreateRoomRequest, CreateRoomResponse, HubError,
+    JoinRoomRequest, JoinRoomResponse, MultiplayerStatus, PingRequest, PingResponse,
 };
 
 #[derive(Resource, Debug, Clone, Default)]
@@ -75,10 +75,13 @@ impl HubClient {
                 }
             };
             if !resp.status().is_success() {
-                let _ = tx.send(HubResponse::Error(format!(
-                    "Challenge failed: {}",
-                    resp.status()
-                )));
+                let status = resp.status();
+                let text = resp.text().await.unwrap_or_default();
+                let msg = match serde_json::from_str::<HubError>(&text) {
+                    Ok(err) => err.message,
+                    Err(_) => format!("Challenge failed ({}): {}", status, text),
+                };
+                let _ = tx.send(HubResponse::Error(msg));
                 return;
             }
             let Ok(challenge) = resp.json::<ChallengeResponse>().await else {
@@ -130,7 +133,13 @@ impl HubClient {
                     }
                 }
                 Ok(resp) => {
-                    let _ = tx.send(HubResponse::Error(format!("Status: {}", resp.status())));
+                    let status = resp.status();
+                    let text = resp.text().await.unwrap_or_default();
+                    let msg = match serde_json::from_str::<HubError>(&text) {
+                        Ok(err) => err.message,
+                        Err(_) => format!("Status {}: {}", status, text),
+                    };
+                    let _ = tx.send(HubResponse::Error(msg));
                 }
                 Err(e) => {
                     let _ = tx.send(HubResponse::Error(e.to_string()));
@@ -176,7 +185,13 @@ impl HubClient {
                     }
                 }
                 Ok(resp) => {
-                    let _ = tx.send(HubResponse::Error(format!("Status: {}", resp.status())));
+                    let status = resp.status();
+                    let text = resp.text().await.unwrap_or_default();
+                    let msg = match serde_json::from_str::<HubError>(&text) {
+                        Ok(err) => err.message,
+                        Err(_) => format!("Status {}: {}", status, text),
+                    };
+                    let _ = tx.send(HubResponse::Error(msg));
                 }
                 Err(e) => {
                     let _ = tx.send(HubResponse::Error(e.to_string()));
@@ -257,6 +272,8 @@ pub struct HubStatus {
     /// Set after hub responds with a room address; stays true while we wait for
     /// the server's LobbyInfo to arrive via replication before entering Lobby.
     pub is_connecting: bool,
+    /// Elapsed seconds spent waiting in `is_connecting` before `LobbyInfo` arrives.
+    pub connecting_timer: f32,
     /// Counts down (in seconds) after LobbyInfo arrives before entering Lobby.
     /// None = not yet triggered; Some(t) = t seconds remaining.
     pub lobby_ready_timer: Option<f32>,

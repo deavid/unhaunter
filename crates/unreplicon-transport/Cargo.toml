@@ -14,8 +14,8 @@ workspace = true
 bevy = { workspace = true }
 bevy_replicon = { workspace = true }
 bevy_replicon_renet2 = { workspace = true }
-bevy_renet2 = { workspace = true }
-renet2_netcode = { workspace = true }
+bevy_renet2 = { workspace = true, features = ["memory_transport"] }
+renet2_netcode = { workspace = true, features = ["memory_transport"] }
 serde_json = { workspace = true }
 crossbeam-channel = { workspace = true }
 unhub-client = { workspace = true }
@@ -25,6 +25,8 @@ base64 = { workspace = true }
 
 unreplicon-core = { workspace = true }
 unprofile-core = { workspace = true }
+uncommon-states-core = { workspace = true }
+web-time = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tokio = { workspace = true }

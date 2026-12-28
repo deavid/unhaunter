@@ -3,7 +3,7 @@ use anyhow::Result;
 use std::collections::HashSet;
 use std::path::Path;
 
-pub async fn load_config(path: impl AsRef<Path>) -> Result<HubConfig> {
+pub(crate) async fn load_config(path: impl AsRef<Path>) -> Result<HubConfig> {
     if !path.as_ref().exists() {
         let default_config = HubConfig {
             version: 1,
@@ -26,7 +26,7 @@ pub async fn load_config(path: impl AsRef<Path>) -> Result<HubConfig> {
     Ok(config)
 }
 
-pub async fn save_config(path: impl AsRef<Path>, config: &HubConfig) -> Result<()> {
+pub(crate) async fn save_config(path: impl AsRef<Path>, config: &HubConfig) -> Result<()> {
     let content = ron::ser::to_string_pretty(config, ron::ser::PrettyConfig::default())?;
     let tmp_path = path.as_ref().with_extension("tmp");
     tokio::fs::write(&tmp_path, content).await?;

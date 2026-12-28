@@ -1,7 +1,7 @@
 use crate::systems;
 use bevy::prelude::*;
 use bevy_replicon::prelude::AppMarkerExt;
-use unbehavior_core::components::{FloorItemCollidable, TmxEntityId};
+use unbehavior_core::components::TmxEntityId;
 use uninteraction_core::events::RoomStateSyncEvent;
 use uninteraction_core::interaction::ExecuteInteractionEvent;
 use uninteraction_core::interaction::Toggleable;
@@ -17,10 +17,6 @@ impl Plugin for UnhaunterInteractionCorePlugin {
         app.add_message::<ExecuteInteractionEvent>()
             .add_message::<RoomStateSyncEvent>();
         app.set_marker_fns::<LocallyOwned, Toggleable>(noop_write::<Toggleable>, noop_remove);
-        app.set_marker_fns::<LocallyOwned, FloorItemCollidable>(
-            noop_write::<FloorItemCollidable>,
-            noop_remove,
-        );
         app.set_marker_fns::<LocallyOwned, TmxEntityId>(noop_write::<TmxEntityId>, noop_remove);
         systems::app_setup_core(app);
     }

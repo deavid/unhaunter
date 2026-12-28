@@ -1,45 +1,18 @@
 use bevy::prelude::*;
-use unreplicon_core::resources::{AuthorityRole, LobbyPresenceRole, LocalPlayerRole};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum NetworkRoleIntent {
-    #[default]
-    Standalone,
-    Host,
-    Client,
-}
+use unreplicon_core::resources::{AuthorityRole, LocalPlayerRole};
 
 #[derive(Resource, Debug, Clone, Default)]
 pub struct RoleConfig {
     pub dedicated: bool,
-    pub intent: NetworkRoleIntent,
 }
 
 pub(crate) fn insert_roles_at_startup(role_config: Res<RoleConfig>, mut commands: Commands) {
     if role_config.dedicated {
-        // Dedicated server
         commands.insert_resource(AuthorityRole);
-        commands.insert_resource(LobbyPresenceRole);
-        debug!("Roles inserted: AuthorityRole, LobbyPresenceRole");
+        debug!("Roles inserted: AuthorityRole (pure server)");
     } else {
-        match role_config.intent {
-            NetworkRoleIntent::Standalone => {
-                commands.insert_resource(AuthorityRole);
-                commands.insert_resource(LocalPlayerRole);
-                debug!("Roles inserted: AuthorityRole, LocalPlayerRole");
-            }
-            NetworkRoleIntent::Host => {
-                commands.insert_resource(AuthorityRole);
-                commands.insert_resource(LocalPlayerRole);
-                commands.insert_resource(LobbyPresenceRole);
-                debug!("Roles inserted: AuthorityRole, LocalPlayerRole, LobbyPresenceRole");
-            }
-            NetworkRoleIntent::Client => {
-                commands.insert_resource(LocalPlayerRole);
-                commands.insert_resource(LobbyPresenceRole);
-                debug!("Roles inserted: LocalPlayerRole, LobbyPresenceRole");
-            }
-        }
+        commands.insert_resource(LocalPlayerRole);
+        debug!("Roles inserted: LocalPlayerRole (pure client)");
     }
 }
 

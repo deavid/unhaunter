@@ -14,7 +14,7 @@ use uninput_core::components::PlayerInputMapping;
 use uninput_core::states::InGameUiState;
 use unlocomotion_core::components::PlayerLocomotionState;
 use unmetrics_core::metrics::SendMetric;
-use unplayer_core::components::{Hiding, MainPlayer, PlayerSprite};
+use unplayer_core::components::{Hiding, MainPlayer, PlayerSpectating, PlayerSprite};
 use unprofile_core::profile::PlayerProfileData;
 use unspatial_core::position::Position;
 use untruck_core::components::in_truck::InTruck;
@@ -35,17 +35,26 @@ const PLAYER_ERRATIC_MAX_DISTANCE: f32 = 6.0;
 fn check_player_stuck_at_start(
     time: Res<Time>,
     app_state: Res<State<UIContextState>>,
+    game_state: Option<Res<State<InGameUiState>>>,
     room_topology: Res<RoomTopology>,
-    player_query: Query<&Position, With<MainPlayer>>,
+    player_query: Query<&Position, (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>)>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     mut stuck_timer: Local<Stopwatch>,
     player_profile: Res<Persistent<PlayerProfileData>>,
     mut initial_position: Local<Option<Position>>,
 ) {
-    if app_state.get() != &UIContextState::InGame {
+    if app_state.get() != &UIContextState::InGame
+        || game_state
+            .as_deref()
+            .is_some_and(|s| *s != InGameUiState::Running)
+    {
         stuck_timer.reset();
         *initial_position = None;
+        return;
+    }
+    if player_query.is_empty() {
+        stuck_timer.reset();
         return;
     }
     for player_position in player_query.iter() {
@@ -104,7 +113,10 @@ fn check_erratic_movement_early(
     time: Res<Time>,
     app_state: Res<State<UIContextState>>,
     room_topology: Res<RoomTopology>,
-    player_query: Query<(&Position, &PlayerLocomotionState), With<MainPlayer>>,
+    player_query: Query<
+        (&Position, &PlayerLocomotionState),
+        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+    >,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     mut not_entered_timer: Local<Stopwatch>,
@@ -116,6 +128,10 @@ fn check_erratic_movement_early(
         not_entered_timer.reset();
         *avg_position = None;
         *initial_position = None;
+        return;
+    }
+    if player_query.is_empty() {
+        not_entered_timer.reset();
         return;
     }
 
@@ -175,13 +191,20 @@ fn check_door_interaction_hesitation(
     time: Res<Time>,
     app_state: Res<State<UIContextState>>,
     room_topology: Res<RoomTopology>,
-    player_query: Query<(&Position, &PlayerSprite), With<MainPlayer>>,
+    player_query: Query<
+        (&Position, &PlayerSprite),
+        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+    >,
     door_query: Query<(&Position, &Behavior), With<Door>>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     mut hesitation_timer: Local<Stopwatch>,
 ) {
     if app_state.get() != &UIContextState::InGame {
+        hesitation_timer.reset();
+        return;
+    }
+    if player_query.is_empty() {
         hesitation_timer.reset();
         return;
     }
@@ -239,11 +262,18 @@ fn trigger_struggling_with_grab_drop(
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     keyboard_input: Res<ButtonInput<KeyCode>>,
-    player_query: Query<(&PlayerGear, &PlayerInputMapping), With<MainPlayer>>,
+    player_query: Query<
+        (&PlayerGear, &PlayerInputMapping),
+        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+    >,
     mut full_and_failed_grab_timer: Local<Option<Stopwatch>>,
 ) {
     // 1. System Run Condition
     if *app_state.get() != UIContextState::InGame {
+        *full_and_failed_grab_timer = None;
+        return;
+    }
+    if player_query.is_empty() {
         *full_and_failed_grab_timer = None;
         return;
     }
@@ -311,10 +341,22 @@ fn trigger_struggling_with_hide_unhide(
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     keyboard_input: Res<ButtonInput<KeyCode>>,
-    player_query: Query<&PlayerInputMapping, (With<MainPlayer>, Without<Hiding>)>,
+    player_query: Query<
+        &PlayerInputMapping,
+        (
+            With<MainPlayer>,
+            Without<Hiding>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
+    >,
     mut hide_key_timer: Local<Option<Stopwatch>>,
 ) {
     if app_state.get() != &UIContextState::InGame {
+        *hide_key_timer = None;
+        return;
+    }
+    if player_query.is_empty() {
         *hide_key_timer = None;
         return;
     }
@@ -365,7 +407,15 @@ fn trigger_player_stays_hidden_too_long(
     game_state: Res<State<InGameUiState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
-    hiding_query: Query<Entity, (With<Hiding>, Without<InTruck>)>,
+    hiding_query: Query<
+        Entity,
+        (
+            With<Hiding>,
+            With<MainPlayer>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
+    >,
     hunt_signals: Res<GhostHuntSignals>,
     ghost_query: Query<&unghost_core::components::logic::ghost_sprite::GhostSprite>,
     mut post_hunt_hidden_timer: Local<Option<f32>>,
@@ -420,7 +470,16 @@ fn trigger_hunt_active_near_hiding_spot_no_hide(
     app_state: Res<State<UIContextState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
-    player_query: Query<(&Position, Entity), Without<Hiding>>,
+    player_query: Query<
+        (&Position, Entity),
+        (
+            With<MainPlayer>,
+            With<PlayerSprite>,
+            Without<Hiding>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
+    >,
     hiding_spots: Query<&Position, With<HidingSpot>>,
     hunt_signals: Res<GhostHuntSignals>,
     mut near_hiding_timer: Local<Option<f32>>,
@@ -431,7 +490,7 @@ fn trigger_hunt_active_near_hiding_spot_no_hide(
     }
     let measure = metrics::TRIGGER_HUNT_ACTIVE_NEAR_HIDING_SPOT_NO_HIDE.time_measure();
     // Check if any ghost is actively hunting (hunting > 10.0)
-    if !hunt_signals.any_hunting {
+    if !hunt_signals.any_hunting || player_query.is_empty() {
         *near_hiding_timer = None;
         measure.end_ms();
         return;
@@ -448,14 +507,15 @@ fn trigger_hunt_active_near_hiding_spot_no_hide(
             if let Some(start) = *near_hiding_timer {
                 if now - start > 2.0 {
                     // FIXME: Verification needed: Not sure if this trigger actually fires. Don't recall it having fired in testing.
-                    crate::triggers::net::walkie_set_or_propose(
+                    if crate::triggers::net::walkie_set_or_propose(
                         WalkieEvent::HuntActiveNearHidingSpotNoHide,
                         time.elapsed_secs_f64(),
                         &mut walkie_play,
                         &mut ev_propose,
-                    );
-                    // Only trigger once per hunt
-                    *near_hiding_timer = None;
+                    ) {
+                        // Only trigger once per hunt
+                        *near_hiding_timer = None;
+                    }
                     break; // First responder wins - exit after first player triggers
                 }
             } else {
@@ -484,4 +544,100 @@ pub(crate) fn app_setup(app: &mut App) {
             trigger_hunt_active_near_hiding_spot_no_hide,
         ),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    fn setup_hunt_hide_test_app() -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin));
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs(3)));
+        app.world_mut()
+            .resource_mut::<Time<Virtual>>()
+            .set_max_delta(Duration::from_secs(60));
+        app.init_state::<UIContextState>();
+        app.insert_resource(NextState::Pending(UIContextState::InGame));
+        app.insert_resource(WalkiePlay {
+            last_message_time: -10_000.0,
+            ..Default::default()
+        });
+        app.insert_resource(GhostHuntSignals {
+            any_hunting: true,
+            ..Default::default()
+        });
+        app.add_message::<ProposeWalkieEvent>();
+        metrics::register_all(&mut app);
+        app.add_systems(Update, trigger_hunt_active_near_hiding_spot_no_hide);
+        app.update();
+        app
+    }
+
+    #[test]
+    fn hunt_near_hiding_spot_ignores_non_players_spectators_and_in_truck_but_fires_for_living_main_player() {
+        let mut app = setup_hunt_hide_test_app();
+        let spot_pos = Position::new_i64(5, 5, 0);
+        app.world_mut().spawn((spot_pos, HidingSpot));
+
+        // 1. Non-player entity with Position (e.g. door/prop) near hiding spot
+        app.world_mut().spawn(Position::new_i64(5, 5, 0));
+        // 2. Dead/spectating main player near hiding spot
+        app.world_mut().spawn((
+            Position::new_i64(5, 5, 0),
+            MainPlayer,
+            PlayerSprite::default(),
+            PlayerSpectating,
+        ));
+        // 3. InTruck main player near hiding spot
+        app.world_mut().spawn((
+            Position::new_i64(5, 5, 0),
+            MainPlayer,
+            PlayerSprite::default(),
+            InTruck,
+        ));
+        // 4. Remote teammate without MainPlayer near hiding spot
+        app.world_mut()
+            .spawn((Position::new_i64(5, 5, 0), PlayerSprite::default()));
+
+        // Run twice (>2s elapsed) - none of those should trigger
+        app.update();
+        app.update();
+        let proposals: Vec<_> = app
+            .world_mut()
+            .resource_mut::<Messages<ProposeWalkieEvent>>()
+            .drain()
+            .collect();
+        assert!(
+            proposals.is_empty(),
+            "non-players, spectators, InTruck, and teammates must not trigger HuntActiveNearHidingSpotNoHide"
+        );
+        assert_eq!(
+            app.world().resource::<WalkiePlay>().event,
+            None,
+            "non-players, spectators, InTruck, and teammates must not set WalkiePlay.event"
+        );
+
+        // Now spawn a living field MainPlayer near the hiding spot
+        app.world_mut().spawn((
+            Position::new_i64(5, 5, 0),
+            MainPlayer,
+            PlayerSprite::default(),
+        ));
+
+        app.update(); // starts timer
+        app.update(); // +3s > 2s -> fires locally
+        let proposal_count = app
+            .world_mut()
+            .resource_mut::<Messages<ProposeWalkieEvent>>()
+            .drain()
+            .count();
+        assert_eq!(proposal_count, 0);
+        assert_eq!(
+            app.world().resource::<WalkiePlay>().event,
+            Some(WalkieEvent::HuntActiveNearHidingSpotNoHide)
+        );
+    }
 }

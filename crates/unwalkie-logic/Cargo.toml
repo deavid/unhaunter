@@ -13,6 +13,13 @@ workspace = true
 [dependencies]
 
 bevy = { workspace = true }
+bevy_platform = { workspace = true }
 bevy_replicon = { workspace = true }
+unghost-core = { workspace = true }
+uninvestigation-core = { workspace = true }
+unmission-core = { workspace = true }
 unreplicon-core = { workspace = true }
 unwalkie-core = { workspace = true }
+
+[dev-dependencies]
+unspatial-core = { workspace = true }

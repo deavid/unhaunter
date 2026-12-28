@@ -81,11 +81,14 @@ fn trigger_evidence_gear_explanations(
             }
         };
 
-        if let Some(e) = player_gear.left_hand {
+        let active = player_gear.resolved_active_hand();
+        if let Some(e) = active {
             check_gear(e);
         }
-        if let Some(e) = player_gear.right_hand {
-            check_gear(e);
+        for e in player_gear.belt.iter().copied().flatten() {
+            if Some(e) != active {
+                check_gear(e);
+            }
         }
     }
 }

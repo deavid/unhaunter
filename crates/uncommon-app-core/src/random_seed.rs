@@ -78,8 +78,8 @@ thread_local! {
 /// # Example
 ///
 /// ```rust
-/// use rand::Rng;
-/// use uncore::random_seed;
+/// use rand::RngExt;
+/// use uncommon_app_core::random_seed;
 ///
 /// let mut rng = random_seed::rng();
 /// let random_number: u32 = rng.random();

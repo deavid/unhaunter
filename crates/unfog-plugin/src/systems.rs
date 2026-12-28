@@ -1,12 +1,14 @@
 use crate::metrics;
+use crate::plugin::FogAssets;
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 use bevy_persistent::Persistent;
 use bevy_platform::collections::HashMap;
 use ndarray::{Array3, s};
 use rand::prelude::*;
+use std::ops::Range;
 use unbehavior_core::behavior::Behavior;
-use unboard_core::components::chunk::{CellIterator, ChunkIterator};
+use unboard_core::components::chunk::{CHUNK_SIZE_X, CHUNK_SIZE_Y, CHUNK_SIZE_Z, CellIterator};
 use unboard_core::components::physics::FluidEmitter;
 use unboard_core::entity::GameSprite;
 use unboard_core::resources::board_topology::{BoardCollisionField, BoardTopology};
@@ -14,20 +16,22 @@ use unboard_core::resources::roomdb::RoomTopology;
 use unboard_core::resources::visibility_data::VisibilityData;
 use unboard_core::utils::rebuild_collision_data;
 use uncommon_app_core::random_seed;
-use unfog_core::components::MiasmaSprite;
+use unfog_core::components::{MiasmaSource, MiasmaSprite};
 use unfog_core::miasma::MiasmaGrid;
 use unfog_core::resources::MiasmaConfig;
-use unghost_core::components::logic::ghost_sprite::GhostSprite;
 use unlight_core::components::LightSensitive;
 use unlight_core::flashlight::ActiveFlashlights;
 use unmetrics_core::metrics::SendMetric;
 use unmission_core::events::{LevelReadyEvent, MapGeometryInitializedEvent};
+use unmission_core::resources::HauntingClearedState;
 use unnoise_core::perlin::PerlinNoise;
 use unplayer_core::components::MainPlayer;
 use unrender_std::components::sprite_layer::SpriteLayer;
 use unsettings_core::video::VideoSettings;
+use unsoundfield_core::resources::SoundGrid;
 use unspatial_core::boardposition::BoardPosition;
 use unspatial_core::position::Position;
+use unthermal_core::resources::ThermalGrid;
 
 // FIXME: Copied from unmapload-core::assets::GRID_1X1_ANCHOR to remove upward T3 dependency.
 // Fog sprite spawning via HydrationStage is being phased out; verify and remove when complete.
@@ -102,7 +106,7 @@ pub(crate) fn spawn_miasma(
     q_vf: Query<&VisibilityData, With<MainPlayer>>,
     mut q_miasma: Query<(Entity, &mut MiasmaSprite)>,
     q_player: Query<&Position, With<MainPlayer>>,
-    ghost_assets: Res<unghost_core::assets::GhostAssets>,
+    fog_assets: Res<FogAssets>,
     board_data: Res<BoardTopology>,
     bcf: Res<BoardCollisionField>,
     video_settings: Res<Persistent<VideoSettings>>,
@@ -167,7 +171,7 @@ pub(crate) fn spawn_miasma(
 
         let pos_count = count.entry(bpos).or_default();
 
-        if vis < THRESHOLD || *pos_count > target_count * 9 {
+        if vis < THRESHOLD || *pos_count > target_count * 3 {
             miasma_sprite.despawn = true;
         } else {
             *pos_count += 1;
@@ -221,7 +225,7 @@ pub(crate) fn spawn_miasma(
 
             commands
                 .spawn(Sprite {
-                    image: ghost_assets.miasma.clone(),
+                    image: fog_assets.miasma.clone(),
                     color: Color::linear_rgba(1.0, 1.0, 1.0, 0.0),
                     ..default()
                 })
@@ -242,6 +246,8 @@ pub(crate) fn spawn_miasma(
                     life: 1.0 + rng.random_range(0.0..0.5),
                     vel_speed: rng.random_range(0.2..1.0_f32).powi(2),
                     direction: miasma.velocity_field[bpos.ndidx()],
+                    base_scale: scale,
+                    agitation: 0.0,
                 })
                 .insert(Transform::from_scale(Vec3::new(scale, scale, 1.0)))
                 .insert(LightSensitive {
@@ -257,21 +263,107 @@ pub(crate) fn spawn_miasma(
     measure.end_ms();
 }
 
+pub(crate) fn blend_velocity(prev: Vec2, target: Vec2, dt: f32, tau_secs: f32) -> Vec2 {
+    let alpha = if tau_secs <= 0.0 {
+        1.0
+    } else {
+        1.0 - (-dt.max(0.0) / tau_secs).exp()
+    };
+    prev.lerp(target, alpha)
+}
+
+pub(crate) fn compute_localized_agitation<'a>(
+    pos: Position,
+    bpos: &BoardPosition,
+    sources: impl Iterator<Item = (&'a Position, &'a MiasmaSource)>,
+    sound_grid: Option<&SoundGrid>,
+    thermal_grid: Option<&ThermalGrid>,
+) -> f32 {
+    let mut source_agitation = 0.0_f32;
+    for (source_pos, source) in sources {
+        if (source_pos.z - pos.z).abs() >= 0.5 || source.agitation <= 0.001 {
+            continue;
+        }
+        let radius = source.agitation_radius.max(1.0);
+        let dx = pos.x - source_pos.x;
+        let dy = pos.y - source_pos.y;
+        let dist_sq = dx * dx + dy * dy;
+        if dist_sq < radius * radius {
+            let dist = dist_sq.sqrt();
+            let falloff = 1.0 - dist / radius;
+            source_agitation = source_agitation.max(source.agitation.clamp(0.0, 1.0) * falloff);
+        }
+    }
+
+    if sound_grid.is_none() && thermal_grid.is_none() {
+        return source_agitation.clamp(0.0, 1.0);
+    }
+
+    let sound_energy = sound_grid
+        .and_then(|sg| sg.sound_field.get(bpos))
+        .map(|vecs| vecs.iter().map(|v| v.length()).sum::<f32>())
+        .unwrap_or(0.0);
+    let sound_agitation = (sound_energy / 4.0).clamp(0.0, 0.35);
+
+    let thermal_agitation = thermal_grid
+        .and_then(|tg| {
+            let idx = bpos.ndidx_checked(tg.temperature_field.dim())?;
+            let temp = tg.temperature_field[idx];
+            let cold_delta = (tg.ambient_temp - temp).max(0.0) / 15.0;
+            let activity = tg.temperature_activity.get(idx).copied().unwrap_or(0.0);
+            Some((cold_delta * 0.25 + activity * 0.15).clamp(0.0, 0.35))
+        })
+        .unwrap_or(0.0);
+
+    (source_agitation + sound_agitation * 0.5 + thermal_agitation * 0.5).clamp(0.0, 1.0)
+}
+
 pub(crate) fn animate_miasma_sprites(
     time: Res<Time>,
     board_data: Res<BoardTopology>,
     bcf: Res<BoardCollisionField>,
     miasma: If<Res<MiasmaGrid>>,
     noise_table: Res<PerlinNoise>,
-    mut query: Query<(&mut Position, &mut MiasmaSprite)>,
+    q_player: Query<&Position, (With<MainPlayer>, Without<MiasmaSprite>)>,
+    q_sources: Query<(&Position, &MiasmaSource), Without<MiasmaSprite>>,
+    sound_grid: Option<Res<SoundGrid>>,
+    thermal_grid: Option<Res<ThermalGrid>>,
+    mut query: Query<(
+        &mut Position,
+        &mut MiasmaSprite,
+        &mut Transform,
+        Option<&Visibility>,
+        Option<&Sprite>,
+    )>,
     video_settings: Res<Persistent<VideoSettings>>,
 ) {
     let measure = metrics::ANIMATE_MIASMA.time_measure();
 
     let dt = time.delta_secs();
+    let elapsed = time.elapsed_secs();
+    let agitation_alpha = if dt > 0.0 {
+        1.0 - (-dt / 0.1).exp()
+    } else {
+        0.0
+    };
+    let player_floor_z: Option<f32> = q_player.single().ok().map(|p| p.z);
+    let active_sources: Vec<(Position, MiasmaSource)> = q_sources
+        .iter()
+        .filter(|(_, src)| src.agitation > 0.001)
+        .map(|(pos, src)| (*pos, *src))
+        .collect();
+    let no_agitation_inputs =
+        active_sources.is_empty() && sound_grid.is_none() && thermal_grid.is_none();
     let quality_factor = video_settings.quality.to_quality_factor2();
     const MOVEMENT_FACTOR: f32 = 1.01;
-    for (mut pos, mut miasma_sprite) in query.iter_mut() {
+    let is_miasma_passable = |pos: Position| -> bool {
+        pos.to_board_position()
+            .ndidx_checked(board_data.map_size)
+            .and_then(|idx| bcf.0.get(idx))
+            .map(|collision| collision.player_free || collision.see_through)
+            .unwrap_or(false)
+    };
+    for (mut pos, mut miasma_sprite, mut transform, vis, sprite) in query.iter_mut() {
         miasma_sprite.time_alive += dt;
         // 1. Circular Motion:
         let angle = miasma_sprite.angular_speed * miasma_sprite.time_alive + miasma_sprite.phase;
@@ -295,6 +387,52 @@ pub(crate) fn animate_miasma_sprites(
         // We do *not* modify pos.z or pos.visual_priority here.  The Z position is set
         // during initialization and should remain constant.
         let bpos = pos.to_board_position();
+        let skip_agitation = vis == Some(&Visibility::Hidden)
+            || sprite.is_some_and(|s| s.color.alpha() <= 0.001)
+            || player_floor_z.is_some_and(|pz| (pos.z - pz).abs() >= 0.5);
+
+        let target_agitation = if skip_agitation || no_agitation_inputs {
+            0.0
+        } else {
+            compute_localized_agitation(
+                *pos,
+                &bpos,
+                active_sources.iter().map(|(p, s)| (p, s)),
+                sound_grid.as_deref(),
+                thermal_grid.as_deref(),
+            )
+        };
+
+        if skip_agitation || (target_agitation < 0.005 && miasma_sprite.agitation < 0.005) {
+            miasma_sprite.agitation = 0.0;
+            if (transform.scale.x - miasma_sprite.base_scale).abs() > 1e-4 {
+                transform.scale =
+                    Vec3::new(miasma_sprite.base_scale, miasma_sprite.base_scale, 1.0);
+            }
+        } else {
+            miasma_sprite.agitation +=
+                (target_agitation - miasma_sprite.agitation) * agitation_alpha;
+
+            let shiver_x = noise_table.get(
+                miasma_sprite.noise_offset_x + miasma_sprite.time_alive * 14.0,
+                miasma_sprite.noise_offset_y + 13.7,
+            ) * 0.09
+                * miasma_sprite.agitation;
+            let shiver_y = noise_table.get(
+                miasma_sprite.noise_offset_x + 29.3,
+                miasma_sprite.noise_offset_y + miasma_sprite.time_alive * 14.0,
+            ) * 0.09
+                * miasma_sprite.agitation;
+            pos.x += shiver_x;
+            pos.y += shiver_y;
+
+            let scale = miasma_sprite.base_scale
+                * (1.0
+                    + 0.05
+                        * miasma_sprite.agitation
+                        * (elapsed * 9.0 + miasma_sprite.phase).sin());
+            transform.scale = Vec3::new(scale, scale, 1.0);
+        }
         let vel = if quality_factor > 0.4 {
             let mut total_vel = Vec2::ZERO;
             let mut total_w = 0.0001;
@@ -309,7 +447,8 @@ pub(crate) fn animate_miasma_sprites(
                     warn!("Iterator returned out-of-bounds position: {:?}", bpos);
                     continue;
                 }
-                if !bcf.0[ndidx].player_free {
+                let collision = &bcf.0[ndidx];
+                if !collision.player_free && !collision.see_through {
                     continue;
                 }
                 let w = (bpos.to_position().distance2(&pos) + 0.1).recip();
@@ -325,31 +464,250 @@ pub(crate) fn animate_miasma_sprites(
                 .copied()
                 .unwrap_or_default()
         };
-        const F: f32 = 0.1;
-        miasma_sprite.direction /= 1.01;
-        miasma_sprite.direction = miasma_sprite.direction * (1.0 - F) + vel * F;
+        miasma_sprite.direction = blend_velocity(miasma_sprite.direction, vel, dt, 0.15);
 
         let vel = miasma_sprite.direction;
 
         let vel_len = (vel.length() + 0.00001) * 5.0;
         let vel = vel * (vel_len.sqrt() / vel_len);
-        const SPEED: f32 = 10.9;
-        miasma_sprite.base_position.x += vel.x * dt * SPEED * miasma_sprite.vel_speed;
-        miasma_sprite.base_position.y += vel.y * dt * SPEED * miasma_sprite.vel_speed;
-        let bpos = miasma_sprite.base_position.to_board_position();
-        if !bcf
-            .0
-            .get(bpos.ndidx())
-            .map(|collision| collision.player_free)
-            .unwrap_or_default()
-        {
-            let oc_pos = bpos.to_position_center();
-            let delta = miasma_sprite.base_position.delta(oc_pos);
-            let new_pos = delta.normalized().add_to_position(&oc_pos);
-            miasma_sprite.base_position = new_pos;
+        const SPEED: f32 = 3.5;
+        let prev_base_position = miasma_sprite.base_position;
+        let step_x = vel.x * dt * SPEED * miasma_sprite.vel_speed;
+        let step_y = vel.y * dt * SPEED * miasma_sprite.vel_speed;
+        let candidate_xy = Position {
+            x: prev_base_position.x + step_x,
+            y: prev_base_position.y + step_y,
+            ..prev_base_position
+        };
+        if is_miasma_passable(candidate_xy) {
+            miasma_sprite.base_position = candidate_xy;
+        } else {
+            let candidate_x = Position {
+                x: prev_base_position.x + step_x,
+                ..prev_base_position
+            };
+            let candidate_y = Position {
+                y: prev_base_position.y + step_y,
+                ..prev_base_position
+            };
+            if is_miasma_passable(candidate_x) {
+                miasma_sprite.base_position = candidate_x;
+            } else if is_miasma_passable(candidate_y) {
+                miasma_sprite.base_position = candidate_y;
+            } else {
+                miasma_sprite.base_position = prev_base_position;
+            }
+            miasma_sprite.direction *= 0.3;
         }
     }
     measure.end_ms();
+}
+
+const MAX_CELL_PRESSURE: f32 = 15_000.0;
+
+type ChunkRange = (Range<usize>, Range<usize>, Range<usize>);
+
+fn chunk_range_from_coords(
+    cx: usize,
+    cy: usize,
+    cz: usize,
+    map_size: (usize, usize, usize),
+) -> ChunkRange {
+    let start_x = cx * CHUNK_SIZE_X;
+    let end_x = (start_x + CHUNK_SIZE_X).min(map_size.0);
+    let start_y = cy * CHUNK_SIZE_Y;
+    let end_y = (start_y + CHUNK_SIZE_Y).min(map_size.1);
+    let start_z = cz * CHUNK_SIZE_Z;
+    let end_z = (start_z + CHUNK_SIZE_Z).min(map_size.2);
+
+    (start_x..end_x, start_y..end_y, start_z..end_z)
+}
+
+pub(crate) fn select_miasma_chunks<R: Rng + ?Sized>(
+    map_size: (usize, usize, usize),
+    player_bpos: &BoardPosition,
+    sources: &[(Position, MiasmaSource)],
+    quality_factor: f32,
+    rng: &mut R,
+) -> Vec<ChunkRange> {
+    if map_size.0 == 0 || map_size.1 == 0 || map_size.2 == 0 {
+        return Vec::new();
+    }
+
+    let max_cx = map_size.0.div_ceil(CHUNK_SIZE_X);
+    let max_cy = map_size.1.div_ceil(CHUNK_SIZE_Y);
+    let max_cz = map_size.2.div_ceil(CHUNK_SIZE_Z);
+
+    let mut coords: Vec<(usize, usize, usize)> = Vec::new();
+    let mut push_unique = |cx: usize, cy: usize, cz: usize| {
+        let coord = (cx, cy, cz);
+        if !coords.contains(&coord) {
+            coords.push(coord);
+        }
+    };
+
+    // Always cover the 3x3 chunk neighborhood around the player on the player's floor.
+    let pcx = (player_bpos.x.clamp(0, map_size.0 as i64 - 1) as usize) / CHUNK_SIZE_X;
+    let pcy = (player_bpos.y.clamp(0, map_size.1 as i64 - 1) as usize) / CHUNK_SIZE_Y;
+    let pcz = (player_bpos.z.clamp(0, map_size.2 as i64 - 1) as usize) / CHUNK_SIZE_Z;
+
+    for dy in -1_isize..=1 {
+        for dx in -1_isize..=1 {
+            let cx = pcx as isize + dx;
+            let cy = pcy as isize + dy;
+            if cx >= 0 && (cx as usize) < max_cx && cy >= 0 && (cy as usize) < max_cy {
+                push_unique(cx as usize, cy as usize, pcz);
+            }
+        }
+    }
+
+    // Always include active MiasmaSource chunks so off-screen/multi-floor sources diffuse.
+    for (s_pos, source) in sources {
+        let is_active = source.emission_rate > 0.0
+            || source.repel_strength.abs() > 0.0
+            || source.directional_push.length_squared() > 0.0
+            || source.attract_strength.abs() > 0.0;
+        if !is_active {
+            continue;
+        }
+        let s_bpos = s_pos.to_board_position();
+        if s_bpos.is_valid(map_size) {
+            push_unique(
+                (s_bpos.x as usize) / CHUNK_SIZE_X,
+                (s_bpos.y as usize) / CHUNK_SIZE_Y,
+                (s_bpos.z as usize) / CHUNK_SIZE_Z,
+            );
+        }
+    }
+
+    // Add 2..=4 uniformly random background chunks (scaled by quality_factor) for distant settling.
+    let total_chunks = max_cx * max_cy * max_cz;
+    let bg_target = ((2.0 + 2.0 * quality_factor.clamp(0.0, 1.0)).round() as usize).clamp(2, 4);
+    let mut added = 0;
+    let mut attempts = 0;
+    while added < bg_target && coords.len() < total_chunks && attempts < bg_target * 6 {
+        attempts += 1;
+        let cx = rng.random_range(0..max_cx);
+        let cy = rng.random_range(0..max_cy);
+        let cz = rng.random_range(0..max_cz);
+        let coord = (cx, cy, cz);
+        if !coords.contains(&coord) {
+            coords.push(coord);
+            added += 1;
+        }
+    }
+
+    coords
+        .into_iter()
+        .map(|(cx, cy, cz)| chunk_range_from_coords(cx, cy, cz, map_size))
+        .collect()
+}
+
+fn emit_source_pressure(
+    pressure_field: &mut Array3<f32>,
+    s_pos: &Position,
+    emission_rate: f32,
+    dt: f32,
+) {
+    let s_bpos = s_pos.to_board_position();
+    if let Some(idx) = s_bpos.ndidx_checked(pressure_field.dim())
+        && let Some(pressure) = pressure_field.get_mut(idx)
+    {
+        *pressure = (*pressure + emission_rate * dt).clamp(0.0, MAX_CELL_PRESSURE);
+    }
+}
+
+fn source_velocity_force(cell_pos: Position, source_pos: Position, source: &MiasmaSource) -> Vec2 {
+    if (cell_pos.z.round() - source_pos.z.round()).abs() >= 0.5 {
+        return Vec2::ZERO;
+    }
+
+    let mut force = Vec2::ZERO;
+    let dist = cell_pos.distance(&source_pos);
+
+    // 2. Push away (~5 tiles)
+    if source.repel_radius > 0.0 && dist < source.repel_radius {
+        let push_dir = (cell_pos.to_vec3() - source_pos.to_vec3())
+            .truncate()
+            .normalize_or_zero();
+        force += push_dir * (1.0 - dist / source.repel_radius) * source.repel_strength;
+    }
+
+    // 3. Movement/Warp push
+    if source.directional_radius > 0.0 && dist < source.directional_radius {
+        force += source.directional_push * (1.0 - dist / source.directional_radius);
+    }
+
+    // 4. Attraction (>15 tiles), bounded and attenuated by distance
+    if source.attract_strength != 0.0 && dist > source.attract_min_radius && dist > 0.0 {
+        let pull_dir = (source_pos.to_vec3() - cell_pos.to_vec3())
+            .truncate()
+            .normalize_or_zero();
+        let atten = (source.attract_min_radius / dist).clamp(0.15, 1.0);
+        force += pull_dir * source.attract_strength * atten;
+    }
+
+    force
+}
+
+pub(crate) fn apply_exhale_pressure_decay(pressure: &mut Array3<f32>, dt: f32) {
+    let factor = (-dt.max(0.0) * 1.1).exp();
+    pressure.mapv_inplace(|v| v * factor);
+}
+
+pub(crate) fn apply_exhale_radial_surge(
+    velocity: &mut Array3<Vec2>,
+    origins: &[[f32; 3]],
+    elapsed: f32,
+    dt: f32,
+) {
+    if elapsed >= 2.0 || elapsed < 0.0 || dt <= 0.0 {
+        return;
+    }
+
+    let dim = velocity.dim();
+    if dim.0 == 0 || dim.1 == 0 || dim.2 == 0 {
+        return;
+    }
+
+    let fallback = [[dim.0 as f32 * 0.5, dim.1 as f32 * 0.5, 0.0]];
+    let effective_origins = if origins.is_empty() {
+        &fallback[..]
+    } else {
+        origins
+    };
+
+    const MAX_RADIUS: f32 = 22.0;
+    const MAX_SURGE_SPEED: f32 = 4.5;
+    let push_mag = (1.0 - elapsed / 2.0).max(0.0) * 8.0 * dt;
+
+    for origin in effective_origins {
+        let oz = origin[2].round() as i64;
+        if oz < 0 || oz >= dim.2 as i64 {
+            continue;
+        }
+        let z = oz as usize;
+        let min_x = (origin[0].floor() as isize - MAX_RADIUS as isize).max(0) as usize;
+        let max_x = ((origin[0].ceil() as isize + MAX_RADIUS as isize) as usize).min(dim.0 - 1);
+        let min_y = (origin[1].floor() as isize - MAX_RADIUS as isize).max(0) as usize;
+        let max_y = ((origin[1].ceil() as isize + MAX_RADIUS as isize) as usize).min(dim.1 - 1);
+
+        for x in min_x..=max_x {
+            for y in min_y..=max_y {
+                let dx = x as f32 - origin[0];
+                let dy = y as f32 - origin[1];
+                let dist_sq = dx * dx + dy * dy;
+                if dist_sq <= 1e-4 || dist_sq >= MAX_RADIUS * MAX_RADIUS {
+                    continue;
+                }
+                let dist = dist_sq.sqrt();
+                let dir = Vec2::new(dx, dy) / dist;
+                let falloff = (1.0 - dist / MAX_RADIUS).clamp(0.0, 1.0);
+                let vel = &mut velocity[(x, y, z)];
+                *vel = (*vel + dir * push_mag * falloff).clamp_length_max(MAX_SURGE_SPEED);
+            }
+        }
+    }
 }
 
 pub(crate) fn update_miasma(
@@ -360,16 +718,16 @@ pub(crate) fn update_miasma(
     time: Res<Time>,
     room_topology: Res<RoomTopology>,
     q_player: Query<&Position, With<MainPlayer>>,
-    q_ghost: Query<(&Position, &GhostSprite)>,
+    q_sources: Query<(&Position, &MiasmaSource)>,
     fluid_emitter_query: Query<&FluidEmitter>,
     mut room_present: Local<Array3<bool>>,
     video_settings: Res<Persistent<VideoSettings>>,
+    haunting_cleared: Option<Res<HauntingClearedState>>,
 ) {
     let measure = metrics::UPDATE_MIASMA.time_measure();
 
     let mut rng = random_seed::rng();
     let quality_factor = video_settings.quality.to_quality_factor2();
-    let max_chunks = (8.0 * quality_factor).max(1.0) as usize;
 
     let dt = time.delta_secs();
     let emitters_remain = !fluid_emitter_query.is_empty();
@@ -396,25 +754,27 @@ pub(crate) fn update_miasma(
         return;
     };
 
-    // --- Ghost Influence: Source ---
-    for (g_pos, g_sprite) in q_ghost.iter() {
-        let g_bpos = g_pos.to_board_position();
-        let hunt_mult = if g_sprite.hunting > 0.0 { 100.0 } else { 1.0 };
-        if let Some(pressure) = miasma.pressure_field.get_mut(g_bpos.ndidx()) {
-            *pressure += 200.0 * dt * hunt_mult;
+    let sources: Vec<(Position, MiasmaSource)> =
+        q_sources.iter().map(|(pos, src)| (*pos, *src)).collect();
+
+    // --- Miasma Sources: Emission ---
+    let is_exhale = haunting_cleared.as_deref().is_some_and(|h| h.cleared);
+    if is_exhale {
+        apply_exhale_pressure_decay(&mut miasma.pressure_field, dt);
+    } else {
+        for (s_pos, source) in &sources {
+            emit_source_pressure(&mut miasma.pressure_field, s_pos, source.emission_rate, dt);
         }
     }
     let player_bpos = player_pos.to_board_position();
 
-    // Iterate through chunks
-    let chunks = ChunkIterator::new(board_data.map_size)
-        .filter(|chunk| {
-            let dist = player_bpos.distance_to_chunk(chunk);
-            let r = rng.random_range(1.0..3.0);
-            dist < (r * r * r) as i64
-        })
-        .take(max_chunks)
-        .collect::<Vec<_>>();
+    let chunks = select_miasma_chunks(
+        board_data.map_size,
+        &player_bpos,
+        &sources,
+        quality_factor,
+        &mut rng,
+    );
 
     for chunk in &chunks {
         // Iterate through all cells in the pressure field within the chunk.
@@ -558,6 +918,10 @@ pub(crate) fn update_miasma(
                 continue;
             };
             *entry += delta;
+            if emitters_remain && !is_exhale && is_room {
+                // Gentle passive indoor dissipation (~17s half-life) prevents indefinite buildup.
+                *entry *= (-0.04 * dt.max(0.0)).exp();
+            }
             if !is_room {
                 // Evaporate miasma fast when outside.
                 *entry /= 1.00001;
@@ -566,6 +930,7 @@ pub(crate) fn update_miasma(
                 // Once every ghost is expelled, evaporate the miasma.
                 *entry /= 1.001;
             }
+            *entry = entry.clamp(0.0, MAX_CELL_PRESSURE);
         }
     }
 
@@ -620,39 +985,10 @@ pub(crate) fn update_miasma(
             let adjusted_vel = f32::cbrt(calc_vel_len).min(1.0);
             let calculated_velocity = calculated_velocity * (adjusted_vel / calc_vel_len); // .min(calculated_velocity);
 
-            let mut ghost_force = Vec2::ZERO;
-            for (g_pos, g_sprite) in q_ghost.iter() {
-                let pos_v = bpos.to_position_center();
-                let dist = pos_v.distance(g_pos);
-                let hunt_mult = if g_sprite.hunting > 0.0 { 25.0 } else { 1.0 };
-
-                // 2. Push away (~5 tiles)
-                if dist < 5.0 {
-                    let push_dir = (pos_v.to_vec3() - g_pos.to_vec3())
-                        .truncate()
-                        .normalize_or_zero();
-                    ghost_force += push_dir * (1.0 - dist / 5.0) * 0.5 * hunt_mult;
-                }
-
-                // 3. Movement/Warp push
-                if dist < 8.0 {
-                    let mut move_dir = Vec2::ZERO;
-                    if let Some(target) = g_sprite.target_point {
-                        move_dir = (target.to_vec3() - g_pos.to_vec3())
-                            .truncate()
-                            .normalize_or_zero();
-                    }
-                    let warp_mult = if g_sprite.warp > 0.0 { 10.0 } else { 2.0 };
-                    ghost_force += move_dir * (1.0 - dist / 8.0) * 0.5 * hunt_mult * warp_mult;
-                }
-
-                // 4. Attraction (>15 tiles)
-                if dist > 15.0 {
-                    let pull_dir = (g_pos.to_vec3() - pos_v.to_vec3())
-                        .truncate()
-                        .normalize_or_zero();
-                    ghost_force += pull_dir * 0.01 * hunt_mult;
-                }
+            let mut source_force = Vec2::ZERO;
+            let pos_v = bpos.to_position_center();
+            for (s_pos, source) in q_sources.iter() {
+                source_force += source_velocity_force(pos_v, *s_pos, source);
             }
 
             // --- Stair Velocity Sink ---
@@ -686,19 +1022,21 @@ pub(crate) fn update_miasma(
 
             let previous_velocity = miasma.velocity_field[p];
 
-            // FIXME: This should be proportional change of dt
-            let mut new_velocity = (previous_velocity * miasma_config.inertia_factor
-                + calculated_velocity
-                + ghost_force
-                + stair_sink)
-                / (1.0 + miasma_config.inertia_factor + miasma_config.friction);
-
-            // Clamp velocity to a maximum of 2 tiles per second to avoid "overflowing"
-            new_velocity = new_velocity.clamp_length_max(2.0);
+            let source_len = source_force.length();
+            let calibrated_source = if source_len > 1.0 {
+                source_force * ((1.0 + (source_len - 1.0).cbrt() * 0.4) / source_len)
+            } else {
+                source_force
+            };
+            let target_velocity =
+                (calculated_velocity + calibrated_source + stair_sink).clamp_length_max(2.0);
+            const VELOCITY_TAU_SECS: f32 = 1.5;
+            let mut new_velocity =
+                blend_velocity(previous_velocity, target_velocity, dt, VELOCITY_TAU_SECS)
+                    .clamp_length_max(2.0);
 
             // Take walls into account.
             const WALL_REPEL_SPEED: f32 = 0.00;
-            let old_speed = new_velocity.length();
             if new_velocity.x > -WALL_REPEL_SPEED
                 && !bcf
                     .0
@@ -739,13 +1077,32 @@ pub(crate) fn update_miasma(
             {
                 new_velocity.y = -WALL_REPEL_SPEED;
             }
-            new_velocity = new_velocity.normalize_or_zero() * old_speed;
             new_velocities[p] = new_velocity; // Store calculated velocity
         }
     }
 
     // --- 3. Apply New Velocities ---
     miasma.velocity_field = new_velocities;
+
+    if let Some(cleared) = haunting_cleared.as_deref().filter(|h| h.cleared) {
+        let dim = miasma.velocity_field.dim();
+        let fallback = [[
+            dim.0 as f32 * 0.5,
+            dim.1 as f32 * 0.5,
+            player_bpos.z as f32,
+        ]];
+        let origins = if cleared.exhale_origins.is_empty() {
+            &fallback[..]
+        } else {
+            cleared.exhale_origins.as_slice()
+        };
+        apply_exhale_radial_surge(
+            &mut miasma.velocity_field,
+            origins,
+            cleared.exhale_elapsed_secs,
+            dt,
+        );
+    }
 
     measure.end_ms();
 }
@@ -880,5 +1237,272 @@ pub(crate) fn apply_flashlight_miasma_effects(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rand::SeedableRng;
+    use rand::rngs::StdRng;
+    use unboard_core::components::chunk::ChunkIterator;
+
+    #[test]
+    fn source_velocity_force_applies_repel_directional_and_attract() {
+        let source_pos = Position::new_i64(10, 10, 0);
+        let source = MiasmaSource {
+            emission_rate: 200.0,
+            repel_strength: 0.5,
+            repel_radius: 5.0,
+            directional_push: Vec2::new(1.0, 0.0),
+            directional_radius: 8.0,
+            attract_strength: 0.01,
+            attract_min_radius: 15.0,
+            ..Default::default()
+        };
+
+        // Within repel_radius (dist = 2.0): pushes +x AND adds directional push (+x).
+        let near_cell = Position::new_i64(12, 10, 0);
+        let near_force = source_velocity_force(near_cell, source_pos, &source);
+        let expected_repel = (1.0 - 2.0 / 5.0) * 0.5;
+        let expected_dir = 1.0 - 2.0 / 8.0;
+        assert!((near_force.x - (expected_repel + expected_dir)).abs() < 1e-5);
+        assert!(near_force.y.abs() < 1e-5);
+
+        // Beyond attract_min_radius (dist = 20.0): pulls inward (-x), attenuated by min_radius / dist.
+        let far_cell = Position::new_i64(30, 10, 0);
+        let far_force = source_velocity_force(far_cell, source_pos, &source);
+        let expected_attract = 0.01 * (15.0 / 20.0);
+        assert!((far_force.x + expected_attract).abs() < 1e-5);
+        assert!(far_force.y.abs() < 1e-5);
+
+        // Different floor produces zero force.
+        assert_eq!(
+            source_velocity_force(Position::new_i64(12, 10, 1), source_pos, &source),
+            Vec2::ZERO
+        );
+
+        // Default MiasmaSource produces zero force everywhere.
+        assert_eq!(
+            source_velocity_force(near_cell, source_pos, &MiasmaSource::default()),
+            Vec2::ZERO
+        );
+    }
+
+    #[test]
+    fn emit_source_pressure_clamps_to_max_cell_pressure() {
+        let mut field = Array3::from_elem((4, 4, 1), 14_900.0);
+        let pos = Position::new_i64(1, 2, 0);
+        emit_source_pressure(&mut field, &pos, 20_000.0, 1.0);
+        assert_eq!(field[(1, 2, 0)], MAX_CELL_PRESSURE);
+
+        // Out-of-bounds position does not panic.
+        emit_source_pressure(&mut field, &Position::new_i64(-1, 2, 0), 200.0, 1.0);
+    }
+
+    #[test]
+    fn blend_velocity_is_dt_independent_and_decays() {
+        let start = Vec2::new(2.0, -1.0);
+        let target = Vec2::new(0.4, 0.8);
+        let tau = 1.5;
+
+        let mut coarse = start;
+        for _ in 0..3 {
+            coarse = blend_velocity(coarse, target, 0.5, tau);
+        }
+
+        let mut fine = start;
+        for _ in 0..30 {
+            fine = blend_velocity(fine, target, 0.05, tau);
+        }
+
+        assert!((coarse - fine).length() < 1e-5);
+
+        let mut decayed = Vec2::new(2.0, 0.0);
+        for _ in 0..60 {
+            decayed = blend_velocity(decayed, Vec2::ZERO, 0.05, tau);
+        }
+        let expected = 2.0 * (-3.0_f32 / tau).exp();
+        assert!((decayed.x - expected).abs() < 1e-5);
+        assert!(decayed.length() < 0.3);
+    }
+
+    #[test]
+    fn select_miasma_chunks_always_covers_player_3x3_and_sources() {
+        let map_size = (40, 40, 3);
+        let player_bpos = BoardPosition { x: 12, y: 12, z: 1 };
+        let active_source_pos = Position::new_i64(33, 25, 2);
+        let active_source = MiasmaSource {
+            emission_rate: 200.0,
+            ..Default::default()
+        };
+        let force_only_pos = Position::new_i64(1, 33, 0);
+        let force_only_source = MiasmaSource {
+            repel_strength: 0.5,
+            ..Default::default()
+        };
+        let inactive_pos = Position::new_i64(33, 1, 0);
+        let sources = [
+            (active_source_pos, active_source),
+            (force_only_pos, force_only_source),
+            (inactive_pos, MiasmaSource::default()),
+        ];
+
+        let mut rng = StdRng::seed_from_u64(42);
+        let chunks = select_miasma_chunks(map_size, &player_bpos, &sources, 1.0, &mut rng);
+
+        // Full 3x3 around player chunk (1, 1, 1) -> cx in 0..=2, cy in 0..=2, z=1..2
+        for cy in 0..=2 {
+            for cx in 0..=2 {
+                let expected = chunk_range_from_coords(cx, cy, 1, map_size);
+                assert!(chunks.contains(&expected));
+            }
+        }
+
+        // Active source chunks on other floors are included.
+        assert!(chunks.contains(&chunk_range_from_coords(4, 3, 2, map_size)));
+        assert!(chunks.contains(&chunk_range_from_coords(0, 4, 0, map_size)));
+
+        // Deduplicated and all chunks are valid ChunkIterator items.
+        let all_valid: Vec<_> = ChunkIterator::new(map_size).collect();
+        for (i, chunk) in chunks.iter().enumerate() {
+            assert!(all_valid.contains(chunk));
+            assert!(!chunks[i + 1..].contains(chunk));
+        }
+
+        // At least 9 (3x3) + 2 (active sources) + 4 (background at quality 1.0) chunks
+        assert!(chunks.len() >= 11);
+
+        // Border clamping check: player at corner (0, 0, 0) yields 2x2 = 4 player chunks without OOB.
+        let corner_chunks = select_miasma_chunks(
+            map_size,
+            &BoardPosition { x: 0, y: 0, z: 0 },
+            &[],
+            0.25,
+            &mut rng,
+        );
+        for chunk in &corner_chunks {
+            assert!(all_valid.contains(chunk));
+        }
+        for cy in 0..=1 {
+            for cx in 0..=1 {
+                assert!(corner_chunks.contains(&chunk_range_from_coords(cx, cy, 0, map_size)));
+            }
+        }
+    }
+
+    #[test]
+    fn apply_exhale_pressure_decay_clears_more_than_95_percent_over_5_seconds() {
+        let mut pressure = Array3::from_elem((4, 4, 1), 1000.0);
+        for _ in 0..100 {
+            apply_exhale_pressure_decay(&mut pressure, 0.05);
+        }
+        assert!(
+            pressure.iter().all(|&p| p < 10.0),
+            "expected >99% decay (< 10.0 at rate 1.1), got {:?}",
+            pressure[(0, 0, 0)]
+        );
+    }
+
+    #[test]
+    fn apply_exhale_radial_surge_pushes_outward_on_same_floor_and_stops_after_two_seconds() {
+        let mut velocity = Array3::from_elem((32, 32, 2), Vec2::ZERO);
+        let origins = [[16.0, 16.0, 0.0]];
+
+        apply_exhale_radial_surge(&mut velocity, &origins, 0.5, 0.1);
+
+        // Right of origin on floor 0 pushes +X, left pushes -X, above pushes +Y.
+        assert!(velocity[(20, 16, 0)].x > 0.0);
+        assert!(velocity[(20, 16, 0)].y.abs() < 1e-5);
+        assert!(velocity[(12, 16, 0)].x < 0.0);
+        assert!(velocity[(16, 20, 0)].y > 0.0);
+
+        // Clamped to <= 4.5 even with huge dt.
+        apply_exhale_radial_surge(&mut velocity, &origins, 0.0, 10.0);
+        assert!(velocity[(20, 16, 0)].length() <= 4.5 + 1e-5);
+
+        // Other floor is untouched.
+        assert_eq!(velocity[(20, 16, 1)], Vec2::ZERO);
+
+        // Stops after 2.0s.
+        let mut after_velocity = Array3::from_elem((32, 32, 2), Vec2::ZERO);
+        apply_exhale_radial_surge(&mut after_velocity, &origins, 2.0, 0.1);
+        assert_eq!(after_velocity[(20, 16, 0)], Vec2::ZERO);
+    }
+
+    #[test]
+    fn compute_localized_agitation_filters_floor_threshold_and_radius() {
+        let pos = Position {
+            x: 10.0,
+            y: 10.0,
+            z: 0.0,
+            visual_priority: 0.0,
+        };
+        let bpos = pos.to_board_position();
+
+        // Empty sources & absent grids short-circuit to 0.0.
+        assert_eq!(
+            compute_localized_agitation(pos, &bpos, std::iter::empty(), None, None),
+            0.0
+        );
+
+        let same_floor_src = (
+            Position {
+                x: 13.0,
+                y: 14.0,
+                z: 0.0,
+                visual_priority: 0.0,
+            },
+            MiasmaSource {
+                agitation: 0.8,
+                agitation_radius: 10.0,
+                ..Default::default()
+            },
+        );
+        let other_floor_src = (
+            Position {
+                x: 10.0,
+                y: 10.0,
+                z: 1.0,
+                visual_priority: 0.0,
+            },
+            MiasmaSource {
+                agitation: 1.0,
+                agitation_radius: 10.0,
+                ..Default::default()
+            },
+        );
+        let tiny_src = (
+            pos,
+            MiasmaSource {
+                agitation: 0.001,
+                agitation_radius: 10.0,
+                ..Default::default()
+            },
+        );
+        let out_of_range_src = (
+            Position {
+                x: 20.0,
+                y: 10.0,
+                z: 0.0,
+                visual_priority: 0.0,
+            },
+            MiasmaSource {
+                agitation: 1.0,
+                agitation_radius: 10.0,
+                ..Default::default()
+            },
+        );
+
+        let sources = [same_floor_src, other_floor_src, tiny_src, out_of_range_src];
+        let val = compute_localized_agitation(
+            pos,
+            &bpos,
+            sources.iter().map(|(p, s)| (p, s)),
+            None,
+            None,
+        );
+        // Distance = sqrt(3^2 + 4^2) = 5.0; falloff = 1 - 5/10 = 0.5; 0.8 * 0.5 = 0.4.
+        assert!((val - 0.4).abs() < 1e-5, "got {val}");
     }
 }

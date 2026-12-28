@@ -6,7 +6,7 @@ use tokio_util::codec::{Framed, LinesCodec};
 use tracing::{error, info, warn};
 use unhub_client::protocol::ProcManMessage;
 
-pub async fn run_procman_listener(state: HubState, addr: SocketAddr) -> anyhow::Result<()> {
+pub(crate) async fn run_procman_listener(state: HubState, addr: SocketAddr) -> anyhow::Result<()> {
     let listener = TcpListener::bind(addr).await?;
     info!("ProcMan listener running on {}", addr);
 
@@ -71,7 +71,7 @@ async fn handle_procman_connection(
     // Resolve the public_addr hostname to all IPs once at handshake time so
     // that clients always receive raw IP:port addresses. IPv4 addresses are sorted first.
     let public_addrs: Vec<String> =
-        match tokio::net::lookup_host(format!("{}:0", &public_addr)).await {
+        match tokio::net::lookup_host(format!("{}:0", public_addr)).await {
             Ok(addrs) => {
                 let mut ipv4: Vec<String> = Vec::new();
                 let mut ipv6: Vec<String> = Vec::new();
@@ -162,16 +162,7 @@ async fn handle_procman_connection(
     }
 
     for room_code in rooms_to_remove {
-        state.rooms.remove(&room_code);
-        if let Some((_, ip)) = state.room_to_ip.remove(&room_code)
-            && let Some(mut rooms) = state.rooms_by_ip.get_mut(&ip)
-        {
-            rooms.retain(|c| c != &room_code);
-            if rooms.is_empty() {
-                drop(rooms);
-                state.rooms_by_ip.remove(&ip);
-            }
-        }
+        state.remove_room(&room_code);
     }
 
     Ok(())
@@ -190,7 +181,24 @@ async fn handle_message(
             if let Some(mut pm) = state.procmans.get_mut(&uuid) {
                 pm.library = library;
             }
-            // Update rooms (could be more efficient)
+            let reported_codes: std::collections::HashSet<&str> =
+                rooms.iter().map(|r| r.code.as_str()).collect();
+            let stale_codes: Vec<String> = state
+                .rooms
+                .iter()
+                .filter(|entry| {
+                    entry.value().server_id == uuid
+                        && !reported_codes.contains(entry.key().as_str())
+                })
+                .map(|entry| entry.key().clone())
+                .collect();
+            for code in stale_codes {
+                warn!(
+                    "Heartbeat from ProcMan {}: removing stale room {}",
+                    uuid, code
+                );
+                state.remove_room(&code);
+            }
             for room in rooms {
                 state.rooms.insert(room.code.clone(), room);
             }
@@ -230,16 +238,7 @@ async fn handle_message(
             }
         }
         ProcManMessage::RoomClosed { room_code, .. } => {
-            state.rooms.remove(&room_code);
-            if let Some((_, ip)) = state.room_to_ip.remove(&room_code)
-                && let Some(mut rooms) = state.rooms_by_ip.get_mut(&ip)
-            {
-                rooms.retain(|c| c != &room_code);
-                if rooms.is_empty() {
-                    drop(rooms); // Release the lock before removing
-                    state.rooms_by_ip.remove(&ip);
-                }
-            }
+            state.remove_room(&room_code);
         }
         _ => warn!("Unhandled message from ProcMan {}: {:?}", uuid, msg),
     }

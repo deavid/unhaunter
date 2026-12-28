@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 pub enum EquipmentPosition {
     Hand(Hand),
     Stowed,
+    Backpacked,
     // Van,
     Deployed,
 }

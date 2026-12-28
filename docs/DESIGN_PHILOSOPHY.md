@@ -81,8 +81,10 @@ In a FOSS game, bans are useless. We use **The Friction Architecture**: taxing a
 Unhaunter follows a **Distributed Authority** model enabled by `bevy_replicon`:
 
 - **Client Authority:** Players serve their own movement and inventory state. Cycling inventory (`[Q]`) or activating
-  gear (`[R]`) must be instantaneous. We use Replicon's `ClientVisibility` to hide owned items from the server's
-  replication back to the owner, preventing "state bouncing."
+  gear (`[R]`) must be instantaneous. We use **Strategy E** ownership with a client-local `LocallyOwned` marker and
+  `bevy_replicon` receive marker hooks (`app.set_marker_fns::<LocallyOwned, T>(noop_write::<T>, noop_remove)`) to
+  suppress server replication echoes on client-authoritative components, preventing "state bouncing" without
+  `ClientVisibility`.
 - **Server Authority:** The environment (doors, switches, ghosts) and items on the floor are server-authoritative.
   Interactions (`[E]`, `[F]`, `[G]`) require server confirmation.
 - **Phasing Acceptance:** We prioritize local movement UX over global consistency. If a client walks through a door that

@@ -1,4 +1,5 @@
 use bevy::prelude::*;
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::{BufRead, Write};
 use unhub_client::protocol::{DedicatedToProcMan, ProcManToDedicated};
 
@@ -36,6 +37,7 @@ fn send_ready_when_transport_up(
     *sent = true;
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn setup_procman_system(mut commands: Commands, procman_config: Res<ProcManConfig>) {
     if procman_config.procman_channel.as_deref() != Some("stdin") {
         return;
@@ -54,11 +56,12 @@ fn setup_procman_system(mut commands: Commands, procman_config: Res<ProcManConfi
     });
 
     std::thread::spawn(move || {
-        let mut stdout = std::io::stdout();
+        let stdout = std::io::stdout();
         while let Ok(msg) = rx_from_bevy.recv() {
             if let Ok(line) = serde_json::to_string(&msg) {
-                let _ = writeln!(stdout, "{}", line);
-                let _ = stdout.flush();
+                let mut lock = stdout.lock();
+                let _ = writeln!(lock, "{}", line);
+                let _ = lock.flush();
             }
         }
     });
@@ -71,6 +74,9 @@ fn setup_procman_system(mut commands: Commands, procman_config: Res<ProcManConfi
         rx: rx_from_procman,
     });
 }
+
+#[cfg(target_arch = "wasm32")]
+fn setup_procman_system() {}
 
 fn update_procman_system(
     procman: Option<Res<ProcManChannel>>,
@@ -103,9 +109,10 @@ fn update_procman_system(
                 room_auth.room_code = Some(new_code);
             }
             ProcManToDedicated::WipeRoom { reason } => {
-                info!("ProcMan: Room wiped: {}", reason);
+                info!("ProcMan: Room wiped: {}; exiting cleanly", reason);
                 room_auth.room_code = None;
                 room_auth.ticket_hmac_secret = None;
+                exit.write(bevy::app::AppExit::Success);
             }
             ProcManToDedicated::Shutdown { reason } => {
                 info!("ProcMan: Shutdown requested: {}", reason);
@@ -122,12 +129,14 @@ fn idle_timeout_system(
     room_auth: Res<RoomAuth>,
     server: Option<Res<bevy_renet2::prelude::RenetServer>>,
     mut idle_timer: Local<f32>,
+    mut has_had_clients: Local<bool>,
     mut exit_sent: Local<bool>,
     mut exit: MessageWriter<bevy::app::AppExit>,
 ) {
     // Only apply to unhub-managed servers (those with a procman channel and an assigned room).
     if procman.is_none() || room_auth.room_code.is_none() {
         *idle_timer = 0.0;
+        *has_had_clients = false;
         return;
     }
 
@@ -138,14 +147,19 @@ fn idle_timeout_system(
 
     let client_count = server.clients_id().len();
 
-    if client_count == 0 {
+    if client_count > 0 {
+        *has_had_clients = true;
+        *idle_timer = 0.0;
+    } else {
         *idle_timer += time.delta_secs();
-        if *idle_timer >= 5.0 && !*exit_sent {
-            info!("Dedicated server is empty and idle for 5s; shutting down.");
+        let timeout_secs = if *has_had_clients { 300.0 } else { 15.0 };
+        if *idle_timer >= timeout_secs && !*exit_sent {
+            info!(
+                "Dedicated server is empty and idle for {:.0}s; shutting down.",
+                timeout_secs
+            );
             exit.write(bevy::app::AppExit::Success);
             *exit_sent = true;
         }
-    } else {
-        *idle_timer = 0.0;
     }
 }

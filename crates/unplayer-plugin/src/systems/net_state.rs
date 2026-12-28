@@ -10,7 +10,6 @@ use untruck_core::components::in_truck::InTruck;
 
 fn from_owner_id(owner_id: OwnerId) -> ClientId {
     match owner_id {
-        OwnerId::Server => ClientId::Server,
         OwnerId::Client(e) => ClientId::Client(e),
     }
 }
@@ -57,11 +56,8 @@ fn handle_import_player_markers(
                 commands.entity(entity).remove::<InTruck>();
             }
 
-            if msg.message.is_spectating
-                && spectating.is_none()
-                && let OwnerId::Client(e) = owner.0
-            {
-                commands.entity(e).insert(PlayerSpectating);
+            if msg.message.is_spectating && spectating.is_none() {
+                commands.entity(entity).insert(PlayerSpectating);
             }
 
             break;

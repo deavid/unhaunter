@@ -5,68 +5,81 @@ This document tracks the remaining technical debt and architectural gaps identif
 
 ## 1. Fix "Mixed" Replicated Components (Skeleton/Skin Split)
 
-The following components are currently replicated but still contain local accumulators (Skin) that the server should not
-track and that would be stomped by replication.
+The following components previously mixed replicated state and local accumulators, or left skeleton systems coupled to
+client-only skin components.
 
 ### Sage Bundle
 
-- [ ] Create `SageBundleSkin` in `crates/ungearitems-core/src/components/sage.rs`.
-- [ ] Move `burn_timer: Timer` and `smoke_produced: usize` from `SageBundleData` to `SageBundleSkin`.
-- [ ] Update `update_sage_skeleton` and `update_sage_skin` in `unplayer-plugin` to reflect the split.
-- [ ] Ensure `SageBundleSkin` is **not** replicated.
+- [x] `SageBundleSkin` created in `crates/ungearitems-core/src/components/sage.rs` (`burn_timer`, `smoke_produced`,
+      `smoke_spawn_progress`).
+- [x] `SageBundleData` holds only replicated `is_active: bool` and `consumed: bool`.
+- [x] `update_sage_skeleton` in `crates/ungearitems-logic/src/systems/sage.rs` tracks burn duration via non-replicated
+      `SageBurnTimer(Timer)` so burning finishes (`is_active = false; consumed = true;`) identically on dedicated servers
+      without `SageBundleSkin`.
+- [x] `SageBundleSkin` and `SageBurnTimer` are **not** replicated.
 
 ### Quartz Stone
 
-- [ ] Create `QuartzStoneSkin` in `crates/ungearitems-core/src/components/quartz.rs`.
-- [ ] Move `cracked_time: f32` and `energy_absorbed: f32` from `QuartzStoneData` to `QuartzStoneSkin`.
-- [ ] Update `update_quartz_skeleton` and `update_quartz_skin` to reflect the split.
-- [ ] Ensure `QuartzStoneSkin` is **not** replicated.
+- [x] `QuartzStoneSkin` created in `crates/ungearitems-core/src/components/quartz.rs` (`cracked_time`,
+      `energy_absorbed`).
+- [x] `QuartzStoneData` holds only replicated `cracks: u8`.
+- [x] `update_quartz_skeleton` in `crates/ungearitems-logic/src/systems/equipment.rs` uses non-replicated
+      `QuartzLogicState` and `Option<&mut QuartzStoneSkin>` instead of requiring `&mut QuartzStoneSkin`, so server-owned
+      quartz stones crack on dedicated servers and mirror energy/cracked timers to `QuartzStoneSkin` when present.
+- [x] `QuartzStoneSkin` and `QuartzLogicState` are **not** replicated.
 
 ---
 
 ## 2. Fix Export Data Loss & `ExportGearStateMessage`
 
-The current `status_level: u8` hack in `ExportGearStateMessage` is insufficient for complex gear and results in data
-loss during client→server sync.
+The legacy `ExportGearStateMessage` (`status_level: u8` hack) has been replaced with generic `ExportClientComponent<T>`
+messages in `crates/unreplicon-core/src/client_export.rs` and per-component sync systems in
+`crates/ungearitems-plugin/src/net_state.rs`.
 
-- [ ] **Repellent Flask Fix:**
-  - [ ] `liquid_content` is currently **not synced**. It must be added to the export.
-  - [ ] `qty` is currently capped at 255 (u8 cast). It must be synced as `i32` or `u16` to support `MAX_QTY = 400`.
-- [ ] **Structural Refactor:**
-  - [ ] Replace `status_level: u8` with an enum `GearSkeletonState` that can safely hold `FlashlightStatus`,
-        `RepellentData`, etc., without lossy casting.
-  - [ ] Update `send_export_gear_state` and `handle_export_gear_state` in
-        [crates/unreplicon-plugin/src/systems/players.rs](../crates/unreplicon-plugin/src/systems/players.rs) to use the
-        new structured data.
+- [x] **Repellent Flask Fix:**
+  - [x] Full `RepellentFlask` component (`liquid_content: Option<GhostType>`, `qty: i32` up to `MAX_QTY = 400`,
+        `active: bool`) is synced via `ExportClientComponent<RepellentFlask>` without `u8` truncation.
+  - [x] `handle_import_repellentflask` preserves `active` (validating `flask.active && flask.qty > 0 &&
+        flask.liquid_content.is_some()`) instead of forcing `active = true`, and broadcasts `"sounds/spray.ogg"` via
+        `ReplicatedSoundEvent` on closed-to-active transitions.
+- [x] **Structural Replacement:**
+  - [x] Replaced `ExportGearStateMessage` / `status_level: u8` with `ExportClientComponent<T>` mapped client messages for
+        `Flashlight`, `UVTorch`, `RedTorch`, `RepellentFlask`, `SaltData`, `SageBundleData`, `QuartzStoneData`, and
+        `Toggleable`.
+  - [x] Client send systems (`is_pure_client`) and authority import handlers (`AuthorityRole`) live in
+        `crates/ungearitems-plugin/src/net_state.rs`.
 
 ---
 
 ## 3. Server-Side Memory Cleanup (Skin removal from Authority)
 
-The server currently attaches "Skin" structs (which contain large vectors or complex buffers) to its own entities, even
-though it never runs the systems that use them.
+Client-only skins and sensor buffers are omitted on dedicated servers while remaining attached on Standalone, PeerHost,
+and hydrated Join clients.
 
-- [ ] **Audit `gear_registry.spawn`:** In `crates/ungearitems-plugin/src/registration.rs`, the server-side spawning path
-      should **not** attach the following components:
-  - `Thermometer`
-  - `EMFMeter`
-  - `GeigerCounter`
-  - `Recorder`
-  - `SpiritBox`
-  - `FlashlightSkin` / `UVTorchSkin` / `RedTorchSkin`
-- [ ] **Verify Hydration:** Ensure that `hydrate_gear_system` on the client successfully attaches these components so
-      that players still see their sensor readings.
-- [ ] **Remove from Dedicated Server:** Confirm that a dedicated server's memory footprint no longer includes these
-      UI/Visual state buffers.
+- [x] **Parameterize `register_all_gear` by `dedicated`:** `UnhaunterGearItemsCorePlugin { pub dedicated: bool }` in
+      `crates/ungearitems-plugin/src/plugin.rs` (wired from `unhaunter/src/app.rs`) passes `self.dedicated` into
+      `register_all_gear(app, self.dedicated)` in `crates/ungearitems-plugin/src/registration.rs`, replacing the broken
+      `AuthorityRole` resource lookup with `let skip_client_skins = dedicated;`.
+- [x] **Gate all client-only skins & sensor buffers behind `if !skip_client_skins`:**
+  - `Thermometer`, `EMFMeter`, `GeigerCounter`, `Recorder`, `SpiritBox`, `ThermalImager`, `EStaticMeter`, `Videocam`,
+    `MotionSensor`, `IonMeter`, `Photocam`, `Compass`
+  - `FlashlightSkin`, `UVTorchSkin`, `RedTorchSkin`, `QuartzStoneSkin`, `SageBundleSkin`
+- [x] **Verify Hydration & PeerHost/Standalone:** `hydrate_gear_system` in `crates/ungear-plugin/src/net_state.rs` runs
+      the same `GearSpawnerRegistry` builders on Join clients (where `dedicated == false`), and Standalone/PeerHost
+      (`dedicated == false`) attach all sensor/skin components at spawn time. Dedicated servers (`dedicated == true`)
+      omit all 17 client-only components (verified by unit test).
 
 ---
 
 ## 4. Feature Parity & Polishing
 
-- [ ] **Repellent Audio:** Add `SoundEmitter` calls to `update_repellentflask_skeleton` for spray activation (consistent
-      with Salt/Sage).
-- [ ] **Repellent UI:** Update the `StatusText` in `update_repellentflask_skin` to show a countdown/gauge for "Emptying
-      flask..." rather than a static string.
+- [x] **Repellent Audio:** `play_repellent_effects_audio` in
+      `crates/ungearitems-plugin/src/components/repellentflask.rs` plays `"sounds/spray.ogg"` via `LocalAudioEmitter`
+      offline (`lobby_presence.is_none()`), broadcasts `ToClients<ReplicatedSoundEvent>` from PeerHost
+      (`authority.is_some()`) using `resolve_gear_sound_origin`, and skips local duplicate playback on pure clients
+      (which receive the server broadcast from `handle_import_repellentflask`).
+- [x] **Repellent UI:** `update_repellentflask_skin` renders a 6-cell progress gauge (`[███░░░]`) in `StatusText` while
+      emptying (`format!("Emptying flask... [{}] {} units left", gauge, remaining)`).
 
 ---
 

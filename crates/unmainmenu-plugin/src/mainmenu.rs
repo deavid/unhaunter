@@ -12,7 +12,7 @@ use unmenu_core::events::MenuItemClicked;
 use unmenu_core::mission_select::{CurrentMissionSelectMode, MissionSelectMode};
 use unmenu_core::templates;
 use unprofile_core::profile::PlayerProfileData;
-use unreplicon_core::resources::{AuthorityRole, DisconnectRequest, LobbyPresenceRole};
+use unreplicon_core::resources::DisconnectRequest;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Component)]
 pub(crate) enum MenuID {
@@ -71,13 +71,14 @@ fn menu_ui_is_missing(q_ui: Query<(), With<MenuUI>>) -> bool {
 }
 
 fn watch_connection_state(
-    lobby_presence: Option<Res<LobbyPresenceRole>>,
-    authority: Option<Res<AuthorityRole>>,
-    mut last_state: Local<Option<(bool, bool)>>,
+    conn_mode: Option<Res<unreplicon_core::resources::ClientConnectionMode>>,
+    mut last_state: Local<Option<unreplicon_core::resources::ClientConnectionMode>>,
     q_ui: Query<Entity, With<MenuUI>>,
     mut commands: Commands,
 ) {
-    let current_state = (lobby_presence.is_some(), authority.is_some());
+    let current_state = conn_mode
+        .map(|m| *m)
+        .unwrap_or(unreplicon_core::resources::ClientConnectionMode::Solo);
     if last_state.is_none() {
         *last_state = Some(current_state);
         return;
@@ -106,33 +107,38 @@ pub(crate) fn setup_ui(
     mut commands: Commands,
     menu_assets: Res<MenuAssets>,
     player_profile: Res<Persistent<PlayerProfileData>>,
-    lobby_presence: Option<Res<LobbyPresenceRole>>,
-    authority: Option<Res<AuthorityRole>>,
+    conn_mode: Option<Res<unreplicon_core::resources::ClientConnectionMode>>,
 ) {
-    let is_pure_client = lobby_presence.is_some() && authority.is_none();
+    let mode = conn_mode
+        .map(|m| *m)
+        .unwrap_or(unreplicon_core::resources::ClientConnectionMode::Solo);
 
-    let mut menu_items = if is_pure_client {
-        // Hub Client / Join-only: can only go to the lobby, or disconnect.
-        vec![
-            (
+    let mut menu_items = match mode {
+        unreplicon_core::resources::ClientConnectionMode::RemoteJoin => {
+            // Hub Client / --join: can go to the lobby, or disconnect back to Solo.
+            vec![
+                (
+                    MenuID::MultiplayerLobby,
+                    MenuID::MultiplayerLobby.to_string(),
+                ),
+                (MenuID::Disconnect, MenuID::Disconnect.to_string()),
+            ]
+        }
+        unreplicon_core::resources::ClientConnectionMode::PeerHost => {
+            // Native --peer-host: show lobby entry.
+            vec![(
                 MenuID::MultiplayerLobby,
                 MenuID::MultiplayerLobby.to_string(),
-            ),
-            (MenuID::Disconnect, MenuID::Disconnect.to_string()),
-        ]
-    } else if lobby_presence.is_some() {
-        // PeerHost or Dedicated with local player: show lobby entry.
-        vec![(
-            MenuID::MultiplayerLobby,
-            MenuID::MultiplayerLobby.to_string(),
-        )]
-    } else {
-        // Offline single-player: full menu.
-        vec![
-            (MenuID::Campaign, MenuID::Campaign.to_string()),
-            (MenuID::CustomMission, MenuID::CustomMission.to_string()),
-            (MenuID::Hub, MenuID::Hub.to_string()),
-        ]
+            )]
+        }
+        unreplicon_core::resources::ClientConnectionMode::Solo => {
+            // Solo (EmbeddedServer over MemorySocket): full single-player menu + Play Online.
+            vec![
+                (MenuID::Campaign, MenuID::Campaign.to_string()),
+                (MenuID::CustomMission, MenuID::CustomMission.to_string()),
+                (MenuID::Hub, MenuID::Hub.to_string()),
+            ]
+        }
     };
 
     menu_items.extend(vec![

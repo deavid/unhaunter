@@ -1,4 +1,5 @@
 use crate::colors;
+use crate::journalui::{FormulaCertaintyFill, FormulaCertaintyLabel};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy_persistent::Persistent;
@@ -12,7 +13,6 @@ use uninvestigation_core::messages::{RequestJournalEvidenceToggle, RequestJourna
 use uninvestigation_core::resources::potential_id_timer::PotentialIDTimer;
 use unprofile_core::profile::PlayerProfileData;
 use unreplicon_core::components::MissionGoalEntity;
-use unreplicon_core::resources::AuthorityRole;
 use untruck_core::components::truck_ui_button::TruckUIButton;
 use untruck_core::events::truck::TruckUIEvent;
 use untruck_core::types::truck_button::{TruckButtonState, TruckButtonType};
@@ -32,7 +32,15 @@ pub(crate) struct JournalButtonParams<'w, 's> {
         ),
         With<Button>,
     >,
-    pub q_textcolor: Query<'w, 's, &'static mut TextColor>,
+    pub q_textcolor: Query<'w, 's, &'static mut TextColor, Without<FormulaCertaintyLabel>>,
+    pub q_certainty_fill: Query<
+        'w,
+        's,
+        (&'static mut Node, &'static mut BackgroundColor),
+        (With<FormulaCertaintyFill>, Without<Button>),
+    >,
+    pub q_certainty_label:
+        Query<'w, 's, (&'static mut Text, &'static mut TextColor), With<FormulaCertaintyLabel>>,
     pub q_gear: Query<
         'w,
         's,
@@ -41,20 +49,53 @@ pub(crate) struct JournalButtonParams<'w, 's> {
     >,
     pub q_flask:
         Query<'w, 's, &'static ungearitems_core::components::repellentflask::RepellentFlask>,
-    pub q_gg: Query<'w, 's, &'static mut GhostGuess, With<MissionGoalEntity>>,
+    pub q_gg: Query<'w, 's, &'static GhostGuess, With<MissionGoalEntity>>,
     pub ev_truckui: MessageWriter<'w, TruckUIEvent>,
     pub walkie_play: ResMut<'w, WalkiePlay>,
     pub profile_data: ResMut<'w, Persistent<PlayerProfileData>>,
     pub potential_id_timer: ResMut<'w, PotentialIDTimer>,
     pub keyboard_input: Res<'w, ButtonInput<KeyCode>>,
     pub difficulty: Res<'w, CurrentDifficulty>,
-    pub authority: Option<Res<'w, AuthorityRole>>,
     pub ev_evidence_toggle: MessageWriter<'w, RequestJournalEvidenceToggle>,
     pub ev_ghost_toggle: MessageWriter<'w, RequestJournalGhostToggle>,
 }
 
+pub(crate) fn formula_certainty_display(remaining: usize, total: usize) -> (f32, String, Color) {
+    if remaining == 0 {
+        (
+            0.0,
+            "CONFLICT — CHECK NOTES".to_string(),
+            Color::srgb(0.95, 0.25, 0.25),
+        )
+    } else if remaining == 1 {
+        (
+            100.0,
+            "100% — FORMULA LOCKED".to_string(),
+            Color::srgb(0.25, 0.72, 1.0),
+        )
+    } else if remaining >= total || total == 0 {
+        (
+            0.0,
+            format!("0% — {remaining} Candidates Open"),
+            Color::srgb(0.95, 0.28, 0.25),
+        )
+    } else {
+        let pct = (((total - remaining) as f32 / total as f32) * 100.0)
+            .round()
+            .clamp(1.0, 99.0);
+        let color = if pct <= 25.0 {
+            Color::srgb(0.95, 0.28, 0.25)
+        } else if pct <= 69.0 {
+            Color::srgb(0.98, 0.68, 0.18)
+        } else {
+            Color::srgb(0.65, 0.90, 0.30)
+        };
+        (pct, format!("{pct:.0}% — {remaining} Candidates Open"), color)
+    }
+}
+
 pub(crate) fn button_system(mut p: JournalButtonParams) {
-    let Ok(mut gg) = p.q_gg.single_mut() else {
+    let Ok(gg) = p.q_gg.single() else {
         error!("Journal: button_system running but MissionGoalEntity (GhostGuess) is missing!");
         return;
     };
@@ -95,88 +136,52 @@ pub(crate) fn button_system(mut p: JournalButtonParams) {
         }
     }
 
-    // --- 2. UPDATE STATE (HOST) OR SEND MESSAGES (CLIENT) ---
-    if p.authority.is_some() {
-        if let Some((ev, discard)) = clicked_evidence_type {
-            if discard {
-                if gg.evidences_missing.contains(&ev) {
-                    gg.evidences_missing.remove(&ev);
-                } else {
-                    gg.evidences_missing.insert(ev);
-                    gg.evidences_found.remove(&ev);
-                }
-            } else if gg.evidences_found.contains(&ev) {
-                gg.evidences_found.remove(&ev);
-            } else {
-                gg.evidences_found.insert(ev);
-                gg.evidences_missing.remove(&ev);
-            }
-        }
-        if let Some((gh, discard)) = clicked_ghost_type {
-            if discard {
-                if gg.ghosts_discarded.contains(&gh) {
-                    gg.ghosts_discarded.remove(&gh);
-                } else {
-                    gg.ghosts_discarded.insert(gh);
-                    if gg.ghost_type == Some(gh) {
-                        gg.ghost_type = None;
-                    }
-                }
-            } else if gg.ghost_type == Some(gh) {
-                gg.ghost_type = None;
-            } else {
-                gg.ghost_type = Some(gh);
-            }
-        }
-    } else {
-        if let Some((evidence, discard)) = clicked_evidence_type {
-            let mark_as_found = !discard && !gg.evidences_found.contains(&evidence);
-            info!(
-                "JOURNAL_UI_CLIENT: sending evidence toggle evidence={:?} discard={} mark_as_found={} local_guess ghost={:?} found={:?} missing={:?} discarded={:?}",
-                evidence,
-                discard,
-                mark_as_found,
-                gg.ghost_type,
-                gg.evidences_found,
-                gg.evidences_missing,
-                gg.ghosts_discarded
-            );
-            p.ev_evidence_toggle.write(RequestJournalEvidenceToggle {
-                evidence,
-                discard,
-                mark_as_found,
-            });
-        }
-        if let Some((ghost_type, discard)) = clicked_ghost_type {
-            let new_guess = if discard {
-                Some(ghost_type)
-            } else if gg.ghost_type == Some(ghost_type) {
-                None
-            } else {
-                Some(ghost_type)
-            };
-            info!(
-                "JOURNAL_UI_CLIENT: sending ghost toggle ghost={:?} discard={} resolved_guess={:?} local_guess found={:?} missing={:?} discarded={:?}",
-                ghost_type,
-                discard,
-                new_guess,
-                gg.evidences_found,
-                gg.evidences_missing,
-                gg.ghosts_discarded
-            );
-            p.ev_ghost_toggle.write(RequestJournalGhostToggle {
-                discard,
-                ghost_type: new_guess,
-            });
-        }
+    // --- 2. SEND INTENTS TO AUTHORITY ---
+    if let Some((evidence, discard)) = clicked_evidence_type {
+        let mark_as_found = !discard && !gg.evidences_found.contains(&evidence);
+        info!(
+            "JOURNAL_UI_CLIENT: sending evidence toggle evidence={:?} discard={} mark_as_found={} local_guess ghost={:?} found={:?} missing={:?} discarded={:?}",
+            evidence,
+            discard,
+            mark_as_found,
+            gg.ghost_type,
+            gg.evidences_found,
+            gg.evidences_missing,
+            gg.ghosts_discarded
+        );
+        p.ev_evidence_toggle.write(RequestJournalEvidenceToggle {
+            evidence,
+            discard,
+            mark_as_found,
+        });
+    }
+    if let Some((ghost_type, discard)) = clicked_ghost_type {
+        let new_guess = if discard {
+            Some(ghost_type)
+        } else if gg.ghost_type == Some(ghost_type) {
+            None
+        } else {
+            Some(ghost_type)
+        };
+        info!(
+            "JOURNAL_UI_CLIENT: sending ghost toggle ghost={:?} discard={} resolved_guess={:?} local_guess found={:?} missing={:?} discarded={:?}",
+            ghost_type,
+            discard,
+            new_guess,
+            gg.evidences_found,
+            gg.evidences_missing,
+            gg.ghosts_discarded
+        );
+        p.ev_ghost_toggle.write(RequestJournalGhostToggle {
+            discard,
+            ghost_type: new_guess,
+        });
     }
 
     // --- 3. CALCULATE DERIVED STATE ---
-    let possible_ghosts: Vec<GhostType> = p
-        .difficulty
-        .0
-        .ghost_set()
-        .as_vec()
+    let all_ghosts = p.difficulty.0.ghost_set().as_vec();
+    let total_ghosts = all_ghosts.len();
+    let possible_ghosts: Vec<GhostType> = all_ghosts
         .into_iter()
         .filter(|ghost_type: &GhostType| {
             let ghost_ev = ghost_type.evidences();
@@ -188,19 +193,15 @@ pub(crate) fn button_system(mut p: JournalButtonParams) {
         })
         .collect();
 
-    // Host-exclusive: auto-select/deselect logic
-    if p.authority.is_some() {
-        // a) Auto-deselect if the currently selected ghost becomes invalid
-        if let Some(selected_ghost) = gg.ghost_type
-            && !possible_ghosts.contains(&selected_ghost)
-        {
-            gg.ghost_type = None;
-        }
-
-        // b) Auto-select if only one ghost is possible and nothing is selected
-        if possible_ghosts.len() == 1 && gg.ghost_type.is_none() {
-            gg.ghost_type = Some(possible_ghosts[0]);
-        }
+    let (certainty_pct, certainty_label, certainty_color) =
+        formula_certainty_display(possible_ghosts.len(), total_ghosts);
+    for (mut node, mut bg) in &mut p.q_certainty_fill {
+        node.width = Val::Percent(certainty_pct);
+        bg.0 = certainty_color;
+    }
+    for (mut text, mut color) in &mut p.q_certainty_label {
+        text.0.clone_from(&certainty_label);
+        color.0 = certainty_color;
     }
 
     // --- 4. UPDATE UI FROM STATE ---
@@ -407,5 +408,62 @@ pub(crate) fn button_system(mut p: JournalButtonParams) {
                 p.potential_id_timer.data = None;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::formula_certainty_display;
+    use bevy::prelude::Color;
+
+    #[test]
+    fn formula_certainty_display_handles_bounds_and_colors() {
+        let (pct44, label44, color44) = formula_certainty_display(44, 44);
+        assert_eq!(pct44, 0.0);
+        assert_eq!(label44, "0% — 44 Candidates Open");
+        assert_eq!(color44, Color::srgb(0.95, 0.28, 0.25));
+
+        let (pct22, label22, color22) = formula_certainty_display(22, 44);
+        assert_eq!(pct22, 50.0);
+        assert_eq!(label22, "50% — 22 Candidates Open");
+        assert_eq!(color22, Color::srgb(0.98, 0.68, 0.18));
+
+        let (pct3, label3, color3) = formula_certainty_display(3, 44);
+        assert_eq!(pct3, 93.0);
+        assert_eq!(label3, "93% — 3 Candidates Open");
+        assert_eq!(color3, Color::srgb(0.65, 0.90, 0.30));
+
+        let (pct1, label1, color1) = formula_certainty_display(1, 44);
+        assert_eq!(pct1, 100.0);
+        assert_eq!(label1, "100% — FORMULA LOCKED");
+        assert_eq!(color1, Color::srgb(0.25, 0.72, 1.0));
+
+        let (pct0, label0, color0) = formula_certainty_display(0, 44);
+        assert_eq!(pct0, 0.0);
+        assert_eq!(label0, "CONFLICT — CHECK NOTES");
+        assert_eq!(color0, Color::srgb(0.95, 0.25, 0.25));
+
+        let (pct_low, label_low, color_low) = formula_certainty_display(35, 44);
+        assert_eq!(pct_low, 20.0);
+        assert_eq!(label_low, "20% — 35 Candidates Open");
+        assert_eq!(color_low, Color::srgb(0.95, 0.28, 0.25));
+    }
+
+    #[test]
+    fn formula_certainty_display_handles_tutorial_total_10() {
+        let (pct10, label10, color10) = formula_certainty_display(10, 10);
+        assert_eq!(pct10, 0.0);
+        assert_eq!(label10, "0% — 10 Candidates Open");
+        assert_eq!(color10, Color::srgb(0.95, 0.28, 0.25));
+
+        let (pct5, label5, color5) = formula_certainty_display(5, 10);
+        assert_eq!(pct5, 50.0);
+        assert_eq!(label5, "50% — 5 Candidates Open");
+        assert_eq!(color5, Color::srgb(0.98, 0.68, 0.18));
+
+        let (pct1, label1, color1) = formula_certainty_display(1, 10);
+        assert_eq!(pct1, 100.0);
+        assert_eq!(label1, "100% — FORMULA LOCKED");
+        assert_eq!(color1, Color::srgb(0.25, 0.72, 1.0));
     }
 }

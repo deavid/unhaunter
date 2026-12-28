@@ -18,6 +18,8 @@ unlocomotion-core = { workspace = true }
 unplayer-core = { workspace = true }
 unvitals-core = { workspace = true }
 ungear-core = { workspace = true }
+ungearitems-core = { workspace = true }
+uninteraction-core = { workspace = true }
 unbehavior-core = { workspace = true }
 unspatial-core = { workspace = true }
 unboard-core = { workspace = true }

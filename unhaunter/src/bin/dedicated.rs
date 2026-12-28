@@ -23,6 +23,9 @@ struct Args {
     #[clap(long)]
     installation_id_file: Option<String>,
 
+    #[clap(long)]
+    agent_port: Option<u16>,
+
     #[clap(short, long, action = clap::ArgAction::Count)]
     verbose: u8,
 
@@ -52,12 +55,19 @@ fn main() {
         let mut app = unhaunter::app::app_build(AppArgs {
             verbose: args.verbose,
             mute: true,
+            low_graphics: false,
             include_draft_maps: args.draft_maps,
             net_mode,
             installation_id_file: args.installation_id_file,
             dedicated: true,
+            embedded: false,
             procman_channel: args.procman_channel,
             hub_url: args.hub_url,
+            agent_port: None,
+            agent_audio_capture: false,
+            headless_client: false,
+            map_path: None,
+            render_preview: None,
         });
 
         app.finish();
@@ -85,11 +95,18 @@ fn main() {
     unhaunter::app::app_run(AppArgs {
         verbose: args.verbose,
         mute: true,
+        low_graphics: false,
         include_draft_maps: args.draft_maps,
         net_mode,
         installation_id_file: args.installation_id_file,
         dedicated: true,
+        embedded: false,
         procman_channel: args.procman_channel,
         hub_url: args.hub_url,
+        agent_port: args.agent_port,
+        agent_audio_capture: false,
+        headless_client: false,
+        map_path: None,
+        render_preview: None,
     });
 }

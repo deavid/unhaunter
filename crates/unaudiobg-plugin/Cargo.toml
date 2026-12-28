@@ -12,6 +12,9 @@ workspace = true
 
 [dependencies]
 unaudiobg-core = { workspace = true }
+unaudiospatial-core = { workspace = true }
+unmission-core = { workspace = true }
+unreplicon-core = { workspace = true }
 unsettings-core = { workspace = true }
 unplayer-core = { workspace = true }
 unvitals-core = { workspace = true }

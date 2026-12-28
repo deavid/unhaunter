@@ -88,12 +88,6 @@ impl GhostBehaviorAndHuntingConcept {
                     length_seconds: 6,
                 },
                 VoiceLineData {
-                    ogg_path: "walkie/generated/ghost_behavior_and_hunting/huntactivenearhidingspotnohide_02.ogg".to_string(),
-                    subtitle_text: "That [table/bed/wardrobe] nearby looks like a good place to disappear for a bit. Try interacting with it to hide!".to_string(),
-                    tags: vec![WalkieTag::ContextualHint, WalkieTag::FirstTimeHint, WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::PlayerStruggling],
-                    length_seconds: 9,
-                },
-                VoiceLineData {
                     ogg_path: "walkie/generated/ghost_behavior_and_hunting/huntactivenearhidingspotnohide_03.ogg".to_string(),
                     subtitle_text: "It's hunting and you're near cover! Get hidden, quickly!".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::PlayerStruggling, WalkieTag::ShortBrevity, WalkieTag::UrgentReminder],
@@ -109,12 +103,6 @@ impl GhostBehaviorAndHuntingConcept {
                     ogg_path: "walkie/generated/ghost_behavior_and_hunting/huntactivenearhidingspotnohide_05.ogg".to_string(),
                     subtitle_text: "You've a chance to hide from the hunt right there! Interact with that large object!".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::ImmediateResponse, WalkieTag::MediumLength, WalkieTag::PlayerStruggling],
-                    length_seconds: 6,
-                },
-                VoiceLineData {
-                    ogg_path: "walkie/generated/ghost_behavior_and_hunting/huntactivenearhidingspotnohide_06.ogg".to_string(),
-                    subtitle_text: "The ghost is on your tail! That nearby [hiding spot type] is your best bet. Get to it!".to_string(),
-                    tags: vec![WalkieTag::ConcernedWarning, WalkieTag::ContextualHint, WalkieTag::DirectHint, WalkieTag::PlayerStruggling, WalkieTag::ShortBrevity],
                     length_seconds: 6,
                 },
                 VoiceLineData {

@@ -124,6 +124,15 @@ impl Default for VideoSettings {
     }
 }
 
+impl VideoSettings {
+    /// Applies the lowest in-memory graphics quality settings (suitable for
+    /// software-rendered captures like Mesa `lavapipe`).
+    pub fn apply_low_graphics(&mut self) {
+        self.quality = VideoQuality::Low;
+        self.max_upscale_factor = UpscaleFactorChoice::Native;
+    }
+}
+
 #[derive(
     Reflect, Component, Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default, Sequence,
 )]
@@ -153,4 +162,30 @@ pub enum Scale {
     Scale100,
     Scale110,
     Scale120,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apply_low_graphics_sets_low_quality_and_native_upscale_only() {
+        let mut settings = VideoSettings {
+            window_size: WindowSize::Big,
+            aspect_ratio: AspectRatio::Ar16_10,
+            ui_scale: Scale::Scale120,
+            font_scale: Scale::Scale090,
+            max_upscale_factor: UpscaleFactorChoice::Upscale6x,
+            quality: VideoQuality::High,
+        };
+
+        settings.apply_low_graphics();
+
+        assert_eq!(settings.quality, VideoQuality::Low);
+        assert_eq!(settings.max_upscale_factor, UpscaleFactorChoice::Native);
+        assert_eq!(settings.window_size, WindowSize::Big);
+        assert_eq!(settings.aspect_ratio, AspectRatio::Ar16_10);
+        assert_eq!(settings.ui_scale, Scale::Scale120);
+        assert_eq!(settings.font_scale, Scale::Scale090);
+    }
 }

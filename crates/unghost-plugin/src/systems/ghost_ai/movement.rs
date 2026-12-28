@@ -9,6 +9,8 @@ use unboard_core::resources::roomdb::RoomTopology;
 use uncommon_app_core::random_seed;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use undifficulty_core::difficulty_settings::DifficultySettings;
+use ungear_core::components::playergear::PlayerGear;
+use ungear_core::types::gear::kind::GearKind;
 use ungearitems_core::components::salt::SaltyTrace;
 use unghost_core::components::logic::ghost_death::{GhostDeathSequenceState, GhostDeathSignal};
 use unghost_core::components::logic::ghost_influence::{GhostInfluence, InfluenceType};
@@ -16,6 +18,7 @@ use unghost_core::components::logic::ghost_sprite::GhostSprite;
 use unghost_core::components::logic::red_light_charge::{GhostRedLightCharge, RedLightChargeMode};
 use unghost_core::events::GhostAudioMessage;
 use unghost_core::resources::object_interaction::ObjectInteractionConfig;
+use uninteraction_core::interaction::Toggleable;
 use unlight_core::resources::light_grid::LightGrid;
 use unmetrics_core::metrics::SendMetric;
 use unplayer_core::components::PlayerTag;
@@ -33,13 +36,88 @@ use crate::systems::ghost_ai::roar::emit_ghost_audio;
 
 // Constants for movement penalties
 const WALL_AVOIDANCE_PENALTY: f32 = -100.0; // Negative because it's added to score
-const FLOOR_CHANGE_PENALTY_BASE: f32 = -50.0; // Negative, base penalty for changing floors
+const FURNITURE_PREFERENCE_PENALTY: f32 = -2.5; // Gentle preference penalty (score /= 1.25)
+const FLOOR_CHANGE_PENALTY_BASE: f32 = -10.0; // Negative, base penalty for changing floors
+const FLOOR_CHANGE_PENALTY_MIN: f32 = -1.0; // Smoothly approached when dest floor is much busier
 const DISCHARGE_SPEED_MULTIPLIER: f32 = 1.45;
 const CHARGING_SPEED_MULTIPLIER_IN_RED: f32 = 0.45;
 const DISCHARGE_WARP_TRIGGER_CHANCE: i32 = 250;
 const BASE_WARP_TRIGGER_CHANCE: i32 = 500;
 const HUNT_DRAIN_BONUS_IN_RED: f32 = 0.65;
 const RED_SEEK_RADIUS: i64 = 3;
+const EMI_TARGETING_MIN: f32 = 0.85;
+const EMI_TARGETING_MAX: f32 = 1.25;
+const EMI_TARGETING_SATURATION_RATE: f32 = 2.1;
+
+/// Subtle per-tool EMI signature emitted when a piece of gear is powered ON.
+/// Non-electronic items and passive/idle tools contribute `0.0`.
+pub(crate) fn tool_emi_signature(kind: GearKind) -> f32 {
+    match kind {
+        GearKind::SpiritBox
+        | GearKind::Videocam
+        | GearKind::EMFMeter
+        | GearKind::GeigerCounter
+        | GearKind::IonMeter => 0.40,
+        GearKind::Flashlight
+        | GearKind::UVTorch
+        | GearKind::RedTorch
+        | GearKind::Thermometer
+        | GearKind::Recorder
+        | GearKind::MotionSensor
+        | GearKind::ThermalImager
+        | GearKind::EStaticMeter => 0.22,
+        GearKind::Photocam
+        | GearKind::Compass
+        | GearKind::RepellentFlask
+        | GearKind::QuartzStone
+        | GearKind::Salt
+        | GearKind::SageBundle
+        | GearKind::None => 0.0,
+    }
+}
+
+/// Smoothly maps a player's summed active EMI signature to a subtle hunt targeting
+/// multiplier in `[0.85, 1.25]`:
+/// - `0.0` (all off / non-electronic) -> `0.85`
+/// - single medium tool (`0.22`)      -> `~1.00`
+/// - stacked high-EMI tools           -> smoothly saturates toward `1.25`
+pub(crate) fn player_emi_targeting_factor(emi_sum: f32) -> f32 {
+    if !emi_sum.is_finite() || emi_sum <= 0.0 {
+        return EMI_TARGETING_MIN;
+    }
+    let span = EMI_TARGETING_MAX - EMI_TARGETING_MIN;
+    (EMI_TARGETING_MIN + span * (1.0 - (-emi_sum * EMI_TARGETING_SATURATION_RATE).exp()))
+        .clamp(EMI_TARGETING_MIN, EMI_TARGETING_MAX)
+}
+
+fn player_active_emi(
+    gear: Option<&PlayerGear>,
+    q_gear_state: &Query<(&GearKind, Option<&Toggleable>)>,
+) -> f32 {
+    let Some(gear) = gear else {
+        return 0.0;
+    };
+    let mut sum = 0.0;
+    let mut seen: Vec<Entity> = Vec::with_capacity(6);
+    let mut add_if_on = |entity: Entity| {
+        if seen.contains(&entity) {
+            return;
+        }
+        seen.push(entity);
+        if let Ok((kind, Some(toggle))) = q_gear_state.get(entity)
+            && toggle.is_on
+        {
+            sum += tool_emi_signature(*kind);
+        }
+    };
+    for entity in gear.belt.iter().copied().flatten() {
+        add_if_on(entity);
+    }
+    if let Some(entity) = gear.overflow_entity() {
+        add_if_on(entity);
+    }
+    sum
+}
 
 #[derive(SystemParam)]
 pub(crate) struct GhostDeathAudioParams<'w> {
@@ -68,7 +146,7 @@ pub(crate) fn ghost_movement(
         ),
     >,
     qp: Query<
-        (&Position, &PlayerVitals, Option<&Hiding>),
+        (&Position, &PlayerVitals, Option<&Hiding>, Option<&PlayerGear>),
         (
             With<PlayerTag>,
             Without<PlayerSpectating>,
@@ -77,6 +155,7 @@ pub(crate) fn ghost_movement(
             Without<InTruck>,
         ),
     >,
+    q_gear_state: Query<(&GearKind, Option<&Toggleable>)>,
     room_topology: Res<RoomTopology>,
     bf: Res<BoardTopology>,
     board_collision: Res<BoardCollisionField>,
@@ -111,6 +190,9 @@ pub(crate) fn ghost_movement(
         let mut warp_trigger_chance = BASE_WARP_TRIGGER_CHANCE;
         let mut can_accumulate_warp = true;
         let mut force_red_seek_target = None;
+
+        let old_z = pos.z.round();
+        ghost.floor_stay_timer += dt_secs;
 
         if let Some(charge) = red_charge.as_deref_mut() {
             let red_intensity = sample_red_intensity_at(&light_grid, *pos, &bf);
@@ -220,9 +302,7 @@ pub(crate) fn ghost_movement(
                 }
                 if ghost.hunting < 0.0 {
                     if ghost.hunt_target {
-                        debug!(
-                            "[HUNT ABORT] Hunt timer expired - hunting drained below 0 due to proximity-based consumption"
-                        );
+                        debug!("[HUNT ABORT] Hunt timer expired - hunting drained below 0");
                         // Check if it was actually hunting
                         ghost.times_hunted_this_mission += 1;
                         // Removed mute event - mute is triggered anticipatory during hunt warning
@@ -238,6 +318,9 @@ pub(crate) fn ghost_movement(
                 pos.z += delta.dz / 20.0 * dt * difficulty.0.ghost_speed() * speed_multiplier;
             }
             pos.z = pos.z.clamp(0.0, (bf.map_size.2 - 1) as f32);
+            if pos.z.round() != old_z {
+                ghost.floor_stay_timer = 0.0;
+            }
             if dlen < 0.5 {
                 finalize = true;
             }
@@ -278,20 +361,30 @@ pub(crate) fn ghost_movement(
                     .random_range(0.0..(ghost.hunting * 10.0 + ghbonus).sqrt().max(0.000001) * 10.0)
                     > 10.0
             {
-                let player_pos_l: Vec<(&Position, bool)> = qp
+                let player_pos_l: Vec<(&Position, bool, f32)> = qp
                     .iter()
-                    .filter(|(_, v, _)| v.health > 0.0)
-                    .map(
-                        |(pos, _, hiding): (&Position, &PlayerVitals, Option<&Hiding>)| {
-                            (pos, hiding.is_some())
-                        },
-                    )
+                    .filter(|(_, v, _, _)| v.health > 0.0)
+                    .map(|(pos, _, hiding, gear)| {
+                        let emi_factor =
+                            player_emi_targeting_factor(player_active_emi(gear, &q_gear_state));
+                        (pos, hiding.is_some(), emi_factor)
+                    })
                     .collect();
                 if !player_pos_l.is_empty() {
-                    let idx = rng.random_range(0..player_pos_l.len());
-                    let (ppos, hiding) = player_pos_l[idx];
+                    let total_weight: f32 = player_pos_l.iter().map(|(_, _, w)| *w).sum();
+                    let mut roll = rng.random_range(0.0..total_weight.max(f32::EPSILON));
+                    let mut chosen = player_pos_l[0];
+                    for entry in &player_pos_l {
+                        if roll <= entry.2 {
+                            chosen = *entry;
+                            break;
+                        }
+                        roll -= entry.2;
+                    }
+                    let (ppos, hiding, emi_factor) = chosen;
 
-                    let search_radius = if hiding { 2.0 } else { 1.0 };
+                    let base_search_radius = if hiding { 2.0 } else { 1.0 };
+                    let search_radius = base_search_radius / emi_factor;
                     let mut old_target = ghost.target_point.unwrap_or(*pos);
 
                     // --- THE CORRECTED FIX ---
@@ -345,7 +438,8 @@ pub(crate) fn ghost_movement(
 
             // --- Sample Potential Destinations and Calculate Scores ---
             if !hunt {
-                let mut potential_destinations: Vec<(f32, Position)> = Vec::new();
+                let mut candidate_positions: Vec<Position> =
+                    Vec::with_capacity(config.num_destination_points_to_sample + 4);
 
                 for _ in 0..config.num_destination_points_to_sample {
                     let mut candidate_dest = ghost.spawn_point.to_position(); // Base for wandering
@@ -370,19 +464,78 @@ pub(crate) fn ghost_movement(
                     candidate_dest.x = candidate_dest.x.clamp(0.0, (bf.map_size.0 - 1) as f32);
                     candidate_dest.y = candidate_dest.y.clamp(0.0, (bf.map_size.1 - 1) as f32);
                     candidate_dest.z = candidate_dest.z.clamp(0.0, (bf.map_size.2 - 1) as f32);
+                    candidate_positions.push(candidate_dest);
+                }
 
+                // Always include the breach and attractive haunted objects as roaming candidates
+                // so segmented / multi-floor maps still pull the ghost back when objects are moved.
+                let attractive_iter = object_query.iter().filter_map(|(opos, inf)| {
+                    if matches!(inf.influence_type, InfluenceType::Attractive) {
+                        Some((*opos, inf.charge_value))
+                    } else {
+                        None
+                    }
+                });
+                candidate_positions.extend(collect_anchor_candidates(
+                    ghost.spawn_point.to_position(),
+                    attractive_iter,
+                    bf.map_size,
+                ));
+
+                let breach_z = ghost.spawn_point.to_position().z.round() as i32;
+                let attractive_charges: Vec<(i32, f32)> = object_query
+                    .iter()
+                    .filter_map(|(opos, inf)| {
+                        if matches!(inf.influence_type, InfluenceType::Attractive) {
+                            Some((opos.z.round() as i32, inf.charge_value))
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                let active_player_floors: Vec<i32> = qp
+                    .iter()
+                    .filter(|(_, v, _, _)| v.health > 0.0)
+                    .map(|(ppos, _, _, _)| ppos.z.round() as i32)
+                    .collect();
+                let cur_floor_z = pos.z.round() as i32;
+                let cur_business = compute_floor_business(
+                    cur_floor_z,
+                    breach_z,
+                    &attractive_charges,
+                    &active_player_floors,
+                );
+
+                let mut potential_destinations: Vec<(f32, Position)> =
+                    Vec::with_capacity(candidate_positions.len());
+
+                for candidate_dest in candidate_positions {
                     let mut score = 1.0; // Base score
                     score +=
                         calculate_object_influence_score(candidate_dest, &object_query, &config)
                             / difficulty.0.ghost_attraction_to_breach().max(0.1); // Scale object influence
-                    score += calculate_player_curiosity_score(candidate_dest, &qp, &config); // Add player curiosity attraction
+                    score += calculate_player_curiosity_score(
+                        candidate_dest,
+                        &qp,
+                        &q_gear_state,
+                        &config,
+                    ); // Add player curiosity attraction
+                    let dest_business = compute_floor_business(
+                        candidate_dest.z.round() as i32,
+                        breach_z,
+                        &attractive_charges,
+                        &active_player_floors,
+                    );
                     let penalty = 1.0
                         + calculate_movement_penalties(
                             candidate_dest,
                             &pos,
+                            &ghost,
                             &bf,
                             &board_collision,
                             &difficulty,
+                            cur_business,
+                            dest_business,
                         )
                         .abs()
                             / 10.0;
@@ -400,7 +553,8 @@ pub(crate) fn ghost_movement(
                     if score > best_score {
                         let point_bpos = point.to_board_position();
                         if point_bpos.is_valid(bf.map_size)
-                            && board_collision.0[point_bpos.ndidx()].player_free
+                            && room_topology.room_tiles.contains_key(&point_bpos)
+                            && board_collision.0[point_bpos.ndidx()].ghost_free
                         {
                             best_score = score;
                             best_destination = point;
@@ -565,7 +719,7 @@ fn find_brightest_red_target(
 fn calculate_player_curiosity_score(
     potential_destination: Position,
     player_query: &Query<
-        (&Position, &PlayerVitals, Option<&Hiding>),
+        (&Position, &PlayerVitals, Option<&Hiding>, Option<&PlayerGear>),
         (
             With<PlayerTag>,
             Without<PlayerSpectating>,
@@ -574,17 +728,20 @@ fn calculate_player_curiosity_score(
             Without<InTruck>,
         ),
     >,
+    q_gear_state: &Query<(&GearKind, Option<&Toggleable>)>,
     config: &Res<ObjectInteractionConfig>,
 ) -> f32 {
     let mut score = 0.0;
     // Iterate through players and add attraction based on distance
-    for (player_position, _, hiding) in player_query.iter() {
+    for (player_position, _, hiding, gear) in player_query.iter() {
         // Give less attraction to hiding players (they're hidden from ghost senses)
         let curiosity_modifier = if hiding.is_some() { 0.1 } else { 1.0 };
+        let emi_factor = player_emi_targeting_factor(player_active_emi(gear, q_gear_state));
 
         let distance = potential_destination.distance(player_position);
-        // Add player attraction to score, weighted by player_curiosity_multiplier
-        score += config.player_curiosity_multiplier * curiosity_modifier / (distance + 10.0);
+        // Add player attraction to score, weighted by player_curiosity_multiplier and subtle EMI signature
+        score += config.player_curiosity_multiplier * curiosity_modifier * emi_factor
+            / (distance + 10.0);
     }
     score
 }
@@ -598,33 +755,98 @@ fn calculate_object_influence_score(
     let mut score = 0.0;
     // Iterate through objects with GhostInfluence
     for (object_position, ghost_influence) in object_query.iter() {
-        let distance2 = potential_destination.distance2_zf(object_position, 20.0);
+        let distance2 = potential_destination.distance2_zf(object_position, 12.0);
+        let dist = distance2.sqrt();
 
         // Apply influence based on distance and charge value
         match ghost_influence.influence_type {
             InfluenceType::Attractive => {
                 // Add to score for Attractive objects, weighted by attractive_influence_multiplier
+                // Use 1/(d+5) for a slower falloff at distance
                 score += config.attractive_influence_multiplier * ghost_influence.charge_value
-                    / (distance2 + 1.0);
+                    / (dist + 5.0);
             }
             InfluenceType::Repulsive => {
                 // Subtract from score for Repulsive objects, weighted by
                 // repulsive_influence_multiplier
                 score -= config.repulsive_influence_multiplier * ghost_influence.charge_value
-                    / (distance2 + 1.0);
+                    / (dist + 5.0);
             }
         }
     }
     score
 }
 
-/// Calculates penalties for movement choices (walls, floor changes).
+/// Returns the movement avoidance penalty for a single tile:
+/// - Real wall (`!ghost_free`): `WALL_AVOIDANCE_PENALTY` (`-100.0`).
+/// - Furniture (`ghost_free && !player_free`): gentle `FURNITURE_PREFERENCE_PENALTY` (`-2.5`).
+/// - Open floor (`ghost_free && player_free`): `0.0`.
+pub(crate) fn tile_avoidance_penalty(ghost_free: bool, player_free: bool) -> f32 {
+    if !ghost_free {
+        WALL_AVOIDANCE_PENALTY
+    } else if !player_free {
+        FURNITURE_PREFERENCE_PENALTY
+    } else {
+        0.0
+    }
+}
+
+/// Softly sums activity "business" on a floor:
+/// - `+2.0` if the ghost breach is on `floor_z`
+/// - `+charge.max(0.0)` for each `Attractive` haunted object on `floor_z`
+/// - `+1.0` for each alive non-truck player on `floor_z`
+pub(crate) fn compute_floor_business(
+    floor_z: i32,
+    breach_z: i32,
+    attractive_charges: &[(i32, f32)],
+    active_player_floors: &[i32],
+) -> f32 {
+    let mut score = if floor_z == breach_z { 2.0 } else { 0.0 };
+    for &(z, charge) in attractive_charges {
+        if z == floor_z {
+            score += charge.max(0.0);
+        }
+    }
+    for &z in active_player_floors {
+        if z == floor_z {
+            score += 1.0;
+        }
+    }
+    score
+}
+
+/// Smoothly interpolates the floor-change penalty from `FLOOR_CHANGE_PENALTY_BASE` (`-10.0`)
+/// when the current floor is at least as busy as the destination, down to
+/// `FLOOR_CHANGE_PENALTY_MIN` (`-1.0`) as the destination floor dominates.
+/// Preserves the `< 8.0s && !hunt_target` anti-ping-pong hysteresis (`* 20.0`).
+pub(crate) fn effective_floor_change_penalty(
+    cur_business: f32,
+    dest_business: f32,
+    floor_stay_timer: f32,
+    hunt_target: bool,
+) -> f32 {
+    let cur = cur_business.max(0.0);
+    let dest = dest_business.max(0.0);
+    let advantage = ((dest - cur) / (dest + cur + 1.0)).clamp(0.0, 1.0);
+    let mut floor_change_penalty =
+        FLOOR_CHANGE_PENALTY_BASE + advantage * (FLOOR_CHANGE_PENALTY_MIN - FLOOR_CHANGE_PENALTY_BASE);
+    if floor_stay_timer < 8.0 && !hunt_target {
+        floor_change_penalty *= 20.0;
+    }
+    floor_change_penalty
+}
+
+/// Calculates penalties for movement choices (walls, furniture, floor changes).
+#[allow(clippy::too_many_arguments)]
 fn calculate_movement_penalties(
     potential_destination: Position,
     current_ghost_pos: &Position,
+    current_ghost_sprite: &GhostSprite,
     bf: &Res<BoardTopology>,
     board_collision: &Res<BoardCollisionField>,
     _difficulty: &Res<CurrentDifficulty>, // Available for future use if penalties scale with difficulty
+    cur_business: f32,
+    dest_business: f32,
 ) -> f32 {
     let mut penalty_score = 0.0;
     let dest_bpos = potential_destination.to_board_position();
@@ -634,19 +856,51 @@ fn calculate_movement_penalties(
         return f32::MIN / 2.0; // Heavily penalize out-of-bounds
     }
 
-    // Wall Avoidance Penalty
-    // Penalize if the destination tile itself is not player_free (we don't use ghost_free here because that would be for future use on pathfinding)
-    if !board_collision.0[dest_bpos.ndidx()].player_free {
-        penalty_score += WALL_AVOIDANCE_PENALTY;
-    }
+    // Wall & Furniture Avoidance Penalty
+    let cell = &board_collision.0[dest_bpos.ndidx()];
+    penalty_score += tile_avoidance_penalty(cell.ghost_free, cell.player_free);
 
     // Floor Change Penalty
     // Penalize if the destination is on a different floor (rounded Z)
     if potential_destination.z.round() != current_ghost_pos.z.round() {
-        penalty_score += FLOOR_CHANGE_PENALTY_BASE;
+        penalty_score += effective_floor_change_penalty(
+            cur_business,
+            dest_business,
+            current_ghost_sprite.floor_stay_timer,
+            current_ghost_sprite.hunt_target,
+        );
     }
 
     penalty_score
+}
+
+/// Collects explicit roaming anchor candidates (the breach and any attractive haunted
+/// objects with positive charge) snapped to whole floor Z and clamped to map bounds.
+/// Ensures segmented or upper-floor breach/object locations are always evaluated even when
+/// local random sampling around the ghost never lands on them.
+pub(crate) fn collect_anchor_candidates(
+    spawn_pos: Position,
+    attractive_objects: impl IntoIterator<Item = (Position, f32)>,
+    map_size: (usize, usize, usize),
+) -> Vec<Position> {
+    let max_x = (map_size.0.saturating_sub(1)) as f32;
+    let max_y = (map_size.1.saturating_sub(1)) as f32;
+    let max_z = (map_size.2.saturating_sub(1)) as f32;
+    let clamp_snap = |mut p: Position| {
+        p.x = p.x.clamp(0.0, max_x);
+        p.y = p.y.clamp(0.0, max_y);
+        p.z = p.z.round().clamp(0.0, max_z);
+        p
+    };
+
+    let mut out = Vec::new();
+    out.push(clamp_snap(spawn_pos));
+    for (opos, charge) in attractive_objects {
+        if charge > 0.0 {
+            out.push(clamp_snap(opos));
+        }
+    }
+    out
 }
 
 /// Spawns a shared salty-trace skeleton at the given tile.
@@ -657,4 +911,206 @@ pub(crate) fn spawn_salty_trace(commands: &mut Commands, tile_position: BoardPos
         Replicated,
         GameSprite,
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn non_electronic_and_off_gear_give_minimum_targeting_factor() {
+        assert_eq!(tool_emi_signature(GearKind::SageBundle), 0.0);
+        assert_eq!(tool_emi_signature(GearKind::QuartzStone), 0.0);
+        assert_eq!(tool_emi_signature(GearKind::Salt), 0.0);
+        assert_eq!(tool_emi_signature(GearKind::RepellentFlask), 0.0);
+        assert_eq!(tool_emi_signature(GearKind::None), 0.0);
+
+        assert!((player_emi_targeting_factor(0.0) - 0.85).abs() < 1e-5);
+        assert!((player_emi_targeting_factor(-1.0) - 0.85).abs() < 1e-5);
+        assert!((player_emi_targeting_factor(f32::NAN) - 0.85).abs() < 1e-5);
+    }
+
+    #[test]
+    fn high_emi_tools_weight_higher_than_medium_tools() {
+        let high = tool_emi_signature(GearKind::SpiritBox);
+        let med = tool_emi_signature(GearKind::Flashlight);
+        assert!(high > med);
+        assert!(med > 0.0);
+        assert!(player_emi_targeting_factor(high) > player_emi_targeting_factor(med));
+        assert!((player_emi_targeting_factor(med) - 1.0).abs() < 0.02);
+    }
+
+    #[test]
+    fn stacked_powered_on_tools_saturate_cleanly_at_1_25() {
+        let big_stack = tool_emi_signature(GearKind::SpiritBox)
+            + tool_emi_signature(GearKind::Videocam)
+            + tool_emi_signature(GearKind::EMFMeter)
+            + tool_emi_signature(GearKind::GeigerCounter)
+            + tool_emi_signature(GearKind::Flashlight);
+        let factor = player_emi_targeting_factor(big_stack);
+        assert!(factor > 1.15 && factor <= 1.25);
+        assert!(player_emi_targeting_factor(100.0) <= 1.25);
+    }
+
+    #[test]
+    fn player_active_emi_counts_only_powered_on_belt_and_overflow_items() {
+        #[derive(Resource, Default)]
+        struct MeasuredEmi(f32);
+
+        fn measure_system(
+            q_player: Query<&PlayerGear>,
+            q_gear_state: Query<(&GearKind, Option<&Toggleable>)>,
+            mut out: ResMut<MeasuredEmi>,
+        ) {
+            if let Some(gear) = q_player.iter().next() {
+                out.0 = player_active_emi(Some(gear), &q_gear_state);
+            }
+        }
+
+        let mut app = App::new();
+        app.init_resource::<MeasuredEmi>();
+        app.add_systems(Update, measure_system);
+
+        let on_box = app
+            .world_mut()
+            .spawn((
+                GearKind::SpiritBox,
+                Toggleable { is_on: true },
+            ))
+            .id();
+        let off_emf = app
+            .world_mut()
+            .spawn((
+                GearKind::EMFMeter,
+                Toggleable { is_on: false },
+            ))
+            .id();
+        let on_sage = app
+            .world_mut()
+            .spawn((
+                GearKind::SageBundle,
+                Toggleable { is_on: true },
+            ))
+            .id();
+        let on_light = app
+            .world_mut()
+            .spawn((
+                GearKind::Flashlight,
+                Toggleable { is_on: true },
+            ))
+            .id();
+        let mut gear = PlayerGear::default();
+        gear.belt[0] = Some(on_box);
+        gear.belt[1] = Some(off_emf);
+        gear.belt[2] = Some(on_sage);
+        gear.active_slot = Some(
+            ungear_core::components::playergear::ActiveHandSlot::Overflow(on_light),
+        );
+        app.world_mut().spawn(gear);
+        app.update();
+
+        let total = app.world().resource::<MeasuredEmi>().0;
+        assert!((total - 0.62).abs() < 1e-5);
+        assert!(player_emi_targeting_factor(total) > 1.1);
+    }
+
+    #[test]
+    fn anchor_candidates_include_upper_floor_breach_and_attractive_objects() {
+        let breach = Position {
+            x: 40.0,
+            y: 42.0,
+            z: 1.2,
+            visual_priority: 0.0,
+        };
+        let obj1 = Position {
+            x: 41.0,
+            y: 42.0,
+            z: 1.0,
+            visual_priority: 0.0,
+        };
+        let zero_charge = Position {
+            x: 10.0,
+            y: 10.0,
+            z: 0.0,
+            visual_priority: 0.0,
+        };
+        let anchors = collect_anchor_candidates(
+            breach,
+            [(obj1, 5.0), (zero_charge, 0.0)],
+            (50, 50, 2),
+        );
+        assert_eq!(anchors.len(), 2);
+        assert_eq!(anchors[0].z, 1.0);
+        assert_eq!(anchors[1].x, 41.0);
+        assert_eq!(anchors[1].z, 1.0);
+    }
+
+    #[test]
+    fn tile_avoidance_penalty_separates_furniture_from_walls() {
+        let open = tile_avoidance_penalty(true, true);
+        let furniture = tile_avoidance_penalty(true, false);
+        let wall = tile_avoidance_penalty(false, false);
+
+        assert_eq!(open, 0.0);
+        assert_eq!(furniture, -2.5);
+        assert_eq!(wall, -100.0);
+
+        let divisor = |p: f32| 1.0 + p.abs() / 10.0;
+        assert!((divisor(open) - 1.0).abs() < 1e-6);
+        assert!((divisor(furniture) - 1.25).abs() < 1e-6);
+        assert!((divisor(wall) - 11.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn compute_floor_business_sums_breach_attractive_and_players() {
+        let attractive = [(1, 3.5), (1, -2.0), (0, 5.0), (1, 1.5)];
+        let players = [1, 0, 1, 2];
+
+        // Floor 1: breach (+2.0) + attractive (3.5 + 0.0 + 1.5 = 5.0) + 2 players (+2.0) = 9.0
+        let floor1 = compute_floor_business(1, 1, &attractive, &players);
+        assert!((floor1 - 9.0).abs() < 1e-6);
+
+        // Floor 0: no breach (0.0) + attractive (5.0) + 1 player (+1.0) = 6.0
+        let floor0 = compute_floor_business(0, 1, &attractive, &players);
+        assert!((floor0 - 6.0).abs() < 1e-6);
+
+        // Floor 2: no breach + no attractive + 1 player = 1.0
+        let floor2 = compute_floor_business(2, 1, &attractive, &players);
+        assert!((floor2 - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn effective_floor_change_penalty_is_smoothly_monotonic_and_respects_hysteresis() {
+        // When dest <= cur (advantage == 0.0), penalty stays at FLOOR_CHANGE_PENALTY_BASE (-10.0)
+        assert!((effective_floor_change_penalty(5.0, 5.0, 10.0, false) - (-10.0)).abs() < 1e-6);
+        assert!((effective_floor_change_penalty(5.0, 2.0, 10.0, false) - (-10.0)).abs() < 1e-6);
+
+        // Monotonically increases toward FLOOR_CHANGE_PENALTY_MIN (-1.0) as dest grows above cur
+        let dest_levels = [0.0_f32, 1.0, 3.0, 8.0, 20.0, 100.0];
+        let penalties: Vec<f32> = dest_levels
+            .iter()
+            .map(|&dest| effective_floor_change_penalty(0.0, dest, 10.0, false))
+            .collect();
+        for &p in &penalties {
+            assert!((-10.0..=-1.0).contains(&p), "penalty {p} out of [-10, -1]");
+        }
+        for pair in penalties.windows(2) {
+            assert!(
+                pair[1] > pair[0],
+                "expected strict monotonic increase, got {} then {}",
+                pair[0],
+                pair[1]
+            );
+        }
+        assert!(penalties.last().copied().unwrap() > -1.2);
+
+        // Anti-ping-pong hysteresis: < 8.0s && !hunt_target multiplies by 20.0
+        let base_p = effective_floor_change_penalty(0.0, 8.0, 10.0, false);
+        let hyst_p = effective_floor_change_penalty(0.0, 8.0, 3.0, false);
+        assert!((hyst_p - base_p * 20.0).abs() < 1e-5);
+
+        // Hunt target bypasses hysteresis even when floor_stay_timer < 8.0
+        let hunt_p = effective_floor_change_penalty(0.0, 8.0, 3.0, true);
+        assert!((hunt_p - base_p).abs() < 1e-6);
+    }
 }

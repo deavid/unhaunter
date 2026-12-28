@@ -1,6 +1,7 @@
 use crate::hub_client::{ClientProtocolHash, HubClient, HubResponse, HubStatus};
 use bevy::input::keyboard::KeyboardInput;
 use bevy::prelude::*;
+use bevy_renet2::prelude::RenetClient;
 use uncommon_app_core::platform::plt;
 use uncommon_states_core::UIContextState;
 use unmenu_core::assets::MenuAssets;
@@ -9,29 +10,29 @@ use unmenu_core::events::{MenuEscapeEvent, MenuItemClicked};
 use unmenu_core::templates;
 use unreplicon_core::components::LobbyInfo;
 use unreplicon_core::messages::HubConnectionRequested;
-use unreplicon_core::resources::RoomIdentification;
+use unreplicon_core::resources::{DisconnectRequest, RoomIdentification};
 
 #[derive(Resource, Default)]
-pub struct RoomCodeInput(pub String);
+pub(crate) struct RoomCodeInput(pub String);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Component)]
-pub enum HubMenuID {
+pub(crate) enum HubMenuID {
     CreateRoom,
     JoinRoom,
     Back,
 }
 
 #[derive(Component, Clone, Copy)]
-pub struct HubMenuMarker;
+pub(crate) struct HubMenuMarker;
 
 #[derive(Component)]
-pub struct HubCodeDisplay;
+pub(crate) struct HubCodeDisplay;
 
 #[derive(Component)]
-pub struct HubCodeText;
+pub(crate) struct HubCodeText;
 
 #[derive(Component)]
-pub struct HubStatusLabel;
+pub(crate) struct HubStatusLabel;
 
 impl std::fmt::Display for HubMenuID {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -44,9 +45,18 @@ impl std::fmt::Display for HubMenuID {
     }
 }
 
-pub fn setup_hub_ui(mut commands: Commands, ui_assets: Res<MenuAssets>) {
+pub(crate) fn setup_hub_ui(
+    mut commands: Commands,
+    ui_assets: Res<MenuAssets>,
+    mut hub_status: ResMut<HubStatus>,
+) {
     commands.spawn(Camera2d).insert(MCamera);
     commands.insert_resource(RoomCodeInput::default());
+    hub_status.is_pending = false;
+    hub_status.is_connecting = false;
+    hub_status.connecting_timer = 0.0;
+    hub_status.lobby_ready_timer = None;
+    hub_status.last_response = None;
 
     let menu_items = vec![
         (HubMenuID::CreateRoom, HubMenuID::CreateRoom.to_string()),
@@ -130,7 +140,7 @@ pub fn setup_hub_ui(mut commands: Commands, ui_assets: Res<MenuAssets>) {
     });
 }
 
-pub fn hub_menu_event(
+pub(crate) fn hub_menu_event(
     mut click_events: MessageReader<MenuItemClicked>,
     mut escape_events: MessageReader<MenuEscapeEvent>,
     mut next_app_state: ResMut<NextState<UIContextState>>,
@@ -140,8 +150,17 @@ pub fn hub_menu_event(
     protocol_hash: Res<ClientProtocolHash>,
     runtime_installation_id: Option<Res<unprofile_core::profile::RuntimeInstallationId>>,
     room_code_input: Res<RoomCodeInput>,
+    mut ev_disconnect: MessageWriter<DisconnectRequest>,
 ) {
     if escape_events.read().next().is_some() {
+        if hub_status.is_pending || hub_status.is_connecting {
+            ev_disconnect.write(DisconnectRequest);
+            hub_status.is_pending = false;
+            hub_status.is_connecting = false;
+            hub_status.connecting_timer = 0.0;
+            hub_status.lobby_ready_timer = None;
+            hub_status.last_response = None;
+        }
         next_app_state.set(UIContextState::MainMenu);
         return;
     }
@@ -151,7 +170,7 @@ pub fn hub_menu_event(
             continue;
         }
 
-        if hub_status.is_pending {
+        if hub_status.is_pending || hub_status.is_connecting {
             continue;
         }
 
@@ -168,6 +187,8 @@ pub fn hub_menu_event(
                     let game_version = env!("CARGO_PKG_VERSION").to_string();
                     hub_client.create_room(player_uuid, game_version, protocol_hash.0.clone());
                     hub_status.is_pending = true;
+                    hub_status.error_message = None;
+                    hub_status.error_timer = 0.0;
                 }
                 HubMenuID::JoinRoom => {
                     let code = room_code_input.0.to_ascii_uppercase();
@@ -178,9 +199,19 @@ pub fn hub_menu_event(
                             .unwrap_or_default();
                         hub_client.join_room(code, player_uuid, protocol_hash.0.clone());
                         hub_status.is_pending = true;
+                        hub_status.error_message = None;
+                        hub_status.error_timer = 0.0;
                     }
                 }
                 HubMenuID::Back => {
+                    if hub_status.is_pending || hub_status.is_connecting {
+                        ev_disconnect.write(DisconnectRequest);
+                        hub_status.is_pending = false;
+                        hub_status.is_connecting = false;
+                        hub_status.connecting_timer = 0.0;
+                        hub_status.lobby_ready_timer = None;
+                        hub_status.last_response = None;
+                    }
                     next_app_state.set(UIContextState::MainMenu);
                 }
             }
@@ -188,7 +219,7 @@ pub fn hub_menu_event(
     }
 }
 
-pub fn despawn_hub_ui(
+pub(crate) fn despawn_hub_ui(
     mut commands: Commands,
     query_ui: Query<Entity, With<MenuUI>>,
     query_cam: Query<Entity, With<MCamera>>,
@@ -201,7 +232,7 @@ pub fn despawn_hub_ui(
     }
 }
 
-pub fn update_code_input(
+pub(crate) fn update_code_input(
     mut evr_char: MessageReader<KeyboardInput>,
     mut code_input: ResMut<RoomCodeInput>,
     mut q_text: Query<&mut Text, With<HubCodeText>>,
@@ -225,13 +256,15 @@ pub fn update_code_input(
             code_input.0.pop();
         } else if *key == KeyCode::Enter {
             let code = code_input.0.to_ascii_uppercase();
-            if code.len() == 5 && !hub_status.is_pending {
+            if code.len() == 5 && !hub_status.is_pending && !hub_status.is_connecting {
                 let player_uuid = runtime_installation_id
                     .as_ref()
                     .map(|x| x.0)
                     .unwrap_or_default();
                 hub_client.join_room(code, player_uuid, protocol_hash.0.clone());
                 hub_status.is_pending = true;
+                hub_status.error_message = None;
+                hub_status.error_timer = 0.0;
             }
         } else {
             let c = match key {
@@ -304,7 +337,7 @@ fn pick_best_addr(addrs: &[String]) -> String {
         })
 }
 
-pub fn handle_hub_responses(
+pub(crate) fn handle_hub_responses(
     mut hub_status: ResMut<HubStatus>,
     mut room_ident: ResMut<RoomIdentification>,
     mut hub_conn_events: MessageWriter<HubConnectionRequested>,
@@ -326,6 +359,8 @@ pub fn handle_hub_responses(
                 // Lobby once the server's LobbyInfo arrives via replication.
                 hub_status.is_pending = false;
                 hub_status.is_connecting = true;
+                hub_status.connecting_timer = 0.0;
+                hub_status.lobby_ready_timer = None;
             }
             HubResponse::RoomJoined(data) => {
                 let addr = pick_best_addr(&data.addrs);
@@ -341,10 +376,14 @@ pub fn handle_hub_responses(
                 // Same: stay on Hub, wait for LobbyInfo replication before going to Lobby.
                 hub_status.is_pending = false;
                 hub_status.is_connecting = true;
+                hub_status.connecting_timer = 0.0;
+                hub_status.lobby_ready_timer = None;
             }
             HubResponse::Error(e) => {
                 error!("Hub error: {}", e);
                 hub_status.is_connecting = false;
+                hub_status.connecting_timer = 0.0;
+                hub_status.lobby_ready_timer = None;
             }
             HubResponse::PingResult { .. } => {
                 // Handled by update_hub_status; nothing to do in the Hub UI handler.
@@ -355,32 +394,66 @@ pub fn handle_hub_responses(
 
 /// While is_connecting, poll for a replicated LobbyInfo entity. Once one
 /// arrives, start a short countdown before entering Lobby to let remaining
-/// replication packets settle.
-pub fn await_lobby_then_transition(
+/// replication packets settle. Aborts with an error if the client disconnects
+/// or if 15s elapses without entering the lobby.
+pub(crate) fn await_lobby_then_transition(
     mut hub_status: ResMut<HubStatus>,
     q_lobby: Query<(), With<LobbyInfo>>,
     mut next_app_state: ResMut<NextState<UIContextState>>,
     time: Res<Time>,
+    client: Option<Res<RenetClient>>,
+    mut ev_disconnect: MessageWriter<DisconnectRequest>,
 ) {
     if !hub_status.is_connecting {
+        hub_status.connecting_timer = 0.0;
         return;
     }
+
+    if let Some(ref client) = client
+        && client.is_disconnected()
+    {
+        let reason_msg = client
+            .disconnect_reason()
+            .map(|r| format!("Disconnected: {}", r))
+            .unwrap_or_else(|| "Disconnected from server".to_string());
+        warn!("Hub: client disconnected while connecting ({})", reason_msg);
+        hub_status.is_connecting = false;
+        hub_status.connecting_timer = 0.0;
+        hub_status.lobby_ready_timer = None;
+        hub_status.error_message = Some(reason_msg);
+        hub_status.error_timer = 10.0;
+        ev_disconnect.write(DisconnectRequest);
+        return;
+    }
+
     if let Some(ref mut remaining) = hub_status.lobby_ready_timer {
         *remaining -= time.delta_secs();
         if *remaining <= 0.0 {
             info!("Hub: lobby ready timer elapsed — transitioning to Lobby");
             hub_status.is_connecting = false;
+            hub_status.connecting_timer = 0.0;
             hub_status.lobby_ready_timer = None;
             next_app_state.set(UIContextState::Lobby);
         }
     } else if !q_lobby.is_empty() {
         info!("Hub: LobbyInfo received via replication — starting 1s countdown");
         hub_status.lobby_ready_timer = Some(1.0);
+    } else {
+        hub_status.connecting_timer += time.delta_secs();
+        if hub_status.connecting_timer >= 15.0 {
+            warn!("Hub: connection timed out after 15s waiting for LobbyInfo");
+            hub_status.is_connecting = false;
+            hub_status.connecting_timer = 0.0;
+            hub_status.lobby_ready_timer = None;
+            hub_status.error_message = Some("Connection timed out after 15s".to_string());
+            hub_status.error_timer = 10.0;
+            ev_disconnect.write(DisconnectRequest);
+        }
     }
 }
 
 /// Updates the Hub screen status label to give connecting feedback.
-pub fn update_hub_status_label(
+pub(crate) fn update_hub_status_label(
     hub_status: Res<HubStatus>,
     mut q_label: Query<(&mut Text, &mut TextColor), With<HubStatusLabel>>,
 ) {

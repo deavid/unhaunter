@@ -17,6 +17,7 @@ impl Plugin for UnhaunterTruckCorePlugin {
             super::systems::truck_ui_systems::init_repellent_tracker
                 .run_if(resource_exists::<AuthorityRole>),
         );
+        super::hydration::app_setup(app);
         super::journal::app_setup_core(app);
         super::systems::in_truck_manager::app_setup(app);
     }
@@ -30,7 +31,6 @@ impl Plugin for UnhaunterTruckPlugin {
             LoadingState::new(UIContextState::EngineBoot).load_collection::<TruckAssets>(),
         );
 
-        super::hydration::app_setup(app);
         super::systems::setup::app_setup(app);
         super::journal::app_setup(app);
         super::truckgear::app_setup(app);

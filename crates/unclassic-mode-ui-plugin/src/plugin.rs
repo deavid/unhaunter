@@ -14,6 +14,5 @@ impl Plugin for ClassicModeUiPlugin {
         crate::gear_ui::app_setup(app);
         crate::systems::hint_ui_system::app_setup(app);
         crate::game_ui::app_setup(app);
-        crate::looking_gear::app_setup(app);
     }
 }

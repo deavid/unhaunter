@@ -1,13 +1,9 @@
 use bevy::prelude::*;
-use unboard_core::entity::GameSprite;
 use ungearitems_core::components::salt::{
     SaltData, SaltPile, SaltPileArmed, SaltPileArmingTimer, SaltPileConsumed, SaltPileConsumedTimer,
 };
 use unghost_core::components::logic::ghost_sprite::GhostSprite;
-use unreplicon_core::resources::AuthorityRole;
 use unspatial_core::position::Position;
-
-const SALT_PILE_ARMING_DELAY_SECS: f32 = 0.10;
 
 pub(crate) fn update_salt_skeleton(
     mut q_salt: Query<
@@ -16,7 +12,6 @@ pub(crate) fn update_salt_skeleton(
     >,
     q_triggered: Query<&uninteraction_core::interaction::Triggered>,
     mut commands: Commands,
-    authority: Option<Res<AuthorityRole>>,
     mut salt_drop_writer: MessageWriter<unreplicon_core::messages::SaltDroppedMessage>,
 ) {
     for (entity, mut salt, pos) in q_salt.iter_mut() {
@@ -26,24 +21,10 @@ pub(crate) fn update_salt_skeleton(
                 .entity(entity)
                 .remove::<uninteraction_core::interaction::Triggered>();
 
-            if authority.is_some() {
-                // Host/Singleplayer: Spawn directly
-                commands.spawn((
-                    SaltPile,
-                    SaltPileArmingTimer(Timer::from_seconds(
-                        SALT_PILE_ARMING_DELAY_SECS,
-                        TimerMode::Once,
-                    )),
-                    *pos,
-                    bevy_replicon::prelude::Replicated,
-                    GameSprite,
-                ));
-            } else {
-                // Pure Client: Ask server to spawn
-                salt_drop_writer.write(unreplicon_core::messages::SaltDroppedMessage {
-                    pos: [pos.x, pos.y, pos.z, pos.visual_priority],
-                });
-            }
+            // Pure Client: Ask server to spawn the authoritative SaltPile.
+            salt_drop_writer.write(unreplicon_core::messages::SaltDroppedMessage {
+                pos: [pos.x, pos.y, pos.z, pos.visual_priority],
+            });
         }
     }
 }

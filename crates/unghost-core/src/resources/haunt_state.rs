@@ -14,6 +14,9 @@ pub struct HauntState {
     // Ghost warning state
     /// Current warning intensity (0.0-1.0)
     pub ghost_warning_intensity: f32,
+    /// Normalized maximum rage ratio (`rage / rage_limit`, clamped `0.0..=1.0`) across living ghosts.
+    /// Scalar anti-spoiler telemetry (no coordinates or ghost type).
+    pub ghost_rage_ratio: f32,
     /// Source position of warning
     pub ghost_warning_position: Option<Position>,
     /// Position of the ghost breach
@@ -26,6 +29,7 @@ impl Default for HauntState {
             evidences: Default::default(),
             ghost_dynamics: Default::default(),
             ghost_warning_intensity: 0.0,
+            ghost_rage_ratio: 0.0,
             ghost_warning_position: None,
             breach_pos: Position::new_i64(0, 0, 0),
         }

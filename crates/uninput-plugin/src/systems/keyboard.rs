@@ -1,5 +1,6 @@
 use bevy::prelude::*;
 use bevy_persistent::Persistent;
+use ungear_core::resources::backpack::BackpackUiState;
 use uninput_core::components::{PlayerInput, PlayerInputMapping};
 use uninput_core::resources::MissionInputFocus;
 use unnavigation_core::components::{
@@ -26,10 +27,15 @@ pub fn keyboard_input_system(
     q_existing_waypoints: Query<Entity, (With<Waypoint>, With<WaypointOwner>)>,
     game_settings: Res<Persistent<GameplaySettings>>,
     focus: Res<MissionInputFocus>,
+    backpack_ui: Option<Res<BackpackUiState>>,
 ) {
     if !focus.has_focus {
         return;
     }
+    let backpack_open = backpack_ui.as_ref().is_some_and(|b| b.is_open);
+    let channel_active = backpack_ui
+        .as_ref()
+        .is_some_and(|b| b.active_channel.is_some());
     for (entity, _player, input_mapping, mut player_input) in players.iter_mut() {
         let mut movement = Vec2::ZERO;
 
@@ -56,11 +62,33 @@ pub fn keyboard_input_system(
         player_input.drop |= keyboard_input.just_pressed(input_mapping.controls.drop);
         player_input.use_right_hand |= keyboard_input
             .just_pressed(input_mapping.controls.right_hand_trigger)
-            || mouse_input.just_pressed(MouseButton::Right);
-        player_input.use_left_hand |=
-            keyboard_input.just_pressed(input_mapping.controls.left_hand_trigger);
-        player_input.inventory_cycle |= keyboard_input.just_pressed(input_mapping.controls.cycle);
-        player_input.inventory_swap |= keyboard_input.just_pressed(input_mapping.controls.swap);
+            || (!backpack_open && mouse_input.just_pressed(MouseButton::Right));
+        if input_mapping.controls.cycle != KeyCode::NonConvert
+            && !channel_active
+            && !backpack_open
+        {
+            player_input.inventory_cycle |=
+                keyboard_input.just_pressed(input_mapping.controls.cycle);
+        }
+
+        for (idx, &key) in input_mapping.controls.belt_slots.iter().enumerate() {
+            if key != KeyCode::NonConvert {
+                player_input.belt_tap[idx] |= keyboard_input.just_pressed(key);
+                player_input.belt_hold[idx] = keyboard_input.pressed(key);
+            } else {
+                player_input.belt_hold[idx] = false;
+            }
+        }
+        if input_mapping.controls.backpack_toggle != KeyCode::NonConvert {
+            player_input.toggle_backpack |=
+                keyboard_input.just_pressed(input_mapping.controls.backpack_toggle);
+        }
+        if backpack_open || channel_active {
+            let cancel_key = keyboard_input.just_pressed(KeyCode::Escape)
+                || keyboard_input.just_pressed(input_mapping.controls.run)
+                || keyboard_input.just_pressed(KeyCode::ShiftRight);
+            player_input.cancel_backpack |= cancel_key;
+        }
 
         // Apply MovementStyle transformation (from original keyboard_player)
         if matches!(

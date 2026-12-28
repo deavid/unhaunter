@@ -19,15 +19,18 @@ unbehavior-core = { workspace = true }
 unmission-core = { workspace = true }
 uncommon-app-core = { workspace = true }
 unboard-core = { workspace = true }
-unghost-core = { workspace = true }
 unrender-std = { workspace = true }
 unplayer-core = { workspace = true }
 unmetrics-core = { workspace = true }
 unnoise-core = { workspace = true }
 unfog-core = { workspace = true }
+unaudiospatial-core = { workspace = true }
 unsettings-core = { workspace = true }
+unsoundfield-core = { workspace = true }
+unthermal-core = { workspace = true }
 
 bevy = { workspace = true }
+bevy_asset_loader = { workspace = true }
 bevy-persistent = { workspace = true }
 bevy_platform = { workspace = true }
 rand = { workspace = true }

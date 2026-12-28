@@ -3,7 +3,8 @@ use undifficulty_core::current_difficulty::CurrentDifficulty;
 use undifficulty_core::difficulty_settings::DifficultySettings;
 use unfog_core::miasma::MiasmaGrid;
 use unghost_core::resources::signals::GhostHuntSignals;
-use unplayer_core::components::{MainPlayer, PlayerSpectating, PlayerSprite};
+use unplayer_core::components::{Hiding, MainPlayer, PlayerSpectating, PlayerSprite};
+use unreplicon_core::messages::HazardOrbHitMessage;
 use unreplicon_core::ownership::LocallyOwned;
 use unspatial_core::position::Position;
 use untruck_core::components::in_truck::InTruck;
@@ -268,5 +269,28 @@ pub(crate) fn apply_ghost_proximity_damage(
         let damage_to_apply =
             dmg * dt * 30.0 * ghost_strength / (1.0 + pressure.calm_time_secs / 5.0);
         vitals.health -= damage_to_apply;
+    }
+}
+
+pub(crate) fn apply_hazard_orb_damage(
+    mut hits: MessageReader<HazardOrbHitMessage>,
+    mut q_local_player: Query<
+        &mut PlayerVitals,
+        (
+            With<LocallyOwned>,
+            Without<PlayerSpectating>,
+            Without<InTruck>,
+            Without<Hiding>,
+        ),
+    >,
+) {
+    for ev in hits.read() {
+        if let Ok(mut vitals) = q_local_player.get_mut(ev.target) {
+            vitals.health = (vitals.health - ev.damage).max(0.0);
+            info!(
+                "Applied HazardOrbHitMessage dmg={:.1} new_health={:.1}",
+                ev.damage, vitals.health
+            );
+        }
     }
 }

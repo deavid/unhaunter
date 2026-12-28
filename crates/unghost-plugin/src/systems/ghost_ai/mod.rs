@@ -3,11 +3,13 @@ use std::f64::consts::PI;
 use bevy::prelude::*;
 use bevy_replicon::prelude::ToClients;
 use unaudiospatial_core::emitter::LocalAudioEmitter;
+use uncommon_states_core::UIContextState;
 use unghost_core::components::logic::ghost_death::{GhostDeathSequenceState, GhostDeathSignal};
 use unghost_core::components::logic::ghost_sprite::{GhostBehaviorDynamics, GhostSprite};
 use unghost_core::events::GhostAudioMessage;
 use unghost_core::resources::haunt_state::HauntState;
 use unghost_core::resources::signals::{GhostHuntPressure, GhostHuntSignals, PrimaryGhostSignal};
+use unmission_core::resources::HauntingClearedState;
 use unspatial_core::position::Position;
 
 use crate::systems::influence_sync::ghost_influence_visual_sync;
@@ -64,19 +66,26 @@ pub(crate) fn ghost_dying_logic_system(
 /// Updates the ghost warning field based on the intensity of nearby ghosts.
 pub(crate) fn update_ghost_warning_field(
     mut haunt_state: ResMut<HauntState>,
-    q_ghost: Query<(&GhostSprite, &Position, &GhostBehaviorDynamics)>,
+    q_ghost: Query<(&GhostSprite, &Position, &GhostBehaviorDynamics, Has<GhostDeathSignal>)>,
     time: Res<Time>,
 ) {
     haunt_state.ghost_warning_intensity = 0.0;
     haunt_state.ghost_warning_position = None;
+    haunt_state.ghost_rage_ratio = 0.0;
     haunt_state.evidences.clear();
 
     let mut max_intensity = 0.0;
+    let mut max_rage_ratio = 0.0_f32;
     let mut main_ghost_dynamics = None;
 
-    for (ghost, position, dynamics) in q_ghost.iter() {
+    for (ghost, position, dynamics, is_dying) in q_ghost.iter() {
         for evidence in ghost.class.evidences() {
             haunt_state.evidences.insert(evidence);
+        }
+
+        if !is_dying {
+            let ratio = (ghost.rage / ghost.rage_limit.max(1.0)).clamp(0.0, 1.0);
+            max_rage_ratio = max_rage_ratio.max(ratio);
         }
 
         if ghost.hunt_warning_intensity > max_intensity {
@@ -88,7 +97,7 @@ pub(crate) fn update_ghost_warning_field(
     }
 
     if main_ghost_dynamics.is_none()
-        && let Some((ghost, _, dynamics)) = q_ghost.iter().next()
+        && let Some((ghost, _, dynamics, _)) = q_ghost.iter().next()
     {
         main_ghost_dynamics = Some(*dynamics);
         haunt_state.breach_pos = ghost.spawn_point.to_position();
@@ -97,6 +106,8 @@ pub(crate) fn update_ghost_warning_field(
     if let Some(dynamics) = main_ghost_dynamics {
         haunt_state.ghost_dynamics = dynamics;
     }
+
+    haunt_state.ghost_rage_ratio = max_rage_ratio;
 
     let cur_t = time.elapsed_secs_f64();
     let wave = f64::sin(PI * cur_t * 2.0).powi(2);
@@ -165,6 +176,31 @@ pub(crate) fn refresh_ghost_hunt_signals(
     }
 }
 
+pub(crate) fn sync_haunting_cleared_state(
+    time: Res<Time>,
+    mut cleared: ResMut<HauntingClearedState>,
+    q_death: Query<&Position, With<GhostDeathSignal>>,
+) {
+    if !q_death.is_empty() && !cleared.cleared {
+        cleared.cleared = true;
+        cleared.exhale_elapsed_secs = 0.0;
+        cleared.exhale_origins = q_death.iter().map(|p| [p.x, p.y, p.z]).collect();
+    }
+    if cleared.cleared {
+        cleared.exhale_elapsed_secs += time.delta_secs();
+    }
+}
+
+fn reset_haunting_cleared_state(
+    mut cleared: ResMut<HauntingClearedState>,
+    mut haunt_state: Option<ResMut<HauntState>>,
+) {
+    *cleared = HauntingClearedState::default();
+    if let Some(ref mut hs) = haunt_state {
+        hs.ghost_rage_ratio = 0.0;
+    }
+}
+
 pub(crate) fn app_setup(app: &mut App) {
     use unmission_core::types::SimulationState;
 
@@ -176,8 +212,18 @@ pub(crate) fn app_setup(app: &mut App) {
             ghost_dying_logic_system
                 .run_if(resource_exists::<unreplicon_core::resources::AuthorityRole>),
             update_ghost_warning_field,
+            sync_haunting_cleared_state,
         )
             .run_if(in_state(SimulationState::Ready)),
+    );
+
+    app.add_systems(
+        OnEnter(SimulationState::TearingDown),
+        reset_haunting_cleared_state,
+    );
+    app.add_systems(
+        OnExit(UIContextState::InGame),
+        reset_haunting_cleared_state,
     );
 
     app.add_systems(
@@ -193,3 +239,5 @@ pub(crate) fn app_setup(app: &mut App) {
     crate::systems::dynamic_behavior_update::app_setup(app);
     crate::systems::sound_field_pulse::app_setup(app);
 }
+#[cfg(test)]
+mod reproduction_test;

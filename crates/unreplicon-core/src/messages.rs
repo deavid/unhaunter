@@ -226,6 +226,24 @@ pub struct FloorGearDespawnBroadcast {
 // Phase 4: Ghost, Evidence, and Mission messages
 // ---------------------------------------------------------------------------
 
+/// Broadcast by the server to all clients to play a shared one-shot sound effect.
+///
+/// Registered as a server → client message via `app.add_server_message` (unmapped,
+/// matching `Owner`, because `OwnerId::Client(entity)` carries the server's
+/// `ConnectedClient` entity ID rather than a replicated client entity).
+#[derive(Debug, Clone, Serialize, Deserialize, Message)]
+pub struct ReplicatedSoundEvent {
+    pub sound_file: String,
+    pub volume: f32,
+    pub position: Option<[f32; 3]>,
+    /// The client or server that triggered this sound. Listeners compare this
+    /// against their local `Owner` to apply non-triggerer attenuation/muffling.
+    pub triggerer: crate::ownership::OwnerId,
+    /// Optional acoustic-enclosure zone ID. Listeners without a matching
+    /// `AcousticZone` receive the sound muffled (0.2x gain, 400 Hz cap).
+    pub zone: Option<u8>,
+}
+
 /// Broadcast by the server to all clients to spawn a visual particle effect.
 ///
 /// Registered as a server → client message via `app.add_server_message`.
@@ -277,4 +295,30 @@ pub struct HubConnectionRequested {
 pub struct ConnectionTicketMessage {
     pub ticket: String,
     pub protocol_hash: String,
+}
+
+/// Broadcast by the authority when a `MiasmaHazardOrb` hits a living player.
+///
+/// Registered unconditionally as a mapped server → client message via
+/// `app.add_mapped_server_message::<HazardOrbHitMessage>(Channel::Ordered)`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Message, Reflect)]
+#[reflect(Default)]
+pub struct HazardOrbHitMessage {
+    pub target: Entity,
+    pub damage: f32,
+}
+
+impl Default for HazardOrbHitMessage {
+    fn default() -> Self {
+        Self {
+            target: Entity::PLACEHOLDER,
+            damage: 0.0,
+        }
+    }
+}
+
+impl bevy::ecs::entity::MapEntities for HazardOrbHitMessage {
+    fn map_entities<M: bevy::ecs::entity::EntityMapper>(&mut self, mapper: &mut M) {
+        self.target = mapper.get_mapped(self.target);
+    }
 }

@@ -1,7 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <map version="1.10" tiledversion="1.11.1" class="UnhaunterMap1" orientation="isometric" renderorder="right-down" width="42" height="42" tilewidth="24" tileheight="12" infinite="0" nextlayerid="26" nextobjectid="15">
  <properties>
+  <property name="campaign_order" value="50A"/>
   <property name="display_name" value="123 Acorn Lane Street House"/>
+  <property name="flavor_text" value="A quiet two-story suburban house on Acorn Lane with persistent cold spots and reports of footsteps upstairs after dark."/>
+  <property name="location_address" value="123 Acorn Lane"/>
+  <property name="location_name" value="Acorn Lane House"/>
+  <property name="map_preview_image" value="maps/previews/map_house1.png"/>
+  <property name="mission_reward_base" type="int" value="300"/>
+  <property name="required_deposit" type="int" value="0"/>
+  <property name="usable_area_m2" type="int" value="187"/>
  </properties>
  <tileset firstgid="1" source="unhaunter_custom_tileset.tsx"/>
  <tileset firstgid="2" source="unhaunter_spritesheetA_3x3x3.tsx"/>

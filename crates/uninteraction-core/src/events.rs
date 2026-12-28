@@ -43,6 +43,10 @@ pub struct InteractionRequestMessage {
     pub ietype: InteractionExecutionType,
     /// If `Some`, force the interaction to transition to this specific tile UID.
     pub force_tuid: Option<u32>,
+    /// Optional stable TMX entity ID `(layer_idx, x, y)` to disambiguate clumps of
+    /// interactive entities sharing the exact same board-space tile.
+    #[serde(default)]
+    pub target_tmx_id: Option<(usize, i32, i32)>,
 }
 
 /// Sent by the authoritative interaction domain when an environmental interaction

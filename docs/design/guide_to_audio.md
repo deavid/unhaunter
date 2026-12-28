@@ -1,4 +1,4 @@
-# The Ultimate Guide to Custom Audio & Real-Time Voice Chat in Bevy 0.18
+# Custom Audio & Real-Time Voice Chat Architecture Guide (Bevy 0.18)
 
 ## Table of Contents
 
@@ -58,8 +58,7 @@ use bevy::prelude::*;
 use ringbuf::{traits::*, HeapRb};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
-// Resource to keep the stream alive (NonSend because streams aren't Send/Sync everywhere)
-#[derive(Resource)]
+// NOTE: Pseudo-code — `cpal::Stream` is !Send on several platforms, so insert it as a NonSend resource (`insert_non_send_resource`) rather than deriving `Resource`.
 struct MicStream(cpal::Stream);
 
 // Resource to pull data into the ECS
@@ -176,8 +175,7 @@ impl Decodable for VoiceStreamAsset {
         // strictly for the initialization phase (not the audio loop).
         // For brevity, assuming we pass the consumer in.
         VoiceStreamDecoder {
-            // Note: In actual implementation, manage ownership so .decoder()
-            // can take ownership of the consumer.
+            // NOTE: Pseudo-code — `ringbuf::Consumer` is not `Clone`; wrap in `Option` and `.take()` on init.
             consumer: self.consumer.clone(), // Conceptual
             sample_rate: 48000,
             channels: 1, // Mono is required for spatial panning to work!

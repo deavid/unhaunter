@@ -170,7 +170,8 @@ fn tmxmap_preload(
         }
     }
     if cleanup_needed {
-        maps.maps.sort_by_key(|x| x.path.clone());
+        maps.maps
+            .sort_by(|a, b| a.mission_data.cmp_display_order(&b.mission_data));
     }
     for sheet in &mut mapsidx.sheets {
         if !sheet.processed {
@@ -238,5 +239,6 @@ fn create_mission_data(tmx: &TmxMap, path: &str) -> TmxMissionData {
         grade_c_score_threshold: props.grade_c_score_threshold,
         grade_d_score_threshold: props.grade_d_score_threshold,
         min_player_level: props.min_player_level,
+        usable_area_m2: props.usable_area_m2,
     }
 }

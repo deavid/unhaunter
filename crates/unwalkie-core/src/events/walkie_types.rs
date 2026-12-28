@@ -38,6 +38,14 @@ pub enum WalkieRepeatBehavior {
     AlwaysRepeat,
 }
 
+/// Controls whether a walkie event plays only for the triggering player (`Local`)
+/// or is gated by the server and broadcast to the whole squad (`Squad`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum WalkieScope {
+    Local,
+    Squad,
+}
+
 /// Sending this event will cause the walkie to play a message.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Sequence, Serialize, Deserialize)]
 pub enum WalkieEvent {
@@ -165,4 +173,18 @@ pub enum WalkieEvent {
     PlayerLeavesTruckWithoutChangingLoadout,
     /// Player is using the wrong repellent, hint to discard a specific evidence.
     IncorrectRepellentHint(Evidence),
+}
+
+impl WalkieEvent {
+    /// Returns whether this event should be evaluated and played locally for one player
+    /// or gated by the server authority and broadcast to the entire squad.
+    pub fn scope(&self) -> WalkieScope {
+        match self {
+            WalkieEvent::IncorrectRepellentHint(_)
+            | WalkieEvent::AllObjectivesMetReminderToEndMission
+            | WalkieEvent::JournalPointsToOneGhostNoCraft
+            | WalkieEvent::JournalConflictingEvidence => WalkieScope::Squad,
+            _ => WalkieScope::Local,
+        }
+    }
 }

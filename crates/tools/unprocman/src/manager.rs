@@ -12,7 +12,7 @@ use unhub_client::protocol::{
 };
 
 #[derive(Clone)]
-pub struct BinaryInfo {
+pub(crate) struct BinaryInfo {
     pub bundle_dir: PathBuf,
     pub binary_path: PathBuf,
     pub version: String,
@@ -23,10 +23,12 @@ enum ServerControl {
     Kill { reason: String },
 }
 
-pub struct ServerProcess {
+pub(crate) struct ServerProcess {
     pub port: u16,
     pub room_code: Option<String>,
     pub secret: Option<String>,
+    pub game_version: String,
+    pub metadata: RoomMetadata,
     pub state: RoomState,
     pub player_count: u8,
     pub assigned_at: Option<std::time::Instant>,
@@ -38,7 +40,7 @@ pub struct ServerProcess {
     control_tx: tokio::sync::mpsc::UnboundedSender<ServerControl>,
 }
 
-pub struct ServerManager {
+pub(crate) struct ServerManager {
     pub config: crate::config::ProcManConfig,
     pub servers: Arc<Mutex<HashMap<u16, ServerProcess>>>,
     pub library: Arc<Mutex<Vec<BinaryInfo>>>,
@@ -47,7 +49,7 @@ pub struct ServerManager {
 }
 
 impl ServerManager {
-    pub fn new(config: crate::config::ProcManConfig) -> Self {
+    pub(crate) fn new(config: crate::config::ProcManConfig) -> Self {
         Self {
             config,
             servers: Arc::new(Mutex::new(HashMap::new())),
@@ -57,7 +59,7 @@ impl ServerManager {
         }
     }
 
-    pub async fn scan_library(self: &Arc<Self>) -> anyhow::Result<()> {
+    pub(crate) async fn scan_library(self: &Arc<Self>) -> anyhow::Result<()> {
         let root = PathBuf::from(&self.config.library_dir);
         if tokio::fs::metadata(&root).await.is_err() {
             warn!("Library directory does not exist: {}", root.display());
@@ -156,7 +158,7 @@ impl ServerManager {
         Ok(())
     }
 
-    pub async fn get_library_entries(&self) -> Vec<LibraryEntry> {
+    pub(crate) async fn get_library_entries(&self) -> Vec<LibraryEntry> {
         let lib = self.library.lock().await;
         lib.iter()
             .map(|b| LibraryEntry {
@@ -166,7 +168,7 @@ impl ServerManager {
             .collect()
     }
 
-    pub async fn maintain_pool(self: &Arc<Self>) -> anyhow::Result<()> {
+    pub(crate) async fn maintain_pool(self: &Arc<Self>) -> anyhow::Result<()> {
         let mut servers = self.servers.lock().await;
 
         // Reclaim unused assigned rooms (state cleanup, not idle pooling)
@@ -176,13 +178,13 @@ impl ServerManager {
             if let (Some(code), 0, Some(assigned_at)) =
                 (&s.room_code, s.player_count, s.assigned_at)
             {
-                let timeout_secs = if s.has_been_joined { 300 } else { 5 };
+                let timeout_secs = if s.has_been_joined { 300 } else { 20 };
                 if assigned_at.elapsed().as_secs() > timeout_secs {
                     to_wipe.push((s.port, code.clone()));
                 }
             }
 
-            if s.spawned_at.elapsed().as_secs() > 2 * 60 * 60 {
+            if s.spawned_at.elapsed().as_secs() > 2 * 60 * 60 && s.player_count == 0 {
                 to_kill.push(s.port);
             }
         }
@@ -422,6 +424,7 @@ impl ServerManager {
                 if let Some(s) = servers.get_mut(&port) {
                     let old_state = s.state;
                     s.state = state;
+                    s.metadata = metadata.clone();
                     if let Some(code) = &s.room_code
                         && let Some(tx) = self.hub_tx.lock().await.as_ref()
                     {
@@ -447,7 +450,7 @@ impl ServerManager {
         Ok(())
     }
 
-    pub async fn assign_room(
+    pub(crate) async fn assign_room(
         self: &Arc<Self>,
         room_code: String,
         secret: String,
@@ -497,14 +500,24 @@ impl ServerManager {
                 .arg("--procman-channel")
                 .arg("stdin");
 
-            cmd.arg("-vvvv")
+            let debug_children = self.config.debug_children
+                || std::env::var("UNPROCMAN_DEBUG_CHILDREN")
+                    .ok()
+                    .is_some_and(|v| {
+                        matches!(
+                            v.trim().to_ascii_lowercase().as_str(),
+                            "1" | "true" | "yes"
+                        )
+                    });
+
+            cmd.arg(if debug_children { "-vv" } else { "-v" })
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .env("NO_COLOR", "1")
                 .env("TERM", "dumb");
 
-            if self.config.debug_children {
+            if debug_children {
                 cmd.env("RUST_LOG", "debug");
             } else {
                 cmd.env_remove("RUST_LOG");
@@ -534,6 +547,11 @@ impl ServerManager {
                     port,
                     room_code: Some(room_code.clone()),
                     secret: Some(secret.clone()),
+                    game_version: target_version.clone(),
+                    metadata: RoomMetadata {
+                        map: "".into(),
+                        difficulty: "".into(),
+                    },
                     state: RoomState::Lobby,
                     player_count: 0,
                     assigned_at: Some(std::time::Instant::now()),

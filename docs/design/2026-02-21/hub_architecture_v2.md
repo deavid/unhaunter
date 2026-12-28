@@ -5,7 +5,7 @@
 **Authors:** David Martínez Martí & Gemini 3.1 Pro
 
 > _"State is the enemy of the sysadmin. If a server goes down, the recovery plan shouldn't be a three-day database
-> migration; it should be a 45-second script."_
+> migration; it should be a fast automated redeploy."_
 
 ## 1. Introduction: The FOSS Multiplayer Dilemma
 
@@ -28,8 +28,9 @@ boundaries.
   specific Universe's team_. If a community wishes to completely fork the ecosystem, they can host their own registry.
   Players can point their game client to a new Universe via a simple config file tweak (kept out of the UI for v1).
   Currently, Universes are strictly isolated from one another with no inter-Universe discovery.
-- **The Domain (The Operator):** A cohesive infrastructure unit (Hub + ProcMans + Dedicated Servers) operated by a
-  trusted entity within a Universe. We identify Domains using a simple "Area Code" prefix on the room code.
+- **The Domain (The Operator):** A cohesive infrastructure unit (Hub + Process Managers / `ProcMans` + Dedicated
+  Servers) operated by a trusted entity within a Universe. We identify Domains using a simple "Area Code" prefix on the
+  room code.
   - `U-XXXX` routes to the Official Unhaunter domain.
   - `E-XXXX` routes to a community-run "Example" domain.
 
@@ -41,7 +42,9 @@ controller liability to the independent operator.
 **The Stateless Hub:** Crucially, the Hub software itself is strictly **RAM-only**. It routes connections and holds
 active room states in memory, but it writes no player session histories or IP logs to a persistent database. If the Hub
 crashes or restarts, the routing table is wiped clean. By ensuring the Hub is a "Transient Processor," we achieve the
-lowest possible GDPR risk profile and eliminate database maintenance entirely.
+lowest possible GDPR risk profile and eliminate database maintenance entirely. *(Open architectural tension: if
+persistent cryptographic reputation or bans from `security_and_abuse_mitigation.md` are ever adopted later, that
+minimal reputation state would need a small persistent store rather than pure RAM.)*
 
 ## 3. Codebase Drift & The WASM Reality
 
@@ -75,12 +78,13 @@ Unhaunter's deployment must be entirely stateless and executable in under a minu
   provisioning. Complex HTTPS configuration is reduced to a few lines of text.
 
 Because the Hub uses local `.ron` files for static configuration and RAM for active state, migrating a server simply
-means pointing the DNS record to a new Ubuntu box and running the Ansible playbook. Total downtime: 45 seconds.
+means pointing the DNS record to a new Ubuntu box and running the Ansible playbook — fast automated redeploy instead of
+days of database migration.
 
 ## 5. Voice Chat Routing: The SFU Imperative
 
-Proximity voice chat—hearing a teammate's voice muffle through walls or cut to static when the entity hunts—is not a
-side feature; it is the core gameplay loop.
+Proximity voice chat—hearing a teammate's voice muffle through walls or cut to static when the entity hunts—is a major
+co-op pillar.
 
 Initially, we considered WebRTC Peer-to-Peer (P2P) to route audio directly between clients, saving server bandwidth.
 However, P2P in a public matchmaking setting (The Mixer) is a catastrophic security and privacy trap. P2P requires

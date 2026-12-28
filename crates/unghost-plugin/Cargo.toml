@@ -27,8 +27,10 @@ unvitals-core = { workspace = true }
 unmetrics-core = { workspace = true }
 unnoise-core = { workspace = true }
 uninteraction-core = { workspace = true }
+ungear-core = { workspace = true }
 ungearitems-core = { workspace = true }
 unspatial-core = { workspace = true }
+unfog-core = { workspace = true }
 unghost-core = { workspace = true }
 uninvestigation-core = { workspace = true }
 untruck-core = { workspace = true }

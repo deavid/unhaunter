@@ -22,6 +22,8 @@ pub struct UnhaunterGearCorePlugin;
 impl Plugin for UnhaunterGearCorePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<GearSpawnerRegistry>();
+        app.init_resource::<ungear_core::resources::backpack::BackpackUiState>();
+        app.init_resource::<ungear_core::resources::backpack::BeltUiFeedbackState>();
 
         app.add_message::<RequestEquipGearFromVan>();
         app.add_message::<RequestUnequipHand>();
@@ -35,7 +37,6 @@ impl Plugin for UnhaunterGearCorePlugin {
         app.set_marker_fns::<LocallyOwned, HeldObject>(noop_write::<HeldObject>, noop_remove);
         app.set_marker_fns::<LocallyOwned, GearMarker>(noop_write::<GearMarker>, noop_remove);
         app.set_marker_fns::<LocallyOwned, GearKind>(noop_write::<GearKind>, noop_remove);
-        app.set_marker_fns::<LocallyOwned, DeployedGear>(noop_write::<DeployedGear>, noop_remove);
 
         crate::net_state::app_setup(app);
 

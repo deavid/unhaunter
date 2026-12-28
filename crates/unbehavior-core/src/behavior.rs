@@ -48,6 +48,15 @@ impl Behavior {
         self.cfg.state.clone()
     }
 
+    /// Updates the tile state and recomputes derived `Properties`.
+    pub fn set_state(&mut self, state: TileState) {
+        self.cfg.state = state;
+        let mut p = Properties::default();
+        self.cfg.set_properties(&mut p);
+        p.flip = self.p.flip;
+        self.p = p;
+    }
+
     /// Returns the class of the behavior.
     ///
     /// WARNING: Do not use this function outside of the `unbehavior-core` crate.
@@ -101,6 +110,30 @@ impl Behavior {
     }
 }
 
+/// Physical floor material used to select dry footstep variations.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
+#[reflect(Default)]
+pub enum AcousticSurface {
+    #[default]
+    Default,
+    Wood,
+    Stone,
+    Carpet,
+    Metal,
+}
+
+/// Real-world sprite acoustic category used for grounded ambient house sounds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
+#[reflect(Default)]
+pub enum AmbientSoundKind {
+    #[default]
+    None,
+    WoodStructure,
+    Plumbing,
+    FridgeAppliance,
+    Window,
+}
+
 /// Stores a collection of properties that define the behavior of an object.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Reflect)]
 #[reflect(Default)]
@@ -151,6 +184,12 @@ pub struct Properties {
     pub is_candle_light: bool,
     /// Whether the object is an appliance.
     pub is_appliance: bool,
+    /// Whether the object is a window.
+    pub is_window: bool,
+    /// Physical floor acoustic material for footstep selection.
+    pub acoustic_surface: AcousticSurface,
+    /// Grounded ambient sound source category for mundane house audio.
+    pub ambient_sound_kind: AmbientSoundKind,
     /// Whether the object is a stationary collidable object (furniture, decor, item).
     pub is_stationary_collidable: bool,
     /// Whether this object should be replicated over the network.
@@ -521,6 +560,7 @@ impl SpriteConfig {
             }
             Class::Window => {
                 p.display.visual_priority = -0.00004;
+                p.is_window = true;
             }
             Class::StairsDown | Class::StairsUp => {
                 p.display.visual_priority = 0.000005;
@@ -561,6 +601,72 @@ impl SpriteConfig {
         if p.object.movable || p.object.pickable {
             p.is_replicated = true;
         }
+
+        // Classify acoustic surface & ambient sound kind without exposing `SpriteConfig.class`.
+        let descriptor = format!(
+            "{} {} {}",
+            self.variant.to_lowercase(),
+            self.tileset.to_lowercase(),
+            p.object.name.to_lowercase()
+        );
+        if p.is_floor {
+            p.acoustic_surface = classify_acoustic_surface(&descriptor);
+        }
+        p.ambient_sound_kind = classify_ambient_sound_kind(&self.class, &descriptor);
+    }
+}
+
+fn contains_any(descriptor: &str, words: &[&str]) -> bool {
+    words.iter().any(|w| descriptor.contains(w))
+}
+
+fn classify_acoustic_surface(descriptor: &str) -> AcousticSurface {
+    if contains_any(descriptor, &["carpet", "rug", "mat", "velvet"]) {
+        AcousticSurface::Carpet
+    } else if contains_any(
+        descriptor,
+        &[
+            "stone", "tile", "concrete", "brick", "marble", "slate", "ceramic", "pave", "gravel",
+        ],
+    ) {
+        AcousticSurface::Stone
+    } else if contains_any(descriptor, &["metal", "steel", "grate", "iron"]) {
+        AcousticSurface::Metal
+    } else if contains_any(
+        descriptor,
+        &["wood", "plank", "parquet", "oak", "pine", "hardwood", "board"],
+    ) {
+        AcousticSurface::Wood
+    } else {
+        AcousticSurface::Default
+    }
+}
+
+fn classify_ambient_sound_kind(class: &Class, descriptor: &str) -> AmbientSoundKind {
+    if *class == Class::Window {
+        AmbientSoundKind::Window
+    } else if *class == Class::Appliance
+        && contains_any(descriptor, &["fridge", "refrigerator", "freezer", "cooler"])
+    {
+        AmbientSoundKind::FridgeAppliance
+    } else if contains_any(
+        descriptor,
+        &[
+            "pipe", "sink", "toilet", "bath", "tub", "shower", "radiator", "boiler", "faucet",
+            "plumb", "heater",
+        ],
+    ) {
+        AmbientSoundKind::Plumbing
+    } else if matches!(
+        class,
+        Class::Floor | Class::Furniture | Class::StairsDown | Class::StairsUp
+    ) && contains_any(
+        descriptor,
+        &["wood", "plank", "stair", "floorboard", "timber", "oak"],
+    ) {
+        AmbientSoundKind::WoodStructure
+    } else {
+        AmbientSoundKind::None
     }
 }
 

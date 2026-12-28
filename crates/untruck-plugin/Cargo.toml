@@ -20,7 +20,6 @@ unreplicon-core = { workspace = true }
 unplayer-core = { workspace = true }
 unbehavior-core = { workspace = true }
 ungear-core = { workspace = true }
-ungearitems-core = { workspace = true }
 uninvestigation-core = { workspace = true }
 unmapload-core = { workspace = true }
 unaudiospatial-core = { workspace = true }

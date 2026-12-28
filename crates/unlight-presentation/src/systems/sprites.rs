@@ -14,10 +14,12 @@ use unghost_core::components::presentation::spectral::SpectralClarity;
 use unlight_core::color_utils::lerp_color;
 use unlight_core::components::LightSensitive;
 use unlight_core::flashlight::ActiveFlashlights;
+use unlight_core::resources::exhale_light::{ExhaleLightPulse, ExhaleLightPulses};
 use unlight_core::resources::light_grid::LightGrid;
 use unlight_core::spectral::SpectralInfluence;
 use unlight_core::types::light::LightData;
 use unmetrics_core::metrics::SendMetric;
+use unmission_core::resources::HauntingClearedState;
 use unplayer_core::components::MainPlayer;
 use unrender_std::components::visuals::{
     AlphaModulator, EctoplasmVisuals, Emissive, Ethereal, ShadowCaster,
@@ -97,6 +99,9 @@ pub(crate) fn apply_lighting_to_sprites_system(
     difficulty: Res<CurrentDifficulty>,
     time: Res<Time>,
     video_settings: Res<Persistent<VideoSettings>>,
+    haunting_cleared: Option<Res<HauntingClearedState>>,
+    exhale_pulses: Option<Res<ExhaleLightPulses>>,
+    preview_render: Option<Res<crate::plugin::PreviewFullMapRender>>,
 ) {
     let Ok(vf) = q_vf.single() else {
         return;
@@ -115,7 +120,21 @@ pub(crate) fn apply_lighting_to_sprites_system(
     let elapsed = time.elapsed_secs();
     let dt = time.delta_secs();
 
-    let sampler = LightingSampler::new(&active_flashlights.list, bf, &lg, vf, &difficulty.0);
+    let exhale_elapsed = haunting_cleared
+        .as_deref()
+        .filter(|h| h.cleared)
+        .map(|h| h.exhale_elapsed_secs);
+    let exhale_env = exhale_elapsed
+        .map(crate::tonemapping::exhale_env)
+        .unwrap_or(0.0);
+    let pulses_slice: &[ExhaleLightPulse] = exhale_pulses
+        .as_deref()
+        .map(|p| p.pulses.as_slice())
+        .unwrap_or(&[]);
+    let exhale_animating = exhale_elapsed.is_some_and(|t| t < 6.0) || !pulses_slice.is_empty();
+
+    let sampler = LightingSampler::new(&active_flashlights.list, bf, &lg, vf, &difficulty.0)
+        .with_exhale(exhale_env, pulses_slice);
 
     let mut rng = random_seed::rng();
 
@@ -142,7 +161,10 @@ pub(crate) fn apply_lighting_to_sprites_system(
             continue;
         };
         // Reduce the chances of refreshing the sprite color by the quality setting
-        if rng.random_range(0.0..2.0) > quality_factor {
+        if preview_render.is_none()
+            && !exhale_animating
+            && rng.random_range(0.0..2.0) > quality_factor
+        {
             continue;
         }
         let bpos = pos.to_board_position_size(bf.map_size);
@@ -255,6 +277,16 @@ pub(crate) fn apply_lighting_to_sprites_system(
         }
         let visibility2 = visibility * visibility;
         let mut dcl = dst_color.to_linear();
+        if preview_render.is_some() {
+            // Soft-knee Reinhard highlight compression + subtle dark slate-blue shadow floor
+            let reinhard = |c: f32| c.max(0.0) / (1.0 + c.max(0.0) * 0.65);
+            let mcl = o_color
+                .map(|mc| mc.color.to_linear())
+                .unwrap_or(LinearRgba::WHITE);
+            dcl.red = reinhard(dcl.red).max(0.012 * mcl.red);
+            dcl.green = reinhard(dcl.green).max(0.018 * mcl.green);
+            dcl.blue = reinhard(dcl.blue).max(0.032 * mcl.blue);
+        }
         let is_hunting = o_ethereal
             .map(|e| e.warning_active || e.threat_active)
             .unwrap_or(false);

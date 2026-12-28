@@ -1,10 +1,13 @@
 use bevy::prelude::*;
-use bevy_replicon::prelude::Replicated;
+use bevy_replicon::prelude::{Replicated, SendMode, ToClients};
 use rand::prelude::*;
+use unboard_core::components::spawning::VanEntryPoint;
 use uncommon_app_core::random_seed;
 use ungear_core::components::core::{Battery, Electronic};
-use ungear_core::components::playergear::PlayerGear;
+use ungear_core::components::deployedgear::DeployedGear;
+use ungear_core::components::playergear::{ActiveHandSlot, BELT_SLOT_COUNT, PlayerGear};
 use ungear_core::resources::spawner::GearSpawnerRegistry;
+use ungear_core::types::gear::equipment::EquipmentPosition;
 use ungear_core::types::gear::kind::GearKind;
 use ungearitems_core::components::repellentflask::RepellentFlask;
 use ungearitems_core::events::RepellentUsedEvent;
@@ -12,9 +15,11 @@ use ungearitems_core::events::RequestCraftRepellent;
 use unghost_core::resources::haunt_state::HauntState;
 use uninteraction_core::interaction::Toggleable;
 use unmetrics_core::metrics::SendMetric;
+use unreplicon_core::messages::ReplicatedSoundEvent;
 use unreplicon_core::network_id::NetworkId;
-use unreplicon_core::ownership::{LocallyOwned, Owner, OwnerId};
+use unreplicon_core::ownership::{LocallyOwned, Owner};
 use unreplicon_core::repellent_tracker::RepellentCraftTracker;
+use unreplicon_core::resources::AuthorityRole;
 use unspatial_core::position::Position;
 
 pub(crate) fn system_electronic_interference(
@@ -54,13 +59,27 @@ pub(crate) fn system_electronic_interference(
 }
 
 pub(crate) fn update_repellentflask_skeleton(
-    mut q_repellent: Query<(Entity, &mut RepellentFlask), With<LocallyOwned>>,
+    mut q_repellent: Query<(
+        Entity,
+        &mut RepellentFlask,
+        Has<LocallyOwned>,
+        Has<DeployedGear>,
+        Option<&EquipmentPosition>,
+    )>,
     q_triggered: Query<&uninteraction_core::interaction::Triggered>,
+    authority: Option<Res<AuthorityRole>>,
     mut commands: Commands,
     mut ev_repellent: MessageWriter<RepellentUsedEvent>,
 ) {
-    for (entity, mut repellent) in q_repellent.iter_mut() {
-        if q_triggered.get(entity).is_ok()
+    let is_authority = authority.is_some();
+    for (entity, mut repellent, is_locally_owned, has_deployed, ep) in q_repellent.iter_mut() {
+        let is_deployed = has_deployed || matches!(ep, Some(EquipmentPosition::Deployed));
+        if !is_locally_owned && !(is_authority && is_deployed) {
+            continue;
+        }
+
+        if is_locally_owned
+            && q_triggered.get(entity).is_ok()
             && !repellent.active
             && repellent.qty > 0
             && repellent.liquid_content.is_some()
@@ -106,12 +125,112 @@ pub(crate) fn system_battery_drain(
     measure.end_ms();
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FlaskSlot {
+    Belt(usize),
+    Overflow,
+    Backpack(usize),
+}
+
+fn find_existing_flask_slot(
+    p_gear: &PlayerGear,
+    q_repellent: &Query<&RepellentFlask>,
+) -> Option<(Entity, FlaskSlot, RepellentFlask)> {
+    // Prefer active slot, then belt, overflow, and backpack.
+    if let Some(ActiveHandSlot::Belt(idx)) = p_gear.active_slot
+        && let Some(e) = p_gear.belt.get(idx as usize).copied().flatten()
+        && let Ok(repellent) = q_repellent.get(e)
+    {
+        return Some((e, FlaskSlot::Belt(idx as usize), repellent.clone()));
+    }
+    if let Some(e) = p_gear.overflow_entity()
+        && let Ok(repellent) = q_repellent.get(e)
+    {
+        return Some((e, FlaskSlot::Overflow, repellent.clone()));
+    }
+    for (idx, slot) in p_gear.belt.iter().enumerate() {
+        if let Some(e) = slot
+            && let Ok(repellent) = q_repellent.get(*e)
+        {
+            return Some((*e, FlaskSlot::Belt(idx), repellent.clone()));
+        }
+    }
+    for (idx, slot) in p_gear.backpack.iter().enumerate() {
+        if let Some(e) = slot
+            && let Ok(repellent) = q_repellent.get(*e)
+        {
+            return Some((*e, FlaskSlot::Backpack(idx), repellent.clone()));
+        }
+    }
+    None
+}
+
+/// Places a newly crafted `RepellentFlask` entity into `p_gear` using the 4-belt + 8-backpack API.
+/// Returns `(stowed_to_backpack, despawn_entity)`:
+/// - `stowed_to_backpack`: entity moved into the backpack (caller should force `Toggleable.is_on = false`).
+/// - `despawn_entity`: entity that could not fit in belt or backpack and should be despawned.
+fn place_crafted_repellent_in_gear(
+    p_gear: &mut PlayerGear,
+    new_entity: Entity,
+    old_slot: Option<FlaskSlot>,
+    is_belt_light: [bool; BELT_SLOT_COUNT],
+) -> (Option<Entity>, Option<Entity>) {
+    p_gear.ensure_backpack_capacity();
+    let mut stowed = None;
+    let mut to_despawn = None;
+
+    if let Some(slot) = old_slot {
+        match slot {
+            FlaskSlot::Belt(idx) => {
+                p_gear.belt[idx] = Some(new_entity);
+                p_gear.active_slot = Some(ActiveHandSlot::Belt(idx as u8));
+            }
+            FlaskSlot::Overflow => {
+                p_gear.active_slot = Some(ActiveHandSlot::Overflow(new_entity));
+            }
+            FlaskSlot::Backpack(idx) => {
+                p_gear.backpack[idx] = Some(new_entity);
+            }
+        }
+    } else if let Some(free_idx) = p_gear.belt.iter().position(Option::is_none) {
+        p_gear.belt[free_idx] = Some(new_entity);
+        p_gear.active_slot = Some(ActiveHandSlot::Belt(free_idx as u8));
+    } else {
+        // Belt is full: prefer displacing a non-light belt item (active slot if non-light,
+        // else first non-light belt slot) rather than a LightEmitter.
+        let target_idx = p_gear
+            .active_belt_index()
+            .filter(|&i| i < BELT_SLOT_COUNT && !is_belt_light[i])
+            .or_else(|| (0..BELT_SLOT_COUNT).find(|&i| !is_belt_light[i]))
+            .or_else(|| p_gear.active_belt_index().filter(|&i| i < BELT_SLOT_COUNT))
+            .unwrap_or(0);
+        if let Some(displaced) = p_gear.belt[target_idx].take() {
+            if let Some(bag_idx) = p_gear.backpack.iter().position(Option::is_none) {
+                p_gear.backpack[bag_idx] = Some(displaced);
+                stowed = Some(displaced);
+            } else {
+                to_despawn = Some(displaced);
+            }
+        }
+        p_gear.belt[target_idx] = Some(new_entity);
+        p_gear.active_slot = Some(ActiveHandSlot::Belt(target_idx as u8));
+    }
+
+    p_gear.sync_legacy_mirrors();
+    (stowed, to_despawn)
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn handle_craft_repellent_request(
     mut ev_craft: MessageReader<RequestCraftRepellent>,
-    mut q_gear: Query<(&mut PlayerGear, &Owner)>,
+    mut q_gear: Query<(&mut PlayerGear, &Owner, Option<&Position>)>,
+    q_van_entry: Query<&Position, With<VanEntryPoint>>,
     gear_registry: Res<GearSpawnerRegistry>,
+    q_gearkind: Query<&GearKind>,
     q_repellent: Query<&RepellentFlask>,
+    mut q_toggle: Query<&mut Toggleable>,
     mut q_crafttracker: Query<&mut RepellentCraftTracker>,
+    mut ev_replicated_sound: MessageWriter<ToClients<ReplicatedSoundEvent>>,
     mut commands: Commands,
 ) {
     let events: Vec<RequestCraftRepellent> = ev_craft.read().cloned().collect();
@@ -130,7 +249,7 @@ pub(crate) fn handle_craft_repellent_request(
     for ev in events {
         let ghost_type = ev.ghost_type;
 
-        let Ok((mut p_gear, player_owner)) = q_gear.get_mut(ev.player_entity) else {
+        let Ok((mut p_gear, player_owner, player_pos)) = q_gear.get_mut(ev.player_entity) else {
             warn!(
                 "REPELLENT: craft handler received request for entity {:?} but could not find its PlayerGear",
                 ev.player_entity
@@ -139,37 +258,12 @@ pub(crate) fn handle_craft_repellent_request(
         };
 
         debug!(
-            "REPELLENT: processing craft request ghost_type={:?} for player {:?} with gear state left={:?} right={:?} inventory={:?}",
-            ghost_type, ev.player_entity, p_gear.left_hand, p_gear.right_hand, p_gear.inventory
+            "REPELLENT: processing craft request ghost_type={:?} for player {:?} with gear state belt={:?} active_slot={:?} backpack={:?}",
+            ghost_type, ev.player_entity, p_gear.belt, p_gear.active_slot, p_gear.backpack
         );
 
-        // 1) Find an existing RepellentFlask in any slot.
-        enum FlaskSlot {
-            Left,
-            Right,
-            Inv(usize),
-        }
-        let mut old_flask: Option<(Entity, FlaskSlot, RepellentFlask)> = None;
-
-        if let Some(e) = p_gear.right_hand
-            && let Ok(repellent) = q_repellent.get(e)
-        {
-            old_flask = Some((e, FlaskSlot::Right, repellent.clone()));
-        }
-        if old_flask.is_none()
-            && let Some(e) = p_gear.left_hand
-            && let Ok(repellent) = q_repellent.get(e)
-        {
-            old_flask = Some((e, FlaskSlot::Left, repellent.clone()));
-        }
-        if old_flask.is_none() {
-            for (idx, &e) in p_gear.inventory.iter().enumerate() {
-                if let Ok(repellent) = q_repellent.get(e) {
-                    old_flask = Some((e, FlaskSlot::Inv(idx), repellent.clone()));
-                    break;
-                }
-            }
-        }
+        // 1) Find an existing RepellentFlask in any belt/overflow/backpack slot.
+        let old_flask = find_existing_flask_slot(&p_gear, &q_repellent);
         let is_full_old_repellent = {
             if let Some((_, _, repellent)) = &old_flask {
                 !repellent.active
@@ -196,40 +290,203 @@ pub(crate) fn handle_craft_repellent_request(
             unreplicon_core::components::SimulationAuthorized,
         ));
 
-        if player_owner.0 == OwnerId::Server {
-            ec.insert(LocallyOwned);
-        }
-
         ec.insert(RepellentFlask {
             liquid_content: Some(ghost_type),
             qty: RepellentFlask::MAX_QTY,
             active: false,
         });
 
-        if let Some((old_e, slot, _)) = old_flask {
-            match slot {
-                FlaskSlot::Left => p_gear.left_hand = Some(new_entity),
-                FlaskSlot::Right => p_gear.right_hand = Some(new_entity),
-                FlaskSlot::Inv(idx) => p_gear.inventory[idx] = new_entity,
-            }
+        let (old_e, old_slot) = match old_flask {
+            Some((e, slot, _)) => (Some(e), Some(slot)),
+            None => (None, None),
+        };
+        let is_belt_light = std::array::from_fn(|i| {
+            p_gear.belt[i]
+                .and_then(|e| q_gearkind.get(e).ok())
+                .is_some_and(GearKind::is_light_emitter)
+        });
+        let (stowed, to_despawn) =
+            place_crafted_repellent_in_gear(&mut p_gear, new_entity, old_slot, is_belt_light);
+        if let Some(old_e) = old_e {
             commands.entity(old_e).despawn();
-        } else {
-            if let Some(old_rh) = p_gear.right_hand.take() {
-                if p_gear.inventory.len() < 2 {
-                    p_gear.inventory.push(old_rh);
-                } else {
-                    commands.entity(old_rh).despawn();
-                }
-            }
-            p_gear.right_hand = Some(new_entity);
+        }
+        if let Some(stowed_e) = stowed
+            && let Ok(mut tog) = q_toggle.get_mut(stowed_e)
+        {
+            tog.is_on = false;
+        }
+        if let Some(despawn_e) = to_despawn {
+            commands.entity(despawn_e).despawn();
         }
         if !is_full_old_repellent {
             // If we had an old repellent was a full bottle of something, we do not charge craft. Swap is for free.
             craft_tracker.craft();
         }
+        let position = player_pos
+            .copied()
+            .or_else(|| q_van_entry.iter().next().copied())
+            .map(|p| [p.x, p.y, p.z]);
+        ev_replicated_sound.write(ToClients {
+            mode: SendMode::Broadcast,
+            message: ReplicatedSoundEvent {
+                sound_file: "sounds/effects-dingdingding.ogg".to_string(),
+                volume: 1.0,
+                position,
+                triggerer: player_owner.0,
+                zone: Some(1), // Matches untruck_core::components::in_truck::TRUCK_ACOUSTIC_ZONE
+            },
+        });
         debug!(
-            "REPELLENT: finished craft request ghost_type={:?} resulting gear state left={:?} right={:?} inventory={:?}",
-            ghost_type, p_gear.left_hand, p_gear.right_hand, p_gear.inventory
+            "REPELLENT: finished craft request ghost_type={:?} resulting gear state belt={:?} active_slot={:?} right={:?} inventory={:?}",
+            ghost_type, p_gear.belt, p_gear.active_slot, p_gear.right_hand, p_gear.inventory
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deployed_active_repellent_drains_on_authority_without_locally_owned() {
+        let mut auth_app = App::new();
+        auth_app.insert_resource(AuthorityRole);
+        auth_app.add_message::<RepellentUsedEvent>();
+        auth_app.add_systems(Update, update_repellentflask_skeleton);
+
+        let flask = auth_app
+            .world_mut()
+            .spawn((
+                RepellentFlask {
+                    liquid_content: None,
+                    qty: 6,
+                    active: true,
+                },
+                DeployedGear {
+                    direction: unspatial_core::direction::Direction::zero(),
+                },
+                EquipmentPosition::Deployed,
+            ))
+            .id();
+
+        for _ in 0..80 {
+            auth_app.update();
+        }
+        let state = auth_app.world().get::<RepellentFlask>(flask).unwrap();
+        assert_eq!(state.qty, 0, "expected deployed active flask to drain to 0");
+        assert!(!state.active, "expected drained flask to deactivate");
+
+        // Pure client (no AuthorityRole, no LocallyOwned) must NOT locally drain.
+        let mut client_app = App::new();
+        client_app.add_message::<RepellentUsedEvent>();
+        client_app.add_systems(Update, update_repellentflask_skeleton);
+        let cli_flask = client_app
+            .world_mut()
+            .spawn((
+                RepellentFlask {
+                    liquid_content: None,
+                    qty: 6,
+                    active: true,
+                },
+                DeployedGear {
+                    direction: unspatial_core::direction::Direction::zero(),
+                },
+                EquipmentPosition::Deployed,
+            ))
+            .id();
+        for _ in 0..40 {
+            client_app.update();
+        }
+        assert_eq!(
+            client_app.world().get::<RepellentFlask>(cli_flask).unwrap().qty,
+            6
+        );
+    }
+
+    #[test]
+    fn craft_repellent_uses_free_belt_slot_and_selects_flask() {
+        let mut gear = PlayerGear::default();
+        let flash = Entity::from_raw_u32(1).unwrap();
+        let flask = Entity::from_raw_u32(2).unwrap();
+        gear.belt[0] = Some(flash);
+        gear.active_slot = Some(ActiveHandSlot::Belt(0));
+        gear.sync_legacy_mirrors();
+
+        let (stowed, despawn) =
+            place_crafted_repellent_in_gear(&mut gear, flask, None, [true, false, false, false]);
+        assert_eq!(stowed, None);
+        assert_eq!(despawn, None);
+        assert_eq!(gear.belt[1], Some(flask));
+        assert_eq!(gear.active_slot, Some(ActiveHandSlot::Belt(1)));
+        assert_eq!(gear.resolved_active_hand(), Some(flask));
+        assert_eq!(gear.right_hand, Some(flask));
+    }
+
+    #[test]
+    fn craft_repellent_when_belt_full_stows_non_light_item_even_if_light_is_selected() {
+        let mut gear = PlayerGear::default();
+        let light = Entity::from_raw_u32(10).unwrap();
+        let thermo = Entity::from_raw_u32(11).unwrap();
+        let emf = Entity::from_raw_u32(12).unwrap();
+        let salt = Entity::from_raw_u32(13).unwrap();
+        let flask = Entity::from_raw_u32(99).unwrap();
+        gear.belt = [Some(light), Some(thermo), Some(emf), Some(salt)];
+        // Light in belt[0] is selected, so it must NOT be displaced when belt[1..4] are non-lights.
+        gear.active_slot = Some(ActiveHandSlot::Belt(0));
+        gear.sync_legacy_mirrors();
+
+        let (stowed, despawn) =
+            place_crafted_repellent_in_gear(&mut gear, flask, None, [true, false, false, false]);
+        assert_eq!(stowed, Some(thermo));
+        assert_eq!(despawn, None);
+        assert_eq!(gear.belt[0], Some(light));
+        assert_eq!(gear.belt[1], Some(flask));
+        assert_eq!(gear.backpack[0], Some(thermo));
+        assert_eq!(gear.active_slot, Some(ActiveHandSlot::Belt(1)));
+        assert_eq!(gear.right_hand, Some(flask));
+        assert!(gear.inventory.contains(&thermo));
+    }
+
+    #[test]
+    fn craft_repellent_when_belt_full_prefers_active_non_light_slot() {
+        let mut gear = PlayerGear::default();
+        let e0 = Entity::from_raw_u32(10).unwrap();
+        let e1 = Entity::from_raw_u32(11).unwrap();
+        let e2 = Entity::from_raw_u32(12).unwrap();
+        let e3 = Entity::from_raw_u32(13).unwrap();
+        let flask = Entity::from_raw_u32(99).unwrap();
+        gear.belt = [Some(e0), Some(e1), Some(e2), Some(e3)];
+        gear.active_slot = Some(ActiveHandSlot::Belt(2));
+        gear.sync_legacy_mirrors();
+
+        let (stowed, despawn) =
+            place_crafted_repellent_in_gear(&mut gear, flask, None, [true, false, false, false]);
+        assert_eq!(stowed, Some(e2));
+        assert_eq!(despawn, None);
+        assert_eq!(gear.belt[2], Some(flask));
+        assert_eq!(gear.backpack[0], Some(e2));
+        assert_eq!(gear.active_slot, Some(ActiveHandSlot::Belt(2)));
+    }
+
+    #[test]
+    fn craft_repellent_replaces_existing_flask_in_place() {
+        let mut gear = PlayerGear::default();
+        let old_flask = Entity::from_raw_u32(20).unwrap();
+        let new_flask = Entity::from_raw_u32(21).unwrap();
+        gear.belt[3] = Some(old_flask);
+        gear.active_slot = Some(ActiveHandSlot::Belt(3));
+        gear.sync_legacy_mirrors();
+
+        let (stowed, despawn) = place_crafted_repellent_in_gear(
+            &mut gear,
+            new_flask,
+            Some(FlaskSlot::Belt(3)),
+            [false, false, false, false],
+        );
+        assert_eq!(stowed, None);
+        assert_eq!(despawn, None);
+        assert_eq!(gear.belt[3], Some(new_flask));
+        assert_eq!(gear.active_slot, Some(ActiveHandSlot::Belt(3)));
+        assert_eq!(gear.right_hand, Some(new_flask));
     }
 }

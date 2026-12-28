@@ -5,53 +5,50 @@ use bevy_replicon::prelude::{
 };
 use unbehavior_core::behavior::Behavior;
 use unbehavior_core::components::FloorItemCollidable;
+use unboard_core::resources::board_topology::BoardCollisionField;
 use uncommon_app_core::random_seed;
 use uncommon_states_core::UIContextState;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
+use ungear_core::components::core::Battery;
 use ungear_core::components::deployedgear::DeployedGear;
 use ungear_core::components::playergear::{HeldObject, PlayerGear};
 use ungear_core::difficulty_ext::DifficultyGearExt;
-use ungear_core::events::{
-    RequestEquipGearFromVan, RequestUnequipHand, RequestUnequipInventorySlot,
-};
+use ungear_core::drop_placement::find_drop_position;
 use ungear_core::messages::{
-    ExportPlayerGearMessage, PlayerGearAudioMessage, TruckLoadoutAction, TruckLoadoutMessage,
+    BackpackSwapTarget, BeltAction, PlayerGearAudioMessage, RemoteCamAction, RequestBackpackSwap,
+    RequestBeltAction, RequestDropOverflow, RequestRemoteCamControl, RequestRummageAudio,
+    TruckLoadoutAction, TruckLoadoutMessage,
 };
 use ungear_core::resources::spawner::{GearHydrated, GearMarker, GearSpawnerRegistry};
 use ungear_core::types::gear::equipment::{EquipmentPosition, Hand};
 use ungear_core::types::gear::kind::GearKind;
+use ungearitems_core::components::flashlight::{Flashlight, FlashlightStatus};
+use ungearitems_core::components::redtorch::RedTorch;
+use ungearitems_core::components::uvtorch::UVTorch;
 use ungearitems_core::events::RequestCraftRepellent;
+use uninteraction_core::interaction::Toggleable;
 use unmission_core::types::SimulationState;
-use unplayer_core::components::{MainPlayer, PlayerDisconnected, PlayerSprite};
+use unplayer_core::components::{PlayerDisconnected, PlayerSprite};
 use unreplicon_core::components::{NetworkEntityReady, SimulationAuthorized};
 use unreplicon_core::events::{PlayerNetworkDisconnected, PlayerNetworkReconnected};
 use unreplicon_core::messages::{RequestDrop, RequestGrab};
 use unreplicon_core::network_id::NetworkId;
 use unreplicon_core::ownership::{LocallyOwned, Owner, OwnerId};
-use unreplicon_core::resources::{AuthorityRole, LocalPlayerRole, is_pure_client};
+use unreplicon_core::resources::{AuthorityRole, LocalPlayerRole};
 use unspatial_core::direction::Direction;
 use unspatial_core::position::Position;
-use untruck_core::components::in_truck::InTruck;
 
 fn from_owner_id(owner_id: OwnerId) -> ClientId {
     match owner_id {
-        OwnerId::Server => ClientId::Server,
         OwnerId::Client(e) => ClientId::Client(e),
     }
 }
 
 fn to_owner_id(client_id: ClientId) -> OwnerId {
     match client_id {
-        ClientId::Server => OwnerId::Server,
         ClientId::Client(e) => OwnerId::Client(e),
+        ClientId::Server => unreachable!("Two-World topology has no ClientId::Server players"),
     }
-}
-
-fn gear_snapshot(gear: &PlayerGear) -> String {
-    format!(
-        "left={:?} right={:?} inv={:?} held={:?}",
-        gear.left_hand, gear.right_hand, gear.inventory, gear.held_item
-    )
 }
 
 fn emit_player_gear_audio(
@@ -79,97 +76,86 @@ fn emit_player_gear_audio(
     });
 }
 
-fn send_export_player_gear(
-    q_local: Query<(&PlayerGear, Has<InTruck>), (With<LocallyOwned>, With<PlayerSprite>)>,
-    mut writer: MessageWriter<ExportPlayerGearMessage>,
-    mut last_export_snapshot: Local<Option<String>>,
-    mut export_suppressed: Local<bool>,
+fn is_tile_player_free(board_collision: &BoardCollisionField, pos: &Position) -> bool {
+    let bpos = pos.to_board_position();
+    board_collision
+        .0
+        .get(bpos.ndidx())
+        .is_some_and(|c| c.player_free)
+}
+
+fn collect_floor_item_positions(
+    q_floor_items: &Query<(Entity, &Position), (With<FloorItemCollidable>, Without<PlayerSprite>)>,
+    exclude: Option<Entity>,
+) -> Vec<Position> {
+    q_floor_items
+        .iter()
+        .filter(|(e, _)| Some(*e) != exclude)
+        .map(|(_, p)| *p)
+        .collect()
+}
+
+fn deploy_gear_entity_to_floor(
+    commands: &mut Commands,
+    entity: Entity,
+    pos: Position,
+    dir: Direction,
 ) {
-    for (gear, in_truck) in q_local.iter() {
-        if in_truck {
-            if !*export_suppressed {
-                info!(
-                    "PLAYER_GEAR_EXPORT_CLIENT: suppressing export while local player is in truck"
-                );
-                *export_suppressed = true;
-            }
-            continue;
-        }
-
-        if *export_suppressed {
-            info!("PLAYER_GEAR_EXPORT_CLIENT: resuming export after leaving truck");
-            *export_suppressed = false;
-        }
-
-        let snapshot = gear_snapshot(gear);
-        if last_export_snapshot.as_ref() != Some(&snapshot) {
-            info!(
-                "PLAYER_GEAR_EXPORT_CLIENT: exporting locally owned gear state {}",
-                snapshot
-            );
-            *last_export_snapshot = Some(snapshot);
-
-            writer.write(ExportPlayerGearMessage {
-                left_hand: gear.left_hand,
-                right_hand: gear.right_hand,
-                inventory: gear.inventory.clone(),
-                held_item: gear.held_item.clone(),
-            });
-        }
+    if let Ok(mut ec) = commands.get_entity(entity) {
+        ec.insert((
+            FloorItemCollidable,
+            pos,
+            DeployedGear { direction: dir },
+            EquipmentPosition::Deployed,
+        ));
     }
 }
 
-fn handle_export_player_gear_state(
-    mut reader: MessageReader<FromClient<ExportPlayerGearMessage>>,
-    mut q_players: Query<(&Owner, &mut PlayerGear, Has<InTruck>), Without<LocallyOwned>>,
-) {
-    // TODO: Theoretical race condition: if an unreliable ExportPlayerGearMessage arrives
-    // out-of-order AFTER a RequestDrop has been processed, the server might briefly put
-    // the dropped item back into the player's inventory.
-    for msg in reader.read() {
-        let mut found_player = false;
-        for (owner, mut gear, in_truck) in q_players.iter_mut() {
-            if from_owner_id(owner.0) == msg.client_id {
-                found_player = true;
-                if in_truck {
-                    info!(
-                        "PLAYER_GEAR_EXPORT_SERVER: ignoring client {:?} export while authoritative player is in truck",
-                        msg.client_id
-                    );
-                    break;
-                }
-                let before_snapshot = gear_snapshot(&gear);
-                gear.left_hand = msg.message.left_hand;
-                gear.right_hand = msg.message.right_hand;
-                gear.inventory = msg.message.inventory.clone();
-                gear.held_item = msg.message.held_item.clone();
-                let after_snapshot = gear_snapshot(&gear);
-                if before_snapshot != after_snapshot {
-                    info!(
-                        "PLAYER_GEAR_EXPORT_SERVER: applied client {:?} export; before={} after={}",
-                        msg.client_id, before_snapshot, after_snapshot
-                    );
-                }
-                break;
-            }
+fn force_item_inactive_in_backpack(commands: &mut Commands, entity: Entity) {
+    commands.queue(move |world: &mut World| {
+        let Ok(mut em) = world.get_entity_mut(entity) else {
+            return;
+        };
+        if let Some(mut toggle) = em.get_mut::<Toggleable>() {
+            toggle.is_on = false;
         }
-        if !found_player {
-            warn!(
-                "PLAYER_GEAR_EXPORT_SERVER: no PlayerGear found for client {:?}; export dropped",
-                msg.client_id
-            );
+        if let Some(mut fl) = em.get_mut::<Flashlight>() {
+            fl.status = FlashlightStatus::Off;
         }
-    }
+        if let Some(mut uv) = em.get_mut::<UVTorch>() {
+            uv.enabled = false;
+        }
+        if let Some(mut rt) = em.get_mut::<RedTorch>() {
+            rt.enabled = false;
+        }
+        if let Some(mut bat) = em.get_mut::<Battery>() {
+            bat.drain_rate = 0.0;
+        }
+        em.insert(EquipmentPosition::Backpacked);
+    });
 }
 
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn handle_request_grab(
     mut reader: MessageReader<FromClient<RequestGrab>>,
     mut commands: Commands,
     q_items: Query<
-        (Entity, Option<&Owner>, Has<GearKind>, Has<Behavior>),
+        (Entity, Option<&Owner>, Option<&GearKind>, Has<Behavior>),
         With<FloorItemCollidable>,
     >,
-    mut q_players: Query<(&Owner, &mut PlayerGear, &Position)>,
+    q_floor_positions: Query<
+        (Entity, &Position),
+        (With<FloorItemCollidable>, Without<PlayerSprite>),
+    >,
+    board_collision: Res<BoardCollisionField>,
+    mut q_light_state: Query<(
+        &GearKind,
+        Option<&mut Toggleable>,
+        Option<&mut Flashlight>,
+        Option<&mut UVTorch>,
+        Option<&mut RedTorch>,
+    )>,
+    mut q_players: Query<(&Owner, &mut PlayerGear, &Position, Option<&Direction>)>,
     local_player: Option<Res<LocalPlayerRole>>,
     mut local_audio: MessageWriter<PlayerGearAudioMessage>,
     mut remote_audio: MessageWriter<ToClients<PlayerGearAudioMessage>>,
@@ -178,7 +164,7 @@ fn handle_request_grab(
         let client_id = msg.client_id;
         let item_entity = msg.message.entity;
 
-        let Ok((entity, old_owner, is_gear, is_furniture)) = q_items.get(item_entity) else {
+        let Ok((entity, old_owner, gear_kind, is_furniture)) = q_items.get(item_entity) else {
             warn!(
                 "handle_request_grab: requested entity {:?} is not a valid floor item for client {:?}",
                 item_entity, client_id
@@ -186,10 +172,9 @@ fn handle_request_grab(
             continue;
         };
 
-        // Find the PlayerGear component belonging to the client who sent the request.
-        let Some((_owner, mut player_gear, player_pos)) = q_players
+        let Some((_owner, mut player_gear, player_pos, player_dir)) = q_players
             .iter_mut()
-            .find(|(o, _, _)| from_owner_id(o.0) == client_id)
+            .find(|(o, _, _, _)| from_owner_id(o.0) == client_id)
         else {
             warn!(
                 "handle_request_grab: could not find PlayerGear for client {:?}",
@@ -198,19 +183,8 @@ fn handle_request_grab(
             continue;
         };
 
-        if is_gear
-            && player_gear.left_hand.is_some()
-            && player_gear.right_hand.is_some()
-            && player_gear.inventory.len() >= 2
-        {
-            warn!(
-                "handle_request_grab: gear {:?} grab failed; all slots full for {:?}",
-                entity, client_id
-            );
-            continue;
-        }
-
-        if is_furniture && player_gear.held_item.is_some() {
+        let is_gear = gear_kind.is_some();
+        if is_furniture && !is_gear && player_gear.held_item.is_some() {
             warn!(
                 "handle_request_grab: furniture {:?} grab failed; held_item occupied for {:?}",
                 entity, client_id
@@ -218,7 +192,29 @@ fn handle_request_grab(
             continue;
         }
 
-        // Revoke simulation authority from the old driver if different from the new grabber.
+        // If grabbing gear with a full belt and an overflow item in hand, reserve a valid
+        // `< 1.0` drop spot (excluding the item being grabbed) before mutating any state.
+        let overflow_drop_pos = if is_gear
+            && player_gear.is_belt_full()
+            && player_gear.overflow_entity().is_some()
+        {
+            let floor_positions = collect_floor_item_positions(&q_floor_positions, Some(entity));
+            let Some(drop_pos) = find_drop_position(
+                player_pos,
+                |p| is_tile_player_free(&board_collision, p),
+                &floor_positions,
+            ) else {
+                warn!(
+                    "handle_request_grab: denied grab of {:?} for {:?}; no valid <1.0 drop spot for overflow item",
+                    entity, client_id
+                );
+                continue;
+            };
+            Some(drop_pos)
+        } else {
+            None
+        };
+
         if let Some(old_owner) = old_owner {
             let old_client_id = from_owner_id(old_owner.0);
             if old_client_id != client_id && old_client_id == ClientId::Server {
@@ -233,17 +229,52 @@ fn handle_request_grab(
         commands.entity(entity).remove::<FloorItemCollidable>();
         commands.entity(entity).remove::<DeployedGear>();
 
-        if is_gear {
-            if player_gear.left_hand.is_none() {
-                player_gear.left_hand = Some(entity);
-            } else if player_gear.right_hand.is_none() {
-                player_gear.right_hand = Some(entity);
-            } else {
-                player_gear.inventory.push(entity);
+        if let Some(kind) = gear_kind {
+            if let Some(displaced_overflow) = player_gear.place_grabbed_gear(entity) {
+                let dir = player_dir.copied().unwrap_or_default();
+                let drop_pos = overflow_drop_pos.unwrap_or(*player_pos);
+                deploy_gear_entity_to_floor(&mut commands, displaced_overflow, drop_pos, dir);
             }
-        }
-
-        if is_furniture {
+            if kind.is_light_emitter() {
+                let grabbed_is_on = q_light_state
+                    .get(entity)
+                    .map(|(_, t, fl, uv, rt)| {
+                        t.is_some_and(|t| t.is_on)
+                            || fl.is_some_and(|f| f.status != FlashlightStatus::Off)
+                            || uv.is_some_and(|u| u.enabled)
+                            || rt.is_some_and(|r| r.enabled)
+                    })
+                    .unwrap_or(false);
+                if grabbed_is_on {
+                    let carried_others: Vec<Entity> = player_gear
+                        .belt
+                        .iter()
+                        .copied()
+                        .flatten()
+                        .chain(player_gear.overflow_entity())
+                        .filter(|&e| e != entity)
+                        .collect();
+                    for other in carried_others {
+                        if let Ok((other_kind, t, fl, uv, rt)) = q_light_state.get_mut(other)
+                            && other_kind.is_light_emitter()
+                        {
+                            if let Some(mut t) = t {
+                                t.is_on = false;
+                            }
+                            if let Some(mut f) = fl {
+                                f.status = FlashlightStatus::Off;
+                            }
+                            if let Some(mut u) = uv {
+                                u.enabled = false;
+                            }
+                            if let Some(mut r) = rt {
+                                r.enabled = false;
+                            }
+                        }
+                    }
+                }
+            }
+        } else if is_furniture {
             player_gear.held_item = Some(HeldObject { entity });
         }
 
@@ -259,10 +290,16 @@ fn handle_request_grab(
     }
 }
 
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn handle_request_drop(
     mut reader: MessageReader<FromClient<RequestDrop>>,
     mut commands: Commands,
     q_items: Query<(Entity, &Owner, Has<GearKind>, Has<Behavior>)>,
+    q_floor_positions: Query<
+        (Entity, &Position),
+        (With<FloorItemCollidable>, Without<PlayerSprite>),
+    >,
+    board_collision: Res<BoardCollisionField>,
     mut q_players: Query<(&Owner, &mut PlayerGear, &Position)>,
     local_player: Option<Res<LocalPlayerRole>>,
     mut local_audio: MessageWriter<PlayerGearAudioMessage>,
@@ -290,27 +327,33 @@ fn handle_request_drop(
             continue;
         }
 
-        // Ensure the item is removed from the dropping player's PlayerGear component on the server side.
         let Some((_owner, mut player_gear, player_pos)) = q_players
             .iter_mut()
             .find(|(o, _, _)| from_owner_id(o.0) == client_id)
         else {
+            continue;
+        };
+
+        let requested_pos = Position {
+            x: msg.message.position[0],
+            y: msg.message.position[1],
+            z: msg.message.position[2],
+            ..Default::default()
+        };
+        let floor_positions = collect_floor_item_positions(&q_floor_positions, None);
+        let Some(drop_pos) = find_drop_position(
+            &requested_pos,
+            |p| is_tile_player_free(&board_collision, p),
+            &floor_positions,
+        ) else {
             warn!(
-                "handle_request_drop: could not find PlayerGear for client {:?}",
-                client_id
+                "handle_request_drop: denied drop of {:?} for {:?}; no valid <1.0 drop spot",
+                entity, client_id
             );
             continue;
         };
 
-        if player_gear.left_hand == Some(entity) {
-            player_gear.left_hand = None;
-        } else if player_gear.right_hand == Some(entity) {
-            player_gear.right_hand = None;
-        } else if let Some(pos) = player_gear.inventory.iter().position(|&e| e == entity) {
-            player_gear.inventory.remove(pos);
-        } else if player_gear.held_item.as_ref().map(|h| h.entity) == Some(entity) {
-            player_gear.held_item = None;
-        } else {
+        if !player_gear.remove_entity(entity) {
             warn!(
                 "handle_request_drop: entity {:?} was not present in PlayerGear for client {:?}",
                 entity, client_id
@@ -318,34 +361,18 @@ fn handle_request_drop(
             continue;
         }
 
-        // Owner is intentionally retained — the dropping player remains the Designated Driver
-        // and continues simulating the gear's internal state while it is on the floor.
-        commands.entity(entity).insert(FloorItemCollidable);
-        commands.entity(entity).insert(Position {
-            x: msg.message.position[0],
-            y: msg.message.position[1],
-            z: msg.message.position[2],
-            ..Default::default()
-        });
+        let drop_dir = Direction {
+            dx: msg.message.direction[0],
+            dy: msg.message.direction[1],
+            dz: msg.message.direction[2],
+        };
 
         if is_gear {
-            commands.entity(entity).insert(DeployedGear {
-                direction: Direction {
-                    dx: msg.message.direction[0],
-                    dy: msg.message.direction[1],
-                    dz: msg.message.direction[2],
-                },
-            });
-            commands.entity(entity).insert(EquipmentPosition::Deployed);
-        }
-
-        if is_furniture {
-            // Furniture visuals are preserved while carried; no extra components needed.
-            commands.entity(entity).insert(Direction {
-                dx: msg.message.direction[0],
-                dy: msg.message.direction[1],
-                dz: msg.message.direction[2],
-            });
+            deploy_gear_entity_to_floor(&mut commands, entity, drop_pos, drop_dir);
+        } else if is_furniture {
+            commands
+                .entity(entity)
+                .insert((FloorItemCollidable, drop_pos, drop_dir));
         }
 
         emit_player_gear_audio(
@@ -360,21 +387,297 @@ fn handle_request_drop(
     }
 }
 
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn handle_request_belt_action(
+    mut reader: MessageReader<FromClient<RequestBeltAction>>,
+    mut commands: Commands,
+    q_floor_positions: Query<
+        (Entity, &Position),
+        (With<FloorItemCollidable>, Without<PlayerSprite>),
+    >,
+    board_collision: Res<BoardCollisionField>,
+    mut q_players: Query<(&Owner, &mut PlayerGear, &Position, Option<&Direction>)>,
+    local_player: Option<Res<LocalPlayerRole>>,
+    mut local_audio: MessageWriter<PlayerGearAudioMessage>,
+    mut remote_audio: MessageWriter<ToClients<PlayerGearAudioMessage>>,
+) {
+    for msg in reader.read() {
+        let client_id = msg.client_id;
+        let slot = msg.message.slot as usize;
+        if slot >= ungear_core::components::playergear::BELT_SLOT_COUNT {
+            continue;
+        }
+        let Some((_owner, mut p_gear, player_pos, player_dir)) = q_players
+            .iter_mut()
+            .find(|(o, _, _, _)| from_owner_id(o.0) == client_id)
+        else {
+            continue;
+        };
+
+        let Some(entity) = p_gear.belt[slot] else {
+            continue;
+        };
+
+        match msg.message.action {
+            BeltAction::DrawOrToggle => {
+                // If an overflow item is currently held, reserve a valid `< 1.0` drop spot
+                // before switching belt slots so the player never loses OVF.
+                let overflow_drop_pos = if p_gear.overflow_entity().is_some() {
+                    let floor_positions = collect_floor_item_positions(&q_floor_positions, None);
+                    let Some(drop_pos) = find_drop_position(
+                        player_pos,
+                        |p| is_tile_player_free(&board_collision, p),
+                        &floor_positions,
+                    ) else {
+                        warn!(
+                            "handle_request_belt_action: denied DrawOrToggle slot {slot} for {:?}; no valid <1.0 drop spot for overflow item",
+                            client_id
+                        );
+                        continue;
+                    };
+                    Some(drop_pos)
+                } else {
+                    None
+                };
+
+                let (_equipped, displaced_overflow) = p_gear.draw_belt_slot(slot);
+                if let Some(overflow_ent) = displaced_overflow {
+                    let dir = player_dir.copied().unwrap_or_default();
+                    let drop_pos = overflow_drop_pos.unwrap_or(*player_pos);
+                    deploy_gear_entity_to_floor(&mut commands, overflow_ent, drop_pos, dir);
+                    emit_player_gear_audio(
+                        "sounds/item-drop-clunk.ogg",
+                        0.9,
+                        drop_pos,
+                        client_id,
+                        local_player.is_some(),
+                        &mut local_audio,
+                        &mut remote_audio,
+                    );
+                }
+            }
+            BeltAction::Drop {
+                position,
+                direction,
+            } => {
+                let requested_pos = Position {
+                    x: position[0],
+                    y: position[1],
+                    z: position[2],
+                    ..Default::default()
+                };
+                let floor_positions = collect_floor_item_positions(&q_floor_positions, None);
+                let Some(drop_pos) = find_drop_position(
+                    &requested_pos,
+                    |p| is_tile_player_free(&board_collision, p),
+                    &floor_positions,
+                ) else {
+                    warn!(
+                        "handle_request_belt_action: denied Drop slot {slot} for {:?}; no valid <1.0 drop spot",
+                        client_id
+                    );
+                    continue;
+                };
+                if !p_gear.remove_entity(entity) {
+                    continue;
+                }
+                let drop_dir = Direction {
+                    dx: direction[0],
+                    dy: direction[1],
+                    dz: direction[2],
+                };
+                deploy_gear_entity_to_floor(&mut commands, entity, drop_pos, drop_dir);
+                emit_player_gear_audio(
+                    "sounds/item-drop-clunk.ogg",
+                    1.0,
+                    drop_pos,
+                    client_id,
+                    local_player.is_some(),
+                    &mut local_audio,
+                    &mut remote_audio,
+                );
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn handle_request_drop_overflow(
+    mut reader: MessageReader<FromClient<RequestDropOverflow>>,
+    mut commands: Commands,
+    q_floor_positions: Query<
+        (Entity, &Position),
+        (With<FloorItemCollidable>, Without<PlayerSprite>),
+    >,
+    board_collision: Res<BoardCollisionField>,
+    mut q_players: Query<(&Owner, &mut PlayerGear)>,
+    local_player: Option<Res<LocalPlayerRole>>,
+    mut local_audio: MessageWriter<PlayerGearAudioMessage>,
+    mut remote_audio: MessageWriter<ToClients<PlayerGearAudioMessage>>,
+) {
+    for msg in reader.read() {
+        let client_id = msg.client_id;
+        let Some((_owner, mut p_gear)) = q_players
+            .iter_mut()
+            .find(|(o, _)| from_owner_id(o.0) == client_id)
+        else {
+            continue;
+        };
+        let Some(entity) = p_gear.overflow_entity() else {
+            continue;
+        };
+        let requested_pos = Position {
+            x: msg.message.position[0],
+            y: msg.message.position[1],
+            z: msg.message.position[2],
+            ..Default::default()
+        };
+        let floor_positions = collect_floor_item_positions(&q_floor_positions, None);
+        let Some(drop_pos) = find_drop_position(
+            &requested_pos,
+            |p| is_tile_player_free(&board_collision, p),
+            &floor_positions,
+        ) else {
+            warn!(
+                "handle_request_drop_overflow: denied overflow drop for {:?}; no valid <1.0 drop spot",
+                client_id
+            );
+            continue;
+        };
+        if !p_gear.remove_entity(entity) {
+            continue;
+        }
+        let drop_dir = Direction {
+            dx: msg.message.direction[0],
+            dy: msg.message.direction[1],
+            dz: msg.message.direction[2],
+        };
+        deploy_gear_entity_to_floor(&mut commands, entity, drop_pos, drop_dir);
+        emit_player_gear_audio(
+            "sounds/item-drop-clunk.ogg",
+            1.0,
+            drop_pos,
+            client_id,
+            local_player.is_some(),
+            &mut local_audio,
+            &mut remote_audio,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_request_backpack_swap(
+    mut reader: MessageReader<FromClient<RequestBackpackSwap>>,
+    mut commands: Commands,
+    mut q_players: Query<(&Owner, &mut PlayerGear, &Position)>,
+    local_player: Option<Res<LocalPlayerRole>>,
+    mut local_audio: MessageWriter<PlayerGearAudioMessage>,
+    mut remote_audio: MessageWriter<ToClients<PlayerGearAudioMessage>>,
+) {
+    for msg in reader.read() {
+        let client_id = msg.client_id;
+        let bag_slot = msg.message.backpack_slot as usize;
+        let Some((_owner, mut p_gear, player_pos)) = q_players
+            .iter_mut()
+            .find(|(o, _, _)| from_owner_id(o.0) == client_id)
+        else {
+            continue;
+        };
+        p_gear.ensure_backpack_capacity();
+
+        match msg.message.target {
+            BackpackSwapTarget::BeltSlot(belt_slot) => {
+                if let Some((into_bag, _into_belt)) =
+                    p_gear.swap_backpack_and_belt(bag_slot, belt_slot as usize)
+                {
+                    if let Some(e) = into_bag {
+                        force_item_inactive_in_backpack(&mut commands, e);
+                    }
+                    emit_player_gear_audio(
+                        "sounds/item-pickup-whoosh.ogg",
+                        0.5,
+                        *player_pos,
+                        client_id,
+                        local_player.is_some(),
+                        &mut local_audio,
+                        &mut remote_audio,
+                    );
+                }
+            }
+            BackpackSwapTarget::Overflow => {
+                if let Some(tucked) = p_gear.tuck_overflow_into_backpack(bag_slot) {
+                    force_item_inactive_in_backpack(&mut commands, tucked);
+                    emit_player_gear_audio(
+                        "sounds/item-pickup-whoosh.ogg",
+                        0.5,
+                        *player_pos,
+                        client_id,
+                        local_player.is_some(),
+                        &mut local_audio,
+                        &mut remote_audio,
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn handle_request_rummage_audio(
+    mut reader: MessageReader<FromClient<RequestRummageAudio>>,
+    q_players: Query<(&Owner, &Position)>,
+    local_player: Option<Res<LocalPlayerRole>>,
+    mut local_audio: MessageWriter<PlayerGearAudioMessage>,
+    mut remote_audio: MessageWriter<ToClients<PlayerGearAudioMessage>>,
+) {
+    for msg in reader.read() {
+        if !msg.message.active {
+            continue;
+        }
+        let client_id = msg.client_id;
+        if let Some((_, player_pos)) = q_players
+            .iter()
+            .find(|(o, _)| from_owner_id(o.0) == client_id)
+        {
+            emit_player_gear_audio(
+                "sounds/item-pickup-whoosh.ogg",
+                0.35,
+                *player_pos,
+                client_id,
+                local_player.is_some(),
+                &mut local_audio,
+                &mut remote_audio,
+            );
+        }
+    }
+}
+
+fn spawn_replicated_gear_for_player(
+    commands: &mut Commands,
+    gear_registry: &GearSpawnerRegistry,
+    owner: OwnerId,
+    kind: GearKind,
+) -> Entity {
+    let entity = gear_registry.spawn(commands, kind);
+    let rng_val = random_seed::heavy_rng_seed();
+    let net_id = NetworkId(rng_val.max(1000));
+    commands.entity(entity).insert((
+        Replicated,
+        Owner(owner),
+        net_id,
+        SimulationAuthorized,
+    ));
+    entity
+}
+
 fn handle_truck_loadout_message(
     mut reader: MessageReader<FromClient<TruckLoadoutMessage>>,
     mut q_players: Query<(Entity, &Owner, &mut PlayerGear)>,
     gear_registry: Res<GearSpawnerRegistry>,
-    _q_gearkind: Query<&GearKind>,
     mut commands: Commands,
     mut ev_craft_req: MessageWriter<RequestCraftRepellent>,
 ) {
     for msg in reader.read() {
         let sender_id = msg.client_id;
-        trace!(
-            "TRUCK_NET: Received action {:?} from client {:?}",
-            msg.message.action, sender_id
-        );
-
         let Some((player_entity, owner, mut p_gear)) =
             q_players.iter_mut().find_map(|(entity, owner, gear)| {
                 if from_owner_id(owner.0) == sender_id {
@@ -390,102 +693,85 @@ fn handle_truck_loadout_message(
             );
             continue;
         };
-
-        trace!(
-            "TRUCK_NET_STATE_BEFORE: client {:?} left={:?} right={:?} inv={:?}",
-            sender_id, p_gear.left_hand, p_gear.right_hand, p_gear.inventory
-        );
+        let owner_id = owner.0;
 
         match msg.message.action {
             TruckLoadoutAction::AddGear(kind) => {
-                let has_space = p_gear.left_hand.is_none()
-                    || p_gear.right_hand.is_none()
-                    || p_gear.inventory.len() < 2;
-                if !has_space {
+                if p_gear.is_belt_full() && p_gear.is_backpack_full() {
                     warn!(
-                        "TRUCK_NET_FAIL: Client {:?} AddGear but inventory is full on server!",
+                        "TRUCK_NET_FAIL: Client {:?} AddGear but belt+backpack are full on server!",
                         sender_id
                     );
                     continue;
                 }
-                let entity = gear_registry.spawn(&mut commands, kind);
-                let rng_val = random_seed::heavy_rng_seed();
-                let net_id = NetworkId(rng_val.max(1000));
-
-                commands.entity(entity).insert((
-                    Replicated,
-                    Owner(owner.0),
-                    net_id,
-                    SimulationAuthorized,
-                ));
-
-                if p_gear.left_hand.is_none() {
-                    p_gear.left_hand = Some(entity);
-                } else if p_gear.right_hand.is_none() {
-                    p_gear.right_hand = Some(entity);
-                } else {
-                    p_gear.inventory.push(entity);
+                let entity = spawn_replicated_gear_for_player(
+                    &mut commands,
+                    &gear_registry,
+                    owner_id,
+                    kind,
+                );
+                let placed_on_belt = !p_gear.is_belt_full();
+                p_gear.add_gear_auto(entity);
+                if !placed_on_belt {
+                    force_item_inactive_in_backpack(&mut commands, entity);
                 }
-                trace!(
-                    "TRUCK_NET: Spawned {:?} and added to PlayerGear for {:?}",
-                    entity, sender_id
+            }
+            TruckLoadoutAction::AddToBelt { slot, kind } => {
+                let slot_idx = slot as usize;
+                if slot_idx >= ungear_core::components::playergear::BELT_SLOT_COUNT {
+                    continue;
+                }
+                let entity = spawn_replicated_gear_for_player(
+                    &mut commands,
+                    &gear_registry,
+                    owner_id,
+                    kind,
                 );
-                trace!(
-                    "TRUCK_NET_STATE_AFTER: client {:?} left={:?} right={:?} inv={:?}",
-                    sender_id, p_gear.left_hand, p_gear.right_hand, p_gear.inventory
+                if let Some(old) = p_gear.set_belt_slot(slot_idx, Some(entity)) {
+                    commands.entity(old).despawn();
+                }
+            }
+            TruckLoadoutAction::ClearBeltSlot(slot) => {
+                if let Some(e) = p_gear.clear_belt_slot(slot as usize) {
+                    commands.entity(e).despawn();
+                }
+            }
+            TruckLoadoutAction::AddToBackpack { slot, kind } => {
+                let slot_idx = slot as usize;
+                p_gear.ensure_backpack_capacity();
+                if slot_idx >= p_gear.backpack.len() {
+                    continue;
+                }
+                let entity = spawn_replicated_gear_for_player(
+                    &mut commands,
+                    &gear_registry,
+                    owner_id,
+                    kind,
                 );
+                if let Some(old) = p_gear.set_backpack_slot(slot_idx, Some(entity)) {
+                    commands.entity(old).despawn();
+                }
+                force_item_inactive_in_backpack(&mut commands, entity);
+            }
+            TruckLoadoutAction::ClearBackpackSlot(slot) => {
+                if let Some(e) = p_gear.clear_backpack_slot(slot as usize) {
+                    commands.entity(e).despawn();
+                }
+            }
+            TruckLoadoutAction::ClearInventorySlot(slot) => {
+                if let Some(e) = p_gear.clear_backpack_slot(slot) {
+                    commands.entity(e).despawn();
+                }
             }
             TruckLoadoutAction::CraftRepellent(ghost_type) => {
-                trace!(
-                    "TRUCK_NET: Translating CraftRepellent intent to RequestCraftRepellent event"
-                );
                 ev_craft_req.write(RequestCraftRepellent {
                     ghost_type,
                     player_entity,
                 });
             }
-            TruckLoadoutAction::ClearHand(hand) => {
-                let entity = match hand {
-                    Hand::Left => p_gear.left_hand.take(),
-                    Hand::Right => p_gear.right_hand.take(),
-                };
-                if let Some(e) = entity {
-                    trace!("TRUCK_NET: Despawning entity {:?} from hand {:?}", e, hand);
+            TruckLoadoutAction::ClearHand(_hand) => {
+                if let Some(e) = p_gear.clear_active_hand() {
                     commands.entity(e).despawn();
-                    trace!(
-                        "TRUCK_NET_STATE_AFTER: client {:?} left={:?} right={:?} inv={:?}",
-                        sender_id, p_gear.left_hand, p_gear.right_hand, p_gear.inventory
-                    );
-                } else {
-                    warn!(
-                        "TRUCK_NET_FAIL: Client {:?} requested ClearHand({:?}) but server's PlayerGear slot was ALREADY EMPTY!",
-                        sender_id, hand
-                    );
-                    warn!(
-                        "TRUCK_NET_STATE: Server thinks gear is -> left: {:?}, right: {:?}, inv: {:?}",
-                        p_gear.left_hand, p_gear.right_hand, p_gear.inventory
-                    );
-                }
-            }
-            TruckLoadoutAction::ClearInventorySlot(idx) => {
-                if idx < p_gear.inventory.len() {
-                    let e = p_gear.inventory.remove(idx);
-                    trace!(
-                        "TRUCK_NET: Despawning entity {:?} from inventory slot {}",
-                        e, idx
-                    );
-                    commands.entity(e).despawn();
-                    trace!(
-                        "TRUCK_NET_STATE_AFTER: client {:?} left={:?} right={:?} inv={:?}",
-                        sender_id, p_gear.left_hand, p_gear.right_hand, p_gear.inventory
-                    );
-                } else {
-                    warn!(
-                        "TRUCK_NET_FAIL: Client {:?} requested ClearInventorySlot({}), but server's inventory length is {}",
-                        sender_id,
-                        idx,
-                        p_gear.inventory.len()
-                    );
                 }
             }
         }
@@ -503,8 +789,6 @@ fn orphan_catcher(
     mut commands: Commands,
 ) {
     for msg in reader.read() {
-        // Identify the disconnected player's OwnerId (may already have PlayerDisconnected,
-        // so we search all players to reliably find their OwnerId).
         let Some(disconnected_owner) = q_all_players
             .iter()
             .find(|(sprite, _)| sprite.id == msg.player_uuid)
@@ -517,7 +801,6 @@ fn orphan_catcher(
             continue;
         };
 
-        // Find a surviving, ready, connected player to inherit simulation authority.
         let Some(survivor_owner) = q_eligible_survivors
             .iter()
             .find(|(sprite, _)| sprite.id != msg.player_uuid)
@@ -532,7 +815,6 @@ fn orphan_catcher(
 
         let survivor_client_id = from_owner_id(survivor_owner);
 
-        // Reassign all gear (inventory or deployed) owned by the disconnected player.
         for (entity, mut owner) in q_gear.iter_mut() {
             if owner.0 != disconnected_owner {
                 continue;
@@ -567,19 +849,17 @@ fn reconcile_gear_on_reconnect(
             continue;
         };
 
-        // Update owner on the parent player entity and remove OwnershipSentMarker so the server resends it
         commands
             .entity(player_entity)
             .insert(Owner(msg.new_owner_id))
-            .remove::<unreplicon_core::components::OwnershipSentMarker>();
+            .remove::<unreplicon_core::components::OwnershipSentMarker>()
+            .remove::<LocallyOwned>();
 
-        for gear_entity in gear
-            .left_hand
-            .into_iter()
-            .chain(gear.right_hand)
-            .chain(gear.inventory.iter().copied())
-        {
-            commands.entity(gear_entity).insert(Owner(msg.new_owner_id));
+        for gear_entity in gear.all_gear_entities() {
+            commands
+                .entity(gear_entity)
+                .insert(Owner(msg.new_owner_id))
+                .remove::<LocallyOwned>();
         }
     }
 }
@@ -599,10 +879,7 @@ fn hydrate_gear_system(
     }
 }
 
-/// Authority: spawns gear entities and inserts PlayerGear for any player entity that is
-/// missing it. Reacts to PlayerSprite entities added by the network layer (setup_mission_players
-/// and spawn_late_joining_players). Uses PlayerSprite.network_id and Owner already on the
-/// player entity so no LobbyInfo lookup is required.
+/// Authority: spawns starting gear entities and packs them into `PlayerGear.belt[0..4]`.
 pub(crate) fn hydrate_player_gear(
     mut commands: Commands,
     q_new: Query<(Entity, &PlayerSprite, Option<&LocallyOwned>, &Owner), Without<PlayerGear>>,
@@ -611,15 +888,23 @@ pub(crate) fn hydrate_player_gear(
 ) {
     for (entity, player_sprite, locally_owned, owner) in q_new.iter() {
         let gear_owner_id = owner.0;
-        let mut gear_id_counter = (player_sprite.network_id.0 % 1_000_000) * 1000;
+        let base_gear_id = (player_sprite.network_id.0 % 1_000_000) * 1000;
 
-        let player_gear_loadout = difficulty.0.player_gear();
+        let loadout = difficulty.0.player_gear();
         let mut player_gear = PlayerGear::default();
         let mut gear_entities = Vec::new();
 
-        if player_gear_loadout.left_hand.is_some() {
-            let gear_entity = gear_registry.spawn(&mut commands, player_gear_loadout.left_hand);
-            player_gear.left_hand = Some(gear_entity);
+        let starting_kinds: Vec<GearKind> = std::iter::once(loadout.left_hand)
+            .chain(std::iter::once(loadout.right_hand))
+            .chain(loadout.inventory.iter().copied())
+            .filter(GearKind::is_some)
+            .collect();
+
+        for (offset, kind) in starting_kinds.into_iter().enumerate() {
+            let gear_id_counter = base_gear_id + offset as u64;
+            let gear_entity = gear_registry.spawn(&mut commands, kind);
+            let placed_belt = !player_gear.is_belt_full();
+            player_gear.add_gear_auto(gear_entity);
             gear_entities.push(gear_entity);
             commands.entity(gear_entity).insert((
                 NetworkId(gear_id_counter),
@@ -627,44 +912,17 @@ pub(crate) fn hydrate_player_gear(
                 Owner(gear_owner_id),
                 SimulationAuthorized,
             ));
-            gear_id_counter += 1;
-        }
-        if player_gear_loadout.right_hand.is_some() {
-            let gear_entity = gear_registry.spawn(&mut commands, player_gear_loadout.right_hand);
-            player_gear.right_hand = Some(gear_entity);
-            gear_entities.push(gear_entity);
-            commands.entity(gear_entity).insert((
-                NetworkId(gear_id_counter),
-                Replicated,
-                Owner(gear_owner_id),
-                SimulationAuthorized,
-            ));
-            gear_id_counter += 1;
-        }
-        for kind in &player_gear_loadout.inventory {
-            if kind.is_some() {
-                let gear_entity = gear_registry.spawn(&mut commands, *kind);
-                player_gear.inventory.push(gear_entity);
-                gear_entities.push(gear_entity);
-                commands.entity(gear_entity).insert((
-                    NetworkId(gear_id_counter),
-                    Replicated,
-                    Owner(gear_owner_id),
-                    SimulationAuthorized,
-                ));
-                gear_id_counter += 1;
+            if !placed_belt {
+                force_item_inactive_in_backpack(&mut commands, gear_entity);
             }
         }
 
+        player_gear.sync_legacy_mirrors();
         commands.entity(entity).insert(player_gear);
-
-        // Fulfill the readiness contract: signal to the network layer that this
-        // entity is safe to hand over to the client.
         commands
             .entity(entity)
             .insert(unreplicon_core::components::NetworkEntityReady);
 
-        // Propagate LocallyOwned to gear if the player entity is locally owned.
         if locally_owned.is_some() {
             for &gear_entity in &gear_entities {
                 commands.entity(gear_entity).insert(LocallyOwned);
@@ -680,87 +938,6 @@ pub(crate) fn hydrate_player_gear(
     }
 }
 
-/// Authority-side handler for truck loadout intent messages emitted by `untruck-plugin`.
-///
-/// Handles `RequestEquipGearFromVan`, `RequestUnequipHand`, and `RequestUnequipInventorySlot`
-/// for the local (authority) player. Join-client loadout requests are handled by the
-/// replicated `TruckLoadoutMessage` handler in this crate as well.
-pub(crate) fn handle_truck_loadout_request(
-    mut ev_equip_van: MessageReader<RequestEquipGearFromVan>,
-    mut ev_unequip_hand: MessageReader<RequestUnequipHand>,
-    mut ev_unequip_slot: MessageReader<RequestUnequipInventorySlot>,
-    mut q_gear: Query<&mut PlayerGear, With<MainPlayer>>,
-    gear_registry: Res<GearSpawnerRegistry>,
-    mut commands: Commands,
-) {
-    let Ok(mut p_gear) = q_gear.single_mut() else {
-        // No local MainPlayer: dedicated server mode or pre-spawn. Consume and discard events.
-        for _ in ev_equip_van.read() {}
-        for _ in ev_unequip_hand.read() {}
-        for _ in ev_unequip_slot.read() {}
-        return;
-    };
-
-    for ev in ev_equip_van.read() {
-        let has_space =
-            p_gear.left_hand.is_none() || p_gear.right_hand.is_none() || p_gear.inventory.len() < 2;
-        if !has_space {
-            warn!(
-                "handle_truck_loadout_request: RequestEquipGearFromVan({:?}) but inventory is full",
-                ev.kind
-            );
-            continue;
-        }
-        let entity = gear_registry.spawn(&mut commands, ev.kind);
-        let rng_val = random_seed::heavy_rng_seed();
-        let net_id = NetworkId(rng_val.max(1000));
-        commands.entity(entity).insert((
-            net_id,
-            Replicated,
-            Owner(OwnerId::Server),
-            LocallyOwned,
-            SimulationAuthorized,
-        ));
-
-        if p_gear.left_hand.is_none() {
-            p_gear.left_hand = Some(entity);
-        } else if p_gear.right_hand.is_none() {
-            p_gear.right_hand = Some(entity);
-        } else {
-            p_gear.inventory.push(entity);
-        }
-    }
-
-    for ev in ev_unequip_hand.read() {
-        let entity = match ev.hand {
-            Hand::Left => p_gear.left_hand.take(),
-            Hand::Right => p_gear.right_hand.take(),
-        };
-        if let Some(e) = entity {
-            commands.entity(e).despawn();
-        } else {
-            warn!(
-                "handle_truck_loadout_request: RequestUnequipHand({:?}) but slot is already empty",
-                ev.hand
-            );
-        }
-    }
-
-    for ev in ev_unequip_slot.read() {
-        if ev.idx >= p_gear.inventory.len() {
-            warn!(
-                "handle_truck_loadout_request: RequestUnequipInventorySlot({}) out of bounds (len={})",
-                ev.idx,
-                p_gear.inventory.len()
-            );
-            continue;
-        }
-        let e = p_gear.inventory.remove(ev.idx);
-        commands.entity(e).despawn();
-    }
-}
-
-/// Authority-owned teardown for gear entities.
 pub(crate) fn despawn_gear_on_teardown(
     mut commands: Commands,
     q_gear: Query<Entity, With<GearMarker>>,
@@ -770,19 +947,14 @@ pub(crate) fn despawn_gear_on_teardown(
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn propagate_gear_ownership(
     mut commands: Commands,
-    player_q: Query<(&PlayerGear, &LocallyOwned)>,
-    gear_q: Query<Entity, (With<GearMarker>, Without<LocallyOwned>)>,
+    player_q: Query<&PlayerGear, (With<LocallyOwned>, Changed<PlayerGear>)>,
+    gear_q: Query<Entity, (With<GearMarker>, Without<LocallyOwned>, Without<DeployedGear>)>,
 ) {
-    for (player_gear, _locally_owned) in player_q.iter() {
-        let gear_entities = player_gear
-            .left_hand
-            .into_iter()
-            .chain(player_gear.right_hand)
-            .chain(player_gear.inventory.iter().copied());
-
-        for gear_entity in gear_entities {
+    for player_gear in player_q.iter() {
+        for gear_entity in player_gear.all_gear_entities() {
             if gear_q.get(gear_entity).is_ok() {
                 commands.entity(gear_entity).insert(LocallyOwned);
                 info!(
@@ -802,13 +974,7 @@ fn cleanup_gear_ownership(
 ) {
     for player_entity in removed.read() {
         if let Ok(player_gear) = player_q.get(player_entity) {
-            let gear_entities = player_gear
-                .left_hand
-                .into_iter()
-                .chain(player_gear.right_hand)
-                .chain(player_gear.inventory.iter().copied());
-
-            for gear_entity in gear_entities {
+            for gear_entity in player_gear.all_gear_entities() {
                 if gear_q.get(gear_entity).is_ok() {
                     commands.entity(gear_entity).remove::<LocallyOwned>();
                     debug!(
@@ -821,51 +987,206 @@ fn cleanup_gear_ownership(
     }
 }
 
-/// Client: when PlayerGear changes on a locally-owned entity, update EquipmentPosition
-/// for each held/stowed gear item to reflect current slot assignments.
-/// This replaces the former ServerSyncPlayerGearMessage forced-overwrite mechanism.
+/// Client: when PlayerGear changes on a locally-owned entity, update `EquipmentPosition`
+/// across active hands, clipped belt slots, and backpack slots.
 fn reconcile_gear_equipment_positions(
     q_gear: Query<&PlayerGear, (With<LocallyOwned>, Changed<PlayerGear>)>,
     mut commands: Commands,
 ) {
     for gear in q_gear.iter() {
-        if let Some(e) = gear.left_hand {
-            commands
-                .entity(e)
-                .insert(EquipmentPosition::Hand(Hand::Left));
-        }
-        if let Some(e) = gear.right_hand {
+        let active = gear.resolved_active_hand();
+        if let Some(e) = active {
             commands
                 .entity(e)
                 .insert(EquipmentPosition::Hand(Hand::Right));
         }
-        for &e in &gear.inventory {
-            commands.entity(e).insert(EquipmentPosition::Stowed);
+        for e in gear.belt.iter().copied().flatten() {
+            if Some(e) != active {
+                commands.entity(e).insert(EquipmentPosition::Stowed);
+            }
+        }
+        for e in gear.backpack.iter().copied().flatten() {
+            force_item_inactive_in_backpack(&mut commands, e);
+        }
+    }
+}
+
+/// Enforces that any item zipped inside a player's backpack stays switched OFF (no audio,
+/// light, or battery drain).
+fn enforce_backpacked_items_off(
+    q_gear: Query<&PlayerGear>,
+    mut q_items: Query<(
+        Option<&mut Toggleable>,
+        Option<&mut Flashlight>,
+        Option<&mut UVTorch>,
+        Option<&mut RedTorch>,
+        Option<&mut Battery>,
+    )>,
+) {
+    for gear in q_gear.iter() {
+        for entity in gear.backpack.iter().copied().flatten() {
+            let Ok((toggle, fl, uv, rt, bat)) = q_items.get_mut(entity) else {
+                continue;
+            };
+            if let Some(mut t) = toggle
+                && t.is_on
+            {
+                t.is_on = false;
+            }
+            if let Some(mut f) = fl
+                && f.status != FlashlightStatus::Off
+            {
+                f.status = FlashlightStatus::Off;
+            }
+            if let Some(mut u) = uv
+                && u.enabled
+            {
+                u.enabled = false;
+            }
+            if let Some(mut r) = rt
+                && r.enabled
+            {
+                r.enabled = false;
+            }
+            if let Some(mut b) = bat
+                && b.drain_rate != 0.0
+            {
+                b.drain_rate = 0.0;
+            }
+        }
+    }
+}
+
+/// Client: keep `EquipmentPosition::Deployed` and `FloorItemCollidable` in sync with
+/// replicated `DeployedGear` so dropped floor tools (own or teammate) simulate and remain
+/// pickable via `[F]` on every client.
+fn sync_deployed_equipment_position(
+    mut commands: Commands,
+    q_deployed: Query<
+        (Entity, Option<&EquipmentPosition>, Has<FloorItemCollidable>),
+        (With<DeployedGear>, With<GearHydrated>),
+    >,
+    mut removed_deployed: RemovedComponents<DeployedGear>,
+    q_local_gear: Query<&PlayerGear, With<LocallyOwned>>,
+) {
+    for (entity, ep, has_collidable) in q_deployed.iter() {
+        if ep != Some(&EquipmentPosition::Deployed) {
+            commands.entity(entity).insert(EquipmentPosition::Deployed);
+        }
+        if !has_collidable {
+            commands.entity(entity).insert(FloorItemCollidable);
+        }
+    }
+
+    for entity in removed_deployed.read() {
+        let in_local_gear = q_local_gear.iter().any(|pg| pg.contains_entity(entity));
+        if let Ok(mut ec) = commands.get_entity(entity) {
+            ec.remove::<FloorItemCollidable>();
+            if !in_local_gear {
+                ec.insert(EquipmentPosition::Stowed);
+            }
+        }
+    }
+}
+
+/// Rotates a deployed `Videocam`'s horizontal heading by `delta_radians` (clamped to `±π/2`).
+/// Non-finite deltas are ignored; near-zero directions seed from `+X` before rotating.
+pub(crate) fn apply_remote_cam_pan(dir: &mut Direction, delta_radians: f32) {
+    if !delta_radians.is_finite() {
+        return;
+    }
+    let delta = delta_radians.clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2);
+    let len_sq = dir.dx * dir.dx + dir.dy * dir.dy;
+    let (bx, by) = if len_sq.is_finite() && len_sq > 1e-6 {
+        let inv = len_sq.sqrt().recip();
+        (dir.dx * inv, dir.dy * inv)
+    } else {
+        (1.0, 0.0)
+    };
+    let (sin_d, cos_d) = delta.sin_cos();
+    dir.dx = bx * cos_d - by * sin_d;
+    dir.dy = bx * sin_d + by * cos_d;
+    dir.dz = 0.0;
+}
+
+const REMOTE_CAM_COOLDOWN_SECS: f64 = 0.12;
+
+fn handle_request_remote_cam_control(
+    mut reader: MessageReader<FromClient<RequestRemoteCamControl>>,
+    mut q_cams: Query<(&GearKind, &mut DeployedGear, Option<&mut Toggleable>, Option<&Battery>)>,
+    q_players: Query<(&Owner, Has<unplayer_core::components::PlayerSpectating>), With<PlayerSprite>>,
+    time: Res<Time>,
+    mut last_req: Local<bevy::platform::collections::HashMap<(ClientId, bool), f64>>,
+) {
+    let now_secs = time.elapsed_secs_f64();
+    for msg in reader.read() {
+        let req = &msg.message;
+        let is_toggle = matches!(req.action, RemoteCamAction::ToggleNightVision);
+
+        // Per-client rate limit (bucketed by toggle vs pan so clicking NV and Pan together works).
+        if let Some(&prev) = last_req.get(&(msg.client_id, is_toggle))
+            && now_secs - prev < REMOTE_CAM_COOLDOWN_SECS
+        {
+            continue;
+        }
+
+        // Reject spectators from remotely toggling or panning deployed Videocams.
+        if let ClientId::Client(_) = msg.client_id
+            && q_players
+                .iter()
+                .any(|(o, spectating)| from_owner_id(o.0) == msg.client_id && spectating)
+        {
+            continue;
+        }
+
+        let Ok((kind, mut deployed, toggleable, battery)) = q_cams.get_mut(req.entity) else {
+            continue;
+        };
+        if *kind != GearKind::Videocam {
+            continue;
+        }
+        last_req.insert((msg.client_id, is_toggle), now_secs);
+        match req.action {
+            RemoteCamAction::ToggleNightVision => {
+                if let Some(mut tog) = toggleable {
+                    // Refuse turning ON when battery is depleted to avoid 1-frame flicker.
+                    if !tog.is_on && battery.is_some_and(|b| b.level <= 0.0) {
+                        continue;
+                    }
+                    tog.is_on = !tog.is_on;
+                }
+            }
+            RemoteCamAction::PanDelta(delta_rad) => {
+                apply_remote_cam_pan(&mut deployed.direction, delta_rad);
+            }
         }
     }
 }
 
 pub(crate) fn app_setup(app: &mut App) {
     app.add_client_message::<TruckLoadoutMessage>(Channel::Ordered);
+    app.add_client_message::<RequestBeltAction>(Channel::Ordered);
+    app.add_client_message::<RequestDropOverflow>(Channel::Ordered);
+    app.add_client_message::<RequestBackpackSwap>(Channel::Ordered);
+    app.add_client_message::<RequestRummageAudio>(Channel::Ordered);
     app.add_server_message::<PlayerGearAudioMessage>(Channel::Ordered);
     app.add_mapped_client_message::<RequestGrab>(Channel::Ordered);
     app.add_mapped_client_message::<RequestDrop>(Channel::Ordered);
-    app.add_mapped_client_message::<ExportPlayerGearMessage>(Channel::Unreliable);
+    app.add_mapped_client_message::<RequestRemoteCamControl>(Channel::Ordered);
+
     app.add_systems(
         Update,
-        send_export_player_gear
-            .run_if(in_state(UIContextState::InGame))
-            .run_if(resource_exists::<LocalPlayerRole>),
-    );
-    app.add_systems(
-        Update,
-        handle_export_player_gear_state
-            .run_if(in_state(UIContextState::InGame))
-            .run_if(resource_exists::<AuthorityRole>),
-    );
-    app.add_systems(
-        Update,
-        (handle_request_grab, handle_request_drop).run_if(resource_exists::<AuthorityRole>),
+        (
+            handle_request_grab,
+            handle_request_drop,
+            handle_request_belt_action,
+            handle_request_drop_overflow,
+            handle_request_backpack_swap,
+            handle_request_rummage_audio,
+            handle_request_remote_cam_control,
+        )
+            .run_if(resource_exists::<AuthorityRole>)
+            .run_if(in_state(SimulationState::Ready)),
     );
     app.add_systems(
         Update,
@@ -876,7 +1197,7 @@ pub(crate) fn app_setup(app: &mut App) {
     app.add_systems(
         Update,
         hydrate_gear_system
-            .run_if(is_pure_client)
+            .run_if(resource_exists::<LocalPlayerRole>)
             .run_if(in_state(UIContextState::InGame)),
     );
     app.add_systems(
@@ -893,24 +1214,411 @@ pub(crate) fn app_setup(app: &mut App) {
     );
     app.add_systems(
         Update,
-        handle_truck_loadout_request
-            .run_if(resource_exists::<AuthorityRole>)
-            .run_if(in_state(UIContextState::InGame)),
-    );
-    app.add_systems(
-        Update,
         (propagate_gear_ownership, cleanup_gear_ownership)
             .run_if(in_state(UIContextState::InGame))
-            .run_if(is_pure_client),
+            .run_if(resource_exists::<LocalPlayerRole>),
     );
     app.add_systems(
         Update,
-        reconcile_gear_equipment_positions
+        (
+            reconcile_gear_equipment_positions,
+            sync_deployed_equipment_position,
+        )
             .run_if(in_state(UIContextState::InGame))
-            .run_if(is_pure_client),
+            .run_if(resource_exists::<LocalPlayerRole>),
+    );
+    app.add_systems(
+        Update,
+        enforce_backpacked_items_off.run_if(in_state(UIContextState::InGame)),
     );
     app.add_systems(
         OnEnter(SimulationState::TearingDown),
         despawn_gear_on_teardown.run_if(resource_exists::<AuthorityRole>),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reconcile_gear_on_reconnect_clears_locally_owned_for_client() {
+        let mut app = App::new();
+        app.add_message::<PlayerNetworkReconnected>();
+        app.add_systems(Update, reconcile_gear_on_reconnect);
+
+        let old_client = app.world_mut().spawn_empty().id();
+        let old_owner = OwnerId::Client(old_client);
+        let left_gear = app.world_mut().spawn((Owner(old_owner), LocallyOwned)).id();
+        let right_gear = app.world_mut().spawn((Owner(old_owner), LocallyOwned)).id();
+        let bag_gear = app.world_mut().spawn((Owner(old_owner), LocallyOwned)).id();
+
+        let mut pg = PlayerGear::default();
+        pg.set_belt_slot(0, Some(left_gear));
+        pg.set_belt_slot(1, Some(right_gear));
+        pg.set_backpack_slot(0, Some(bag_gear));
+
+        let sprite = PlayerSprite::new(Default::default(), NetworkId(1));
+        let player_uuid = sprite.id;
+        let player_entity = app
+            .world_mut()
+            .spawn((
+                sprite,
+                pg,
+                Owner(old_owner),
+                LocallyOwned,
+                unreplicon_core::components::OwnershipSentMarker,
+            ))
+            .id();
+
+        let client_entity = app.world_mut().spawn_empty().id();
+        let new_owner = OwnerId::Client(client_entity);
+        app.world_mut().write_message(PlayerNetworkReconnected {
+            player_uuid,
+            new_owner_id: new_owner,
+        });
+        app.update();
+
+        for entity in [player_entity, left_gear, right_gear, bag_gear] {
+            assert_eq!(
+                app.world().get::<Owner>(entity).map(|o| o.0),
+                Some(new_owner)
+            );
+            assert!(app.world().get::<LocallyOwned>(entity).is_none());
+        }
+        assert!(
+            app.world()
+                .get::<unreplicon_core::components::OwnershipSentMarker>(player_entity)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn remote_cam_control_validates_deployed_videocam_and_pans_22_5_deg() {
+        let mut dir = Direction {
+            dx: 1.0,
+            dy: 0.0,
+            dz: 0.0,
+        };
+        let step = 22.5_f32.to_radians();
+        apply_remote_cam_pan(&mut dir, step);
+        assert!((dir.dx - step.cos()).abs() < 1e-4);
+        assert!((dir.dy - step.sin()).abs() < 1e-4);
+        apply_remote_cam_pan(&mut dir, -step);
+        assert!((dir.dx - 1.0).abs() < 1e-4);
+        assert!(dir.dy.abs() < 1e-4);
+        // Non-finite delta is safely ignored.
+        apply_remote_cam_pan(&mut dir, f32::NAN);
+        assert!((dir.dx - 1.0).abs() < 1e-4);
+
+        let mut app = App::new();
+        app.init_resource::<Time>();
+        app.add_message::<FromClient<RequestRemoteCamControl>>();
+        app.add_systems(Update, handle_request_remote_cam_control);
+
+        let cam = app
+            .world_mut()
+            .spawn((
+                GearKind::Videocam,
+                DeployedGear {
+                    direction: Direction {
+                        dx: 1.0,
+                        dy: 0.0,
+                        dz: 0.0,
+                    },
+                },
+                Toggleable { is_on: false },
+            ))
+            .id();
+        let non_cam = app
+            .world_mut()
+            .spawn((
+                GearKind::EMFMeter,
+                DeployedGear {
+                    direction: Direction {
+                        dx: 1.0,
+                        dy: 0.0,
+                        dz: 0.0,
+                    },
+                },
+                Toggleable { is_on: false },
+            ))
+            .id();
+
+        app.world_mut().write_message(FromClient {
+            client_id: ClientId::Client(Entity::from_bits(1)),
+            message: RequestRemoteCamControl {
+                entity: cam,
+                action: RemoteCamAction::ToggleNightVision,
+            },
+        });
+        app.world_mut().write_message(FromClient {
+            client_id: ClientId::Client(Entity::from_bits(1)),
+            message: RequestRemoteCamControl {
+                entity: cam,
+                action: RemoteCamAction::PanDelta(step),
+            },
+        });
+        app.world_mut().write_message(FromClient {
+            client_id: ClientId::Client(Entity::from_bits(1)),
+            message: RequestRemoteCamControl {
+                entity: non_cam,
+                action: RemoteCamAction::ToggleNightVision,
+            },
+        });
+        app.update();
+
+        assert!(app.world().get::<Toggleable>(cam).unwrap().is_on);
+        let cam_dir = app.world().get::<DeployedGear>(cam).unwrap().direction;
+        assert!((cam_dir.dx - step.cos()).abs() < 1e-4);
+        assert!((cam_dir.dy - step.sin()).abs() < 1e-4);
+        // Non-Videocam entity must be rejected untouched.
+        assert!(!app.world().get::<Toggleable>(non_cam).unwrap().is_on);
+
+        // Dead battery must refuse turning NV ON (prevents 1-frame flicker).
+        let dead_cam = app
+            .world_mut()
+            .spawn((
+                GearKind::Videocam,
+                DeployedGear {
+                    direction: Direction {
+                        dx: 1.0,
+                        dy: 0.0,
+                        dz: 0.0,
+                    },
+                },
+                Toggleable { is_on: false },
+                Battery {
+                    level: 0.0,
+                    drain_rate: 0.01,
+                },
+            ))
+            .id();
+        app.world_mut().write_message(FromClient {
+            client_id: ClientId::Client(Entity::from_bits(2)),
+            message: RequestRemoteCamControl {
+                entity: dead_cam,
+                action: RemoteCamAction::ToggleNightVision,
+            },
+        });
+        app.update();
+        assert!(!app.world().get::<Toggleable>(dead_cam).unwrap().is_on);
+
+        // Spectating client must be rejected from panning/toggling Videocams.
+        let spec_client = Entity::from_bits(3);
+        app.world_mut().spawn((
+            Owner(OwnerId::Client(spec_client)),
+            PlayerSprite::default(),
+            unplayer_core::components::PlayerSpectating,
+        ));
+        app.world_mut().write_message(FromClient {
+            client_id: ClientId::Client(spec_client),
+            message: RequestRemoteCamControl {
+                entity: cam,
+                action: RemoteCamAction::ToggleNightVision,
+            },
+        });
+        app.update();
+        assert!(app.world().get::<Toggleable>(cam).unwrap().is_on);
+    }
+
+    fn make_board_field(free: bool) -> BoardCollisionField {
+        use ndarray::Array3;
+        use unboard_core::types::fielddata::CollisionFieldData;
+        let cell = CollisionFieldData {
+            player_free: free,
+            ..Default::default()
+        };
+        BoardCollisionField(Array3::from_elem((10, 10, 3), cell))
+    }
+
+    fn setup_ovf_test_app(board_free: bool) -> (App, Entity, Entity, Entity, Entity) {
+        use ungear_core::components::playergear::ActiveHandSlot;
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.insert_resource(make_board_field(board_free));
+        app.add_message::<FromClient<RequestBeltAction>>();
+        app.add_message::<FromClient<RequestGrab>>();
+        app.add_message::<FromClient<RequestDrop>>();
+        app.add_message::<FromClient<RequestDropOverflow>>();
+        app.add_message::<PlayerGearAudioMessage>();
+        app.add_message::<ToClients<PlayerGearAudioMessage>>();
+
+        let client_ent = Entity::from_bits(7);
+        let b0 = app.world_mut().spawn((GearMarker, GearKind::Flashlight)).id();
+        let b1 = app.world_mut().spawn((GearMarker, GearKind::EMFMeter)).id();
+        let b2 = app.world_mut().spawn((GearMarker, GearKind::Thermometer)).id();
+        let b3 = app.world_mut().spawn((GearMarker, GearKind::UVTorch)).id();
+        let ovf = app.world_mut().spawn((GearMarker, GearKind::SpiritBox)).id();
+
+        let mut pg = PlayerGear {
+            belt: [Some(b0), Some(b1), Some(b2), Some(b3)],
+            active_slot: Some(ActiveHandSlot::Overflow(ovf)),
+            ..Default::default()
+        };
+        pg.sync_legacy_mirrors();
+
+        let player_ent = app
+            .world_mut()
+            .spawn((
+                Owner(OwnerId::Client(client_ent)),
+                pg,
+                Position {
+                    x: 4.0,
+                    y: 4.0,
+                    z: 0.0,
+                    visual_priority: 0.0,
+                },
+                Direction {
+                    dx: 1.0,
+                    dy: 0.0,
+                    dz: 0.0,
+                },
+                LocallyOwned,
+            ))
+            .id();
+
+        app.add_systems(
+            Update,
+            (
+                handle_request_belt_action,
+                handle_request_grab,
+                handle_request_drop,
+                handle_request_drop_overflow,
+                propagate_gear_ownership,
+            ),
+        );
+        app.update(); // flush initial Changed<PlayerGear> so propagate_gear_ownership settles
+
+        (app, client_ent, player_ent, ovf, b0)
+    }
+
+    #[test]
+    fn propagate_gear_ownership_does_not_reinsert_locally_owned_before_player_gear_changes() {
+        let (mut app, _client, _player, ovf, _b0) = setup_ovf_test_app(true);
+        // Simulate client stripping LocallyOwned right before sending DrawOrToggle / Grab RPC.
+        app.world_mut().entity_mut(ovf).remove::<LocallyOwned>();
+        app.update();
+        assert!(
+            app.world().get::<LocallyOwned>(ovf).is_none(),
+            "propagate_gear_ownership must not re-insert LocallyOwned mid-flight before PlayerGear changes"
+        );
+    }
+
+    #[test]
+    fn ovf_displacement_on_draw_and_grab_uses_fallback_within_unit_radius() {
+        // Case A: DrawOrToggle with player_pos blocked by an existing floor item.
+        let (mut app, client, player, ovf, b0) = setup_ovf_test_app(true);
+        let origin = *app.world().get::<Position>(player).unwrap();
+        app.world_mut().spawn((FloorItemCollidable, origin));
+        app.world_mut().entity_mut(ovf).remove::<LocallyOwned>();
+        app.world_mut().write_message(FromClient {
+            client_id: ClientId::Client(client),
+            message: RequestBeltAction {
+                slot: 0,
+                action: BeltAction::DrawOrToggle,
+            },
+        });
+        app.update();
+
+        let pg = app.world().get::<PlayerGear>(player).unwrap();
+        assert_eq!(pg.resolved_active_hand(), Some(b0));
+        assert_eq!(pg.overflow_entity(), None);
+        assert!(app.world().get::<DeployedGear>(ovf).is_some());
+        assert!(app.world().get::<FloorItemCollidable>(ovf).is_some());
+        let ovf_pos = *app.world().get::<Position>(ovf).unwrap();
+        let dist = ovf_pos.distance(&origin);
+        assert!(
+            (0.5..1.0).contains(&dist),
+            "expected fallback drop within [0.5, 1.0), got {dist}"
+        );
+        assert!(app.world().get::<LocallyOwned>(ovf).is_none());
+
+        // Case B: Full-belt grab swaps OVF onto the floor, excluding the grabbed item itself.
+        let (mut app2, client2, player2, ovf2, _b0_2) = setup_ovf_test_app(true);
+        let origin2 = *app2.world().get::<Position>(player2).unwrap();
+        let floor_gear = app2
+            .world_mut()
+            .spawn((
+                GearMarker,
+                GearKind::RedTorch,
+                FloorItemCollidable,
+                DeployedGear {
+                    direction: Direction::default(),
+                },
+                origin2,
+            ))
+            .id();
+        app2.world_mut().entity_mut(ovf2).remove::<LocallyOwned>();
+        app2.world_mut().write_message(FromClient {
+            client_id: ClientId::Client(client2),
+            message: RequestGrab { entity: floor_gear },
+        });
+        app2.update();
+
+        let pg2 = app2.world().get::<PlayerGear>(player2).unwrap();
+        assert_eq!(pg2.overflow_entity(), Some(floor_gear));
+        assert!(app2.world().get::<DeployedGear>(ovf2).is_some());
+        assert!(app2.world().get::<FloorItemCollidable>(ovf2).is_some());
+        assert_eq!(*app2.world().get::<Position>(ovf2).unwrap(), origin2);
+        assert!(app2.world().get::<LocallyOwned>(ovf2).is_none());
+    }
+
+    #[test]
+    fn boxed_in_player_denies_ovf_displacement_and_keeps_ovf_in_hand() {
+        let (mut app, client, player, ovf, b0) = setup_ovf_test_app(false);
+        let origin = *app.world().get::<Position>(player).unwrap();
+        let floor_gear = app
+            .world_mut()
+            .spawn((
+                GearMarker,
+                GearKind::RedTorch,
+                FloorItemCollidable,
+                DeployedGear {
+                    direction: Direction::default(),
+                },
+                origin,
+            ))
+            .id();
+
+        // DrawOrToggle denied: OVF stays in hand, belt slot does not switch.
+        app.world_mut().write_message(FromClient {
+            client_id: ClientId::Client(client),
+            message: RequestBeltAction {
+                slot: 0,
+                action: BeltAction::DrawOrToggle,
+            },
+        });
+        // Full-belt Grab denied: OVF stays in hand, floor_gear stays on floor.
+        app.world_mut().write_message(FromClient {
+            client_id: ClientId::Client(client),
+            message: RequestGrab { entity: floor_gear },
+        });
+        // Belt Drop denied: b0 stays in belt.
+        app.world_mut().write_message(FromClient {
+            client_id: ClientId::Client(client),
+            message: RequestBeltAction {
+                slot: 0,
+                action: BeltAction::Drop {
+                    position: [origin.x, origin.y, origin.z],
+                    direction: [1.0, 0.0, 0.0],
+                },
+            },
+        });
+        // Overflow Drop denied: OVF stays in hand.
+        app.world_mut().write_message(FromClient {
+            client_id: ClientId::Client(client),
+            message: RequestDropOverflow {
+                position: [origin.x, origin.y, origin.z],
+                direction: [1.0, 0.0, 0.0],
+            },
+        });
+        app.update();
+
+        let pg = app.world().get::<PlayerGear>(player).unwrap();
+        assert_eq!(pg.overflow_entity(), Some(ovf));
+        assert_eq!(pg.belt[0], Some(b0));
+        assert!(app.world().get::<DeployedGear>(ovf).is_none());
+        assert!(app.world().get::<FloorItemCollidable>(floor_gear).is_some());
+    }
 }

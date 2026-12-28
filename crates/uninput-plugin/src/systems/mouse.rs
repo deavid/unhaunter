@@ -1,5 +1,6 @@
 use bevy::{prelude::*, window::PrimaryWindow};
 use unclassic_mode_core::components::GCameraArena;
+use ungear_core::resources::backpack::BackpackUiState;
 use uninput_core::components::PlayerInput;
 use uninput_core::resources::MouseVisibility;
 use unplayer_core::components::{MainPlayer, PlayerSprite};
@@ -19,9 +20,18 @@ pub fn mouse_aim_system(
     >,
     mouse_visibility: Res<MouseVisibility>,
     q_in_truck: Query<(), (With<MainPlayer>, With<InTruck>)>,
+    backpack_ui: Option<Res<BackpackUiState>>,
 ) {
     // Skip if local player is in truck
     if !q_in_truck.is_empty() {
+        return;
+    }
+
+    // Freeze flashlight/character aim on last world direction while hovering Backpack UI or belt/bag HUD.
+    if backpack_ui
+        .as_ref()
+        .is_some_and(|b| b.cursor_over_hud || (b.is_open && b.cursor_over_ui))
+    {
         return;
     }
 

@@ -6,4 +6,5 @@ pub(crate) mod hint_events;
 pub(crate) mod hydration;
 pub(crate) mod influence_sync;
 pub(crate) mod journal;
+pub(crate) mod miasma_hazard;
 pub(crate) mod sound_field_pulse;

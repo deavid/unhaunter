@@ -15,7 +15,6 @@ use unghost_core::tags::GhostTag;
 use uninvestigation_core::ghost::GhostType;
 use unmission_core::summary::{ActiveMissionEvaluator, SummaryData};
 use unplayer_core::components::PlayerSprite;
-use unreplicon_core::resources::LobbyPresenceRole;
 use unreplicon_core::resources::LocalPlayer;
 use untmxmap_core::resources::maps::Maps;
 use unvitals_core::components::PlayerVitals;
@@ -136,7 +135,7 @@ pub(crate) fn keyboard(
     app_state: Res<State<UIContextState>>,
     mut app_next_state: ResMut<NextState<UIContextState>>,
     keyboard_input: Res<ButtonInput<KeyCode>>,
-    lobby_presence: Option<Res<LobbyPresenceRole>>,
+    session_origin: Option<Res<unreplicon_core::resources::SessionOrigin>>,
 ) {
     if *app_state.get() != UIContextState::Summary {
         return;
@@ -145,7 +144,9 @@ pub(crate) fn keyboard(
         | keyboard_input.just_pressed(KeyCode::NumpadEnter)
         | keyboard_input.just_pressed(KeyCode::Enter)
     {
-        if lobby_presence.is_some() {
+        if session_origin.as_deref()
+            == Some(&unreplicon_core::resources::SessionOrigin::MultiplayerLobby)
+        {
             app_next_state.set(UIContextState::Lobby);
         } else {
             app_next_state.set(UIContextState::MissionSelect);
@@ -164,7 +165,7 @@ pub(crate) fn remove_afk_timer(mut commands: Commands) {
 pub(crate) fn afk_timeout(
     mut timer: ResMut<SummaryAfkTimer>,
     keyboard_input: Res<ButtonInput<KeyCode>>,
-    lobby_presence: Option<Res<LobbyPresenceRole>>,
+    session_origin: Option<Res<unreplicon_core::resources::SessionOrigin>>,
     mut app_next_state: ResMut<NextState<UIContextState>>,
     time: Res<Time>,
 ) {
@@ -174,7 +175,9 @@ pub(crate) fn afk_timeout(
     }
     timer.0.tick(time.delta());
     if timer.0.is_finished() {
-        if lobby_presence.is_some() {
+        if session_origin.as_deref()
+            == Some(&unreplicon_core::resources::SessionOrigin::MultiplayerLobby)
+        {
             app_next_state.set(UIContextState::Lobby);
         } else {
             app_next_state.set(UIContextState::MissionSelect);

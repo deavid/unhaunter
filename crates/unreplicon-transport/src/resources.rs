@@ -1,19 +1,57 @@
 use bevy::prelude::*;
 use crossbeam_channel::{Receiver, Sender};
+use std::sync::{Arc, Mutex};
+pub use renet2_netcode::{MemorySocketClient, MemorySocketServer, new_memory_sockets};
 use unhub_client::protocol::{DedicatedToProcMan, ProcManToDedicated};
+pub use unreplicon_core::resources::{ClientConnectionMode, SessionOrigin, SoloEmbeddedMode};
 
 #[derive(Resource, Debug, Clone)]
 pub enum TransportConfig {
-    Offline,
+    /// Solo client connected over `MemorySocketClient` (socket_id 0) to in-process `EmbeddedServer`.
+    SoloMemory,
+    /// Client connected over `MemorySocketClient` (e.g. socket_id 3) to a native `--peer-host` server thread.
+    MemoryClient { socket_id: u8 },
+    /// In-process solo `EmbeddedServer` listening solely on `MemorySocketServer` (socket_id 0).
+    MemoryServer,
+    /// Authoritative server listening on UDP + WebTransport + WebSocket (and optional `MemorySocketServer` at socket_id 3).
     PeerHost {
         port: u16,
         bind_addresses: Vec<String>,
     },
+    /// Remote client connecting over UDP (native) or WebTransport/WebSocket (WASM).
     Join {
         address: String,
         ticket: Option<String>,
         cert_hash: Option<String>,
     },
+}
+
+/// Hands a newly created `MemorySocketServer` into a server `App`'s `startup_transport_system`.
+#[derive(Resource, Clone)]
+pub struct PendingMemoryServerSocket(pub Arc<Mutex<Option<renet2_netcode::MemorySocketServer>>>);
+
+impl PendingMemoryServerSocket {
+    pub fn new(socket: renet2_netcode::MemorySocketServer) -> Self {
+        Self(Arc::new(Mutex::new(Some(socket))))
+    }
+
+    pub fn take(&self) -> Option<renet2_netcode::MemorySocketServer> {
+        self.0.lock().ok().and_then(|mut g| g.take())
+    }
+}
+
+/// Hands a newly created `MemorySocketClient` into a client `App`'s `startup_transport_system`.
+#[derive(Resource, Clone)]
+pub struct PendingMemoryClientSocket(pub Arc<Mutex<Option<renet2_netcode::MemorySocketClient>>>);
+
+impl PendingMemoryClientSocket {
+    pub fn new(socket: renet2_netcode::MemorySocketClient) -> Self {
+        Self(Arc::new(Mutex::new(Some(socket))))
+    }
+
+    pub fn take(&self) -> Option<renet2_netcode::MemorySocketClient> {
+        self.0.lock().ok().and_then(|mut g| g.take())
+    }
 }
 
 #[derive(Resource, Debug, Clone)]

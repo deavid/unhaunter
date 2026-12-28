@@ -6,8 +6,11 @@ members = [
     "crates/tools/ghost_radio",
     "crates/tools/unhub",
     "crates/tools/unprocman",
+    "crates/tools/unplaytest",
     "crates/tools/text_to_speech/walkie_voice_generator",
     "crates/tools/assetidx_updater",
+    "crates/unagent-core",
+    "crates/unagent-plugin",
 
     # ── Portable Libraries ─────────────────────────────────────────────────
     # Game-agnostic Bevy plugins. Zero Unhaunter-specific knowledge.
@@ -84,6 +87,7 @@ members = [
     "crates/untruck-plugin",
     "crates/unwalkie-core",        # Walkie-talkie communication mechanics
     "crates/unwalkie-plugin",
+    "crates/unsquadradio-core",    # Squad radio quick-callout types and state
     "crates/uncareer-core",        # Career progression state and events
     "crates/unprofile-core",       # Player save-file data structures (gameplay progression)
     "crates/unmapload-core",       # Map load protocol events (LoadLevelEvent, LevelLoadedEvent, MapEntitiesReadyEvent)
@@ -142,9 +146,11 @@ members = [
     "crates/unaudiobg-plugin",
     "crates/unaudiospatial-core",   # Positional SFX data
     "crates/unaudiospatial-plugin",
+    "crates/unworldaudio-plugin",   # Grounded mundane house soundscape & fridge hum
 
     # ── 4c: UI ───────────────────────────────────────────────────────────
     "crates/unpause-plugin",               # Pause screen VSA — owns pause UI, keyboard routing, and quit-mission dispatch
+    "crates/unsquadradio-plugin",          # Squad radio VSA — message relay, log, and quick-callout strip UI
     "crates/unmenu-core",                  # Meta-game main-menus common tooling
     "crates/unmenu-plugin",
     "crates/unmainmenu-plugin",            # Title screen
@@ -202,15 +208,12 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 ron = "0.12"
 image = "0.25"
-regex = "1.12"
 clap = { version = "4.6", features = ["derive"] }
 fastapprox = "0.3"
 anyhow = "1.0"
 thiserror = "2.0"
 ordered-float = { version = "5.2", features = ["serde"] }
-hierarchical_pathfinding = "0.5"
 walkdir = "2.5"
-glob = "0.3"
 tiled = { version = "0.15", default-features = false }
 wasm-bindgen = "0.2"
 normalize-path = "0.2"
@@ -262,7 +265,6 @@ bevy_asset_loader = { version = "0.26", features = ["2d"] }
 bevy_math = "0.18"
 bevy-persistent = { version = "0.10", features = ["all"] }
 bevy_platform = "0.18"
-bevy_dylib = "0.18"
 bevy_picking = "0.18"
 ndarray = "0.17"
 sha2 = "0.11"
@@ -275,7 +277,6 @@ bevy_renet2 = { version = "0.14", features = [
     "wt_client_transport",
     "ws_client_transport",
 ] }
-renet2 = { version = "0.14" }
 renet2_netcode = { package = "renet2_netcode", version = "0.14" }
 postcard = { version = "1.1", features = ["alloc"] }
 hmac = "0.13"
@@ -288,6 +289,7 @@ tower-http = { version = "0.6", features = ["cors", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 chrono = { version = "0.4", features = ["serde"] }
+web-time = "1.1"
 futures = "0.3"
 tokio-util = { version = "0.7", features = ["codec"] }
 base64 = "0.22"
@@ -297,14 +299,6 @@ semver = "1"
 # winit is not for WASM, and needs to be in sync with bevy version
 winit = "0.30"
 
-
-# ── Tools ────────────────────────────────────────────────────────────────────
-# Development / build-time utilities; not part of the game runtime.
-ghost_list = { path = "crates/tools/ghost_list" }
-ghost_radio = { path = "crates/tools/ghost_radio" }
-unhub = { path = "crates/tools/unhub" }
-unprocman = { path = "crates/tools/unprocman" }
-walkie_voice_generator = { path = "crates/tools/text_to_speech/walkie_voice_generator" }
 
 # ── Portable Libraries ───────────────────────────────────────────────────────
 # Game-agnostic Bevy plugins. Zero Unhaunter-specific knowledge.
@@ -325,6 +319,8 @@ unmetrics-core = { path = "crates/unmetrics-core" }             # Performance di
 unmetrics-plugin = { path = "crates/unmetrics-plugin" }         # Diagnostic systems
 unsettings-core = { path = "crates/unsettings-core" }           # Persistent configuration data (pure data, no game deps)
 uninvestigation-core = { path = "crates/uninvestigation-core" } # Investigation primitives: evidence and ghost identity enums
+unagent-core = { path = "crates/unagent-core" }
+unagent-plugin = { path = "crates/unagent-plugin" }
 
 # ════════════════════════════════════════════════════════════════════════════
 # Tier 1 · Domain Core
@@ -391,6 +387,7 @@ unwalkie-types = { path = "crates/unwalkie-types" }               # Walkie share
 unwalkie-core = { path = "crates/unwalkie-core" }                 # Walkie-talkie communication mechanics
 unwalkie-logic = { path = "crates/unwalkie-logic" }
 unwalkie-plugin = { path = "crates/unwalkie-plugin" }
+unsquadradio-core = { path = "crates/unsquadradio-core" } # Squad radio quick-callout types and state
 uncareer-core = { path = "crates/uncareer-core" }                 # Career progression state and events
 unprofile-core = { path = "crates/unprofile-core" }               # Player save-file data structures (gameplay progression)
 unmapload-core = { path = "crates/unmapload-core" }               # Map load protocol: LoadLevelEvent, LevelLoadedEvent, MapEntitiesReadyEvent
@@ -448,9 +445,11 @@ unaudiobg-core = { path = "crates/unaudiobg-core" }               # Ambient and 
 unaudiobg-plugin = { path = "crates/unaudiobg-plugin" }
 unaudiospatial-core = { path = "crates/unaudiospatial-core" }     # Positional SFX data
 unaudiospatial-plugin = { path = "crates/unaudiospatial-plugin" }
+unworldaudio-plugin = { path = "crates/unworldaudio-plugin" }     # Grounded mundane house soundscape & fridge hum
 
 # ── 4c: UI ───────────────────────────────────────────────────────────────
 unpause-plugin = { path = "crates/unpause-plugin" }                             # Pause screen VSA — owns pause UI, keyboard routing, and quit-mission dispatch
+unsquadradio-plugin = { path = "crates/unsquadradio-plugin" }                   # Squad radio VSA — message relay, log, and quick-callout strip UI
 unmenu-core = { path = "crates/unmenu-core" }                                   # Meta-game main-menus common tooling
 unmenu-plugin = { path = "crates/unmenu-plugin" }
 unmainmenu-plugin = { path = "crates/unmainmenu-plugin" }                       # Title screen
@@ -483,10 +482,14 @@ workspace = true
 [package.metadata.cargo-machete]
 ignored = ["getrandom", "getrandom_02", "getrandom_03"]
 
+[features]
+agent = ["dep:unagent-core", "dep:unagent-plugin"]
+
 [dependencies]
 clap = { workspace = true }
 wasm-bindgen = { workspace = true }
 bevy = { workspace = true }
+bevy-persistent = { workspace = true }
 bevy_seedling = { workspace = true }
 bevy_replicon = { workspace = true }
 serde_json = { workspace = true }
@@ -503,6 +506,21 @@ undifficulty-core = { workspace = true }
 uncommon-app-core = { workspace = true }
 unassetidx-updater = { workspace = true }
 unmission-core = { workspace = true }
+unbehavior-core = { workspace = true }
+unboard-core = { workspace = true }
+unclassic-mode-core = { workspace = true }
+unfog-core = { workspace = true }
+ungear-core = { workspace = true }
+unghost-core = { workspace = true }
+uninteraction-core = { workspace = true }
+unlight-core = { workspace = true }
+unmapload-core = { workspace = true }
+unplayer-core = { workspace = true }
+unreplicon-core = { workspace = true }
+unrender-std = { workspace = true }
+unspatial-core = { workspace = true }
+untmxmap-core = { workspace = true }
+unwalkie-core = { workspace = true }
 unvitals-plugin = { workspace = true }
 uninventory-plugin = { workspace = true }
 unlocomotion-plugin = { workspace = true }
@@ -511,6 +529,7 @@ uninput-plugin = { workspace = true }
 uncampaign-plugin = { workspace = true }
 unboard-plugin = { workspace = true }
 unaudiobg-plugin = { workspace = true }
+unworldaudio-plugin = { workspace = true }
 unclassic-mode-gameplay-plugin = { workspace = true }
 unclassic-mode-orchestrator-plugin = { workspace = true }
 unclassic-mode-render-plugin = { workspace = true }
@@ -536,6 +555,7 @@ unnpc-plugin = { workspace = true }
 unplayer-plugin = { workspace = true }
 uncareer-plugin = { workspace = true }
 unprofile-plugin = { workspace = true }
+unsettings-core = { workspace = true }
 unsettings-plugin = { workspace = true }
 unsummary-plugin = { workspace = true }
 unthermal-plugin = { workspace = true }
@@ -551,11 +571,17 @@ unwalkie-logic = { workspace = true }
 unwalkie-plugin = { workspace = true }
 untmxmap-plugin = { workspace = true }
 unpause-plugin = { workspace = true }
+unsquadradio-plugin = { workspace = true }
 undifficulty-plugin = { workspace = true }
 uninteraction-plugin = { workspace = true }
 unhub-plugin = { workspace = true }
 unreplicon-plugin = { workspace = true }
 unreplicon-transport = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+image = { workspace = true }
+unagent-core = { workspace = true, optional = true }
+unagent-plugin = { workspace = true, optional = true }
 
 [[bin]]
 name = "unhaunter_game"

@@ -5,3 +5,6 @@ use serde::{Deserialize, Serialize};
 #[derive(Component, Debug, Clone, Copy, Default, Reflect, Serialize, Deserialize)]
 #[reflect(Component)]
 pub struct InTruck;
+
+/// Acoustic-enclosure zone identifier for the mission truck/van.
+pub const TRUCK_ACOUSTIC_ZONE: u8 = 1;

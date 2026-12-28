@@ -1,4 +1,5 @@
 use bevy::color::palettes::css;
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy_persistent::Persistent;
 use bevy_platform::collections::{HashMap, HashSet};
@@ -18,9 +19,11 @@ use uninteraction_core::hover::HoverState;
 use unlight_core::color_utils::lerp_color;
 use unlight_core::components::LightSensitive;
 use unlight_core::flashlight::ActiveFlashlights;
+use unlight_core::resources::exhale_light::{ExhaleLightPulse, ExhaleLightPulses};
 use unlight_core::resources::light_grid::LightGrid;
 use unlight_core::spectral::SpectralInfluence;
 use unlight_core::types::light::LightData;
+use unmission_core::resources::HauntingClearedState;
 use unplayer_core::components::MainPlayer;
 use unrender_std::components::visuals::{AlphaModulator, EctoplasmVisuals, Emissive, Ethereal};
 use unrender_std::custom_material1::CustomMaterial1;
@@ -73,6 +76,20 @@ fn resolve_tile_sample_position(pos: Position, o_behavior: Option<&Behavior>) ->
         .unwrap_or(pos)
 }
 
+#[derive(Default)]
+pub(crate) struct ViewpointTileState {
+    last_vp_gen: Option<u64>,
+    force_refresh_frames: u8,
+}
+
+#[derive(SystemParam)]
+pub(crate) struct TileLightingExtras<'w> {
+    haunting_cleared: Option<Res<'w, HauntingClearedState>>,
+    exhale_pulses: Option<Res<'w, ExhaleLightPulses>>,
+    active_vp: Option<Res<'w, unspatial_core::viewpoint::ActiveViewpoint>>,
+    preview_render: Option<Res<'w, crate::plugin::PreviewFullMapRender>>,
+}
+
 #[expect(clippy::type_complexity)]
 pub(crate) fn apply_lighting_to_tiles_system(
     mut qt2: Query<
@@ -123,7 +140,17 @@ pub(crate) fn apply_lighting_to_tiles_system(
     mut visible: Local<HashSet<Entity>>,
     mouse_visibility: Res<MouseVisibility>,
     video_settings: Res<Persistent<VideoSettings>>,
+    extras: TileLightingExtras,
+    mut vp_state: Local<ViewpointTileState>,
 ) {
+    let haunting_cleared = extras.haunting_cleared;
+    let exhale_pulses = extras.exhale_pulses;
+    let active_vp = extras.active_vp;
+    let is_preview = extras.preview_render.is_some();
+    let ViewpointTileState {
+        last_vp_gen,
+        force_refresh_frames,
+    } = &mut *vp_state;
     let bf = &grids.bf;
     let bcf = &grids.bcf;
     let bef = &grids.bef;
@@ -155,7 +182,20 @@ pub(crate) fn apply_lighting_to_tiles_system(
         return;
     }
 
-    if let Some((pos, _direction, _gear, _)) = qp.iter().find(|x| x.3) {
+    if let Some(vp) = active_vp.as_deref() {
+        if *last_vp_gen != Some(vp.generation) {
+            *last_vp_gen = Some(vp.generation);
+            *force_refresh_frames = 3;
+        }
+        if vp.is_remote_feed() {
+            player_pos = vp.position;
+        }
+    } else if let Some((pos, _direction, _gear, _)) = qp.iter().find(|x| x.3) {
+        player_pos = *pos;
+    }
+    if active_vp.as_deref().is_some_and(|v| !v.is_remote_feed())
+        && let Some((pos, _direction, _gear, _)) = qp.iter().find(|x| x.3)
+    {
         player_pos = *pos;
     }
 
@@ -168,23 +208,51 @@ pub(crate) fn apply_lighting_to_tiles_system(
 
     // --- Shared Lighting Sampling Logic ---
 
-    let sampler = LightingSampler::new(&active_flashlights.list, bf, &lg, vf, &difficulty.0);
+    let exhale_elapsed = haunting_cleared
+        .as_deref()
+        .filter(|h| h.cleared)
+        .map(|h| h.exhale_elapsed_secs);
+    let exhale_env = exhale_elapsed
+        .map(crate::tonemapping::exhale_env)
+        .unwrap_or(0.0);
+    let pulses_slice: &[ExhaleLightPulse] = exhale_pulses
+        .as_deref()
+        .map(|p| p.pulses.as_slice())
+        .unwrap_or(&[]);
+    let exhale_animating = exhale_elapsed.is_some_and(|t| t < 6.0) || !pulses_slice.is_empty();
+    let force_full_refresh = is_preview || exhale_animating || *force_refresh_frames > 0;
+    if *force_refresh_frames > 0 {
+        *force_refresh_frames -= 1;
+    }
+
+    let sampler = LightingSampler::new(&active_flashlights.list, bf, &lg, vf, &difficulty.0)
+        .with_exhale(exhale_env, pulses_slice);
 
     // --- End of Shared Lighting Sampling Logic ---
 
     // let start = Instant::now();
     let materials1 = materials1.into_inner();
 
-    let update_radius: usize = rng.random_range(8..32);
+    let update_radius: usize = if force_full_refresh {
+        32
+    } else {
+        rng.random_range(8..32)
+    };
     let player_bpos = player_pos.to_board_position();
     let (map_width, map_height, map_depth) = bf.map_size;
     let player_ndidx = player_bpos.ndidx();
-    let min_x = (player_ndidx.0).saturating_sub(update_radius);
-    let max_x = (player_ndidx.0 + update_radius).min(map_width - 1);
-    let min_y = (player_ndidx.1).saturating_sub(update_radius);
-    let max_y = (player_ndidx.1 + update_radius).min(map_height - 1);
-    let min_z = player_ndidx.2.saturating_sub(1);
-    let max_z = (player_ndidx.2 + 1).min(map_depth - 1);
+    let (min_x, max_x, min_y, max_y, min_z, max_z) = if is_preview {
+        (0, map_width - 1, 0, map_height - 1, 0, map_depth - 1)
+    } else {
+        (
+            (player_ndidx.0).saturating_sub(update_radius),
+            (player_ndidx.0 + update_radius).min(map_width - 1),
+            (player_ndidx.1).saturating_sub(update_radius),
+            (player_ndidx.1 + update_radius).min(map_height - 1),
+            player_ndidx.2.saturating_sub(1),
+            (player_ndidx.2 + 1).min(map_depth - 1),
+        )
+    };
     let mut entities = Vec::with_capacity(256);
 
     let video_quality_recip = video_quality.recip().round() as usize;
@@ -199,8 +267,9 @@ pub(crate) fn apply_lighting_to_tiles_system(
                     as usize
                     + 1;
                 let min_threshold = ((n * BIG_PRIME) ^ mask) % VSMALL_PRIME;
-                let skip_tile = min_threshold * dist * video_quality_recip / 9
-                    > update_radius.saturating_sub(dist + 2);
+                let skip_tile = !force_full_refresh
+                    && min_threshold * dist * video_quality_recip / 9
+                        > update_radius.saturating_sub(dist + 2);
                 if vf.visibility_field[(x, y, z)] > 0.00001 {
                     if skip_tile {
                         // Skip
@@ -311,9 +380,10 @@ pub(crate) fn apply_lighting_to_tiles_system(
             // we determine if the player is looking at it from the "outside"
             // (the exterior facing of the wall) based on geographic coordinates.
             let mut final_visibility = sample_visibility;
-            if !o_behavior
-                .map(|b| b.p.is_wall || b.p.is_door)
-                .unwrap_or(false)
+            if !is_preview
+                && !o_behavior
+                    .map(|b| b.p.is_wall || b.p.is_door)
+                    .unwrap_or(false)
             {
                 let cf = &bcf.0[tile_bpos.ndidx()];
                 if !cf.player_free && !cf.see_through {
@@ -343,7 +413,7 @@ pub(crate) fn apply_lighting_to_tiles_system(
             }
 
             if let Some(behavior) = o_behavior {
-                if behavior.p.display.auto_hide {
+                if !is_preview && behavior.p.display.auto_hide {
                     // Make big objects semitransparent when the player is behind them
                     const MAX_DIST: f32 = 8.0;
                     let dist = pos.distance(&player_pos);
@@ -580,18 +650,32 @@ pub(crate) fn apply_lighting_to_tiles_system(
                 map_color.alpha(),
             ));
 
-            new_mat.data.ambient_color = Color::NONE.into();
+            new_mat.data.ambient_color = if is_preview
+                && o_behavior.is_some_and(|b| !b.p.is_wall && b.p.movement.walkable)
+            {
+                let shadow_w = (1.0 - (lux_c / 0.5).clamp(0.0, 1.0)).powi(2);
+                LinearRgba::new(0.007 * shadow_w, 0.011 * shadow_w, 0.022 * shadow_w, 0.0)
+            } else {
+                Color::NONE.into()
+            };
 
             let tint_comp = (1.0 - src_color_base.luminance()).clamp(0.0, 1.0);
             let smooth_f = prev_a + 0.3 + smooth_f;
 
             let gamma_mean = |a: f32, b: f32, tc: f32| {
-                (a * smooth_f + sampler.calc_gamma(b, tc)) / (1.0 + smooth_f)
+                let raw_gamma = sampler.calc_gamma(b, tc);
+                let target_gamma = if is_preview {
+                    preview_soft_gamma(raw_gamma)
+                } else {
+                    raw_gamma
+                };
+                (a * smooth_f + target_gamma) / (1.0 + smooth_f)
             };
 
             let color_mean = |a: LinearRgba, b: LinearRgba| -> LinearRgba {
+                let target_b = if is_preview { preview_soft_color(b) } else { b };
                 let a_v = a.to_vec4();
-                let b_v = b.to_vec4();
+                let b_v = target_b.to_vec4();
                 LinearRgba::from_vec4((a_v * smooth_f + b_v) / (1.0 + smooth_f))
             };
 
@@ -716,7 +800,9 @@ pub(crate) fn apply_lighting_to_tiles_system(
             let auto_hide = o_behavior
                 .map(|b| b.p.display.auto_hide)
                 .unwrap_or_default();
-            if auto_hide
+            if is_preview
+                || exhale_animating
+                || auto_hide
                 || delta > thr + min_threshold
                 || o_ethereal.is_some()
                 || o_ecto_vis.is_some()
@@ -734,4 +820,22 @@ pub(crate) fn apply_lighting_to_tiles_system(
     }
 
     measure.end_ms();
+}
+
+/// Preview-only soft-knee HDR gamma compression with a raised shadow floor so
+/// unlit interiors stay readable and bright lights/white surfaces never clip.
+fn preview_soft_gamma(gamma: f32) -> f32 {
+    const FLOOR: f32 = 0.48;
+    const CEIL: f32 = 1.24;
+    const KNEE: f32 = 1.40;
+    let g = gamma.max(0.0);
+    FLOOR + (CEIL - FLOOR) * (g / (g + KNEE))
+}
+
+/// Preview-only shadow tint softener: keeps warm light colors untouched while
+/// lifting deep cool shadows from crushed cyan toward soft slate-blue.
+fn preview_soft_color(c: LinearRgba) -> LinearRgba {
+    let r = c.red.max(c.blue * 0.38);
+    let g = c.green.max(c.blue * 0.56);
+    LinearRgba::new(r, g, c.blue, c.alpha)
 }

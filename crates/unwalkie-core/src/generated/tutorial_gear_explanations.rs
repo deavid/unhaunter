@@ -49,21 +49,21 @@ impl TutorialGearExplanationsConcept {
             Self::FlashlightEnabledIntro => vec![
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/flashlightenabledintro_01.ogg".to_string(),
-                    subtitle_text: "The Flashlight is your basic light source. Keep it on to see in dark areas. It doesn't affect ghosts, but it'll help you navigate.".to_string(),
+                    subtitle_text: "The Flashlight is your main light source, with low, mid, and high modes. Its beam clears miasma, but watch the heat, and expect EMI flicker during a hunt.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
-                    length_seconds: 9,
+                    length_seconds: 10,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/flashlightenabledintro_02.ogg".to_string(),
-                    subtitle_text: "This is a standard Flashlight. Use it to light up your surroundings. While it won't deter ghosts, it's essential for visibility.".to_string(),
+                    subtitle_text: "This is your Flashlight. Cycle between low, mid, and high brightness to push back miasma. High mode heats up fast, and a hunting ghost will make it glitch.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
-                    length_seconds: 9,
+                    length_seconds: 10,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/flashlightenabledintro_03.ogg".to_string(),
-                    subtitle_text: "You've got your Flashlight. It's pretty straightforward: turn it on to see better. Ghosts don't care about it, but you will.".to_string(),
+                    subtitle_text: "You've got your Flashlight. Brighter modes cut through the dark and evaporate miasma, though it can overheat. If it starts flickering wildly, that's hunt EMI.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
-                    length_seconds: 8,
+                    length_seconds: 10,
                 },
             ],
             Self::GeigerCounterEnabledIntro => vec![
@@ -89,19 +89,19 @@ impl TutorialGearExplanationsConcept {
             Self::QuartzStoneSelectedIntro => vec![
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/quartzstoneselectedintro_01.ogg".to_string(),
-                    subtitle_text: "The Quartz Stone is believed to calm agitated spirits temporarily. If activity is high, try placing it in the affected room. It might give you a moment of peace.".to_string(),
+                    subtitle_text: "The Quartz Stone absorbs hunting energy during a hunt, weakening the ghost when it closes in. Each surge cracks the stone until it shatters, so use it wisely.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
                     length_seconds: 11,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/quartzstoneselectedintro_02.ogg".to_string(),
-                    subtitle_text: "This is a Quartz Stone. It's said to have a soothing effect on some paranormal entities. Use it if a ghost becomes too aggressive to briefly reduce its activity.".to_string(),
+                    subtitle_text: "This is a Quartz Stone. It won't stop activity outside a hunt, but when a ghost hunts nearby it drains the hunt energy and takes a crack each time.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
-                    length_seconds: 11,
+                    length_seconds: 10,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/quartzstoneselectedintro_03.ogg".to_string(),
-                    subtitle_text: "The Quartz Stone can sometimes pacify a restless spirit. It's not a permanent solution, but it can help manage dangerous situations by lowering aggression.".to_string(),
+                    subtitle_text: "Carry or drop the Quartz Stone near the danger zone. During a hunt it soaks up the ghost's energy to shorten the chase, cracking until nothing is left.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
                     length_seconds: 10,
                 },
@@ -109,9 +109,9 @@ impl TutorialGearExplanationsConcept {
             Self::RecorderEnabledIntro => vec![
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/recorderenabledintro_01.ogg".to_string(),
-                    subtitle_text: "The Digital Voice Recorder can pick up Electronic Voice Phenomena, or EVP. Leave it in an active area and listen back for unexplained sounds or voices.".to_string(),
+                    subtitle_text: "The Digital Voice Recorder picks up Electronic Voice Phenomena, or EVP. Leave it switched on in an active room and watch the display for a captured alert.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
-                    length_seconds: 11,
+                    length_seconds: 10,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/recorderenabledintro_02.ogg".to_string(),
@@ -191,29 +191,29 @@ impl TutorialGearExplanationsConcept {
             Self::SageBundleSelectedIntro => vec![
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/sagebundleselectedintro_01.ogg".to_string(),
-                    subtitle_text: "Burning a Sage Bundle can cleanse an area of negative energy, temporarily stopping ghost activity. Be careful, as some entities might react negatively to it.".to_string(),
+                    subtitle_text: "Burning a Sage Bundle clears miasma and calms a nearby ghost, buying you time and disorienting it. It burns out quickly, so save it for when things heat up.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
                     length_seconds: 11,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/sagebundleselectedintro_02.ogg".to_string(),
-                    subtitle_text: "This is a Sage Bundle. When lit, it performs a cleansing ritual. This can prevent hunts for a short time or provoke certain types of ghosts.".to_string(),
+                    subtitle_text: "This is a Sage Bundle. Light it near the ghost to drop its rage, disorient it, and push back miasma. It's single-use, so pick your moment.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
                     length_seconds: 9,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/sagebundleselectedintro_03.ogg".to_string(),
-                    subtitle_text: "Use the Sage Bundle to temporarily purify a room. It can deter the ghost from manifesting or hunting. However, its effect is not permanent and can anger some spirits.".to_string(),
+                    subtitle_text: "Use the Sage Bundle to clear miasma and soothe an agitated spirit. The smoke temporarily calms and disorients the ghost, giving you breathing room.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::LongDetailed],
-                    length_seconds: 11,
+                    length_seconds: 10,
                 },
             ],
             Self::SaltSelectedIntro => vec![
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/saltselectedintro_01.ogg".to_string(),
-                    subtitle_text: "Salt can be used to detect movement or create barriers. Ghosts might step in it, leaving disturbances, or avoid crossing lines of salt.".to_string(),
+                    subtitle_text: "Salt doesn't block a ghost; it tracks and angers it. When a ghost steps in a pile, it gets enraged and leaves glowing traces you can spot with the UV Torch.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
-                    length_seconds: 9,
+                    length_seconds: 10,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/saltselectedintro_02.ogg".to_string(),
@@ -223,9 +223,9 @@ impl TutorialGearExplanationsConcept {
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/saltselectedintro_03.ogg".to_string(),
-                    subtitle_text: "Use Salt to track the entity or protect areas. Some ghosts react to salt by stepping in it, revealing their presence. It's a classic tool.".to_string(),
+                    subtitle_text: "Use Salt to track where the entity moves. Stepping in a pile enrages the ghost and leaves traces behind that light up under ultraviolet light.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
-                    length_seconds: 10,
+                    length_seconds: 9,
                 },
             ],
             Self::SpiritBoxEnabledIntro => vec![
@@ -271,29 +271,29 @@ impl TutorialGearExplanationsConcept {
             Self::UVTorchEnabledIntro => vec![
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/uvtorchenabledintro_01.ogg".to_string(),
-                    subtitle_text: "The UV Torch reveals hidden details like fingerprints or footprints on surfaces. Shine it around to find evidence invisible to the naked eye.".to_string(),
+                    subtitle_text: "The UV Torch shines ultraviolet light. Sweep it over the ghost to see if it glows green for 'UV Ectoplasm', and use it to spot glowing salt traces.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
                     length_seconds: 10,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/uvtorchenabledintro_02.ogg".to_string(),
-                    subtitle_text: "This is a UV Torch. It uses ultraviolet light to uncover latent prints or traces left by entities. Check doors, light switches, and floors carefully.".to_string(),
+                    subtitle_text: "This is a UV Torch. Shine it directly on the ghost when it manifests. A green glow means 'UV Ectoplasm', and it'll also light up traces left after salt.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
-                    length_seconds: 10,
+                    length_seconds: 11,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/uvtorchenabledintro_03.ogg".to_string(),
-                    subtitle_text: "With the UV Torch, you're looking for what's normally unseen. Ghostly fingerprints or footprints can appear under its light. This is important for identification.".to_string(),
+                    subtitle_text: "With the UV Torch, you're looking for a green reaction. Certain ghosts glow green under its beam, and any salt traces they leave behind light up too.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
-                    length_seconds: 11,
+                    length_seconds: 10,
                 },
             ],
             Self::VideocamEnabledIntro => vec![
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/videocamenabledintro_01.ogg".to_string(),
-                    subtitle_text: "The Video Camera can capture 'Ghost Orbs', which are small, floating anomalies. Set it up in a room and watch the live feed or review footage later.".to_string(),
+                    subtitle_text: "The Video Camera uses night vision to spot 'Ghost Orbs', small floating balls of light. Turn it on and scan dark rooms live through its lens.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
-                    length_seconds: 9,
+                    length_seconds: 10,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/videocamenabledintro_02.ogg".to_string(),

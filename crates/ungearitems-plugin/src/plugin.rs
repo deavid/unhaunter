@@ -2,11 +2,14 @@ use crate::metrics;
 use bevy::prelude::*;
 use ungearitems_core::events::RequestCraftRepellent;
 
-pub struct UnhaunterGearItemsCorePlugin;
+#[derive(Default)]
+pub struct UnhaunterGearItemsCorePlugin {
+    pub dedicated: bool,
+}
 
 impl Plugin for UnhaunterGearItemsCorePlugin {
     fn build(&self, app: &mut App) {
-        crate::registration::register_all(app);
+        crate::registration::register_all_gear(app, self.dedicated);
         crate::net_state::app_setup(app);
         app.add_message::<RequestCraftRepellent>();
     }

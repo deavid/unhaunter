@@ -19,8 +19,7 @@ use unreplicon_core::messages::{
 use unreplicon_core::network_id::NetworkId;
 use unreplicon_core::ownership::{LocallyOwned, Owner, OwnerId};
 use unreplicon_core::resources::AuthorityRole;
-use unreplicon_core::resources::LobbyPresenceRole;
-use unreplicon_core::resources::{ClientUuidMap, LocalPlayer, LocalPlayerRole, is_pure_client};
+use unreplicon_core::resources::{ClientUuidMap, LocalPlayer, LocalPlayerRole};
 use unspatial_core::position::Position;
 use uuid::Uuid;
 
@@ -87,7 +86,7 @@ pub(super) fn app_setup(app: &mut App) {
         OnEnter(SimulationState::Spawning),
         (
             activate_player_spawning.run_if(resource_exists::<AuthorityRole>),
-            auto_request_join_mission,
+            auto_request_join_mission.run_if(resource_exists::<LocalPlayerRole>),
         ),
     );
 
@@ -105,7 +104,7 @@ pub(super) fn app_setup(app: &mut App) {
 
     app.add_systems(
         Update,
-        client_avatar_reconciliation_loop.run_if(is_pure_client),
+        client_avatar_reconciliation_loop.run_if(resource_exists::<LocalPlayerRole>),
     );
 
     // Cleanup the spawning-active marker when leaving InGame.
@@ -117,8 +116,8 @@ pub(super) fn app_setup(app: &mut App) {
 
 fn to_owner_id(client_id: ClientId) -> OwnerId {
     match client_id {
-        ClientId::Server => OwnerId::Server,
         ClientId::Client(entity) => OwnerId::Client(entity),
+        ClientId::Server => unreachable!("Two-World topology has no ClientId::Server players"),
     }
 }
 
@@ -219,14 +218,14 @@ fn spawn_requested_player(
         ))
         .id();
 
-    let owner_id = player.current_socket.unwrap_or(OwnerId::Server);
-    if owner_id == OwnerId::Server {
-        commands
-            .entity(entity)
-            .insert((Owner(OwnerId::Server), LocallyOwned));
-    } else {
-        commands.entity(entity).insert(Owner(owner_id));
-    }
+    let Some(owner_id) = player.current_socket else {
+        warn!(
+            "spawn_requested_player: player {} has no connected socket owner; skipping",
+            player.player_uuid
+        );
+        return false;
+    };
+    commands.entity(entity).insert(Owner(owner_id));
 
     info!(
         "spawn_requested_player: spawned avatar skeleton {:?} for player {} (owner={:?})",
@@ -242,54 +241,8 @@ fn handle_request_join_mission(
     q_pending_spawn: Query<&PlayerSpawnRequest>,
     q_spawn_points: Query<&Position, With<PlayerSpawnPoint>>,
     uuid_map: Res<ClientUuidMap>,
-    local_player: Option<Res<LocalPlayer>>,
-    lobby_presence: Option<Res<LobbyPresenceRole>>,
     mut commands: Commands,
 ) {
-    // TODO(multiplayer-first): remove once offline play uses a local in-memory transport.
-    // With a loopback transport, the normal RequestJoinMission message flow would handle
-    // this case and this entire branch could be deleted.
-    // Offline single-player: no LobbyInfo entity exists by design (LobbyPresenceRole is absent).
-    // Spawn the local player directly from the LocalPlayer resource and return early.
-    if lobby_presence.is_none() {
-        let has_messages = reader.read().count() > 0;
-        if !has_messages {
-            return;
-        }
-        let Some(local_player) = local_player else {
-            warn!("handle_request_join_mission: offline mode but LocalPlayer resource missing");
-            return;
-        };
-        let player_uuid = local_player.uuid;
-        if q_existing_sprites.iter().any(|s| s.id == player_uuid)
-            || q_pending_spawn.iter().any(|r| r.player_uuid == player_uuid)
-        {
-            return;
-        }
-        let spawn_pos = q_spawn_points.iter().next().copied().unwrap_or(Position {
-            x: 0.0,
-            y: 0.0,
-            z: 0.0,
-            visual_priority: 0.0,
-        });
-        let net_id = NetworkId::from(player_uuid);
-        commands.spawn((
-            spawn_pos,
-            PlayerSpawnRequest {
-                player_uuid,
-                network_id: net_id,
-            },
-            Replicated,
-            Owner(OwnerId::Server),
-            LocallyOwned,
-        ));
-        info!(
-            "handle_request_join_mission: offline single-player spawn for {}",
-            player_uuid
-        );
-        return;
-    }
-
     let Ok(lobby) = q_lobby.single() else {
         warn!("handle_request_join_mission: missing LobbyInfo; cannot process join requests");
         return;
@@ -317,7 +270,7 @@ fn handle_request_join_mission(
             continue;
         };
 
-        if player.current_socket != Some(requester_owner) && requester_owner != OwnerId::Server {
+        if player.current_socket != Some(requester_owner) {
             warn!(
                 "handle_request_join_mission: requester {} sent from mismatched owner {:?} (lobby has {:?})",
                 requester_uuid, requester_owner, player.current_socket
@@ -325,7 +278,7 @@ fn handle_request_join_mission(
             continue;
         }
 
-        if !player.connected && requester_owner != OwnerId::Server {
+        if !player.connected {
             warn!(
                 "handle_request_join_mission: requester {} is not marked connected; queuing denied",
                 requester_uuid

@@ -28,6 +28,7 @@ pub(crate) fn app_setup_client(app: &mut App) {
         )
             .chain()
             .in_set(uninput_core::PlayerInputSet)
+            .in_set(uninput_core::PlayerInputCollectSet)
             .run_if(in_state(UIContextState::InGame)),
     );
 }

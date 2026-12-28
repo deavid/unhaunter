@@ -7,8 +7,9 @@ use ungear_core::types::gear::kind::GearKind;
 use unghost_core::components::logic::ghost_breach::GhostBreach;
 use unghost_core::resources::signals::GhostHuntSignals;
 use uninvestigation_core::evidence::Evidence;
-use unplayer_core::components::MainPlayer;
-use unplayer_core::components::PlayerSprite;
+use unmission_core::events::LevelReadyEvent;
+use unmission_core::types::SimulationState;
+use unplayer_core::components::{MainPlayer, PlayerSpectating, PlayerSprite};
 use untruck_core::components::in_truck::InTruck;
 use unwalkie_core::events::walkie_types::WalkieEvent;
 use unwalkie_core::messages::ProposeWalkieEvent;
@@ -24,7 +25,7 @@ fn trigger_all_objectives_met_reminder_system(
     hunt_signals: Res<GhostHuntSignals>,
     q_breach: Query<Entity, With<GhostBreach>>,
     mut linger_timer: Local<Option<Stopwatch>>,
-    qp_in_truck: Query<&InTruck, With<MainPlayer>>,
+    qp_in_truck: Query<&InTruck, (With<MainPlayer>, Without<PlayerSpectating>)>,
 ) {
     // System Run Condition Checks
     if *app_state.get() != UIContextState::InGame || qp_in_truck.is_empty() {
@@ -64,24 +65,43 @@ fn trigger_all_objectives_met_reminder_system(
     }
 }
 
+#[derive(Default)]
+struct TruckLoadoutLeaveState {
+    was_in_truck: bool,
+    exited_truck_time: Option<f64>,
+    empty_right_handed: bool,
+    discoverable_evidences_with_current_gear: HashSet<Evidence>,
+    has_repellent_flask: bool,
+    last_gear_evidences_change_time: Option<f64>,
+}
+
+#[allow(clippy::too_many_arguments)]
 fn trigger_player_leaves_truck_without_changing_loadout_system(
     time: Res<Time>,
     app_state: Res<State<UIContextState>>,
-    q_in_truck: Query<(), (With<MainPlayer>, With<InTruck>)>,
-    mut was_in_truck: Local<bool>,
+    sim_state: Option<Res<State<SimulationState>>>,
+    mut ev_level_ready: Option<MessageReader<LevelReadyEvent>>,
+    q_in_truck: Query<(), (With<MainPlayer>, With<InTruck>, Without<PlayerSpectating>)>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     difficulty: Res<undifficulty_core::current_difficulty::CurrentDifficulty>,
-    player_gear_q: Query<(&PlayerSprite, &PlayerGear), With<MainPlayer>>,
-    mut exited_truck_time: Local<Option<f64>>,
-    mut empty_right_handed: Local<bool>,
-    mut discoverable_evidences_with_current_gear: Local<HashSet<Evidence>>,
-    mut has_repellent_flask: Local<bool>,
-    mut last_gear_evidences_change_time: Local<Option<f64>>,
+    player_gear_q: Query<(&PlayerSprite, &PlayerGear), (With<MainPlayer>, Without<PlayerSpectating>)>,
+    mut state: Local<TruckLoadoutLeaveState>,
     q_gear: Query<&GearKind>,
 ) {
-    if *app_state.get() != UIContextState::InGame {
-        *exited_truck_time = None;
+    if ev_level_ready
+        .as_mut()
+        .is_some_and(|r| r.read().count() > 0)
+    {
+        *state = TruckLoadoutLeaveState::default();
+    }
+
+    if *app_state.get() != UIContextState::InGame
+        || sim_state
+            .as_deref()
+            .is_some_and(|s| *s != SimulationState::Ready)
+    {
+        *state = TruckLoadoutLeaveState::default();
         return;
     }
 
@@ -90,13 +110,19 @@ fn trigger_player_leaves_truck_without_changing_loadout_system(
         return;
     }
 
+    if player_gear_q.is_empty() {
+        state.exited_truck_time = None;
+        state.was_in_truck = false;
+        return;
+    }
+
     let currently_in_truck = !q_in_truck.is_empty();
-    let previously_in_truck = *was_in_truck;
-    *was_in_truck = currently_in_truck;
+    let previously_in_truck = state.was_in_truck;
+    state.was_in_truck = currently_in_truck;
 
     // Player leaves the truck
     if !currently_in_truck && previously_in_truck {
-        *exited_truck_time = Some(time.elapsed_secs_f64());
+        state.exited_truck_time = Some(time.elapsed_secs_f64());
 
         // Check if the current player has empty right hand
         if let Some((_player_sprite, player_gear)) = player_gear_q.iter().next() {
@@ -104,32 +130,7 @@ fn trigger_player_leaves_truck_without_changing_loadout_system(
             let mut new_discoverable_evidences = HashSet::new();
             let mut new_has_repellent_flask = false;
 
-            // Check left hand gear
-            if let Some(entity) = player_gear.left_hand
-                && let Ok(kind) = q_gear.get(entity)
-            {
-                if let Ok(evidence) = Evidence::try_from(kind) {
-                    new_discoverable_evidences.insert(evidence);
-                }
-                if *kind == GearKind::RepellentFlask {
-                    new_has_repellent_flask = true;
-                }
-            }
-
-            // Check right hand gear
-            if let Some(entity) = player_gear.right_hand
-                && let Ok(kind) = q_gear.get(entity)
-            {
-                if let Ok(evidence) = Evidence::try_from(kind) {
-                    new_discoverable_evidences.insert(evidence);
-                }
-                if *kind == GearKind::RepellentFlask {
-                    new_has_repellent_flask = true;
-                }
-            }
-
-            // Check inventory gear
-            for &entity in &player_gear.inventory {
+            for entity in player_gear.all_gear_entities() {
                 if let Ok(kind) = q_gear.get(entity) {
                     if let Ok(evidence) = Evidence::try_from(kind) {
                         new_discoverable_evidences.insert(evidence);
@@ -141,24 +142,25 @@ fn trigger_player_leaves_truck_without_changing_loadout_system(
             }
 
             // Check if the set of discoverable evidences has changed OR repellent flask status changed
-            if *discoverable_evidences_with_current_gear != new_discoverable_evidences
-                || *has_repellent_flask != new_has_repellent_flask
+            if state.discoverable_evidences_with_current_gear != new_discoverable_evidences
+                || state.has_repellent_flask != new_has_repellent_flask
             {
-                *discoverable_evidences_with_current_gear = new_discoverable_evidences;
-                *has_repellent_flask = new_has_repellent_flask;
-                *last_gear_evidences_change_time = Some(time.elapsed_secs_f64());
+                state.discoverable_evidences_with_current_gear = new_discoverable_evidences;
+                state.has_repellent_flask = new_has_repellent_flask;
+                state.last_gear_evidences_change_time = Some(time.elapsed_secs_f64());
             }
-            *empty_right_handed = player_gear.right_hand.is_none();
+            state.empty_right_handed = player_gear.right_hand.is_none();
         }
     }
-    if let Some(exited_time) = *exited_truck_time {
+    if let Some(exited_time) = state.exited_truck_time {
         let cur_time = time.elapsed_secs_f64();
         if cur_time - exited_time > 60.0 {
             return;
         }
         let too_long_checking_evidence =
-            (exited_time - last_gear_evidences_change_time.unwrap_or(exited_time)) > 120.0;
-        let trigger = (*empty_right_handed || too_long_checking_evidence) && !*has_repellent_flask;
+            (exited_time - state.last_gear_evidences_change_time.unwrap_or(exited_time)) > 120.0;
+        let trigger =
+            (state.empty_right_handed || too_long_checking_evidence) && !state.has_repellent_flask;
         if trigger
             && crate::triggers::net::walkie_set_or_propose(
                 WalkieEvent::PlayerLeavesTruckWithoutChangingLoadout,
@@ -167,7 +169,7 @@ fn trigger_player_leaves_truck_without_changing_loadout_system(
                 &mut ev_propose,
             )
         {
-            *exited_truck_time = None;
+            state.exited_truck_time = None;
         }
     }
 }

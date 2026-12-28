@@ -14,7 +14,7 @@
 //! - [`AppClientExportExt::add_gear_component_export`] — component lives on
 //!   gear entities iterated via [`PlayerGear`]. Import is a plain clone-write
 //!   (no secondary component writes, no derived fields). Send runs only on
-//!   pure join clients (`is_pure_client`).
+//!   clients (`resource_exists::<LocalPlayerRole>`).
 //!
 //! - [`AppClientExportExt::add_gear_component_send`] — like the gear variant
 //!   above but registers only the send side. Use when the import system needs
@@ -28,7 +28,7 @@
 //! `unreplicon-plugin/replication/gearitems.rs`. Calling `set_marker_fns`
 //! for the same type twice would panic bevy_replicon at startup.
 
-use crate::resources::{AuthorityRole, is_pure_client};
+use crate::resources::{AuthorityRole, LocalPlayerRole};
 use bevy::ecs::component::Mutable;
 use bevy::prelude::*;
 use bevy_replicon::prelude::{
@@ -56,7 +56,6 @@ pub struct RepliconExportSet;
 
 fn owner_to_client(id: OwnerId) -> ClientId {
     match id {
-        OwnerId::Server => ClientId::Server,
         OwnerId::Client(e) => ClientId::Client(e),
     }
 }
@@ -181,7 +180,7 @@ pub trait AppClientExportExt {
     /// Registers:
     /// - `add_mapped_client_message::<ExportClientComponent<T>>(Channel::Unreliable)`
     /// - `set_marker_fns::<LocallyOwned, T>(noop_write, noop_remove)` (echo suppression)
-    /// - Send system: runs on pure join clients only (`is_pure_client`)
+    /// - Send system: runs on clients only (`resource_exists::<LocalPlayerRole>`)
     /// - Import system: runs when `AuthorityRole` exists
     ///
     /// Typical call:
@@ -201,7 +200,7 @@ pub trait AppClientExportExt {
     /// [`add_gear_component_send`](AppClientExportExt::add_gear_component_send)
     /// and register the import system manually.
     ///
-    /// Send runs only on pure join clients (`is_pure_client`) to avoid the
+    /// Send runs only on clients (`resource_exists::<LocalPlayerRole>`) to avoid the
     /// authority overwriting its own ground-truth gear state.
     ///
     /// **Does not** call `set_marker_fns`; echo suppression for known gear
@@ -234,7 +233,7 @@ impl AppClientExportExt for App {
             Update,
             send_component::<T, Anchor>
                 .in_set(RepliconExportSet)
-                .run_if(is_pure_client),
+                .run_if(resource_exists::<LocalPlayerRole>),
         );
         self.add_systems(
             Update,
@@ -254,7 +253,7 @@ impl AppClientExportExt for App {
             Update,
             send_gear_component::<T>
                 .in_set(RepliconExportSet)
-                .run_if(is_pure_client),
+                .run_if(resource_exists::<LocalPlayerRole>),
         );
         self.add_systems(
             Update,
@@ -274,7 +273,7 @@ impl AppClientExportExt for App {
             Update,
             send_gear_component::<T>
                 .in_set(RepliconExportSet)
-                .run_if(is_pure_client),
+                .run_if(resource_exists::<LocalPlayerRole>),
         );
         self
     }

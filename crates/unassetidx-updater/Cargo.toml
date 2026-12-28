@@ -3,5 +3,9 @@ name = "unassetidx-updater"
 version = "0.1.0"
 edition = "2021"
 
+[lints]
+workspace = true
+
 [dependencies]
+uncommon-app-core = { workspace = true }
 walkdir = { workspace = true }

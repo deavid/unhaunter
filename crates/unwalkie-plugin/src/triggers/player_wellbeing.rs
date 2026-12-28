@@ -4,18 +4,14 @@ use bevy::time::Stopwatch;
 use unboard_core::resources::roomdb::RoomTopology;
 use uncommon_states_core::UIContextState;
 use unghost_core::components::logic::ghost_sprite::GhostSprite;
-use unlight_core::components::LightLevel;
-use unlight_core::resources::light_grid::LightGrid;
-use unplayer_core::components::{Hiding, MainPlayer};
+use unplayer_core::components::{Hiding, MainPlayer, PlayerSpectating};
 use unspatial_core::position::Position;
+use untruck_core::components::in_truck::InTruck;
 use unvitals_core::components::PlayerVitals;
 use unwalkie_core::events::walkie_types::WalkieEvent;
 use unwalkie_core::messages::ProposeWalkieEvent;
-use unwalkie_core::resources::WalkiePlay; // Corrected import for LightLevel
+use unwalkie_core::resources::WalkiePlay;
 
-// Constants for SanityDroppedBelowThresholdDarkness
-const LOW_LUX_THRESHOLD: f32 = 0.1;
-const MIN_TIME_IN_DARKNESS_FOR_HINT_SECONDS: f32 = 25.0; // Reduced from 45 to 25 seconds
 // SANITY_DROP_THRESHOLD_POINTS and MAX_SANITY_FOR_HINT_PERCENT are now shared
 const SANITY_DROP_THRESHOLD_POINTS_SHARED: f32 = 10.0; // Reduced from 15 to 10 points
 const MAX_SANITY_FOR_HINT_PERCENT_SHARED: f32 = 70.0; // Increased from 65% to 70%
@@ -29,7 +25,10 @@ const MIN_INTERACTION_DURATION_SECONDS: f32 = 7.0; // Reduced from 10 to 7 secon
 fn very_low_sanity_no_truck_return(
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
-    qp: Query<(&PlayerVitals, &Position)>,
+    qp: Query<
+        (&PlayerVitals, &Position),
+        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+    >,
     room_topology: Res<RoomTopology>,
     app_state: Res<State<UIContextState>>,
     mut stopwatch: Local<Stopwatch>,
@@ -40,6 +39,7 @@ fn very_low_sanity_no_truck_return(
         return;
     }
     let Some((vitals, pos)) = qp.iter().next() else {
+        stopwatch.reset();
         return;
     };
     if vitals.sanity >= 45.0 {
@@ -53,14 +53,14 @@ fn very_low_sanity_no_truck_return(
         return;
     }
     stopwatch.tick(time.delta());
-    if stopwatch.elapsed_secs() > 15.0 {
-        // Reduced from 20 seconds to 15 seconds for more responsive warnings
-        crate::triggers::net::walkie_set_or_propose(
+    if stopwatch.elapsed_secs() > 15.0
+        && crate::triggers::net::walkie_set_or_propose(
             WalkieEvent::VeryLowSanityNoTruckReturn,
             time.elapsed_secs_f64(),
             &mut walkie_play,
             &mut ev_propose,
-        );
+        )
+    {
         stopwatch.reset();
     }
 }
@@ -69,7 +69,10 @@ fn very_low_sanity_no_truck_return(
 fn low_health_general_warning(
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
-    qp: Query<(&PlayerVitals, &Position)>,
+    qp: Query<
+        (&PlayerVitals, &Position),
+        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+    >,
     room_topology: Res<RoomTopology>,
     app_state: Res<State<UIContextState>>,
     mut stopwatch: Local<Stopwatch>,
@@ -80,6 +83,7 @@ fn low_health_general_warning(
         return;
     }
     let Some((vitals, pos)) = qp.iter().next() else {
+        stopwatch.reset();
         return;
     };
     if vitals.health >= 50.0 {
@@ -93,95 +97,15 @@ fn low_health_general_warning(
         return;
     }
     stopwatch.tick(time.delta());
-    if stopwatch.elapsed_secs() > 30.0 {
-        // FIXME: Verification needed: Not sure if this trigger actually fires. Don't recall it having fired in testing.
-        crate::triggers::net::walkie_set_or_propose(
+    if stopwatch.elapsed_secs() > 30.0
+        && crate::triggers::net::walkie_set_or_propose(
             WalkieEvent::LowHealthGeneralWarning,
             time.elapsed_secs_f64(),
             &mut walkie_play,
             &mut ev_propose,
-        );
+        )
+    {
         stopwatch.reset();
-    }
-}
-
-/// System for SanityDroppedBelowThresholdDarkness
-fn trigger_sanity_dropped_due_to_darkness_system(
-    time: Res<Time>,
-    mut walkie_play: ResMut<WalkiePlay>,
-    mut ev_propose: MessageWriter<ProposeWalkieEvent>,
-    // FIXME: WTF is "LightLevel"? this does not exist, this seems a hallucination from the original code.
-    player_query: Query<
-        (&PlayerVitals, &Position, &LightLevel),
-        (With<MainPlayer>, Without<Hiding>),
-    >,
-    room_topology: Res<RoomTopology>,
-    lg: If<Res<LightGrid>>,
-    app_state: Res<State<UIContextState>>,
-    mut darkness_sanity_tracker: Local<Option<(f32, Stopwatch)>>, // (sanity_at_darkness_start, timer)
-    mut hint_triggered_this_episode: Local<bool>,
-) {
-    // 1. System Run Condition Checks
-    if *app_state.get() != UIContextState::InGame {
-        *darkness_sanity_tracker = None;
-        *hint_triggered_this_episode = false;
-        return;
-    }
-
-    for (player_vitals, player_pos, light_level) in player_query.iter() {
-        let player_bpos = player_pos.to_board_position();
-        if room_topology.room_tiles.get(&player_bpos).is_none() {
-            continue;
-        }
-        let is_in_darkness = light_level.lux < LOW_LUX_THRESHOLD && !lg.is_lit(player_bpos);
-
-        // 3.c. Defining "Prolonged Darkness Period"
-        if is_in_darkness {
-            match darkness_sanity_tracker.as_mut() {
-                Some((_initial_sanity, timer)) => {
-                    timer.tick(time.delta());
-                }
-                None => {
-                    // Start timer only if player has been in darkness for a bit already
-                    // This avoids starting the timer for brief flickers into darkness.
-                    // For this, we'd need another timer or a way to check recent light history.
-                    // Simpler: just start the timer immediately when darkness is detected.
-                    // The MIN_TIME_IN_DARKNESS_FOR_HINT_SECONDS will gate the hint.
-                    // However, the prompt implies an "entry" duration. Let's use a simple proxy:
-                    // If they are in darkness now, and the timer is None, start it.
-                    // The PROLONGED_DARKNESS_ENTRY_SECONDS is not directly used to start the timer,
-                    // but rather the overall MIN_TIME_IN_DARKNESS_FOR_HINT_SECONDS implies a prolonged period.
-                    // Let's assume the intent is: if they enter darkness, start tracking. If that period
-                    // exceeds MIN_TIME_IN_DARKNESS_FOR_HINT_SECONDS, and other conditions met, fire.
-                    *darkness_sanity_tracker = Some((player_vitals.sanity, Stopwatch::new()));
-                    *hint_triggered_this_episode = false; // Reset hint flag for new darkness episode
-                }
-            }
-        } else {
-            // Not in darkness
-            *darkness_sanity_tracker = None;
-            // *hint_triggered_this_episode = false; // Resetting here means if player briefly leaves darkness, hint can re-trigger.
-        }
-
-        // 3.e. Trigger Conditions
-        if let Some((initial_sanity, timer)) = darkness_sanity_tracker.as_ref() {
-            if *hint_triggered_this_episode {
-                continue;
-            }
-            // FIXME: Verification needed: Not sure if this trigger actually fires. Don't recall it having fired in testing.
-            if timer.elapsed_secs() >= MIN_TIME_IN_DARKNESS_FOR_HINT_SECONDS
-                && player_vitals.sanity < MAX_SANITY_FOR_HINT_PERCENT_SHARED
-                && (*initial_sanity - player_vitals.sanity) >= SANITY_DROP_THRESHOLD_POINTS_SHARED // Dereference initial_sanity
-                && crate::triggers::net::walkie_set_or_propose(
-                    WalkieEvent::SanityDroppedBelowThresholdDarkness,
-                    time.elapsed_secs_f64(),
-                    &mut walkie_play,
-                    &mut ev_propose,
-                )
-            {
-                *hint_triggered_this_episode = true;
-            }
-        }
     }
 }
 
@@ -190,7 +114,10 @@ fn trigger_sanity_dropped_due_to_ghost_system(
     time: Res<Time>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
-    player_query: Query<(&PlayerVitals, &Position, Option<&Hiding>), With<MainPlayer>>,
+    player_query: Query<
+        (&PlayerVitals, &Position, Option<&Hiding>),
+        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+    >,
     ghost_query: Query<(Entity, &GhostSprite, &Position)>, // Query Entity to track specific ghost
     room_topology: Res<RoomTopology>,
     app_state: Res<State<UIContextState>>,
@@ -199,6 +126,11 @@ fn trigger_sanity_dropped_due_to_ghost_system(
 ) {
     // 1. System Run Condition Checks
     if *app_state.get() != UIContextState::InGame {
+        *interaction_sanity_tracker = None;
+        *hint_triggered_this_episode = false;
+        return;
+    }
+    if player_query.is_empty() {
         *interaction_sanity_tracker = None;
         *hint_triggered_this_episode = false;
         return;
@@ -295,13 +227,120 @@ fn trigger_sanity_dropped_due_to_ghost_system(
 pub(crate) fn app_setup(app: &mut App) {
     app.add_systems(Update, very_low_sanity_no_truck_return);
     app.add_systems(Update, low_health_general_warning);
-    app.add_systems(Update, trigger_sanity_dropped_due_to_darkness_system); // Added new system
-    app.add_systems(Update, trigger_sanity_dropped_due_to_ghost_system); // Added new system
+    app.add_systems(Update, trigger_sanity_dropped_due_to_ghost_system);
 }
 
-// FIXME: The LightLevel component seems to be here as a placeholder, we need to understand its purpose.
-// Dummy LightLevel component for compilation if not already defined elsewhere accessible
-// #[derive(Component)]
-// struct LightLevel {
-//     lux: f32,
-// }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+    use unspatial_core::boardposition::BoardPosition;
+
+    fn setup_wellbeing_test_app() -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin));
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs(16)));
+        app.world_mut()
+            .resource_mut::<Time<Virtual>>()
+            .set_max_delta(Duration::from_secs(60));
+        app.init_state::<UIContextState>();
+        app.insert_resource(NextState::Pending(UIContextState::InGame));
+        app.insert_resource(WalkiePlay {
+            last_message_time: -10_000.0,
+            ..Default::default()
+        });
+        app.add_message::<ProposeWalkieEvent>();
+
+        let mut room_topology = RoomTopology::default();
+        room_topology
+            .room_tiles
+            .insert(BoardPosition::from_ndidx((3, 3, 0)), "Hallway".to_string());
+        app.insert_resource(room_topology);
+
+        app.add_systems(
+            Update,
+            (very_low_sanity_no_truck_return, low_health_general_warning),
+        );
+        app.update();
+        app
+    }
+
+    #[test]
+    fn low_health_and_low_sanity_ignore_spectators_and_teammates_but_fire_for_main_player() {
+        let mut app = setup_wellbeing_test_app();
+
+        // Remote teammate with critical vitals inside the house
+        app.world_mut().spawn((
+            PlayerVitals {
+                health: 20.0,
+                sanity: 20.0,
+                ..Default::default()
+            },
+            Position::new_i64(3, 3, 0),
+        ));
+        // Dead spectating main player with critical vitals inside the house
+        app.world_mut().spawn((
+            PlayerVitals {
+                health: 20.0,
+                sanity: 20.0,
+                ..Default::default()
+            },
+            Position::new_i64(3, 3, 0),
+            MainPlayer,
+            PlayerSpectating,
+        ));
+
+        app.update(); // +16s
+        app.update(); // +32s
+        assert!(app
+            .world_mut()
+            .resource_mut::<Messages<ProposeWalkieEvent>>()
+            .drain()
+            .next()
+            .is_none());
+        assert_eq!(app.world().resource::<WalkiePlay>().event, None);
+
+        // Living field MainPlayer with critical sanity and health
+        app.world_mut().spawn((
+            PlayerVitals {
+                health: 30.0,
+                sanity: 30.0,
+                ..Default::default()
+            },
+            Position::new_i64(3, 3, 0),
+            MainPlayer,
+        ));
+
+        app.update(); // +16s (>15s for low sanity)
+        let first_proposals = app
+            .world_mut()
+            .resource_mut::<Messages<ProposeWalkieEvent>>()
+            .drain()
+            .count();
+        assert_eq!(first_proposals, 0);
+        assert_eq!(
+            app.world().resource::<WalkiePlay>().event,
+            Some(WalkieEvent::VeryLowSanityNoTruckReturn)
+        );
+
+        // Clear active event and priority_bar before next phase (preserving played_events cooldowns)
+        {
+            let mut wp = app.world_mut().resource_mut::<WalkiePlay>();
+            wp.event = None;
+            wp.priority_bar = 0.0;
+        }
+
+        app.update(); // +32s (>30s for low health)
+        let second_proposals = app
+            .world_mut()
+            .resource_mut::<Messages<ProposeWalkieEvent>>()
+            .drain()
+            .count();
+        assert_eq!(second_proposals, 0);
+        assert_eq!(
+            app.world().resource::<WalkiePlay>().event,
+            Some(WalkieEvent::LowHealthGeneralWarning)
+        );
+    }
+}

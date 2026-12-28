@@ -1,4 +1,5 @@
 use bevy::{input::mouse::MouseWheel, prelude::*};
+use ungear_core::resources::backpack::BackpackUiState;
 use uninput_core::components::PlayerInput;
 use uninput_core::resources::MissionInputFocus;
 use unplayer_core::components::{MainPlayer, PlayerSpectating, PlayerSprite};
@@ -14,8 +15,14 @@ pub fn mouse_scroll_gear_system(
         ),
     >,
     focus: Res<MissionInputFocus>,
+    backpack_ui: Option<Res<BackpackUiState>>,
 ) {
-    if !focus.has_focus {
+    if !focus.has_focus
+        || backpack_ui
+            .as_ref()
+            .is_some_and(|b| b.is_open || b.active_channel.is_some())
+    {
+        scroll_events.clear();
         return;
     }
     for event in scroll_events.read() {

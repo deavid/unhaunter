@@ -6,15 +6,11 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Reflect)]
 pub enum OwnerId {
     Client(Entity),
-    Server,
 }
 
 impl OwnerId {
-    pub fn is_server(&self) -> bool {
-        matches!(self, OwnerId::Server)
-    }
     pub fn is_client(&self) -> bool {
-        matches!(self, OwnerId::Client(_))
+        true
     }
 }
 

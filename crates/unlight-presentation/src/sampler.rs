@@ -7,6 +7,7 @@ use unboard_core::resources::visibility_data::VisibilityData;
 use undifficulty_core::difficulty::Difficulty;
 use unlight_core::components::LightSensitive;
 use unlight_core::flashlight::FlashlightData;
+use unlight_core::resources::exhale_light::{ExhaleLightPulse, pulse_intensity};
 use unlight_core::resources::light_grid::LightGrid;
 use unlight_core::spectral::{SpectralInfluence, SpectralInfluenceType};
 use unlight_core::types::light::{LightData, LightFieldData};
@@ -106,6 +107,8 @@ pub(crate) struct LightingSampler<'a> {
     pub(crate) vf: &'a VisibilityData,
     pub(crate) exposure: f32,
     pub(crate) tutorial_light_factor: f32,
+    pub(crate) exhale_env: f32,
+    pub(crate) exhale_pulses: &'a [ExhaleLightPulse],
     pub(crate) cache_tiles:
         RefCell<HashMap<BoardPosition, ((f32, f32, f32), (f32, f32, f32), LightData)>>,
     pub(crate) cache_corners: RefCell<HashMap<BoardPosition, (f32, f32, Color, LightData)>>,
@@ -171,10 +174,24 @@ impl<'a> LightingSampler<'a> {
             vf,
             exposure: lg.exposure.current,
             tutorial_light_factor,
+            exhale_env: 0.0,
+            exhale_pulses: &[],
             cache_tiles: RefCell::new(HashMap::new()),
             cache_corners: RefCell::new(HashMap::new()),
             tonemap,
         }
+    }
+
+    pub(crate) fn with_exhale(mut self, env: f32, pulses: &'a [ExhaleLightPulse]) -> Self {
+        self.exhale_env = env.clamp(0.0, 1.0);
+        self.exhale_pulses = pulses;
+        self
+    }
+
+    fn effective_exposure(&self) -> f32 {
+        // Exposure is the divisor in `r = lux / exposure`, so lowering effective_exposure
+        // by `1 / (1 + 0.45 * exhale_env)` lifts brightness up to +45% without whiteout.
+        (self.exposure / (1.0 + 0.45 * self.exhale_env)).max(0.03)
     }
 
     pub(crate) fn apply_spectral_modulation(
@@ -274,22 +291,55 @@ impl<'a> LightingSampler<'a> {
             lightdata = lightdata.add(&ld);
         }
 
+        let mut exhale_r = 0.0_f32;
+        let mut exhale_g = 0.0_f32;
+        let mut exhale_b = 0.0_f32;
+        let mut exhale_lux_total = 0.0_f32;
+        for pulse in self.exhale_pulses {
+            if (rpos_raw.z - pulse.pos[2]).abs() >= 0.7 || pulse.radius <= 0.0 {
+                continue;
+            }
+            let dx = rpos_raw.x - pulse.pos[0];
+            let dy = rpos_raw.y - pulse.pos[1];
+            let dist_sq = dx * dx + dy * dy;
+            let r_sq = pulse.radius * pulse.radius;
+            if dist_sq >= r_sq {
+                continue;
+            }
+            let p_int = pulse_intensity(pulse);
+            if p_int <= 0.0 {
+                continue;
+            }
+            let edge = 1.0 - dist_sq / r_sq;
+            let falloff = (edge * edge) / (1.0 + dist_sq * 0.35);
+            let contrib = p_int * falloff;
+            exhale_r += contrib * pulse.color[0];
+            exhale_g += contrib * pulse.color[1];
+            exhale_b += contrib * pulse.color[2];
+            exhale_lux_total += contrib;
+        }
+
         let ambient_light = 0.0001 + self.tutorial_light_factor * 0.0001;
+        let exhale_ambient = 0.012 * self.exhale_env;
+        let amb_r = ambient_light + exhale_ambient * 0.94;
+        let amb_g = ambient_light + exhale_ambient * 0.98;
+        let amb_b = ambient_light + exhale_ambient * 1.04;
+        let effective_exposure = self.effective_exposure();
         let res = self.lf.get(bpos.ndidx()).map(|lf| {
-            let r = (lf.lux * lf.color.0 + lux_fl[0] + ambient_light) / self.exposure;
-            let g = (lf.lux * lf.color.1 + lux_fl[1] + ambient_light) / self.exposure;
-            let b = (lf.lux * lf.color.2 + lux_fl[2] + ambient_light) / self.exposure;
+            let r = (lf.lux * lf.color.0 + lux_fl[0] + amb_r + exhale_r) / effective_exposure;
+            let g = (lf.lux * lf.color.1 + lux_fl[1] + amb_g + exhale_g) / effective_exposure;
+            let b = (lf.lux * lf.color.2 + lux_fl[2] + amb_b + exhale_b) / effective_exposure;
 
             (
                 (
-                    tonemapping::artistic_tonemap(r, self.exposure),
-                    tonemapping::artistic_tonemap(g, self.exposure),
-                    tonemapping::artistic_tonemap(b, self.exposure),
+                    tonemapping::artistic_tonemap(r, effective_exposure),
+                    tonemapping::artistic_tonemap(g, effective_exposure),
+                    tonemapping::artistic_tonemap(b, effective_exposure),
                 ),
                 (r, g, b),
                 lightdata.add(&LightData::from_type(
                     LightType::Visible,
-                    lf.lux + ambient_light,
+                    lf.lux + ambient_light + exhale_ambient + exhale_lux_total,
                 )),
             )
         });
@@ -363,9 +413,10 @@ impl<'a> LightingSampler<'a> {
             let avg_raw_r = total_raw_r / count;
             let avg_raw_g = total_raw_g / count;
             let avg_raw_b = total_raw_b / count;
-            let tm_r = tonemapping::artistic_tonemap(avg_raw_r, self.exposure);
-            let tm_g = tonemapping::artistic_tonemap(avg_raw_g, self.exposure);
-            let tm_b = tonemapping::artistic_tonemap(avg_raw_b, self.exposure);
+            let effective_exposure = self.effective_exposure();
+            let tm_r = tonemapping::artistic_tonemap(avg_raw_r, effective_exposure);
+            let tm_g = tonemapping::artistic_tonemap(avg_raw_g, effective_exposure);
+            let tm_b = tonemapping::artistic_tonemap(avg_raw_b, effective_exposure);
             (
                 (tm_r + tm_g + tm_b) / 3.0,
                 (total_v / count).clamp(0.0001, 1.0),
@@ -413,5 +464,115 @@ impl<'a> LightingSampler<'a> {
             map_color_alpha,
             &self.tonemap,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use unboard_core::types::floor::FloorLevelMapping;
+    use unlight_core::types::light::LightFieldData;
+
+    fn test_grids(
+        map_size: (usize, usize, usize),
+        base_lux: f32,
+        exposure: f32,
+    ) -> (BoardTopology, LightGrid, VisibilityData) {
+        let bf = BoardTopology {
+            map_size,
+            origin: (0, 0, 0),
+            ambient_temp: 288.15,
+            floor_z_map: HashMap::new(),
+            z_floor_map: HashMap::new(),
+            floor_mapping: FloorLevelMapping {
+                floor_to_z: HashMap::new(),
+                z_to_floor: HashMap::new(),
+                floor_display_names: HashMap::new(),
+                ghost_attracting_objects: HashMap::new(),
+                ghost_repelling_objects: HashMap::new(),
+            },
+            map_path: String::new(),
+            level_ready_time: 0.0,
+            mission_reward_base: 0,
+            required_deposit: 0,
+        };
+
+        let mut lg = LightGrid {
+            light_field: Array3::from_elem(
+                map_size,
+                LightFieldData {
+                    lux: base_lux,
+                    color: (1.0, 1.0, 1.0),
+                    ..Default::default()
+                },
+            ),
+            ..Default::default()
+        };
+        lg.exposure.current = exposure;
+
+        let vf = VisibilityData {
+            visibility_field: Array3::from_elem(map_size, 1.0),
+        };
+
+        (bf, lg, vf)
+    }
+
+    #[test]
+    fn exhale_env_brightens_midtones_and_dark_rooms_without_whiteout() {
+        let (bf, lg, vf) = test_grids((8, 8, 2), 0.3, 1.0);
+        let diff = Difficulty::StandardChallenge;
+        let pos = Position::new_i64(4, 4, 0);
+
+        let base_sampler = LightingSampler::new(&[], &bf, &lg, &vf, &diff);
+        let exhale_sampler = LightingSampler::new(&[], &bf, &lg, &vf, &diff).with_exhale(1.0, &[]);
+
+        let ((base_r, _, _), _, _) = base_sampler.fpos_gamma_color(pos, false).unwrap();
+        let ((exhale_r, _, _), _, _) = exhale_sampler.fpos_gamma_color(pos, false).unwrap();
+
+        assert!(
+            exhale_r > base_r,
+            "exhale_env=1.0 should brighten midtones (base={base_r}, exhale={exhale_r})"
+        );
+        assert!(
+            exhale_r < 1.0,
+            "exhale_env=1.0 should not wash out midtones to whiteout (got {exhale_r})"
+        );
+    }
+
+    #[test]
+    fn exhale_pulses_illuminate_same_floor_within_radius_only() {
+        let (bf, lg, vf) = test_grids((20, 20, 2), 0.0, 0.5);
+        let diff = Difficulty::StandardChallenge;
+        let pulse = ExhaleLightPulse {
+            pos: [10.0, 10.0, 0.0],
+            age_secs: 0.6,
+            duration_secs: 4.0,
+            radius: 7.5,
+            color: [0.90, 0.95, 1.0],
+            intensity: 2.8,
+        };
+        let pulses = [pulse];
+
+        let base_sampler = LightingSampler::new(&[], &bf, &lg, &vf, &diff);
+        let pulse_sampler = LightingSampler::new(&[], &bf, &lg, &vf, &diff).with_exhale(0.0, &pulses);
+
+        let ((base_near, _, _), _, _) = base_sampler
+            .fpos_gamma_color(Position::new_i64(11, 10, 0), false)
+            .unwrap();
+        let ((near_r, near_g, near_b), _, _) = pulse_sampler
+            .fpos_gamma_color(Position::new_i64(11, 10, 0), false)
+            .unwrap();
+        let ((far_r, _, _), _, _) = pulse_sampler
+            .fpos_gamma_color(Position::new_i64(19, 10, 0), false)
+            .unwrap();
+        let ((other_floor_r, _, _), _, _) = pulse_sampler
+            .fpos_gamma_color(Position::new_i64(11, 10, 1), false)
+            .unwrap();
+
+        assert!(near_r > base_near + 0.2);
+        assert!(near_b > near_r); // subtle pale-blue tint [0.90, 0.95, 1.0]
+        assert!(near_g > near_r);
+        assert!((far_r - base_near).abs() < 1e-6);
+        assert!((other_floor_r - base_near).abs() < 1e-6);
     }
 }

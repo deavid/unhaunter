@@ -1,8 +1,8 @@
 use crate::state::HubState;
 use axum::{
     Json,
-    extract::{Path, State},
-    http::StatusCode,
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use sha2::Digest;
@@ -163,7 +163,7 @@ fn evaluate_client_status(
     }
 }
 
-pub async fn ping(
+pub(crate) async fn ping(
     State(state): State<HubState>,
     Json(payload): Json<PingRequest>,
 ) -> Json<PingResponse> {
@@ -213,14 +213,77 @@ pub async fn ping(
     })
 }
 
-pub async fn health(State(state): State<HubState>) -> Json<HealthResponse> {
+pub(crate) async fn health(State(state): State<HubState>) -> Json<HealthResponse> {
     Json(HealthResponse {
         hub_version: env!("CARGO_PKG_VERSION").to_string(),
         uptime_seconds: state.start_time.elapsed().as_secs(),
     })
 }
 
-pub async fn challenge(
+#[derive(serde::Deserialize, Default)]
+pub(crate) struct ListRoomsQuery {
+    #[serde(default)]
+    pub include_private: bool,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PublicRoomInfo {
+    pub code: String,
+    pub game_version: String,
+    pub state: unhub_client::protocol::RoomState,
+    pub player_count: u8,
+    /// Defaults to `false` (private). Hook for future public matchmaking rooms.
+    #[serde(default)]
+    pub is_public: bool,
+}
+
+pub(crate) async fn list_rooms(
+    State(state): State<HubState>,
+    Query(query): Query<ListRoomsQuery>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<PublicRoomInfo>>, StatusCode> {
+    if query.include_private {
+        // Gate (a): startup opt-in env var (off by default).
+        if !state.debug_rooms_enabled {
+            return Err(StatusCode::NOT_FOUND);
+        }
+        // Gate (b) + (c): caller must present matching X-Unhub-Debug-Key boot secret.
+        let provided = headers
+            .get("X-Unhub-Debug-Key")
+            .and_then(|v| v.to_str().ok());
+        match (&state.debug_rooms_key, provided) {
+            (Some(expected), Some(got)) if got == expected => {}
+            _ => return Err(StatusCode::FORBIDDEN),
+        }
+    }
+
+    let mut rooms: Vec<PublicRoomInfo> = state
+        .rooms
+        .iter()
+        .filter_map(|entry| {
+            let r = entry.value();
+            let is_public = state
+                .room_is_public
+                .get(&r.code)
+                .map(|v| *v)
+                .unwrap_or(false);
+            if !query.include_private && !is_public {
+                return None;
+            }
+            Some(PublicRoomInfo {
+                code: r.code.clone(),
+                game_version: r.game_version.clone(),
+                state: r.state,
+                player_count: r.player_count,
+                is_public,
+            })
+        })
+        .collect();
+    rooms.sort_by(|a, b| a.code.cmp(&b.code));
+    Ok(Json(rooms))
+}
+
+pub(crate) async fn challenge(
     State(state): State<HubState>,
     axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
     headers: axum::http::HeaderMap,
@@ -300,21 +363,33 @@ pub async fn challenge(
     }))
 }
 
-pub async fn create_room(
+pub(crate) async fn create_room(
     State(state): State<HubState>,
     axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
     headers: axum::http::HeaderMap,
     Json(payload): Json<CreateRoomRequest>,
 ) -> Result<Json<CreateRoomResponse>, (StatusCode, Json<HubError>)> {
     let config = state.config.read().await;
-    if state.player_to_room.contains_key(&payload.player_uuid) {
-        return Err((
-            StatusCode::CONFLICT,
-            Json(HubError {
-                error: "already_in_room".to_string(),
-                message: "You are already in an active room.".to_string(),
-            }),
-        ));
+    if let Some(existing_code) = state
+        .player_to_room
+        .get(&payload.player_uuid)
+        .map(|entry| entry.value().clone())
+    {
+        if state.rooms.contains_key(&existing_code) {
+            return Err((
+                StatusCode::CONFLICT,
+                Json(HubError {
+                    error: "already_in_room".to_string(),
+                    message: "You are already in an active room.".to_string(),
+                }),
+            ));
+        }
+        tracing::warn!(
+            "Auto-healing stale player_to_room entry for {} -> {}",
+            payload.player_uuid,
+            existing_code
+        );
+        state.player_to_room.remove(&payload.player_uuid);
     }
     if config.banned_uuids.contains(&payload.player_uuid) {
         return Err((
@@ -511,15 +586,7 @@ pub async fn create_room(
         })
         .is_err()
     {
-        if let Some((_, ip)) = state.room_to_ip.remove(&room_code)
-            && let Some(mut rooms) = state.rooms_by_ip.get_mut(&ip)
-        {
-            rooms.retain(|c| c != &room_code);
-            if rooms.is_empty() {
-                drop(rooms);
-                state.rooms_by_ip.remove(&ip);
-            }
-        }
+        state.remove_room(&room_code);
         return Err((
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(HubError {
@@ -573,15 +640,7 @@ pub async fn create_room(
     }
 
     // Timeout cleanup
-    if let Some((_, ip)) = state.room_to_ip.remove(&room_code)
-        && let Some(mut rooms) = state.rooms_by_ip.get_mut(&ip)
-    {
-        rooms.retain(|c| c != &room_code);
-        if rooms.is_empty() {
-            drop(rooms);
-            state.rooms_by_ip.remove(&ip);
-        }
-    }
+    state.remove_room(&room_code);
 
     Err((
         StatusCode::GATEWAY_TIMEOUT,
@@ -592,20 +651,33 @@ pub async fn create_room(
     ))
 }
 
-pub async fn join_room(
+pub(crate) async fn join_room(
     State(state): State<HubState>,
     Path(code): Path<String>,
     Json(payload): Json<JoinRoomRequest>,
 ) -> Result<Json<JoinRoomResponse>, (StatusCode, Json<HubError>)> {
     let config = state.config.read().await;
-    if state.player_to_room.contains_key(&payload.player_uuid) {
-        return Err((
-            StatusCode::CONFLICT,
-            Json(HubError {
-                error: "already_in_room".to_string(),
-                message: "You are already in an active room.".to_string(),
-            }),
-        ));
+    if let Some(existing_code) = state
+        .player_to_room
+        .get(&payload.player_uuid)
+        .map(|entry| entry.value().clone())
+        && existing_code != code
+    {
+        if state.rooms.contains_key(&existing_code) {
+            return Err((
+                StatusCode::CONFLICT,
+                Json(HubError {
+                    error: "already_in_room".to_string(),
+                    message: "You are already in an active room.".to_string(),
+                }),
+            ));
+        }
+        tracing::warn!(
+            "Auto-healing stale player_to_room entry for {} -> {}",
+            payload.player_uuid,
+            existing_code
+        );
+        state.player_to_room.remove(&payload.player_uuid);
     }
     if config.banned_uuids.contains(&payload.player_uuid) {
         return Err((
@@ -618,13 +690,21 @@ pub async fn join_room(
     }
     drop(config);
 
-    let room = state.rooms.get(&code).ok_or((
-        StatusCode::NOT_FOUND,
-        Json(HubError {
-            error: "code_not_found".to_string(),
-            message: format!("Room {} not found.", code),
-        }),
-    ))?;
+    let room = match state.rooms.get(&code) {
+        Some(r) => r,
+        None => {
+            state
+                .player_to_room
+                .remove_if(&payload.player_uuid, |_, v| v == &code);
+            return Err((
+                StatusCode::NOT_FOUND,
+                Json(HubError {
+                    error: "code_not_found".to_string(),
+                    message: format!("Room {} not found.", code),
+                }),
+            ));
+        }
+    };
 
     let pm = state.procmans.get(&room.server_id).ok_or((
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -711,4 +791,184 @@ pub async fn join_room(
         ticket,
         cert_hash: room.cert_hash.clone(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::{ProcManSession, tests::test_config};
+    use unhub_client::protocol::{LibraryEntry, RoomMetadata, RoomState, RoomSummary};
+    use uuid::Uuid;
+
+    #[tokio::test]
+    async fn test_list_rooms_privacy_and_three_gate_debug_key() {
+        let mk_room = |code: &str| RoomSummary {
+            code: code.to_string(),
+            port: 12000,
+            game_version: "0.4.1".to_string(),
+            secret: "sec".to_string(),
+            state: RoomState::Lobby,
+            player_count: 1,
+            metadata: RoomMetadata {
+                map: "".into(),
+                difficulty: "".into(),
+            },
+            server_id: Uuid::new_v4(),
+            cert_hash: None,
+        };
+
+        // Disabled state: default returns [], include_private returns 404.
+        let state_off = HubState::with_debug_rooms(test_config(), false, None);
+        state_off.rooms.insert("PRIV1".to_string(), mk_room("PRIV1"));
+        let res_default = list_rooms(
+            State(state_off.clone()),
+            Query(ListRoomsQuery {
+                include_private: false,
+            }),
+            HeaderMap::new(),
+        )
+        .await
+        .expect("default GET /v1/rooms must return 200 []");
+        assert!(res_default.0.is_empty());
+
+        let err_off = list_rooms(
+            State(state_off),
+            Query(ListRoomsQuery {
+                include_private: true,
+            }),
+            HeaderMap::new(),
+        )
+        .await;
+        assert_eq!(err_off.err(), Some(StatusCode::NOT_FOUND));
+
+        // Enabled state: default still hides private rooms; missing/wrong key -> 403; valid key -> 200.
+        let secret = "test-boot-secret-uuid".to_string();
+        let state_on = HubState::with_debug_rooms(test_config(), true, Some(secret.clone()));
+        state_on.rooms.insert("PRIV1".to_string(), mk_room("PRIV1"));
+        state_on.rooms.insert("PUB01".to_string(), mk_room("PUB01"));
+        state_on.room_is_public.insert("PUB01".to_string(), true);
+
+        let default_on = list_rooms(
+            State(state_on.clone()),
+            Query(ListRoomsQuery {
+                include_private: false,
+            }),
+            HeaderMap::new(),
+        )
+        .await
+        .expect("default GET /v1/rooms must succeed");
+        assert_eq!(
+            default_on.0.iter().map(|r| r.code.as_str()).collect::<Vec<_>>(),
+            vec!["PUB01"]
+        );
+
+        let missing_key = list_rooms(
+            State(state_on.clone()),
+            Query(ListRoomsQuery {
+                include_private: true,
+            }),
+            HeaderMap::new(),
+        )
+        .await;
+        assert_eq!(missing_key.err(), Some(StatusCode::FORBIDDEN));
+
+        let mut wrong_hdrs = HeaderMap::new();
+        wrong_hdrs.insert("X-Unhub-Debug-Key", "nope".parse().unwrap());
+        let wrong_key = list_rooms(
+            State(state_on.clone()),
+            Query(ListRoomsQuery {
+                include_private: true,
+            }),
+            wrong_hdrs,
+        )
+        .await;
+        assert_eq!(wrong_key.err(), Some(StatusCode::FORBIDDEN));
+
+        let mut valid_hdrs = HeaderMap::new();
+        valid_hdrs.insert("X-Unhub-Debug-Key", secret.parse().unwrap());
+        let all_rooms = list_rooms(
+            State(state_on),
+            Query(ListRoomsQuery {
+                include_private: true,
+            }),
+            valid_hdrs,
+        )
+        .await
+        .expect("valid debug key must return private + public rooms");
+        assert_eq!(
+            all_rooms.0.iter().map(|r| r.code.as_str()).collect::<Vec<_>>(),
+            vec!["PRIV1", "PUB01"]
+        );
+    }
+
+    #[tokio::test]
+    async fn test_stale_player_to_room_healed_on_join_and_same_room_rejoin() {
+        let state = HubState::new(test_config());
+        let pm_id = Uuid::new_v4();
+        let player_id = Uuid::new_v4();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+
+        state.procmans.insert(
+            pm_id,
+            ProcManSession {
+                tx,
+                library: vec![LibraryEntry {
+                    version: "0.4.1".to_string(),
+                    protocol_hash: "hash1".to_string(),
+                }],
+                public_hostname: "127.0.0.1".to_string(),
+                public_addrs: vec!["127.0.0.1".to_string()],
+                last_heartbeat: std::time::Instant::now(),
+                ticket_hmac_secret: "00112233445566778899aabbccddeeff".to_string(),
+            },
+        );
+        state.rooms.insert(
+            "REAL1".to_string(),
+            RoomSummary {
+                code: "REAL1".to_string(),
+                port: 12000,
+                game_version: "0.4.1".to_string(),
+                secret: "sec-real".to_string(),
+                state: RoomState::Lobby,
+                player_count: 1,
+                metadata: RoomMetadata {
+                    map: "".into(),
+                    difficulty: "".into(),
+                },
+                server_id: pm_id,
+                cert_hash: None,
+            },
+        );
+
+        // 1. Stale player_to_room pointing to a dead room must be auto-healed on join.
+        state
+            .player_to_room
+            .insert(player_id, "DEAD0".to_string());
+        let res = join_room(
+            State(state.clone()),
+            Path("REAL1".to_string()),
+            Json(JoinRoomRequest {
+                player_uuid: player_id,
+                protocol_hash: "hash1".to_string(),
+            }),
+        )
+        .await;
+        assert!(res.is_ok(), "stale player_to_room should auto-heal");
+        assert!(!state.player_to_room.contains_key(&player_id));
+
+        // 2. Same-room rejoin must issue a fresh ticket rather than 409 already_in_room.
+        state
+            .player_to_room
+            .insert(player_id, "REAL1".to_string());
+        let res2 = join_room(
+            State(state.clone()),
+            Path("REAL1".to_string()),
+            Json(JoinRoomRequest {
+                player_uuid: player_id,
+                protocol_hash: "hash1".to_string(),
+            }),
+        )
+        .await;
+        assert!(res2.is_ok(), "same-room rejoin should succeed");
+    }
 }

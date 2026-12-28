@@ -56,6 +56,15 @@ pub(crate) fn ghost_enrage(
             Without<InTruck>,
         ),
     >,
+    q_in_truck: Query<
+        &PlayerVitals,
+        (
+            Without<PlayerSpectating>,
+            Without<PlayerDisconnected>,
+            Without<PlayerInactive>,
+            With<InTruck>,
+        ),
+    >,
     time: Res<Time>,
     mut commands: Commands,
     board_collision: Res<BoardCollisionField>,
@@ -80,6 +89,10 @@ pub(crate) fn ghost_enrage(
     if should_debug_log {
         *last_debug_log = 0.0;
     }
+
+    let any_alive_outside = q_player.iter().any(|(v, _, _)| v.health > 0.0);
+    let any_alive_in_truck = q_in_truck.iter().any(|v| v.health > 0.0);
+    let full_team_in_truck = !any_alive_outside && any_alive_in_truck;
 
     for (_ghost_entity, mut ghost, ghost_position, dynamics) in qg.iter_mut() {
         // 1. Update basic timers
@@ -144,6 +157,9 @@ pub(crate) fn ghost_enrage(
             dt,
             should_debug_log,
         );
+
+        // 7.5. Fast entity calming on full-team Van retreat (never interrupts an active hunt).
+        apply_full_team_van_calming(&mut ghost, full_team_in_truck, dt);
 
         // 8. Check for hunt trigger
         if should_trigger_hunt(&ghost, &rage_result) {
@@ -254,6 +270,29 @@ fn calculate_min_player_distance(
         .min_by(|a: &f32, b: &f32| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
         .unwrap_or(1000.0)
         .clamp(1.0, 1000.0)
+}
+
+/// Hunt-by-hunt escalation factor: starts peaceful at `1.0x` and grows by
+/// `+18%` per completed/triggered hunt, capping at `2.08x` after 6 hunts.
+pub(crate) fn hunt_escalation_factor(hunt_count: u32) -> f32 {
+    1.0 + 0.18 * (hunt_count.min(6) as f32)
+}
+
+/// Apply fast rage decay and gentle `rage_limit_multiplier` relaxation when
+/// every alive, active player has retreated to the Van and no hunt is active.
+pub(crate) fn apply_full_team_van_calming(
+    ghost: &mut GhostSprite,
+    full_team_in_truck: bool,
+    dt: f32,
+) {
+    if !full_team_in_truck || ghost.hunt_target {
+        return;
+    }
+    ghost.rage = (ghost.rage - dt * 15.0).max(0.0);
+    ghost.rage /= 1.15_f32.powf(dt);
+    if ghost.rage_limit_multiplier > 1.0 {
+        ghost.rage_limit_multiplier = (ghost.rage_limit_multiplier / 1.05_f32.powf(dt)).max(1.0);
+    }
 }
 
 /// Apply distance-based effects on ghost behavior
@@ -445,7 +484,7 @@ pub(crate) fn calculate_rage_update(
 
     // Apply rage decay
     ghost.rage /= 1.01_f32.powf(dt / a_f);
-    ghost.rage -= dt * 0.5 / a_f; // Reduced decay to allow faster rage buildup
+    ghost.rage -= dt * 2.0 / a_f;
     if ghost.rage < 0.0 {
         ghost.rage = 0.0;
     }
@@ -459,27 +498,32 @@ pub(crate) fn calculate_rage_update(
         );
     }
 
+    let escalation = hunt_escalation_factor(ghost.hunt_count);
+
     // Apply rage increases
     if player_in_room {
-        let room_rage_increase = dt * difficulty.0.ghost_rage_likelihood() * 5.2 * total_inv_sanity;
+        let room_rage_increase =
+            dt * difficulty.0.ghost_rage_likelihood() * 5.2 * escalation * total_inv_sanity;
         ghost.rage += room_rage_increase;
         if DEBUG_HUNTS && should_debug_log {
             debug!(
-                "[RAGE] room_rage_increase: {:.2} (difficulty={:.2})",
+                "[RAGE] room_rage_increase: {:.2} (difficulty={:.2}, escalation={:.2})",
                 room_rage_increase,
-                difficulty.0.ghost_rage_likelihood()
+                difficulty.0.ghost_rage_likelihood(),
+                escalation
             );
         }
     }
 
     let angry_rage_factor = difficulty.0.ghost_rage_likelihood();
-    let angry_increase = angry * dt / 10.0 / (1.0 + ghost.calm_time_secs) * angry_rage_factor;
+    let angry_increase =
+        angry * dt / 10.0 / (1.0 + ghost.calm_time_secs) * angry_rage_factor * escalation;
     ghost.rage += angry_increase;
 
     if DEBUG_HUNTS && should_debug_log {
         debug!(
-            "[RAGE] angry_increase: {:.2} (angry={:.2}, factor={:.2})",
-            angry_increase, angry, angry_rage_factor
+            "[RAGE] angry_increase: {:.2} (angry={:.2}, factor={:.2}, escalation={:.2})",
+            angry_increase, angry, angry_rage_factor, escalation
         );
     }
 
@@ -498,8 +542,10 @@ pub(crate) fn calculate_rage_update(
     avg_angry.push_len(angry, dt);
 
     // Calculate rage limit
-    let rage_limit =
-        400.0 * ghost.rage_limit_multiplier / (dynamics.rage_tendency_multiplier + 1.01);
+    let rage_limit = 400.0
+        * difficulty.0.ghost_rage_likelihood().sqrt()
+        * ghost.rage_limit_multiplier
+        / (dynamics.rage_tendency_multiplier + 1.01);
     ghost.rage_limit = rage_limit;
 
     // Determine if hunt should be triggered
@@ -541,7 +587,8 @@ pub(crate) fn trigger_hunt_start(
 ) {
     // Start Pre-Warning Phase (anticipatory audio muting)
     ghost.pre_warning_timer = 3.0;
-    ghost.rage_limit_multiplier *= 1.3;
+    ghost.hunt_count = ghost.hunt_count.saturating_add(1);
+    ghost.rage_limit_multiplier *= 1.08;
 
     let prev_rage = ghost.rage;
     ghost.rage /= 1.0 + difficulty.0.ghost_hunt_cooldown();
@@ -586,8 +633,8 @@ pub(crate) fn determine_roar_decision(
         };
     }
 
-    // Check for rage-based roars when not hunting
-    if ghost.rage > rage_result.rage_limit / 2.0 && ghost.hunting < 1.0 && last_roar_time > 10.0 {
+    // Check for rage-based roars when not hunting (sparse vocal budget: 40s cooldown, >70% rage limit)
+    if ghost.rage > rage_result.rage_limit * 0.7 && ghost.hunting < 1.0 && last_roar_time > 40.0 {
         // Apply rage limit multiplier decay here instead of in main function
         // Note: we can't modify ghost here, so we'll handle this in the main function
         return RoarDecision {
@@ -598,8 +645,8 @@ pub(crate) fn determine_roar_decision(
         };
     }
 
-    // Periodic snore
-    if last_roar_time > 30.0 {
+    // Periodic snore (sparse vocal budget: 90s cooldown so the building holds the calm baseline)
+    if last_roar_time > 90.0 {
         return RoarDecision {
             roar_type: RoarType::Snore,
             should_play_now: true,
@@ -633,4 +680,271 @@ pub(crate) fn debug_log_ghost_state(
         ghost.hunt_warning_timer,
         roar_decision.reason
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hunt_escalation_factor_starts_peaceful_and_caps_at_six_hunts() {
+        assert!((hunt_escalation_factor(0) - 1.0).abs() < 1e-6);
+        assert!((hunt_escalation_factor(1) - 1.18).abs() < 1e-6);
+        assert!((hunt_escalation_factor(3) - 1.54).abs() < 1e-6);
+        assert!((hunt_escalation_factor(6) - 2.08).abs() < 1e-6);
+        assert!((hunt_escalation_factor(10) - 2.08).abs() < 1e-6);
+    }
+
+    #[test]
+    fn full_team_van_calming_decays_rage_and_relaxes_limit() {
+        let mut ghost = GhostSprite {
+            rage: 300.0,
+            rage_limit_multiplier: 1.6,
+            hunt_target: false,
+            ..Default::default()
+        };
+        for _ in 0..200 {
+            apply_full_team_van_calming(&mut ghost, true, 0.1);
+        }
+        assert!(
+            ghost.rage < 5.0,
+            "expected rage < 5.0 after 20s full-team retreat, got {}",
+            ghost.rage
+        );
+        assert!(
+            ghost.rage_limit_multiplier < 1.1 && ghost.rage_limit_multiplier >= 1.0,
+            "expected rage_limit_multiplier in [1.0, 1.1), got {}",
+            ghost.rage_limit_multiplier
+        );
+
+        // Floor stays >= 1.0 even after prolonged retreat.
+        for _ in 0..2000 {
+            apply_full_team_van_calming(&mut ghost, true, 0.1);
+        }
+        assert!((ghost.rage_limit_multiplier - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn full_team_van_calming_noops_when_player_outside_or_hunting() {
+        let mut outside = GhostSprite {
+            rage: 250.0,
+            rage_limit_multiplier: 1.4,
+            hunt_target: false,
+            ..Default::default()
+        };
+        apply_full_team_van_calming(&mut outside, false, 1.0);
+        assert_eq!(outside.rage, 250.0);
+        assert_eq!(outside.rage_limit_multiplier, 1.4);
+
+        let mut hunting = GhostSprite {
+            rage: 250.0,
+            rage_limit_multiplier: 1.4,
+            hunt_target: true,
+            ..Default::default()
+        };
+        apply_full_team_van_calming(&mut hunting, true, 1.0);
+        assert_eq!(hunting.rage, 250.0);
+        assert_eq!(hunting.rage_limit_multiplier, 1.4);
+        assert!(hunting.hunt_target);
+    }
+
+    #[test]
+    fn determine_roar_decision_enforces_sparse_vocal_budget() {
+        let rage_result = RageUpdateResult {
+            rage_limit: 100.0,
+            should_trigger_hunt: false,
+        };
+        let no_warning = WarningResult {
+            roar_triggered: false,
+            roar_type: RoarType::None,
+            hunt_started: false,
+        };
+
+        // Rage below 0.7 * rage_limit does not trigger RageBuildup even past 40s.
+        let mild_ghost = GhostSprite {
+            rage: 60.0,
+            hunting: 0.0,
+            ..Default::default()
+        };
+        assert!(matches!(
+            determine_roar_decision(&mild_ghost, &rage_result, &no_warning, 50.0, 0.1).reason,
+            RoarReason::None
+        ));
+
+        // Rage above 0.7 * rage_limit stays silent at 25s cooldown, fires past 40s.
+        let tense_ghost = GhostSprite {
+            rage: 75.0,
+            hunting: 0.0,
+            ..Default::default()
+        };
+        assert!(matches!(
+            determine_roar_decision(&tense_ghost, &rage_result, &no_warning, 25.0, 0.1).reason,
+            RoarReason::None
+        ));
+        let d_rage = determine_roar_decision(&tense_ghost, &rage_result, &no_warning, 41.0, 0.1);
+        assert!(matches!(d_rage.reason, RoarReason::RageBuildup));
+        assert!(matches!(d_rage.roar_type, RoarType::Dim));
+        assert!(d_rage.should_play_now);
+
+        // PeriodicSnore stays silent at 60s, fires past 90s.
+        assert!(matches!(
+            determine_roar_decision(&mild_ghost, &rage_result, &no_warning, 60.0, 0.1).reason,
+            RoarReason::None
+        ));
+        let d_snore = determine_roar_decision(&mild_ghost, &rage_result, &no_warning, 95.0, 0.1);
+        assert!(matches!(d_snore.reason, RoarReason::PeriodicSnore));
+        assert!(matches!(d_snore.roar_type, RoarType::Snore));
+        assert!(d_snore.should_play_now);
+
+        // HuntWarningStart remains immediate and unmistakable.
+        let warning = WarningResult {
+            roar_triggered: true,
+            roar_type: RoarType::Full,
+            hunt_started: false,
+        };
+        let d_warn = determine_roar_decision(&mild_ghost, &rage_result, &warning, 1.0, 0.1);
+        assert!(matches!(d_warn.reason, RoarReason::HuntWarningStart));
+        assert!(matches!(d_warn.roar_type, RoarType::Full));
+        assert!(d_warn.should_play_now);
+    }
+
+    fn run_calculate_rage_step(
+        ghost: &mut GhostSprite,
+        dynamics: &GhostBehaviorDynamics,
+        avg_angry: &mut MeanValue,
+        difficulty: undifficulty_core::difficulty::Difficulty,
+        player_vitals: PlayerVitals,
+        dt: f32,
+    ) -> RageUpdateResult {
+        use bevy::ecs::system::SystemState;
+
+        let mut world = World::new();
+        world.insert_resource(CurrentDifficulty::new(difficulty));
+        let mut topology = RoomTopology::default();
+        let pos = Position::new_i64(5, 5, 0);
+        topology
+            .room_tiles
+            .insert(pos.to_board_position(), "Hallway".to_string());
+        world.insert_resource(topology);
+        world.spawn((player_vitals, pos));
+
+        let mut state: SystemState<(
+            Query<
+                (&PlayerVitals, &Position, Option<&Hiding>),
+                (
+                    Without<PlayerSpectating>,
+                    Without<PlayerDisconnected>,
+                    Without<PlayerInactive>,
+                    Without<InTruck>,
+                ),
+            >,
+            Res<CurrentDifficulty>,
+            Res<RoomTopology>,
+        )> = SystemState::new(&mut world);
+
+        let (q_player, res_diff, res_topo) = state.get(&world);
+        calculate_rage_update(
+            ghost,
+            &pos,
+            &q_player,
+            dynamics,
+            avg_angry,
+            &res_diff,
+            &res_topo,
+            dt,
+            false,
+        )
+    }
+
+    #[test]
+    fn quiet_full_sanity_player_indoors_has_net_negative_rage_rate() {
+        let mut ghost = GhostSprite {
+            rage: 50.0,
+            hunt_count: 0,
+            ..Default::default()
+        };
+        let dynamics = GhostBehaviorDynamics::default();
+        let mut avg_angry = MeanValue::default();
+        let vitals = PlayerVitals {
+            sanity: 100.0,
+            mean_sound: 0.0,
+            health: 100.0,
+            ..Default::default()
+        };
+
+        let result = run_calculate_rage_step(
+            &mut ghost,
+            &dynamics,
+            &mut avg_angry,
+            undifficulty_core::difficulty::Difficulty::StandardChallenge,
+            vitals,
+            0.5,
+        );
+
+        assert!(
+            ghost.rage < 50.0,
+            "expected quiet 100%-sanity player on StandardChallenge to have net-negative rage rate, got rage={}",
+            ghost.rage
+        );
+        assert!(!result.should_trigger_hunt);
+    }
+
+    #[test]
+    fn low_sanity_or_escalated_hunts_produce_net_positive_rage_buildup() {
+        let dynamics = GhostBehaviorDynamics::default();
+
+        // Case 1: Low sanity (40%) at hunt_count = 0 produces net-positive rage buildup.
+        let mut low_sanity_ghost = GhostSprite {
+            rage: 20.0,
+            hunt_count: 0,
+            ..Default::default()
+        };
+        let mut avg_angry_low = MeanValue::default();
+        let low_sanity_vitals = PlayerVitals {
+            sanity: 40.0,
+            mean_sound: 0.0,
+            health: 100.0,
+            ..Default::default()
+        };
+        run_calculate_rage_step(
+            &mut low_sanity_ghost,
+            &dynamics,
+            &mut avg_angry_low,
+            undifficulty_core::difficulty::Difficulty::StandardChallenge,
+            low_sanity_vitals,
+            0.5,
+        );
+        assert!(
+            low_sanity_ghost.rage > 20.0,
+            "expected 40% sanity indoors to build rage, got rage={}",
+            low_sanity_ghost.rage
+        );
+
+        // Case 2: Even at 100% sanity, escalation after several hunts (6 hunts -> 2.08x) builds rage.
+        let mut escalated_ghost = GhostSprite {
+            rage: 0.0,
+            hunt_count: 6,
+            ..Default::default()
+        };
+        let mut avg_angry_esc = MeanValue::default();
+        let full_sanity_vitals = PlayerVitals {
+            sanity: 100.0,
+            mean_sound: 0.0,
+            health: 100.0,
+            ..Default::default()
+        };
+        run_calculate_rage_step(
+            &mut escalated_ghost,
+            &dynamics,
+            &mut avg_angry_esc,
+            undifficulty_core::difficulty::Difficulty::StandardChallenge,
+            full_sanity_vitals,
+            0.5,
+        );
+        assert!(
+            escalated_ghost.rage > 0.0,
+            "expected 6-hunt escalation indoors to build rage even at 100% sanity, got rage={}",
+            escalated_ghost.rage
+        );
+    }
 }

@@ -26,8 +26,11 @@ use uncommon_states_core::UIContextState;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use undifficulty_core::difficulty_settings::DifficultySettings;
 use unmaphub_core::states::MapHubState;
-use unmapload_core::events::loadlevel::LoadLevelEvent;
 use unmenu_core::assets::MenuAssets;
+use unreplicon_core::messages::{
+    RequestSelectDifficulty, RequestSelectMap, RequestStartMission,
+};
+use unreplicon_core::resources::{MissionAutoJoinArmed, SessionOrigin};
 use unmenu_core::colors as foundation_colors;
 use unmenu_core::colors;
 use unmenu_core::components::MenuMouseTracker;
@@ -103,6 +106,15 @@ fn cleanup_ui(
     }
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+struct MissionLaunchWriters<'w> {
+    select_difficulty: MessageWriter<'w, RequestSelectDifficulty>,
+    select_map: MessageWriter<'w, RequestSelectMap>,
+    start_mission: MessageWriter<'w, RequestStartMission>,
+    session_origin: ResMut<'w, SessionOrigin>,
+    auto_join_armed: ResMut<'w, MissionAutoJoinArmed>,
+}
+
 // System to handle mission selection clicks or keyboard confirmation (Enter/Escape)
 fn handle_selection_input(
     mut ev_menu_clicks: MessageReader<MenuItemClicked>,
@@ -113,7 +125,8 @@ fn handle_selection_input(
     ui_mapping: Res<UIMissionMapping>,
     mission_select_mode: Res<CurrentMissionSelectMode>,
     mut difficulty_resource: ResMut<CurrentDifficulty>,
-    mut ev_load_level: MessageWriter<LoadLevelEvent>,
+    mut launch: MissionLaunchWriters,
+    time: Res<Time<Real>>,
     mut next_app_state: ResMut<NextState<UIContextState>>,
     mut next_map_hub_state: ResMut<NextState<MapHubState>>,
     mut player_profile: ResMut<Persistent<unprofile_core::profile::PlayerProfileData>>,
@@ -156,21 +169,24 @@ fn handle_selection_input(
                 let map = &maps_resource.maps[original_map_idx];
                 let mission_data = &map.mission_data;
 
-                match mission_select_mode.0 {
+                let origin = match mission_select_mode.0 {
                     MissionSelectMode::Campaign => {
                         difficulty_resource.0 = mission_data.difficulty;
                         info!(
                             "Setting difficulty for mission: {:?} (Mode: Campaign)",
                             mission_data.difficulty
                         );
+                        SessionOrigin::Campaign
                     }
                     MissionSelectMode::Custom => {
                         info!(
                             "Using pre-selected difficulty for mission: {:?} (Mode: Custom)",
                             difficulty_resource.0.difficulty_name()
                         );
+                        SessionOrigin::CustomMission
                     }
-                }
+                };
+                *launch.session_origin = origin;
 
                 if let Err(error_msg) = player_profile
                     .progression
@@ -188,10 +204,15 @@ fn handle_selection_input(
                     panic!("Profile persistence failed!");
                 }
 
-                ev_load_level.write(LoadLevelEvent {
+                let map_seed = time.elapsed().as_nanos() as u64 ^ 0x9e37_79b9_7f4a_7c15;
+                launch.select_difficulty.write(RequestSelectDifficulty {
+                    difficulty_id: difficulty_resource.0.to_string(),
+                });
+                launch.select_map.write(RequestSelectMap {
                     map_filepath: mission_data.map_filepath.clone(),
                 });
-                // SP-5: exit to InGame is handled by SimulationState observer in unreplicon-plugin.
+                launch.start_mission.write(RequestStartMission { map_seed });
+                launch.auto_join_armed.0 = true;
                 next_app_state.set(UIContextState::MissionLoading);
                 return;
             }
@@ -231,20 +252,34 @@ fn format_mission_details(
             "Challenge",
         ),
     };
-    let text = format!(
-        "Mission: <{}>\nLocation: {}\n{}\n\n{}\n\n{}: <{}> ({}x score)\nRequired Deposit: ${}\nReward: ${} (${:.0} - ${:.0})",
-        m.display_name,
-        m.location_name,
-        m.location_address,
-        m.flavor_text,
-        prefix,
-        dname,
-        dmult,
-        m.required_deposit,
+    let mut lines = vec![format!("Mission: <{}>", m.display_name)];
+    if !m.location_name.is_empty() {
+        lines.push(format!("Location: {}", m.location_name));
+    }
+    if !m.location_address.is_empty() {
+        if m.location_name.is_empty() {
+            lines.push(format!("Location: {}", m.location_address));
+        } else {
+            lines.push(m.location_address.clone());
+        }
+    }
+    if let Some(area) = m.usable_area_m2 {
+        lines.push(format!("Playable Area: {} m²", area));
+    }
+    if !m.flavor_text.is_empty() {
+        lines.push(String::new());
+        lines.push(m.flavor_text.clone());
+    }
+    lines.push(String::new());
+    lines.push(format!("{}: <{}> ({}x score)", prefix, dname, dmult));
+    lines.push(format!("Required Deposit: ${}", m.required_deposit));
+    lines.push(format!(
+        "Reward: ${} (${:.0} - ${:.0})",
         m.mission_reward_base,
         m.mission_reward_base as f64 * 0.5,
         m.mission_reward_base as f64 * 5.0
-    );
+    ));
+    let text = lines.join("\n");
     let img = if m.preview_image_path.is_empty() {
         "img/placeholder_mission.png"
     } else {
@@ -289,16 +324,7 @@ fn sort_maps(
     a: &(usize, &untmxmap_core::types::root::map::Map),
     b: &(usize, &untmxmap_core::types::root::map::Map),
 ) -> std::cmp::Ordering {
-    a.1.mission_data
-        .order
-        .as_str()
-        .cmp(b.1.mission_data.order.as_str())
-        .then_with(|| {
-            a.1.mission_data
-                .display_name
-                .cmp(&b.1.mission_data.display_name)
-        })
-        .then_with(|| a.1.path.cmp(&b.1.path))
+    a.1.mission_data.cmp_display_order(&b.1.mission_data)
 }
 
 fn get_most_advanced_affordable_mission_idx(
@@ -475,13 +501,17 @@ pub(crate) fn setup_ui(
                         if !available_maps.is_empty() && !locked_maps.is_empty() {
                             list.spawn(Node { min_height: Val::Px(16.0), ..default() }).insert(Pickable::default());
                         }
-                        if let Some((_, map)) = locked_maps.first() {
+                        if let Some(min_level) = locked_maps
+                            .iter()
+                            .map(|(_, map)| map.mission_data.min_player_level)
+                            .min()
+                        {
                             list.spawn(Node { width: Val::Percent(100.0), padding: UiRect::axes(Val::Px(8.0 * FONT_SCALE), Val::Px(6.0 * FONT_SCALE)), ..default() })
                                 .insert(Pickable::default())
                                 .with_children(|li| {
                                     li.spawn(Node { width: Val::Percent(100.0), flex_direction: FlexDirection::Row, justify_content: JustifyContent::SpaceBetween, ..default() })
                                         .with_children(|row| {
-                                            row.spawn((Text::new(format!("Unlock Level {} for more", map.mission_data.min_player_level)), TextFont { font: menu_assets.font_titillium_regular.clone(), font_size: 24.0 * FONT_SCALE, ..default() }, TextColor(Color::srgba(0.5, 0.5, 0.5, 0.5)), unmenu_core::components::PrincipalMenuText));
+                                            row.spawn((Text::new(format!("Unlock Level {} for more", min_level)), TextFont { font: menu_assets.font_titillium_regular.clone(), font_size: 24.0 * FONT_SCALE, ..default() }, TextColor(Color::srgba(0.5, 0.5, 0.5, 0.5)), unmenu_core::components::PrincipalMenuText));
                                             row.spawn((Text::new("🔒"), TextFont { font: menu_assets.font_titillium_regular.clone(), font_size: 24.0 * FONT_SCALE, ..default() }, TextColor(Color::srgba(0.5, 0.5, 0.5, 0.5))));
                                         });
                                 });

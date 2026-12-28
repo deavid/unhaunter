@@ -71,7 +71,7 @@ see each other, movement syncs, missions complete successfully.
 
 ### Phase 2: In-Game Session Setup (Lobby)
 
-**Refined design (2025-06 conversation):**
+**Refined design (early 2026 conversation):**
 
 Connection still happens via CLI flags (`--host`, `--join <ip>`). No IP input UI needed for now. A separate future track
 (unhaunter.com) will provide UI-based player discovery, but reuses the same lobby once connected.
@@ -153,12 +153,10 @@ When WASM becomes real. Abstract behind a trait:
 - **Shared presence before commitment.** See each other, goof around, feel like a group.
 - **Implicit readiness.** Walk to the van → mission starts. No "ready up" button.
 - **Configuration as interaction.** Whiteboard, equipment shelf — diegetic UI.
-- **Free onboarding.** Players learn movement and interaction before encountering a ghost.
 
 For Unhaunter this maps naturally: the game already has tile-based environments, character movement, object interaction.
-A lobby room is just another map, reusing the entire engine.
-
-**Key insight: the lobby IS the tutorial.**
+A lobby room is just another map, reusing the entire engine. *(Note: this is a social staging space for friends, not a
+cold-start movement tutorial — players entering multiplayer should already know the basics.)*
 
 ### The "Always Connected" / Persistent Home Idea
 
@@ -181,7 +179,7 @@ Social extensions imagined:
 #### The Local-First Middle Ground
 
 - Launch game → you're in your house (offline, local save, like a fancy main menu)
-- Walk to in-game computer/crystal ball → shows friends online, open rooms (diegetic server browser)
+- Walk to in-game computer / mission terminal → shows friends online, open rooms (diegetic server browser)
 - Walk to front door → "Host a game" (friends can now visit)
 - Friend visits → both walk to mission board → pick a job → step into the van
 - After mission → back in host's house → debrief → friend leaves → goes to own house
@@ -267,13 +265,14 @@ Not reflexes. Not memorizing patterns. Not executing mechanics. _Attention._ Not
 Hearing static texture changes on the spirit box. Seeing the EMF reader twitch directionally. The game rewards the
 player who listens to the house.
 
-The motto: **No arcade stuff, no random stuff, no scripted stuff. Simulate and let players discover.**
+The core lean: **Simulate honest physics and let players discover, avoiding shallow scripted theater.** *(While still
+allowing clear human-facing feedback and receipts where needed.)*
 
 ### Specific Inspirations & Aesthetics
 
-- **"El Orfanato" (The Orphanage):** The film's depiction of a technical haunting is a core reference. The goal is to
-  shift from powerless fear to domination through surveillance — deploying massive amounts of gear, remote monitoring,
-  and watching sensors trigger in real-time.
+- **"El Orfanato" (The Orphanage):** The film's technical contact/outpost van scene is a core visual reference — grounded
+  investigators deploying real gear, cables, monitors, and watching sensors trigger in real-time (not antagonistic
+  conquest).
 - **Liminality over Grime:** A specific rejection of the "grunge/clutter" aesthetic common in horror games. Maps should
   feel "softer," flatter, and more liminal (like early Phasmophobia) rather than over-detailed or abandoned sets. The
   horror comes from the subtle corruption of a normal, clean space.
@@ -283,9 +282,9 @@ The motto: **No arcade stuff, no random stuff, no scripted stuff. Simulate and l
 Initially framed as "shared interpretation of ambiguous evidence" — players discussing readings, disagreeing, convincing
 each other. But the creator's vision is more specific:
 
-**Team building. Becoming the SWAT team of ghosts.**
+**Team building. Becoming a coordinated paranormal investigation crew.**
 
-The arc: from powerless chaos (nobody knows what to do, everyone in the same room) to dominating the haunting through
+The arc: from disorganized chaos (nobody knows what to do, everyone in the same room) to calm competence through
 knowledge, good practices, and team coordination.
 
 The game doesn't teach procedures — it gives systems deep enough that procedures _emerge._ Players build their own
@@ -310,8 +309,9 @@ Natural 2-role split at minimum player count:
 
 Scaling happens naturally (1-2 van, 3-4 field at 5 players; managing multiple screens at 9).
 
-**The van operator role is perfect for new player onboarding.** Safe, learning, seeing what readings look like,
-contributing (calling out data) without needing to know procedures yet.
+In co-op with friends, the van operator role can also be a comfortable low-stress spot for a newer friend to learn what
+readings look like and call out data before heading inside — though roles remain emergent and solo cold-start onboarding
+is solved separately.
 
 ---
 
@@ -528,19 +528,19 @@ chain without central authority.
 ## Summary of Key Insights
 
 1. **The game's multiplayer identity is team building through attention** — becoming competent together, developing
-   shared procedures, the SWAT fantasy.
+   shared procedures as a coordinated crew.
 
-2. **Voice chat is the game.** Not a nice-to-have. The core multiplayer mechanic is real-time conversation about
-   ambiguous evidence and coordinated response.
+2. **Voice chat is a major co-op pillar.** Real-time conversation about ambiguous evidence and coordinated response
+   elevates multiplayer hugely (while solo play remains a first-class mode).
 
 3. **The social problem at small player counts is async, not sync.** Bulletin boards and scheduled sessions matter more
    than lobbies and server browsers.
 
-4. **The lobby should be a physical space** — another map, reusing the engine, serving as both social space and
-   tutorial.
+4. **The lobby could be a physical social space** — another map, reusing the engine for friends to meet and stage
+   missions (not a replacement for cold-start onboarding).
 
-5. **The van is the onboarding path** — new players learn by operating from safety, graduate to the field as they
-   understand systems.
+5. **The van is an active operations post** — players can cycle between field work and van monitoring organically as
+   roles emerge.
 
 6. **Agencies are fluid contact groups with history**, not rigid guilds.
 

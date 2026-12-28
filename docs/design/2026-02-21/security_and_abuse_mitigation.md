@@ -39,7 +39,11 @@ This fulfills the GDPR "Gold Standard" of explicit consent. If they later wipe t
 deleted, instantly fulfilling their "Right to Erasure"—and forcing them to start their reputation grind over from
 scratch.
 
-## 3. The Reputation Economy & The Mixer (Pest Control)
+## 3. The Reputation Economy & The Mixer `[Speculative / Far-Future — Heavy Solo-Dev Scope]`
+
+> **Note:** Persistent reputation, vouch chains, and shadowban flags require persistent state on the Hub, which is in
+> open tension with `hub_architecture_v2.md`'s strictly RAM-only Hub. The concepts below are speculative far-future
+> anti-abuse ideas — not near-term priorities for a solo FOSS developer.
 
 The core of our anti-troll philosophy is simple: **You must prove you are a good actor before you are given the power to
 annoy people.**
@@ -57,7 +61,7 @@ server-controlled, fast-paced matchmaking queue where players do not choose the 
   alt accounts. The server controls the Mixer. The troll is forced to play with strangers. If they grief, the strangers
   vote-kick them, and they earn zero Reputation. It makes farming mathematically exhausting.
 
-### Defeating the "Gatekeeper Troll" (The Hell Lobby)
+### Defeating the "Gatekeeper Troll" (The Hell Lobby) `[Speculative / Heavy Scope]`
 
 What happens if a dedicated troll decides to camp the Mixer, intentionally sabotaging missions to ensure genuine newbies
 never earn enough Reputation to escape?
@@ -68,14 +72,14 @@ server tick rate drops to 5Hz, physics are crippled, and the lobby is populated 
 think they are ruining the game for newbies, but the server has actually quarantined them in a zero-resource digital
 sandbox. We waste hours of their time for pennies of CPU cost before they realize they need to start over.
 
-### The Vouching System
+### The Vouching System `[Speculative]`
 
-To prevent the Mixer from feeling like a grind for genuine friends who just bought the game, we allow the "Web of
-Trust." A veteran player (Rep 10) can "Vouch" for a newbie (Rep 0), instantly granting them Rep 1 so they can skip the
-Mixer.
+To prevent the Mixer from feeling like a grind for genuine friends joining for the first time, we could allow a "Web of
+Trust." A veteran player (Rep 10) could "Vouch" for a newbie (Rep 0), granting them Rep 1 so they can skip the Mixer.
 
-- _The Trap:_ The vouch is a cryptographic chain. If the newbie trolls and gets banned, the veteran's Public Key is
-  blacklisted too. Trolls cannot trick veterans into vouching for burner accounts.
+- _Open question on penalties:_ Linking the vouch as a cryptographic chain (where severe abuse by a vouched account
+  penalizes the voucher's reputation) discourages burner farming, though permanently blacklisting a veteran's key over
+  a single bad vote-kick would be too harsh.
 
 ## 4. Defeating the REST Loop (The Network Defense)
 
@@ -119,13 +123,15 @@ dynamically shifting the cost of hosting based on server load.
   three newbies (0 Rep) during a DDoS, the lobby's total sum passes the check. The established community naturally
   shields and carries new players through the firewall during an attack.
 
-## 7. Moderation: The "Doom Demo" Architecture
+## 7. Moderation: The "Doom Demo" Architecture `[Speculative / Far-Future — Heavy Scope]`
 
-Voice chat (SFU routing) is essential for Unhaunter, but moderating it presents a massive GDPR and storage liability.
-Recording all voice chat on the server is surveillance, and it is legally indefensible.
+> **Note:** Requires in-game voice chat, encrypted replay upload/storage, and active moderators — far beyond current
+> solo-dev scope.
 
-**The Solution: The 60-Second Client Buffer.** The game client maintains a rolling 60-second buffer of both
-incoming/outgoing audio _and_ 3D/2D spatial telemetry inputs entirely in local RAM.
+Voice chat (SFU routing) presents a GDPR and storage liability if recorded continuously on the server.
+
+**The Concept: The 60-Second Client Buffer.** The game client could maintain a rolling 60-second buffer of both
+incoming/outgoing audio _and_ 2D spatial telemetry inputs entirely in local RAM.
 
 If everyone is playing nicely, the buffer constantly overwrites itself. It never touches a hard drive. If a player
 actively griefs or screams a slur, the victim clicks "Report Player." _Only then_ does the client package that highly

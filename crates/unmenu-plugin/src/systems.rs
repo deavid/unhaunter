@@ -65,7 +65,7 @@ fn menu_interaction_system(
 
 /// Handles keyboard navigation for menu items, including up/down arrows,
 /// enter for selection, and escape key events.
-fn menu_keyboard_system(
+pub(crate) fn menu_keyboard_system(
     keyboard_input: Res<ButtonInput<KeyCode>>,
     mut menu_query: Query<&mut MenuRoot>,
     menu_items: Query<&MenuItemInteractive>,

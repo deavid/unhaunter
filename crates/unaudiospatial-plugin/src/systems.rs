@@ -9,8 +9,10 @@ use unaudiospatial_core::components::{
     AudioCategory, FlatAudio, SpatialAudioDelayedDespawn, SpatialAudioInstance,
 };
 use unaudiospatial_core::events::{LocalSoundEvent, SoundEvent};
-use unaudiospatial_core::listener::SpatialListener;
+use unaudiospatial_core::listener::{AcousticZone, SpatialListener};
 use unmetrics_core::metrics::SendMetric;
+use unreplicon_core::messages::ReplicatedSoundEvent;
+use unreplicon_core::ownership::Owner;
 use unsettings_core::audio::{AudioSettings, SoundOutput};
 use unspatial_core::direction::Direction;
 use unspatial_core::position::Position;
@@ -100,6 +102,7 @@ pub(crate) fn compute_spatial_params(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn play_sound_event(
     sound_event: &SoundEvent,
     player_position: &Position,
@@ -110,6 +113,7 @@ fn play_sound_event(
     q_instances: &Query<(Entity, &SpatialAudioInstance), Without<SpatialAudioDelayedDespawn>>,
     cur_frame: u32,
     now: f32,
+    muffle_cutoff_cap_hz: Option<f32>,
 ) {
     // Deduplication & Spam Detection
     let mut is_spam = false;
@@ -163,7 +167,10 @@ fn play_sound_event(
 
     let direction = params.direction;
     let offset = params.offset;
-    let muffle_hz = params.muffle_cutoff_hz;
+    let muffle_hz = match muffle_cutoff_cap_hz {
+        Some(cap) => params.muffle_cutoff_hz.min(cap),
+        None => params.muffle_cutoff_hz,
+    };
     let panning_threshold = params.panning_threshold;
 
     trace!("ITD direction: {direction:?}");
@@ -176,6 +183,7 @@ fn play_sound_event(
             spawn_time: now,
             spawn_frame: cur_frame,
             position: sound_event.position,
+            muffle_cutoff_cap_hz,
         },
         SamplePlayer::new(asset_server.load(sound_event.sound_file.clone())),
         sample_effects![
@@ -212,6 +220,7 @@ fn play_sound_event(
                 spawn_time: now,
                 spawn_frame: cur_frame,
                 position: sound_event.position,
+                muffle_cutoff_cap_hz,
             },
             SamplePlayer::new(asset_server.load(reverb_file)),
             sample_effects![
@@ -286,15 +295,31 @@ pub fn local_spatial_audio_playback(
             &q_instances,
             cur_frame,
             now,
+            None,
         );
     }
     measure.end_ms();
+}
+
+/// Resolves listener pose and optional CCTV mic attenuation `(gain, muffle_cap_hz)`
+/// when `ActiveViewpoint` is watching a remote camera feed.
+pub fn resolve_audio_listener<'a>(
+    local_pos: &'a Position,
+    local_dir: &'a Direction,
+    active_vp: Option<&'a unspatial_core::viewpoint::ActiveViewpoint>,
+) -> (&'a Position, &'a Direction, f32, Option<f32>) {
+    if let Some(vp) = active_vp.filter(|v| v.is_remote_feed()) {
+        (&vp.position, &vp.direction, 0.65, Some(1800.0))
+    } else {
+        (local_pos, local_dir, 1.0, None)
+    }
 }
 
 pub fn spatial_audio_playback(
     mut sound_events: MessageReader<SoundEvent>,
     asset_server: Res<AssetServer>,
     qp: Query<(&Position, &Direction), With<SpatialListener>>,
+    active_vp: Option<Res<unspatial_core::viewpoint::ActiveViewpoint>>,
     mut commands: Commands,
     audio_settings: Res<Persistent<AudioSettings>>,
     time: Res<Time>,
@@ -313,24 +338,134 @@ pub fn spatial_audio_playback(
         measure.end_ms();
         return;
     };
+    let (listener_pos, listener_dir, cctv_gain, cctv_cap_hz) =
+        resolve_audio_listener(player_position, player_dir, active_vp.as_deref());
 
     for sound_event in sound_events.read() {
-        if !player_position.is_finite() && can_log {
-            error!("Player position is not finite: {player_position:?}");
+        if !listener_pos.is_finite() && can_log {
+            error!("Listener position is not finite: {listener_pos:?}");
             *last_error_log = now;
             can_log = false;
         }
 
+        let is_positional = sound_event.position.is_some();
+        let mut adjusted = sound_event.clone();
+        let muffle_cap = if is_positional {
+            adjusted.volume *= cctv_gain;
+            cctv_cap_hz
+        } else {
+            None
+        };
+        let (eff_pos, eff_dir) = if is_positional {
+            (listener_pos, listener_dir)
+        } else {
+            (player_position, player_dir)
+        };
+
         play_sound_event(
-            sound_event,
-            player_position,
-            player_dir,
+            &adjusted,
+            eff_pos,
+            eff_dir,
             &audio_settings,
             &asset_server,
             &mut commands,
             &q_instances,
             cur_frame,
             now,
+            muffle_cap,
+        );
+    }
+    measure.end_ms();
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn replicated_spatial_audio_playback(
+    mut sound_events: MessageReader<ReplicatedSoundEvent>,
+    asset_server: Res<AssetServer>,
+    qp: Query<(&Position, &Direction, Option<&Owner>, Option<&AcousticZone>), With<SpatialListener>>,
+    active_vp: Option<Res<unspatial_core::viewpoint::ActiveViewpoint>>,
+    mut commands: Commands,
+    audio_settings: Res<Persistent<AudioSettings>>,
+    time: Res<Time>,
+    mut last_error_log: Local<f32>,
+    q_instances: Query<(Entity, &SpatialAudioInstance), Without<SpatialAudioDelayedDespawn>>,
+) {
+    let measure = metrics::SOUND_PLAYBACK.time_measure();
+    let now = time.elapsed_secs();
+    let cur_frame = (now * 60.0) as u32;
+    let mut can_log = now - *last_error_log > 1.0;
+    let Ok((player_position, player_dir, local_owner, listener_zone)) = qp.single() else {
+        if can_log {
+            warn!("player not found!");
+            *last_error_log = now;
+        }
+        measure.end_ms();
+        return;
+    };
+    let (listener_pos, listener_dir, cctv_gain, cctv_cap_hz) =
+        resolve_audio_listener(player_position, player_dir, active_vp.as_deref());
+
+    let local_owner_id = local_owner.map(|o| o.0);
+
+    for ev in sound_events.read() {
+        if !listener_pos.is_finite() && can_log {
+            error!("Listener position is not finite: {listener_pos:?}");
+            *last_error_log = now;
+            can_log = false;
+        }
+
+        let is_triggerer = local_owner_id.is_some_and(|id| id == ev.triggerer);
+        let mut volume = ev.volume;
+        let mut muffle_cap_hz: Option<f32> = None;
+
+        if !is_triggerer {
+            volume *= 0.4;
+            muffle_cap_hz = Some(muffle_cap_hz.map_or(1200.0, |c| c.min(1200.0)));
+        }
+        if ev
+            .zone
+            .is_some_and(|z| listener_zone.map(|lz| lz.0) != Some(z))
+        {
+            volume *= 0.2;
+            muffle_cap_hz = Some(muffle_cap_hz.map_or(400.0, |c| c.min(400.0)));
+        }
+        if ev.position.is_some() {
+            volume *= cctv_gain;
+            if let Some(cap) = cctv_cap_hz {
+                muffle_cap_hz = Some(muffle_cap_hz.map_or(cap, |c| c.min(cap)));
+            }
+        }
+
+        let sound_event = SoundEvent {
+            sound_file: ev.sound_file.clone(),
+            volume,
+            position: ev.position.map(|[x, y, z]| Position {
+                x,
+                y,
+                z,
+                visual_priority: 0.0,
+            }),
+        };
+
+        play_sound_event(
+            &sound_event,
+            if ev.position.is_some() {
+                listener_pos
+            } else {
+                player_position
+            },
+            if ev.position.is_some() {
+                listener_dir
+            } else {
+                player_dir
+            },
+            &audio_settings,
+            &asset_server,
+            &mut commands,
+            &q_instances,
+            cur_frame,
+            now,
+            muffle_cap_hz,
         );
     }
     measure.end_ms();
@@ -381,9 +516,12 @@ pub(crate) fn attach_flat_audio(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     audio_settings: Res<Persistent<AudioSettings>>,
-    q_flat: Query<(Entity, &FlatAudio), Added<FlatAudio>>,
+    q_flat: Query<
+        (Entity, &FlatAudio, Option<&unaudiospatial_core::components::AudioPlaybackSpeed>),
+        Added<FlatAudio>,
+    >,
 ) {
-    for (entity, flat) in q_flat.iter() {
+    for (entity, flat, speed_opt) in q_flat.iter() {
         let base_vol = audio_settings.volume_master.as_f32() * flat.volume_multiplier;
         let final_vol = match flat.category {
             AudioCategory::Effects => base_vol * audio_settings.volume_effects.as_f32(),
@@ -391,19 +529,25 @@ pub(crate) fn attach_flat_audio(
             AudioCategory::Master => base_vol,
         };
 
-        commands.entity(entity).insert((
-            SamplePlayer::new(asset_server.load(&flat.sound_file)),
+        let player = SamplePlayer::new(asset_server.load(&flat.sound_file));
+        let mut ec = commands.entity(entity);
+        ec.try_insert((
+            player,
             sample_effects![VolumeNode {
                 volume: Volume::Linear(final_vol),
                 ..default()
             }],
             DefaultPool,
         ));
+        if let Some(speed) = speed_opt {
+            ec.try_insert(PlaybackSettings::default().with_speed(speed.0));
+        }
     }
 }
 
 pub fn update_spatial_audio(
     qp: Query<(&Position, &Direction), With<SpatialListener>>,
+    active_vp: Option<Res<unspatial_core::viewpoint::ActiveViewpoint>>,
     audio_settings: Res<Persistent<AudioSettings>>,
     q_audio: Query<(&SpatialAudioInstance, &SampleEffects)>,
     mut q_basic: Query<&mut SpatialBasicNode>,
@@ -412,16 +556,34 @@ pub fn update_spatial_audio(
     let Ok((player_position, player_dir)) = qp.single() else {
         return;
     };
+    let (listener_pos, listener_dir, _cctv_gain, cctv_cap_hz) =
+        resolve_audio_listener(player_position, player_dir, active_vp.as_deref());
 
     let is_mono = audio_settings.sound_output == SoundOutput::Mono;
 
     for (instance, effects) in q_audio.iter() {
-        let params =
-            compute_spatial_params(player_position, player_dir, instance.position, is_mono);
+        let (eff_pos, eff_dir, eff_cap) = if instance.position.is_some() {
+            (
+                listener_pos,
+                listener_dir,
+                match (instance.muffle_cutoff_cap_hz, cctv_cap_hz) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (Some(a), None) => Some(a),
+                    (None, Some(b)) => Some(b),
+                    (None, None) => None,
+                },
+            )
+        } else {
+            (player_position, player_dir, instance.muffle_cutoff_cap_hz)
+        };
+        let params = compute_spatial_params(eff_pos, eff_dir, instance.position, is_mono);
 
         if let Ok(mut basic_node) = q_basic.get_effect_mut(effects) {
             basic_node.offset = params.offset;
-            basic_node.muffle_cutoff_hz = params.muffle_cutoff_hz;
+            basic_node.muffle_cutoff_hz = match eff_cap {
+                Some(cap) => params.muffle_cutoff_hz.min(cap),
+                None => params.muffle_cutoff_hz,
+            };
             basic_node.panning_threshold = params.panning_threshold;
             basic_node.smooth_seconds = 0.02; // 20ms during updates
         }
@@ -429,5 +591,121 @@ pub fn update_spatial_audio(
         if let Ok(mut itd_node) = q_itd.get_effect_mut(effects) {
             itd_node.direction = params.direction;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pos(x: f32, y: f32, z: f32) -> Position {
+        Position {
+            x,
+            y,
+            z,
+            visual_priority: 0.0,
+        }
+    }
+
+    fn vec3_len(v: bevy_seedling::firewheel::vector::Vec3) -> f32 {
+        (v.x * v.x + v.y * v.y + v.z * v.z).sqrt()
+    }
+
+    #[test]
+    fn spatial_params_reflect_distance_unlike_none() {
+        let listener_pos = pos(10.0, 10.0, 0.0);
+        let listener_dir = Direction {
+            dx: 0.0,
+            dy: 1.0,
+            dz: 0.0,
+        };
+
+        let none_params = compute_spatial_params(&listener_pos, &listener_dir, None, false);
+        let near_params = compute_spatial_params(
+            &listener_pos,
+            &listener_dir,
+            Some(pos(10.0, 11.0, 0.0)),
+            false,
+        );
+        let far_params = compute_spatial_params(
+            &listener_pos,
+            &listener_dir,
+            Some(pos(10.0, 20.0, 0.0)),
+            false,
+        );
+
+        assert_eq!(vec3_len(none_params.offset), 0.0);
+        assert!(vec3_len(near_params.offset) < 2.0);
+        assert!(vec3_len(far_params.offset) > 9.0);
+        assert!(far_params.muffle_cutoff_hz < near_params.muffle_cutoff_hz);
+    }
+
+    #[test]
+    fn update_spatial_audio_preserves_muffle_cap() {
+        let tmp_path = std::env::temp_dir().join(format!(
+            "unaudiospatial_test_audio_{}.ron",
+            std::process::id()
+        ));
+        let persistent_audio = Persistent::<AudioSettings>::builder()
+            .name("test_audio")
+            .format(bevy_persistent::StorageFormat::RonPrettyWithStructNames)
+            .path(&tmp_path)
+            .default(AudioSettings::default())
+            .build()
+            .expect("build persistent audio settings");
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.insert_resource(persistent_audio);
+        app.add_systems(Update, update_spatial_audio);
+
+        app.world_mut().spawn((
+            SpatialListener,
+            pos(0.0, 0.0, 0.0),
+            Direction {
+                dx: 0.0,
+                dy: 1.0,
+                dz: 0.0,
+            },
+        ));
+
+        let instance_entity = app
+            .world_mut()
+            .spawn((
+                SpatialAudioInstance {
+                    sound_file: "sounds/effects-dingdingding.ogg".to_string(),
+                    is_reverb: false,
+                    initial_volume: 0.08,
+                    spawn_time: 0.0,
+                    spawn_frame: 0,
+                    position: Some(pos(0.0, 1.0, 0.0)),
+                    muffle_cutoff_cap_hz: Some(400.0),
+                },
+                sample_effects![
+                    SpatialBasicNode {
+                        muffle_cutoff_hz: 400.0,
+                        ..default()
+                    },
+                    ItdNode::default(),
+                ],
+            ))
+            .id();
+
+        app.update();
+
+        let effects = app
+            .world()
+            .get::<SampleEffects>(instance_entity)
+            .expect("SampleEffects present");
+        let basic = effects
+            .iter()
+            .find_map(|e| app.world().get::<SpatialBasicNode>(e))
+            .expect("SpatialBasicNode effect present");
+        assert!(
+            basic.muffle_cutoff_hz <= 400.0,
+            "expected update_spatial_audio to preserve 400 Hz muffle cap, got {}",
+            basic.muffle_cutoff_hz
+        );
+        let _ = std::fs::remove_file(tmp_path);
     }
 }

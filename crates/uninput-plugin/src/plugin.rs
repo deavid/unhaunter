@@ -21,6 +21,7 @@ impl Plugin for UnhaunterInputPlugin {
                 systems::mouse_interaction::mouse_scroll_gear_system,
             )
                 .in_set(uninput_core::PlayerInputSet)
+                .in_set(uninput_core::PlayerInputCollectSet)
                 .run_if(in_state(UIContextState::InGame)),
         );
 

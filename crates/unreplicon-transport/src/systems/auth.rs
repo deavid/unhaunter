@@ -105,9 +105,9 @@ fn validate_new_connection_observer(
         return;
     }
 
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
+    let now = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .unwrap_or_default()
         .as_secs();
     if ticket.exp < now {
         server.disconnect(client_id);
@@ -246,9 +246,9 @@ fn process_bouncer_handshake(
         return;
     }
 
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
+    let now = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .unwrap_or_default()
         .as_secs();
     if ticket.exp < now {
         error!("Rejecting client {:?}: Ticket expired", client_entity);
