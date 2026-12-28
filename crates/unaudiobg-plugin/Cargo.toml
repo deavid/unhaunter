@@ -18,6 +18,7 @@ unvitals-core = { workspace = true }
 unboard-core = { workspace = true }
 unspatial-core = { workspace = true }
 uncommon-states-core = { workspace = true }
+unmission-core = { workspace = true }
 
 bevy = { workspace = true }
 bevy_seedling = { workspace = true }

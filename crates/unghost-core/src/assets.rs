@@ -9,6 +9,8 @@ pub struct GhostAssets {
     pub breach: Handle<Image>,
     #[asset(path = "img/focus_ring_vignette.png")]
     pub focus_ring_vignette: Handle<Image>,
+    #[asset(path = "img/particle_glow.png")]
+    pub miasma_orb: Handle<Image>,
 }
 
 pub const GHOST_BREACH_ANCHOR: Vec2 = Vec2::new(0.0, -0.3673469);

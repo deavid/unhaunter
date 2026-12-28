@@ -11,12 +11,19 @@ use untruck_core::types::truck_button::TruckButtonType;
 
 const MARGIN_PERCENT: f32 = 0.5 * UI_SCALE;
 
+#[derive(Component, Debug)]
+pub(crate) struct FormulaCertaintyFill;
+
+#[derive(Component, Debug)]
+pub(crate) struct FormulaCertaintyLabel;
+
 pub(crate) fn setup_journal_ui(
     p: &mut ChildSpawnerCommands,
     truck_ui_assets: &TruckUiAssets,
     difficulty: &CurrentDifficulty,
 ) {
     let mission_ghosts = difficulty.0.ghost_set().as_vec();
+    let mission_ghost_count = mission_ghosts.len();
     let mission_ghost_names = mission_ghosts
         .iter()
         .map(|ghost_type| ghost_type.name())
@@ -231,6 +238,59 @@ pub(crate) fn setup_journal_ui(
             .insert(BackgroundColor(colors::TRUCKUI_BGCOLOR))
             .with_children(|node| {
                 node.spawn(ghost_guess).insert(TruckUIGhostGuess);
+            });
+    });
+
+    // ---- Formula Certainty bar
+    let (init_pct, init_label, init_color) =
+        crate::journal_ui_systems::formula_certainty_display(mission_ghost_count);
+    p.spawn(Node {
+        flex_direction: FlexDirection::Column,
+        row_gap: Val::Px(4.0 * UI_SCALE),
+        margin: UiRect::new(
+            Val::Px(8.0 * UI_SCALE),
+            Val::Px(8.0 * UI_SCALE),
+            Val::Px(6.0 * UI_SCALE),
+            Val::Px(2.0 * UI_SCALE),
+        ),
+        width: Val::Percent(96.0),
+        align_self: AlignSelf::Center,
+        ..default()
+    })
+    .with_children(|certainty| {
+        certainty.spawn((
+            FormulaCertaintyLabel,
+            Text::new(init_label),
+            TextFont {
+                font: truck_ui_assets.font_titillium_semibold.clone(),
+                font_size: 16.0 * FONT_SCALE,
+                ..default()
+            },
+            TextColor(init_color),
+        ));
+        certainty
+            .spawn((
+                Node {
+                    width: Val::Percent(100.0),
+                    height: Val::Px(10.0 * UI_SCALE),
+                    border: UiRect::all(Val::Px(1.0 * UI_SCALE)),
+                    border_radius: BorderRadius::all(Val::Px(3.0 * UI_SCALE)),
+                    ..default()
+                },
+                BackgroundColor(colors::TRUCKUI_BGCOLOR),
+                BorderColor::all(colors::TRUCKUI_ACCENT2_COLOR),
+            ))
+            .with_children(|track| {
+                track.spawn((
+                    FormulaCertaintyFill,
+                    Node {
+                        width: Val::Percent(init_pct),
+                        height: Val::Percent(100.0),
+                        border_radius: BorderRadius::all(Val::Px(2.0 * UI_SCALE)),
+                        ..default()
+                    },
+                    BackgroundColor(init_color),
+                ));
             });
     });
 

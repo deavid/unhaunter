@@ -5,6 +5,7 @@ pub(crate) mod ghost_scale_glitch;
 pub(crate) mod ghost_traces;
 pub(crate) mod gis;
 pub(crate) mod interaction_audio;
+pub(crate) mod miasma_hazard;
 pub(crate) mod visual_sync;
 
 pub(crate) fn app_setup(app: &mut bevy::prelude::App) {
@@ -15,4 +16,5 @@ pub(crate) fn app_setup(app: &mut bevy::prelude::App) {
     ghost_traces::app_setup(app);
     gis::app_setup(app);
     interaction_audio::app_setup(app);
+    miasma_hazard::app_setup(app);
 }

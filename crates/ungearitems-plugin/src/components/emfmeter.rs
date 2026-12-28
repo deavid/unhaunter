@@ -5,7 +5,8 @@ use undifficulty_core::current_difficulty::CurrentDifficulty;
 use undifficulty_core::difficulty_settings::DifficultySettings;
 use unfog_core::miasma::MiasmaGrid;
 use ungear_core::components::core::{
-    Battery, Electronic, GearSprite, ItemName, PerceivedClarity, StatusText, StatusTextRefreshTimer,
+    Battery, Electronic, GearSprite, ItemName, PerceivedClarity, StatusAccentColor, StatusText,
+    StatusTextRefreshTimer,
 };
 use unghost_core::resources::haunt_state::HauntState;
 use uninteraction_core::interaction::Toggleable;
@@ -33,6 +34,7 @@ pub(crate) fn update_emfmeter(
         Entity,
         &mut EMFMeter,
         &mut StatusText,
+        Option<&mut StatusAccentColor>,
         &mut GearSprite,
         &Toggleable,
         &mut Battery,
@@ -56,6 +58,7 @@ pub(crate) fn update_emfmeter(
         entity,
         mut emf,
         mut status,
+        accent_opt,
         mut sprite,
         toggle,
         _battery,
@@ -81,14 +84,22 @@ pub(crate) fn update_emfmeter(
             emf.start_time_secs = None;
         }
 
-        // Update Sprite
+        let calibrating =
+            toggle.is_on && emf.start_time_secs.is_some_and(|start| (sec - start) < 1.5);
+
+        // Update Sprite (never exceed EMFMeter4 during interference)
         if toggle.is_on {
             if electronic.glitch_timer > 0.0 && random_seed::rng().random_range(0.0..1.0) < 0.3 {
-                // Flicker when glitching but enabled
+                // Flicker when glitching, capped <= EMFMeter4
                 sprite.0 = match random_seed::rng().random_range(0..3) {
                     0 => GearSpriteID::EMFMeterOff.to_visual_key(),
-                    1 => GearSpriteID::EMFMeter4.to_visual_key(), // Example: flicker to a high reading or specific glitch sprite
-                    _ => emf.emf_level.to_spriteid().to_visual_key(), // Or back to its current reading sprite
+                    1 => GearSpriteID::EMFMeter2.to_visual_key(),
+                    _ => GearSpriteID::EMFMeter4.to_visual_key(),
+                };
+            } else if electronic.glitch_timer > 0.0 {
+                sprite.0 = match &emf.emf_level {
+                    EMFLevel::EMF5 => GearSpriteID::EMFMeter4.to_visual_key(),
+                    level => level.to_spriteid().to_visual_key(),
                 };
             } else {
                 // Normal operation, not glitching or glitch not causing visual disruption this frame
@@ -218,15 +229,10 @@ pub(crate) fn update_emfmeter(
         // Update Status Text
         let on_s = on_off(toggle.is_on);
 
-        // Show garbled text when enabled but glitching
         let new_status = if toggle.is_on && electronic.glitch_timer > 0.0 {
-            let garbled = match random_seed::rng().random_range(0..4) {
-                0 => "Reading: ERR0R\nEnergy: ###.###",
-                1 => "Reading: ---.--\nEnergy: FAULT",
-                2 => "INTERFERENCE DET---\nCALIBRATING...",
-                _ => "Signal Lost\nReacquiring...",
-            };
-            format!("{}:  {}\n{}", name.0, on_s, garbled)
+            format!("{}:  {}\nINTERFERENCE / CALIBRATING...", name.0, on_s)
+        } else if calibrating {
+            format!("{}:  {}\nCALIBRATING...", name.0, on_s)
         } else {
             // Regular display
             let msg = if toggle.is_on {
@@ -250,12 +256,18 @@ pub(crate) fn update_emfmeter(
         };
         status.update(entity, &mut commands, !has_timer, new_status);
 
-        perceived_clarity.from_status_text =
-            if toggle.is_on && emf.emf_level == EMFLevel::EMF5 && electronic.glitch_timer <= 0.0 {
-                1.0
-            } else {
-                0.0
-            };
+        let emf5_active = toggle.is_on
+            && electronic.glitch_timer <= 0.0
+            && !calibrating
+            && emf.emf_level == EMFLevel::EMF5;
+        let accent = if emf5_active {
+            Some(Color::srgb(1.0, 0.58, 0.15))
+        } else {
+            None
+        };
+        super::update_status_accent_color(&mut commands, entity, accent_opt, accent);
+
+        perceived_clarity.from_status_text = if emf5_active { 1.0 } else { 0.0 };
         perceived_clarity.from_icon = perceived_clarity.from_status_text;
     }
 

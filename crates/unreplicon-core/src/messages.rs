@@ -296,3 +296,29 @@ pub struct ConnectionTicketMessage {
     pub ticket: String,
     pub protocol_hash: String,
 }
+
+/// Broadcast by the authority when a `MiasmaHazardOrb` hits a living player.
+///
+/// Registered unconditionally as a mapped server → client message via
+/// `app.add_mapped_server_message::<HazardOrbHitMessage>(Channel::Ordered)`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Message, Reflect)]
+#[reflect(Default)]
+pub struct HazardOrbHitMessage {
+    pub target: Entity,
+    pub damage: f32,
+}
+
+impl Default for HazardOrbHitMessage {
+    fn default() -> Self {
+        Self {
+            target: Entity::PLACEHOLDER,
+            damage: 0.0,
+        }
+    }
+}
+
+impl bevy::ecs::entity::MapEntities for HazardOrbHitMessage {
+    fn map_entities<M: bevy::ecs::entity::EntityMapper>(&mut self, mapper: &mut M) {
+        self.target = mapper.get_mapped(self.target);
+    }
+}

@@ -27,6 +27,10 @@ pub struct MiasmaSprite {
     pub vel_speed: f32,
     /// Speed of movement of the particle so it denoises the miasma velocity field.
     pub direction: Vec2,
+    /// Initial spawn scale around which agitation pulsing oscillates.
+    pub base_scale: f32,
+    /// Smoothed local agitation level in `[0.0, 1.0]` for dt-independent IIR filtering.
+    pub agitation: f32,
 }
 
 /// Generic component representing an entity that emits miasma pressure and exerts
@@ -45,4 +49,13 @@ pub struct MiasmaSource {
     /// Inward pull strength applied beyond `attract_min_radius` tiles.
     pub attract_strength: f32,
     pub attract_min_radius: f32,
+    /// Localized danger agitation intensity in `[0.0, 1.0]` broadcast to nearby miasma sprites.
+    pub agitation: f32,
+    /// Radius (in tiles) over which `agitation` falls off smoothly.
+    pub agitation_radius: f32,
 }
+
+/// Generic marker component for miasma hazards that are fairly visible to players.
+#[derive(Component, Debug, Clone, Copy, Default, Reflect)]
+#[reflect(Component, Default)]
+pub struct VisibleMiasmaHazard;

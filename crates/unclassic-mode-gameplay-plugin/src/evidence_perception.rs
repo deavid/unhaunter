@@ -13,12 +13,16 @@ use uninvestigation_core::resources::current_evidence_readings::CurrentEvidenceR
 use unlight_core::components::LightEmitter;
 use unlight_core::resources::light_grid::LightGrid;
 use unlight_core::types::light_type::LightType;
-use unplayer_core::components::PlayerTag;
+use unplayer_core::components::{MainPlayer, PlayerTag};
+use unreplicon_core::resources::LocalPlayerRole;
 use unspatial_core::position::Position;
 
 fn update_current_evidence_readings_from_player_perception_system(
     mut evidence_readings: ResMut<CurrentEvidenceReadings>,
-    player_query: Query<(&PlayerGear, &Position, Option<&VisibilityData>), With<PlayerTag>>,
+    player_query: Query<
+        (&PlayerGear, &Position, Option<&VisibilityData>),
+        (With<PlayerTag>, With<MainPlayer>),
+    >,
     looking_gear: If<Res<LookingGear>>,
     q_evidence_sensor: Query<(
         &EvidenceSensor,
@@ -113,10 +117,10 @@ fn update_current_evidence_readings_from_player_perception_system(
         process_gear(e, looking_gear.held, true, true);
     }
 
-    // --- Next Inventory Slot (Preview) ---
-    if let Some(&e) = player_gear.inventory.first() {
-        // Icon is visible in the stowed preview, and sound is audible
-        process_gear(e, false, true, true);
+    // --- Stowed Inventory Slots ---
+    for (idx, &gear_entity) in player_gear.inventory.iter().enumerate() {
+        // Icon is visible in the first stowed preview slot; sound is audible for all stowed slots
+        process_gear(gear_entity, false, idx == 0, true);
     }
 
     // --- Deployed Gear ---
@@ -218,6 +222,7 @@ fn update_current_evidence_readings_from_player_perception_system(
 pub(crate) fn app_setup(app: &mut App) {
     app.add_systems(
         Update,
-        update_current_evidence_readings_from_player_perception_system,
+        update_current_evidence_readings_from_player_perception_system
+            .run_if(resource_exists::<LocalPlayerRole>),
     );
 }

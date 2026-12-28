@@ -9,6 +9,7 @@ use rand::prelude::*;
 use std::ops::Range;
 use unbehavior_core::behavior::Behavior;
 use unboard_core::components::chunk::{CHUNK_SIZE_X, CHUNK_SIZE_Y, CHUNK_SIZE_Z, CellIterator};
+use unboard_core::components::mapcolor::MapColor;
 use unboard_core::components::physics::FluidEmitter;
 use unboard_core::entity::GameSprite;
 use unboard_core::resources::board_topology::{BoardCollisionField, BoardTopology};
@@ -23,12 +24,16 @@ use unlight_core::components::LightSensitive;
 use unlight_core::flashlight::ActiveFlashlights;
 use unmetrics_core::metrics::SendMetric;
 use unmission_core::events::{LevelReadyEvent, MapGeometryInitializedEvent};
+use unmission_core::resources::HauntingClearedState;
 use unnoise_core::perlin::PerlinNoise;
 use unplayer_core::components::MainPlayer;
 use unrender_std::components::sprite_layer::SpriteLayer;
+use unrender_std::components::visuals::Emissive;
 use unsettings_core::video::VideoSettings;
+use unsoundfield_core::resources::SoundGrid;
 use unspatial_core::boardposition::BoardPosition;
 use unspatial_core::position::Position;
+use unthermal_core::resources::ThermalGrid;
 
 // FIXME: Copied from unmapload-core::assets::GRID_1X1_ANCHOR to remove upward T3 dependency.
 // Fog sprite spawning via HydrationStage is being phased out; verify and remove when complete.
@@ -243,6 +248,8 @@ pub(crate) fn spawn_miasma(
                     life: 1.0 + rng.random_range(0.0..0.5),
                     vel_speed: rng.random_range(0.2..1.0_f32).powi(2),
                     direction: miasma.velocity_field[bpos.ndidx()],
+                    base_scale: scale,
+                    agitation: 0.0,
                 })
                 .insert(Transform::from_scale(Vec3::new(scale, scale, 1.0)))
                 .insert(LightSensitive {
@@ -267,18 +274,221 @@ pub(crate) fn blend_velocity(prev: Vec2, target: Vec2, dt: f32, tau_secs: f32) -
     prev.lerp(target, alpha)
 }
 
+fn compute_localized_agitation<'a>(
+    pos: Position,
+    bpos: &BoardPosition,
+    sources: impl Iterator<Item = (&'a Position, &'a MiasmaSource)>,
+    sound_grid: Option<&SoundGrid>,
+    thermal_grid: Option<&ThermalGrid>,
+) -> f32 {
+    let mut source_agitation = 0.0_f32;
+    for (source_pos, source) in sources {
+        if (source_pos.z - pos.z).abs() >= 0.5 || source.agitation <= 0.001 {
+            continue;
+        }
+        let radius = source.agitation_radius.max(1.0);
+        let dx = pos.x - source_pos.x;
+        let dy = pos.y - source_pos.y;
+        let dist_sq = dx * dx + dy * dy;
+        if dist_sq < radius * radius {
+            let dist = dist_sq.sqrt();
+            let falloff = 1.0 - dist / radius;
+            source_agitation = source_agitation.max(source.agitation.clamp(0.0, 1.0) * falloff);
+        }
+    }
+
+    if sound_grid.is_none() && thermal_grid.is_none() {
+        return source_agitation.clamp(0.0, 1.0);
+    }
+
+    let sound_energy = sound_grid
+        .and_then(|sg| sg.sound_field.get(bpos))
+        .map(|vecs| vecs.iter().map(|v| v.length()).sum::<f32>())
+        .unwrap_or(0.0);
+    let sound_agitation = (sound_energy / 4.0).clamp(0.0, 0.35);
+
+    let thermal_agitation = thermal_grid
+        .and_then(|tg| {
+            let idx = bpos.ndidx_checked(tg.temperature_field.dim())?;
+            let temp = tg.temperature_field[idx];
+            let cold_delta = (tg.ambient_temp - temp).max(0.0) / 15.0;
+            let activity = tg.temperature_activity.get(idx).copied().unwrap_or(0.0);
+            Some((cold_delta * 0.25 + activity * 0.15).clamp(0.0, 0.35))
+        })
+        .unwrap_or(0.0);
+
+    (source_agitation + sound_agitation * 0.5 + thermal_agitation * 0.5).clamp(0.0, 1.0)
+}
+
+#[derive(Component, Debug, Clone, Copy, Reflect)]
+#[reflect(Component)]
+pub(crate) struct StaticSpark {
+    pub(crate) lifetime: f32,
+}
+
+pub(crate) fn compute_spark_z(player_floor_z: i64, rand_unit: f32) -> f32 {
+    player_floor_z as f32 + 0.05 + rand_unit.clamp(0.0, 1.0) * 0.35
+}
+
+pub(crate) fn spawn_static_sparks(
+    mut commands: Commands,
+    time: Res<Time>,
+    miasma: If<Res<MiasmaGrid>>,
+    q_player: Query<(&Position, &VisibilityData), With<MainPlayer>>,
+    q_sources: Query<(&Position, &MiasmaSource)>,
+    sound_grid: Option<Res<SoundGrid>>,
+    thermal_grid: Option<Res<ThermalGrid>>,
+    fog_assets: Res<FogAssets>,
+) {
+    let Ok((player_pos, vf)) = q_player.single() else {
+        return;
+    };
+    let player_bpos = player_pos.to_board_position();
+    let Some(idx) = player_bpos.ndidx_checked(miasma.pressure_field.dim()) else {
+        return;
+    };
+    let pressure = miasma.pressure_field[idx];
+    let localized_agitation = compute_localized_agitation(
+        *player_pos,
+        &player_bpos,
+        q_sources.iter(),
+        sound_grid.as_deref(),
+        thermal_grid.as_deref(),
+    );
+    if (pressure / 100.0) * localized_agitation <= 1.0 {
+        return;
+    }
+
+    let dt = time.delta_secs();
+    let mut rng = random_seed::rng();
+    let spawn_prob = (1.0 - (-dt * 6.0).exp()).clamp(0.0, 1.0);
+    if rng.random::<f32>() >= spawn_prob {
+        return;
+    }
+
+    let spark_count = rng.random_range(1..=3);
+    let vis_dim = vf.visibility_field.dim();
+    let cyan = Color::linear_rgba(0.5, 1.0, 1.0, 1.0);
+    for _ in 0..spark_count {
+        let pos = Position {
+            x: player_pos.x + rng.random_range(-3.0..3.0),
+            y: player_pos.y + rng.random_range(-3.0..3.0),
+            z: compute_spark_z(player_bpos.z, rng.random()),
+            visual_priority: 0.0,
+        };
+        let los_vis = pos
+            .to_board_position()
+            .ndidx_checked(vis_dim)
+            .and_then(|i| vf.visibility_field.get(i).copied())
+            .unwrap_or(0.0);
+        if los_vis <= 0.01 {
+            continue;
+        }
+        let angle = rng.random_range(0.0..std::f32::consts::TAU);
+        let stretch_x = rng.random_range(1.5..3.5);
+        let stretch_y = rng.random_range(0.15..0.35);
+
+        commands
+            .spawn(Sprite {
+                image: fog_assets.spark.clone(),
+                color: cyan,
+                ..default()
+            })
+            .insert(pos)
+            .insert(Transform {
+                rotation: Quat::from_rotation_z(angle),
+                scale: Vec3::new(stretch_x, stretch_y, 1.0),
+                ..default()
+            })
+            .insert(SpriteLayer(0.2))
+            .insert(GameSprite)
+            .insert(MapColor { color: cyan })
+            .insert(Emissive {
+                color: cyan,
+                intensity: 5.0,
+                ..default()
+            })
+            .insert(StaticSpark { lifetime: 0.1 });
+    }
+}
+
+pub(crate) fn update_static_sparks(
+    mut commands: Commands,
+    time: Res<Time>,
+    q_vf: Query<&VisibilityData, With<MainPlayer>>,
+    mut query: Query<(
+        Entity,
+        &Position,
+        &mut StaticSpark,
+        &mut Sprite,
+        &mut MapColor,
+        &mut Visibility,
+    )>,
+) {
+    let dt = time.delta_secs();
+    let vf = q_vf.single().ok();
+    for (entity, pos, mut spark, mut sprite, mut map_color, mut visibility) in query.iter_mut() {
+        spark.lifetime -= dt;
+        if spark.lifetime <= 0.0 {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        let los_vis = vf
+            .and_then(|vf| {
+                pos.to_board_position()
+                    .ndidx_checked(vf.visibility_field.dim())
+                    .and_then(|i| vf.visibility_field.get(i).copied())
+            })
+            .unwrap_or(0.0);
+        if los_vis <= 0.01 {
+            *visibility = Visibility::Hidden;
+            sprite.color.set_alpha(0.0);
+            map_color.color.set_alpha(0.0);
+            continue;
+        }
+        *visibility = Visibility::Inherited;
+        let alpha = (spark.lifetime * 10.0).clamp(0.0, 1.0) * los_vis.clamp(0.0, 1.0);
+        sprite.color.set_alpha(alpha);
+        map_color.color.set_alpha(alpha);
+    }
+}
+
 pub(crate) fn animate_miasma_sprites(
     time: Res<Time>,
     board_data: Res<BoardTopology>,
     bcf: Res<BoardCollisionField>,
     miasma: If<Res<MiasmaGrid>>,
     noise_table: Res<PerlinNoise>,
-    mut query: Query<(&mut Position, &mut MiasmaSprite)>,
+    q_player: Query<&Position, (With<MainPlayer>, Without<MiasmaSprite>)>,
+    q_sources: Query<(&Position, &MiasmaSource), Without<MiasmaSprite>>,
+    sound_grid: Option<Res<SoundGrid>>,
+    thermal_grid: Option<Res<ThermalGrid>>,
+    mut query: Query<(
+        &mut Position,
+        &mut MiasmaSprite,
+        &mut Transform,
+        Option<&Visibility>,
+        Option<&Sprite>,
+    )>,
     video_settings: Res<Persistent<VideoSettings>>,
 ) {
     let measure = metrics::ANIMATE_MIASMA.time_measure();
 
     let dt = time.delta_secs();
+    let elapsed = time.elapsed_secs();
+    let agitation_alpha = if dt > 0.0 {
+        1.0 - (-dt / 0.1).exp()
+    } else {
+        0.0
+    };
+    let player_floor_z: Option<f32> = q_player.single().ok().map(|p| p.z);
+    let active_sources: Vec<(Position, MiasmaSource)> = q_sources
+        .iter()
+        .filter(|(_, src)| src.agitation > 0.001)
+        .map(|(pos, src)| (*pos, *src))
+        .collect();
+    let no_agitation_inputs =
+        active_sources.is_empty() && sound_grid.is_none() && thermal_grid.is_none();
     let quality_factor = video_settings.quality.to_quality_factor2();
     const MOVEMENT_FACTOR: f32 = 1.01;
     let is_miasma_passable = |pos: Position| -> bool {
@@ -288,7 +498,7 @@ pub(crate) fn animate_miasma_sprites(
             .map(|collision| collision.player_free || collision.see_through)
             .unwrap_or(false)
     };
-    for (mut pos, mut miasma_sprite) in query.iter_mut() {
+    for (mut pos, mut miasma_sprite, mut transform, vis, sprite) in query.iter_mut() {
         miasma_sprite.time_alive += dt;
         // 1. Circular Motion:
         let angle = miasma_sprite.angular_speed * miasma_sprite.time_alive + miasma_sprite.phase;
@@ -312,6 +522,52 @@ pub(crate) fn animate_miasma_sprites(
         // We do *not* modify pos.z or pos.visual_priority here.  The Z position is set
         // during initialization and should remain constant.
         let bpos = pos.to_board_position();
+        let skip_agitation = vis == Some(&Visibility::Hidden)
+            || sprite.is_some_and(|s| s.color.alpha() <= 0.001)
+            || player_floor_z.is_some_and(|pz| (pos.z - pz).abs() >= 0.5);
+
+        let target_agitation = if skip_agitation || no_agitation_inputs {
+            0.0
+        } else {
+            compute_localized_agitation(
+                *pos,
+                &bpos,
+                active_sources.iter().map(|(p, s)| (p, s)),
+                sound_grid.as_deref(),
+                thermal_grid.as_deref(),
+            )
+        };
+
+        if skip_agitation || (target_agitation < 0.005 && miasma_sprite.agitation < 0.005) {
+            miasma_sprite.agitation = 0.0;
+            if (transform.scale.x - miasma_sprite.base_scale).abs() > 1e-4 {
+                transform.scale =
+                    Vec3::new(miasma_sprite.base_scale, miasma_sprite.base_scale, 1.0);
+            }
+        } else {
+            miasma_sprite.agitation +=
+                (target_agitation - miasma_sprite.agitation) * agitation_alpha;
+
+            let shiver_x = noise_table.get(
+                miasma_sprite.noise_offset_x + miasma_sprite.time_alive * 14.0,
+                miasma_sprite.noise_offset_y + 13.7,
+            ) * 0.09
+                * miasma_sprite.agitation;
+            let shiver_y = noise_table.get(
+                miasma_sprite.noise_offset_x + 29.3,
+                miasma_sprite.noise_offset_y + miasma_sprite.time_alive * 14.0,
+            ) * 0.09
+                * miasma_sprite.agitation;
+            pos.x += shiver_x;
+            pos.y += shiver_y;
+
+            let scale = miasma_sprite.base_scale
+                * (1.0
+                    + 0.05
+                        * miasma_sprite.agitation
+                        * (elapsed * 9.0 + miasma_sprite.phase).sin());
+            transform.scale = Vec3::new(scale, scale, 1.0);
+        }
         let vel = if quality_factor > 0.4 {
             let mut total_vel = Vec2::ZERO;
             let mut total_w = 0.0001;
@@ -529,6 +785,11 @@ fn source_velocity_force(cell_pos: Position, source_pos: Position, source: &Mias
     force
 }
 
+pub(crate) fn apply_exhale_pressure_decay(pressure: &mut Array3<f32>, dt: f32) {
+    let factor = (-dt.max(0.0) * 0.75).exp();
+    pressure.mapv_inplace(|v| v * factor);
+}
+
 pub(crate) fn update_miasma(
     board_data: Res<BoardTopology>,
     bcf: If<Res<BoardCollisionField>>,
@@ -541,6 +802,7 @@ pub(crate) fn update_miasma(
     fluid_emitter_query: Query<&FluidEmitter>,
     mut room_present: Local<Array3<bool>>,
     video_settings: Res<Persistent<VideoSettings>>,
+    haunting_cleared: Option<Res<HauntingClearedState>>,
 ) {
     let measure = metrics::UPDATE_MIASMA.time_measure();
 
@@ -576,8 +838,12 @@ pub(crate) fn update_miasma(
         q_sources.iter().map(|(pos, src)| (*pos, *src)).collect();
 
     // --- Miasma Sources: Emission ---
-    for (s_pos, source) in &sources {
-        emit_source_pressure(&mut miasma.pressure_field, s_pos, source.emission_rate, dt);
+    if haunting_cleared.is_some_and(|h| h.cleared) {
+        apply_exhale_pressure_decay(&mut miasma.pressure_field, dt);
+    } else {
+        for (s_pos, source) in &sources {
+            emit_source_pressure(&mut miasma.pressure_field, s_pos, source.emission_rate, dt);
+        }
     }
     let player_bpos = player_pos.to_board_position();
 
@@ -1047,6 +1313,7 @@ mod tests {
             directional_radius: 8.0,
             attract_strength: 0.01,
             attract_min_radius: 15.0,
+            ..Default::default()
         };
 
         // Within repel_radius (dist = 2.0): pushes +x AND adds directional push (+x).
@@ -1177,5 +1444,107 @@ mod tests {
                 assert!(corner_chunks.contains(&chunk_range_from_coords(cx, cy, 0, map_size)));
             }
         }
+    }
+
+    #[test]
+    fn compute_spark_z_stays_strictly_below_floor_rounding_threshold() {
+        for floor_z in -1_i64..=3 {
+            for step in 0..=20 {
+                let rand_unit = step as f32 / 20.0;
+                let z = compute_spark_z(floor_z, rand_unit);
+                assert!(z >= floor_z as f32 + 0.05);
+                assert!(z < floor_z as f32 + 0.45);
+                assert_eq!(z.round() as i64, floor_z);
+            }
+        }
+    }
+
+    #[test]
+    fn apply_exhale_pressure_decay_clears_more_than_95_percent_over_5_seconds() {
+        let mut pressure = Array3::from_elem((4, 4, 1), 1000.0);
+        for _ in 0..100 {
+            apply_exhale_pressure_decay(&mut pressure, 0.05);
+        }
+        assert!(
+            pressure.iter().all(|&p| p < 50.0),
+            "expected >95% decay (< 50.0), got {:?}",
+            pressure[(0, 0, 0)]
+        );
+    }
+
+    #[test]
+    fn compute_localized_agitation_filters_floor_threshold_and_radius() {
+        let pos = Position {
+            x: 10.0,
+            y: 10.0,
+            z: 0.0,
+            visual_priority: 0.0,
+        };
+        let bpos = pos.to_board_position();
+
+        // Empty sources & absent grids short-circuit to 0.0.
+        assert_eq!(
+            compute_localized_agitation(pos, &bpos, std::iter::empty(), None, None),
+            0.0
+        );
+
+        let same_floor_src = (
+            Position {
+                x: 13.0,
+                y: 14.0,
+                z: 0.0,
+                visual_priority: 0.0,
+            },
+            MiasmaSource {
+                agitation: 0.8,
+                agitation_radius: 10.0,
+                ..Default::default()
+            },
+        );
+        let other_floor_src = (
+            Position {
+                x: 10.0,
+                y: 10.0,
+                z: 1.0,
+                visual_priority: 0.0,
+            },
+            MiasmaSource {
+                agitation: 1.0,
+                agitation_radius: 10.0,
+                ..Default::default()
+            },
+        );
+        let tiny_src = (
+            pos,
+            MiasmaSource {
+                agitation: 0.001,
+                agitation_radius: 10.0,
+                ..Default::default()
+            },
+        );
+        let out_of_range_src = (
+            Position {
+                x: 20.0,
+                y: 10.0,
+                z: 0.0,
+                visual_priority: 0.0,
+            },
+            MiasmaSource {
+                agitation: 1.0,
+                agitation_radius: 10.0,
+                ..Default::default()
+            },
+        );
+
+        let sources = [same_floor_src, other_floor_src, tiny_src, out_of_range_src];
+        let val = compute_localized_agitation(
+            pos,
+            &bpos,
+            sources.iter().map(|(p, s)| (p, s)),
+            None,
+            None,
+        );
+        // Distance = sqrt(3^2 + 4^2) = 5.0; falloff = 1 - 5/10 = 0.5; 0.8 * 0.5 = 0.4.
+        assert!((val - 0.4).abs() < 1e-5, "got {val}");
     }
 }

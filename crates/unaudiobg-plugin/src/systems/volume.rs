@@ -4,6 +4,7 @@ use bevy_seedling::prelude::*;
 use ndarray::s;
 use unboard_core::resources::roomdb::RoomTopology;
 use unboard_core::resources::visibility_data::VisibilityData;
+use unmission_core::resources::HauntingClearedState;
 use unplayer_core::components::{MainPlayer, PlayerSpectating};
 use unsettings_core::audio::AudioSettings;
 use unspatial_core::boardposition::BoardPosition;
@@ -83,6 +84,18 @@ fn calculate_ambient_sound_volumes(
     (house_volume, street_volume)
 }
 
+pub(crate) fn apply_exhale_ambient_targets(
+    house_volume: f32,
+    street_volume: f32,
+    haunting_cleared: bool,
+) -> (f32, f32) {
+    if haunting_cleared {
+        (0.0, street_volume.max(2.5))
+    } else {
+        (house_volume, street_volume)
+    }
+}
+
 /// System that updates ambient sound volumes based on player visibility,
 /// audio settings, and mute effects.
 ///
@@ -109,6 +122,7 @@ pub(crate) fn update_ambient_sound_volumes(
     room_topology: Res<RoomTopology>,
     audio_settings: Res<Persistent<AudioSettings>>,
     ambient_mute_controller: Res<AmbientMuteController>,
+    haunting_cleared: Option<Res<HauntingClearedState>>,
     time: Res<Time>,
 ) {
     // Get player position and viewer data
@@ -120,6 +134,11 @@ pub(crate) fn update_ambient_sound_volumes(
     // Calculate the base ambient volumes
     let (house_volume, street_volume) =
         calculate_ambient_sound_volumes(visibility_data, &room_topology, &player_bpos);
+    let (house_volume, street_volume) = apply_exhale_ambient_targets(
+        house_volume,
+        street_volume,
+        haunting_cleared.is_some_and(|h| h.cleared),
+    );
 
     // Calculate HeartBeat volume based on health (analog/fuzzy logic)
     // HeartBeat should get louder as health gets lower
@@ -185,5 +204,17 @@ pub(crate) fn update_ambient_sound_volumes(
                 game_sound.class
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::apply_exhale_ambient_targets;
+
+    #[test]
+    fn apply_exhale_ambient_targets_silences_house_and_lifts_street_when_cleared() {
+        assert_eq!(apply_exhale_ambient_targets(4.2, 0.8, false), (4.2, 0.8));
+        assert_eq!(apply_exhale_ambient_targets(4.2, 0.8, true), (0.0, 2.5));
+        assert_eq!(apply_exhale_ambient_targets(4.2, 3.6, true), (0.0, 3.6));
     }
 }

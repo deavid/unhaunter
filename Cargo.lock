@@ -7934,6 +7934,7 @@ dependencies = [
  "unaudiobg-core",
  "unboard-core",
  "uncommon-states-core",
+ "unmission-core",
  "unplayer-core",
  "unsettings-core",
  "unspatial-core",
@@ -8222,7 +8223,9 @@ dependencies = [
  "unplayer-core",
  "unrender-std",
  "unsettings-core",
+ "unsoundfield-core",
  "unspatial-core",
+ "unthermal-core",
 ]
 
 [[package]]
@@ -8386,6 +8389,7 @@ dependencies = [
  "unmetrics-core",
  "unmission-core",
  "unnoise-core",
+ "unplayer-core",
  "unrender-std",
  "unreplicon-core",
  "unsettings-core",

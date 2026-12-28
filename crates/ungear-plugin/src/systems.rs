@@ -3,8 +3,7 @@ use unboard_core::components::mapcolor::MapColor;
 use unboard_core::entity::GameSprite;
 use uncommon_states_core::UIContextState;
 use ungear_core::assets::GearAssets;
-use ungear_core::components::core::StatusTextRefreshTimer;
-use ungear_core::components::core::{GearSprite, StatusText};
+use ungear_core::components::core::{GearSprite, StatusAccentColor, StatusText, StatusTextRefreshTimer};
 use ungear_core::components::deployedgear::DeployedGear;
 use ungear_core::components::playergear::PlayerGear;
 use ungear_core::resources::looking_gear::LookingGear;
@@ -68,14 +67,17 @@ fn keyboard_gear(
     }
 }
 
+/// Matches `unclassic_mode_core::colors::INVENTORY_STATS_COLOR` (`gear_ui.rs`).
+const DEFAULT_INVENTORY_STATS_COLOR: Color = Color::srgba(0.7, 0.7, 0.7, 0.9);
+
 fn update_gear_ui(
     q_gear: Query<&PlayerGear, With<MainPlayer>>,
     q_main_player: Query<(Entity, Has<PlayerGear>), With<MainPlayer>>,
     mut qi: Query<(&Inventory, &mut ImageNode), Without<InventoryNext>>,
     mut qin: Query<(&InventoryNext, &mut ImageNode), Without<Inventory>>,
-    mut qs: Query<(&InventoryStats, &mut Text, &mut Node)>,
+    mut qs: Query<(&InventoryStats, &mut Text, &mut TextColor, &mut Node)>,
     q_gearkind: Query<&GearKind>,
-    q_status: Query<&StatusText>,
+    q_status: Query<(&StatusText, Option<&StatusAccentColor>)>,
     q_sprite: Query<&GearSprite>,
     gear_registry: Res<GearSpawnerRegistry>,
     sprite_registry: Res<SpriteRegistry>,
@@ -158,16 +160,17 @@ fn update_gear_ui(
         }
     }
 
-    for (stats, mut text, mut node) in qs.iter_mut() {
+    for (stats, mut text, mut text_color, mut node) in qs.iter_mut() {
         let entity = match stats.hand {
             Hand::Left => player_gear.left_hand,
             Hand::Right => player_gear.right_hand,
         };
-        let status = entity
+        let (status, accent) = entity
             .and_then(|e| q_status.get(e).ok())
-            .map(|s| s.0.clone())
+            .map(|(s, a)| (s.0.clone(), a.and_then(|c| c.0)))
             .unwrap_or_default();
         text.0 = status;
+        text_color.0 = accent.unwrap_or(DEFAULT_INVENTORY_STATS_COLOR);
 
         let is_visible = stats.hand == looking_gear.hand() && !text.0.is_empty();
         node.display = if is_visible {

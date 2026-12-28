@@ -80,6 +80,11 @@ pub struct Handheld;
 #[reflect(Component)]
 pub struct StatusText(pub String);
 
+/// Optional UI accent color for status readouts when a threshold or state is active.
+#[derive(Component, Debug, Clone, Copy, Default, Reflect)]
+#[reflect(Component, Default)]
+pub struct StatusAccentColor(pub Option<Color>);
+
 impl StatusText {
     pub fn update(
         &mut self,

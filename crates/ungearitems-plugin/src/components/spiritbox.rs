@@ -31,6 +31,14 @@ use unspatial_core::position::Position;
 
 use crate::metrics;
 
+pub(crate) fn spiritbox_light_tag(light_lux: f32) -> &'static str {
+    if light_lux <= 0.25 {
+        "[DARK: READY]"
+    } else {
+        "[TOO BRIGHT — CUT LIGHTS]"
+    }
+}
+
 pub(crate) fn update_spiritbox(
     mut q_spiritbox: Query<(
         Entity,
@@ -89,6 +97,14 @@ pub(crate) fn update_spiritbox(
             continue;
         }
 
+        let bpos = pos.to_board_position();
+        let light_lux = lg
+            .light_field
+            .get(bpos.ndidx())
+            .cloned()
+            .unwrap_or_default()
+            .lux;
+
         let delta = sec - spiritbox.last_change_secs;
 
         // Unified Tick Logic (4Hz or 0.25s)
@@ -107,15 +123,8 @@ pub(crate) fn update_spiritbox(
                 // In Scanning Mode
                 spiritbox.mode_frame = spiritbox.mode_frame.wrapping_add(1);
 
-                let bpos = pos.to_board_position();
                 let temperature = tg.temperature_field[bpos.ndidx()];
                 let temp_c = kelvin_to_celsius(temperature);
-                let light_lux = lg
-                    .light_field
-                    .get(bpos.ndidx())
-                    .cloned()
-                    .unwrap_or_default()
-                    .lux;
 
                 let mut ghost_near = false;
                 let mut spiritbox_clarity = 0.0;
@@ -234,7 +243,17 @@ pub(crate) fn update_spiritbox(
             "Scanning.."
         };
 
-        status.0 = format!("{}: {}\n{}", name.0, on_s, msg);
+        status.0 = if is_glitching {
+            format!("{}: {}\n{}", name.0, on_s, msg)
+        } else {
+            format!(
+                "{}: {}\n{} {}",
+                name.0,
+                on_s,
+                msg,
+                spiritbox_light_tag(light_lux)
+            )
+        };
 
         if spiritbox.ghost_answer {
             internal.last_response_time = Some(gs_audio.time.elapsed_secs_f64());
@@ -259,4 +278,17 @@ pub(crate) fn app_setup(app: &mut App) {
         Update,
         update_spiritbox.run_if(resource_exists::<LocalPlayerRole>),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::spiritbox_light_tag;
+
+    #[test]
+    fn spiritbox_light_tag_depends_solely_on_light_lux() {
+        assert_eq!(spiritbox_light_tag(0.0), "[DARK: READY]");
+        assert_eq!(spiritbox_light_tag(0.25), "[DARK: READY]");
+        assert_eq!(spiritbox_light_tag(0.26), "[TOO BRIGHT — CUT LIGHTS]");
+        assert_eq!(spiritbox_light_tag(2.5), "[TOO BRIGHT — CUT LIGHTS]");
+    }
 }

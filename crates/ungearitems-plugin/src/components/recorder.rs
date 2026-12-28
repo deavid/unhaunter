@@ -4,7 +4,7 @@ use uncommon_app_core::random_seed;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use undifficulty_core::difficulty_settings::DifficultySettings;
 use ungear_core::components::core::{
-    GearSprite, ItemName, PerceivedClarity, StatusText, StatusTextRefreshTimer,
+    GearSprite, ItemName, PerceivedClarity, StatusAccentColor, StatusText, StatusTextRefreshTimer,
 };
 use unghost_core::resources::haunt_state::HauntState;
 use uninteraction_core::interaction::Toggleable;
@@ -13,6 +13,7 @@ use unsoundfield_core::resources::SoundGrid;
 
 use bevy::prelude::*;
 use rand::RngExt;
+use ungear_core::types::gear::equipment::EquipmentPosition;
 use ungear_core::types::gear::sprite_id::GearSpriteID;
 use ungear_core::types::gear::utils::on_off;
 use ungearitems_core::components::recorder::Recorder;
@@ -29,14 +30,16 @@ pub(crate) fn update_recorder(
         Entity,
         &mut Recorder,
         &mut StatusText,
+        Option<&mut StatusAccentColor>,
         &mut GearSprite,
         &Toggleable,
         &Position,
         &ItemName,
+        Option<&EquipmentPosition>,
         &mut PerceivedClarity,
         Has<StatusTextRefreshTimer>,
     )>,
-    gs_audio: LocalAudioEmitter,
+    mut gs_audio: LocalAudioEmitter,
     sg: If<Res<SoundGrid>>,
     haunt_state: Res<HauntState>,
     difficulty: Res<CurrentDifficulty>,
@@ -47,10 +50,12 @@ pub(crate) fn update_recorder(
         entity,
         mut recorder,
         mut status,
+        accent_opt,
         mut sprite,
         toggle,
         pos,
         name,
+        ep,
         mut perceived_clarity,
         has_timer,
     ) in q_recorder.iter_mut()
@@ -154,6 +159,9 @@ pub(crate) fn update_recorder(
                 recorder.evp_recorded_count += 1;
                 recorder.amt_recorded = 0.0;
 
+                let volume = super::equipment_audio_volume(ep, 0.55, 0.45, 0.25);
+                gs_audio.play_audio("sounds/effects-chirp-high.ogg".into(), volume, pos);
+
                 // Update blinking_hint_active
                 const HINT_ACKNOWLEDGE_THRESHOLD: u32 = 3;
                 let count = player_profile
@@ -216,18 +224,23 @@ pub(crate) fn update_recorder(
             let msg = if toggle.is_on {
                 if recorder.evp_recorded_display {
                     // This state implies evidence has been found and is being actively displayed
-                    if recorder.blinking_hint_active {
+                    let banner = if recorder.blinking_hint_active {
                         if recorder.frame_counter % 30 < 15 {
-                            "- EVP RECORDED !!! -".to_string()
+                            "- EVP RECORDED !!! -"
                         } else {
-                            "- EVP RECORDED     -".to_string()
+                            "- EVP RECORDED     -"
                         }
                     } else {
-                        "- EVP RECORDED -".to_string()
-                    }
+                        "- EVP RECORDED -"
+                    };
+                    format!("{banner} [CAPTURED x{}]", recorder.evp_recorded_count)
                 } else {
                     let vol = (recorder.sound / 2000.0).tanh() * 92.0 - 93.0;
-                    format!("Volume: {:4.0}dB ({})", vol, recorder.evp_recorded_count)
+                    if recorder.evp_recorded_count == 0 {
+                        format!("Volume: {:4.0}dB [ARMED - REC]", vol)
+                    } else {
+                        format!("Volume: {:4.0}dB [CAPTURED x{}]", vol, recorder.evp_recorded_count)
+                    }
                 }
             } else {
                 "".to_string()
@@ -236,14 +249,16 @@ pub(crate) fn update_recorder(
         };
         status.update(entity, &mut commands, !has_timer, new_status);
 
-        perceived_clarity.from_status_text = if toggle.is_on
-            && recorder.evp_recorded_count > 0
-            && recorder.display_glitch_timer <= 0.0
-        {
-            1.0
+        let captured_active =
+            toggle.is_on && recorder.display_glitch_timer <= 0.0 && recorder.evp_recorded_count > 0;
+        let accent = if captured_active {
+            Some(Color::srgb(0.35, 0.95, 0.50))
         } else {
-            0.0
+            None
         };
+        super::update_status_accent_color(&mut commands, entity, accent_opt, accent);
+
+        perceived_clarity.from_status_text = if captured_active { 1.0 } else { 0.0 };
     }
 
     measure.end_ms();

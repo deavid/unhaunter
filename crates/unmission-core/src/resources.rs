@@ -6,6 +6,13 @@ use bevy::prelude::*;
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MissionEndRequested(pub bool);
 
+/// Tracks whether the haunting on the current mission has been cleared (ghost dying/expelled).
+#[derive(Resource, Default, Debug, Clone, Copy, Reflect)]
+#[reflect(Resource, Default)]
+pub struct HauntingClearedState {
+    pub cleared: bool,
+}
+
 /// Inserted by the client when ServerGamePhase::Concluding is observed.
 /// Tracks the local fade-to-black timer before transitioning to Summary.
 #[derive(Resource)]

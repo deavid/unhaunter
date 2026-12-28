@@ -212,11 +212,38 @@ fn despawn_ghosts_on_teardown(
         Or<(
             With<unghost_core::components::logic::ghost_sprite::GhostSprite>,
             With<unghost_core::components::logic::ghost_breach::GhostBreach>,
+            With<unghost_core::components::logic::miasma_hazard_orb::MiasmaHazardOrb>,
         )>,
     >,
 ) {
     for entity in q.iter() {
         commands.entity(entity).despawn();
+    }
+}
+
+fn hydrate_miasma_hazard_orbs(
+    mut commands: Commands,
+    q: Query<
+        (Entity, &Position),
+        (
+            With<unghost_core::components::logic::miasma_hazard_orb::MiasmaHazardOrb>,
+            Without<unfog_core::components::VisibleMiasmaHazard>,
+        ),
+    >,
+) {
+    for (entity, pos) in q.iter() {
+        commands
+            .entity(entity)
+            .insert(GameSprite)
+            .insert(unspatial_core::boardposition::MapEntityFieldBPos(
+                pos.to_board_position(),
+            ))
+            .insert(LightSensitive {
+                exposure_factor: 0.35,
+                bias: 0.65,
+            })
+            .insert(LerpPosition::new(*pos))
+            .insert(unfog_core::components::VisibleMiasmaHazard);
     }
 }
 
@@ -238,6 +265,7 @@ pub(crate) fn app_setup(app: &mut App) {
         (
             hydrate_ghost_local_field_components,
             hydrate_breach_local_field_components,
+            hydrate_miasma_hazard_orbs,
         )
             .run_if(resource_exists::<unreplicon_core::resources::LocalPlayerRole>),
     );

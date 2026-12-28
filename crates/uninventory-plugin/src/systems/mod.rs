@@ -78,8 +78,9 @@ pub(crate) fn queue_pickup_request(
 
             if let Some((entity, _pos, gear_kind, behavior)) = closest {
                 if gear_kind.is_some() {
-                    let can_grab_gear =
-                        player_gear.right_hand.is_none() || player_gear.inventory.len() < 2;
+                    let can_grab_gear = player_gear.left_hand.is_none()
+                        || player_gear.right_hand.is_none()
+                        || player_gear.inventory.len() < 2;
                     if can_grab_gear {
                         writer_grab.write(RequestGrab { entity });
                     }

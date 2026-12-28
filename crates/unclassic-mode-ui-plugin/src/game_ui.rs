@@ -8,7 +8,10 @@ use unclassic_mode_core::colors;
 use uncommon_app_core::platform::plt::{FONT_SCALE, UI_SCALE};
 use uncommon_states_core::UIContextState;
 use ungear_core::assets::GearAssets;
+use ungear_core::components::core::{StatusAccentColor, StatusText};
 use ungear_core::components::playergear::PlayerGear;
+use ungear_core::resources::looking_gear::LookingGear;
+use ungear_core::types::gear::equipment::Hand;
 use ungear_core::ui::{EvidenceClickTarget, EvidenceUI};
 use uninput_core::states::InGameUiState;
 use unmission_core::resources::MissionConcludingCinematic;
@@ -49,6 +52,14 @@ struct RightSideGearUI;
 
 #[derive(Component, Debug, Default)]
 struct WalkieTextUIRoot;
+
+#[derive(Component, Debug)]
+pub(crate) struct NearCharReadoutRoot;
+
+#[derive(Component, Debug)]
+pub(crate) struct NearCharReadoutText;
+
+const NEAR_CHAR_DEFAULT_TEXT_COLOR: Color = Color::srgb(0.88, 0.90, 0.94);
 
 fn evidence_panel_feedback_system(
     mut q_evidence_click_panel: Query<
@@ -433,6 +444,49 @@ fn setup_ui(
         .insert(colors::DEBUG_BCOLOR)
         .insert(BackgroundColor(colors::PANEL_BGCOLOR))
         .with_children(bottom_panel);
+
+        // Compact near-character active instrument readout just below the player.
+        p.spawn((
+            NearCharReadoutRoot,
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Percent(57.0),
+                left: Val::Percent(0.0),
+                width: Val::Percent(100.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                display: Display::None,
+                ..default()
+            },
+            Pickable::IGNORE,
+            ZIndex(50),
+        ))
+        .with_children(|wrapper| {
+            wrapper
+                .spawn((
+                    Node {
+                        padding: UiRect::axes(Val::Px(10.0 * UI_SCALE), Val::Px(4.0 * UI_SCALE)),
+                        border_radius: BorderRadius::all(Val::Px(4.0 * UI_SCALE)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.04, 0.05, 0.08, 0.72)),
+                    Pickable::IGNORE,
+                ))
+                .with_children(|pill| {
+                    pill.spawn((
+                        NearCharReadoutText,
+                        Text::new(""),
+                        TextFont {
+                            font: ui_assets.font_victor_semibold.clone(),
+                            font_size: 15.0 * FONT_SCALE,
+                            ..default()
+                        },
+                        TextColor(NEAR_CHAR_DEFAULT_TEXT_COLOR),
+                        TextLayout::new_with_justify(Justify::Center),
+                        Pickable::IGNORE,
+                    ));
+                });
+        });
     };
 
     commands
@@ -554,17 +608,78 @@ fn toggle_held_object_ui(
     }
 }
 
+fn format_near_char_readout(raw: &str) -> String {
+    raw.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
+fn hide_near_char_readout(mut q_root: Query<&mut Node, With<NearCharReadoutRoot>>) {
+    for mut node in &mut q_root {
+        node.display = Display::None;
+    }
+}
+
+fn update_near_char_readout(
+    q_player: Query<(&PlayerGear, Has<PlayerSpectating>), With<MainPlayer>>,
+    looking_gear: Option<Res<LookingGear>>,
+    q_status: Query<(&StatusText, Option<&StatusAccentColor>)>,
+    mut q_root: Query<&mut Node, With<NearCharReadoutRoot>>,
+    mut q_text: Query<(&mut Text, &mut TextColor), With<NearCharReadoutText>>,
+) {
+    let focused_hand = looking_gear
+        .as_ref()
+        .map(|lg| lg.hand())
+        .unwrap_or(Hand::Right);
+
+    let readout = q_player
+        .iter()
+        .next()
+        .filter(|(_, spectating)| !*spectating)
+        .and_then(|(player_gear, _)| match focused_hand {
+            Hand::Left => player_gear.left_hand,
+            Hand::Right => player_gear.right_hand,
+        })
+        .and_then(|entity| q_status.get(entity).ok())
+        .and_then(|(status, accent)| {
+            let formatted = format_near_char_readout(&status.0);
+            if formatted.is_empty() {
+                None
+            } else {
+                Some((formatted, accent.and_then(|c| c.0)))
+            }
+        });
+
+    let Some((formatted, accent)) = readout else {
+        for mut node in &mut q_root {
+            node.display = Display::None;
+        }
+        return;
+    };
+
+    for mut node in &mut q_root {
+        node.display = Display::Flex;
+    }
+    for (mut text, mut color) in &mut q_text {
+        text.0.clone_from(&formatted);
+        color.0 = accent.unwrap_or(NEAR_CHAR_DEFAULT_TEXT_COLOR);
+    }
+}
+
 pub(crate) fn app_setup(app: &mut App) {
     app.add_systems(OnEnter(UIContextState::InGame), setup_ui)
         .add_systems(OnExit(UIContextState::InGame), cleanup)
         .add_systems(OnEnter(InGameUiState::Running), resume)
-        .add_systems(OnExit(InGameUiState::Running), pause)
+        .add_systems(OnExit(InGameUiState::Running), (pause, hide_near_char_readout))
         .add_systems(
             Update,
             (
                 toggle_held_object_ui.run_if(in_state(InGameUiState::Running)),
                 update_damage_vignette_color,
                 evidence_panel_feedback_system.run_if(in_state(UIContextState::InGame)),
+                update_near_char_readout,
             )
                 .run_if(in_state(InGameUiState::Running)),
         )
@@ -572,4 +687,19 @@ pub(crate) fn app_setup(app: &mut App) {
             Update,
             tick_mission_fade.run_if(in_state(UIContextState::InGame)),
         );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_near_char_readout;
+
+    #[test]
+    fn format_near_char_readout_joins_non_empty_trimmed_lines() {
+        assert_eq!(format_near_char_readout("   \n  "), "");
+        assert_eq!(
+            format_near_char_readout("EMF Meter:  ON\n  Reading:  22.5mG  \nEnergy: 0.123T"),
+            "EMF Meter:  ON | Reading:  22.5mG | Energy: 0.123T"
+        );
+        assert_eq!(format_near_char_readout("EMF Meter:  OFF\n"), "EMF Meter:  OFF");
+    }
 }

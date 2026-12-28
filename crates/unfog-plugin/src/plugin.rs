@@ -4,13 +4,15 @@ use uncommon_states_core::UIContextState;
 use unmission_core::types::SimulationState;
 
 use crate::metrics;
-use unfog_core::components::MiasmaSource;
+use unfog_core::components::{MiasmaSource, VisibleMiasmaHazard};
 use unfog_core::resources::MiasmaConfig;
 
 #[derive(AssetCollection, Resource, Debug, Clone)]
 pub(crate) struct FogAssets {
     #[asset(path = "img/miasma-base-01.png")]
     pub(crate) miasma: Handle<Image>,
+    #[asset(path = "img/particle_spark.png")]
+    pub(crate) spark: Handle<Image>,
 }
 
 pub struct UnhaunterFogCorePlugin;
@@ -19,6 +21,7 @@ impl Plugin for UnhaunterFogCorePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<MiasmaConfig>();
         app.register_type::<MiasmaSource>();
+        app.register_type::<VisibleMiasmaHazard>();
 
         app.add_systems(Update, crate::systems::init_miasma_grid);
         app.add_systems(
@@ -64,6 +67,8 @@ impl Plugin for UnhaunterFogPlugin {
             (
                 crate::systems::spawn_miasma,
                 crate::systems::animate_miasma_sprites,
+                crate::systems::spawn_static_sparks,
+                crate::systems::update_static_sparks,
             )
                 .run_if(in_state(UIContextState::InGame)),
         );

@@ -1,4 +1,5 @@
 use crate::colors;
+use crate::journalui::{FormulaCertaintyFill, FormulaCertaintyLabel};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy_persistent::Persistent;
@@ -31,7 +32,15 @@ pub(crate) struct JournalButtonParams<'w, 's> {
         ),
         With<Button>,
     >,
-    pub q_textcolor: Query<'w, 's, &'static mut TextColor>,
+    pub q_textcolor: Query<'w, 's, &'static mut TextColor, Without<FormulaCertaintyLabel>>,
+    pub q_certainty_fill: Query<
+        'w,
+        's,
+        (&'static mut Node, &'static mut BackgroundColor),
+        (With<FormulaCertaintyFill>, Without<Button>),
+    >,
+    pub q_certainty_label:
+        Query<'w, 's, (&'static mut Text, &'static mut TextColor), With<FormulaCertaintyLabel>>,
     pub q_gear: Query<
         'w,
         's,
@@ -49,6 +58,32 @@ pub(crate) struct JournalButtonParams<'w, 's> {
     pub difficulty: Res<'w, CurrentDifficulty>,
     pub ev_evidence_toggle: MessageWriter<'w, RequestJournalEvidenceToggle>,
     pub ev_ghost_toggle: MessageWriter<'w, RequestJournalGhostToggle>,
+}
+
+pub(crate) fn formula_certainty_display(candidate_count: usize) -> (f32, String, Color) {
+    match candidate_count {
+        0 => (
+            0.0,
+            "CONFLICT — CHECK NOTES".to_string(),
+            Color::srgb(0.95, 0.25, 0.25),
+        ),
+        1 => (
+            100.0,
+            "100% — FORMULA LOCKED".to_string(),
+            Color::srgb(0.25, 0.72, 1.0),
+        ),
+        n => {
+            let pct = (100.0 / n as f32).round().clamp(2.0, 99.0);
+            let color = if pct <= 10.0 {
+                Color::srgb(0.95, 0.28, 0.25)
+            } else if pct <= 49.0 {
+                Color::srgb(0.98, 0.68, 0.18)
+            } else {
+                Color::srgb(0.65, 0.90, 0.30)
+            };
+            (pct, format!("{pct:.0}% — {n} Candidates Open"), color)
+        }
+    }
 }
 
 pub(crate) fn button_system(mut p: JournalButtonParams) {
@@ -151,6 +186,17 @@ pub(crate) fn button_system(mut p: JournalButtonParams) {
                 && ghost_ev.is_disjoint(&gg.evidences_missing)
         })
         .collect();
+
+    let (certainty_pct, certainty_label, certainty_color) =
+        formula_certainty_display(possible_ghosts.len());
+    for (mut node, mut bg) in &mut p.q_certainty_fill {
+        node.width = Val::Percent(certainty_pct);
+        bg.0 = certainty_color;
+    }
+    for (mut text, mut color) in &mut p.q_certainty_label {
+        text.0.clone_from(&certainty_label);
+        color.0 = certainty_color;
+    }
 
     // --- 4. UPDATE UI FROM STATE ---
     for (interaction_ref, mut bgcolor, mut border_color, children, mut tui_button) in
@@ -356,5 +402,34 @@ pub(crate) fn button_system(mut p: JournalButtonParams) {
                 p.potential_id_timer.data = None;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::formula_certainty_display;
+    use bevy::prelude::Color;
+
+    #[test]
+    fn formula_certainty_display_handles_bounds_and_colors() {
+        let (pct0, label0, color0) = formula_certainty_display(0);
+        assert_eq!(pct0, 0.0);
+        assert!(label0.contains("CONFLICT"));
+        assert_eq!(color0, Color::srgb(0.95, 0.25, 0.25));
+
+        let (pct1, label1, color1) = formula_certainty_display(1);
+        assert_eq!(pct1, 100.0);
+        assert!(label1.contains("100%"));
+        assert_eq!(color1, Color::srgb(0.25, 0.72, 1.0));
+
+        let (pct2, label2, color2) = formula_certainty_display(2);
+        assert_eq!(pct2, 50.0);
+        assert!(label2.starts_with("50%"));
+        assert_eq!(color2, Color::srgb(0.65, 0.90, 0.30));
+
+        let (pct44, label44, color44) = formula_certainty_display(44);
+        assert_eq!(pct44, 2.0);
+        assert!(label44.starts_with("2%"));
+        assert_eq!(color44, Color::srgb(0.95, 0.28, 0.25));
     }
 }

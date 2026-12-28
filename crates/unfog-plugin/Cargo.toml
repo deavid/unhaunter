@@ -25,6 +25,8 @@ unmetrics-core = { workspace = true }
 unnoise-core = { workspace = true }
 unfog-core = { workspace = true }
 unsettings-core = { workspace = true }
+unsoundfield-core = { workspace = true }
+unthermal-core = { workspace = true }
 
 bevy = { workspace = true }
 bevy_asset_loader = { workspace = true }

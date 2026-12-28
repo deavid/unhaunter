@@ -118,10 +118,8 @@ fn send_export_player_gear(
 fn handle_export_player_gear_state(
     mut reader: MessageReader<FromClient<ExportPlayerGearMessage>>,
     mut q_players: Query<(&Owner, &mut PlayerGear, Has<InTruck>), Without<LocallyOwned>>,
+    q_equip_pos: Query<&EquipmentPosition>,
 ) {
-    // TODO: Theoretical race condition: if an unreliable ExportPlayerGearMessage arrives
-    // out-of-order AFTER a RequestDrop has been processed, the server might briefly put
-    // the dropped item back into the player's inventory.
     for msg in reader.read() {
         let mut found_player = false;
         for (owner, mut gear, in_truck) in q_players.iter_mut() {
@@ -134,10 +132,21 @@ fn handle_export_player_gear_state(
                     );
                     break;
                 }
+                let is_deployed = |e: Entity| {
+                    q_equip_pos
+                        .get(e)
+                        .is_ok_and(|ep| matches!(ep, EquipmentPosition::Deployed))
+                };
                 let before_snapshot = gear_snapshot(&gear);
-                gear.left_hand = msg.message.left_hand;
-                gear.right_hand = msg.message.right_hand;
-                gear.inventory = msg.message.inventory.clone();
+                gear.left_hand = msg.message.left_hand.filter(|&e| !is_deployed(e));
+                gear.right_hand = msg.message.right_hand.filter(|&e| !is_deployed(e));
+                gear.inventory = msg
+                    .message
+                    .inventory
+                    .iter()
+                    .copied()
+                    .filter(|&e| !is_deployed(e))
+                    .collect();
                 gear.held_item = msg.message.held_item.clone();
                 let after_snapshot = gear_snapshot(&gear);
                 if before_snapshot != after_snapshot {
@@ -772,7 +781,7 @@ pub(crate) fn app_setup(app: &mut App) {
     app.add_server_message::<PlayerGearAudioMessage>(Channel::Ordered);
     app.add_mapped_client_message::<RequestGrab>(Channel::Ordered);
     app.add_mapped_client_message::<RequestDrop>(Channel::Ordered);
-    app.add_mapped_client_message::<ExportPlayerGearMessage>(Channel::Unreliable);
+    app.add_mapped_client_message::<ExportPlayerGearMessage>(Channel::Ordered);
     app.add_systems(
         Update,
         send_export_player_gear

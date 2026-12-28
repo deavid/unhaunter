@@ -3,11 +3,13 @@ use std::f64::consts::PI;
 use bevy::prelude::*;
 use bevy_replicon::prelude::ToClients;
 use unaudiospatial_core::emitter::LocalAudioEmitter;
+use uncommon_states_core::UIContextState;
 use unghost_core::components::logic::ghost_death::{GhostDeathSequenceState, GhostDeathSignal};
 use unghost_core::components::logic::ghost_sprite::{GhostBehaviorDynamics, GhostSprite};
 use unghost_core::events::GhostAudioMessage;
 use unghost_core::resources::haunt_state::HauntState;
 use unghost_core::resources::signals::{GhostHuntPressure, GhostHuntSignals, PrimaryGhostSignal};
+use unmission_core::resources::HauntingClearedState;
 use unspatial_core::position::Position;
 
 use crate::systems::influence_sync::ghost_influence_visual_sync;
@@ -165,6 +167,19 @@ pub(crate) fn refresh_ghost_hunt_signals(
     }
 }
 
+pub(crate) fn sync_haunting_cleared_state(
+    mut cleared: ResMut<HauntingClearedState>,
+    q_death: Query<(), With<GhostDeathSignal>>,
+) {
+    if !q_death.is_empty() {
+        cleared.cleared = true;
+    }
+}
+
+fn reset_haunting_cleared_state(mut cleared: ResMut<HauntingClearedState>) {
+    cleared.cleared = false;
+}
+
 pub(crate) fn app_setup(app: &mut App) {
     use unmission_core::types::SimulationState;
 
@@ -176,8 +191,18 @@ pub(crate) fn app_setup(app: &mut App) {
             ghost_dying_logic_system
                 .run_if(resource_exists::<unreplicon_core::resources::AuthorityRole>),
             update_ghost_warning_field,
+            sync_haunting_cleared_state,
         )
             .run_if(in_state(SimulationState::Ready)),
+    );
+
+    app.add_systems(
+        OnEnter(SimulationState::TearingDown),
+        reset_haunting_cleared_state,
+    );
+    app.add_systems(
+        OnExit(UIContextState::InGame),
+        reset_haunting_cleared_state,
     );
 
     app.add_systems(
