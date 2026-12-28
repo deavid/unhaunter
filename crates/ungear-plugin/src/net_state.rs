@@ -776,6 +776,34 @@ fn reconcile_gear_equipment_positions(
     }
 }
 
+/// Client: keep `EquipmentPosition::Deployed` in sync with replicated `DeployedGear`
+/// so hydrated remote-dropped floor tools simulate with the correct deployment state.
+fn sync_deployed_equipment_position(
+    mut commands: Commands,
+    q_deployed: Query<(Entity, Option<&EquipmentPosition>), (With<DeployedGear>, With<GearHydrated>)>,
+    mut removed_deployed: RemovedComponents<DeployedGear>,
+    q_local_gear: Query<&PlayerGear, With<LocallyOwned>>,
+) {
+    for (entity, ep) in q_deployed.iter() {
+        if ep != Some(&EquipmentPosition::Deployed) {
+            commands.entity(entity).insert(EquipmentPosition::Deployed);
+        }
+    }
+
+    for entity in removed_deployed.read() {
+        let in_local_hands = q_local_gear.iter().any(|pg| {
+            pg.left_hand == Some(entity)
+                || pg.right_hand == Some(entity)
+                || pg.inventory.contains(&entity)
+        });
+        if !in_local_hands
+            && let Ok(mut ec) = commands.get_entity(entity)
+        {
+            ec.insert(EquipmentPosition::Stowed);
+        }
+    }
+}
+
 pub(crate) fn app_setup(app: &mut App) {
     app.add_client_message::<TruckLoadoutMessage>(Channel::Ordered);
     app.add_server_message::<PlayerGearAudioMessage>(Channel::Ordered);
@@ -830,7 +858,10 @@ pub(crate) fn app_setup(app: &mut App) {
     );
     app.add_systems(
         Update,
-        reconcile_gear_equipment_positions
+        (
+            reconcile_gear_equipment_positions,
+            sync_deployed_equipment_position,
+        )
             .run_if(in_state(UIContextState::InGame))
             .run_if(resource_exists::<LocalPlayerRole>),
     );

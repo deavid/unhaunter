@@ -56,6 +56,15 @@ pub(crate) fn ghost_enrage(
             Without<InTruck>,
         ),
     >,
+    q_in_truck: Query<
+        &PlayerVitals,
+        (
+            Without<PlayerSpectating>,
+            Without<PlayerDisconnected>,
+            Without<PlayerInactive>,
+            With<InTruck>,
+        ),
+    >,
     time: Res<Time>,
     mut commands: Commands,
     board_collision: Res<BoardCollisionField>,
@@ -80,6 +89,10 @@ pub(crate) fn ghost_enrage(
     if should_debug_log {
         *last_debug_log = 0.0;
     }
+
+    let any_alive_outside = q_player.iter().any(|(v, _, _)| v.health > 0.0);
+    let any_alive_in_truck = q_in_truck.iter().any(|v| v.health > 0.0);
+    let full_team_in_truck = !any_alive_outside && any_alive_in_truck;
 
     for (_ghost_entity, mut ghost, ghost_position, dynamics) in qg.iter_mut() {
         // 1. Update basic timers
@@ -144,6 +157,9 @@ pub(crate) fn ghost_enrage(
             dt,
             should_debug_log,
         );
+
+        // 7.5. Fast entity calming on full-team Van retreat (never interrupts an active hunt).
+        apply_full_team_van_calming(&mut ghost, full_team_in_truck, dt);
 
         // 8. Check for hunt trigger
         if should_trigger_hunt(&ghost, &rage_result) {
@@ -254,6 +270,23 @@ fn calculate_min_player_distance(
         .min_by(|a: &f32, b: &f32| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
         .unwrap_or(1000.0)
         .clamp(1.0, 1000.0)
+}
+
+/// Apply fast rage decay and gentle `rage_limit_multiplier` relaxation when
+/// every alive, active player has retreated to the Van and no hunt is active.
+pub(crate) fn apply_full_team_van_calming(
+    ghost: &mut GhostSprite,
+    full_team_in_truck: bool,
+    dt: f32,
+) {
+    if !full_team_in_truck || ghost.hunt_target {
+        return;
+    }
+    ghost.rage = (ghost.rage - dt * 15.0).max(0.0);
+    ghost.rage /= 1.15_f32.powf(dt);
+    if ghost.rage_limit_multiplier > 1.0 {
+        ghost.rage_limit_multiplier = (ghost.rage_limit_multiplier / 1.05_f32.powf(dt)).max(1.0);
+    }
 }
 
 /// Apply distance-based effects on ghost behavior
@@ -633,4 +666,62 @@ pub(crate) fn debug_log_ghost_state(
         ghost.hunt_warning_timer,
         roar_decision.reason
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_team_van_calming_decays_rage_and_relaxes_limit() {
+        let mut ghost = GhostSprite {
+            rage: 300.0,
+            rage_limit_multiplier: 1.6,
+            hunt_target: false,
+            ..Default::default()
+        };
+        for _ in 0..200 {
+            apply_full_team_van_calming(&mut ghost, true, 0.1);
+        }
+        assert!(
+            ghost.rage < 5.0,
+            "expected rage < 5.0 after 20s full-team retreat, got {}",
+            ghost.rage
+        );
+        assert!(
+            ghost.rage_limit_multiplier < 1.1 && ghost.rage_limit_multiplier >= 1.0,
+            "expected rage_limit_multiplier in [1.0, 1.1), got {}",
+            ghost.rage_limit_multiplier
+        );
+
+        // Floor stays >= 1.0 even after prolonged retreat.
+        for _ in 0..2000 {
+            apply_full_team_van_calming(&mut ghost, true, 0.1);
+        }
+        assert!((ghost.rage_limit_multiplier - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn full_team_van_calming_noops_when_player_outside_or_hunting() {
+        let mut outside = GhostSprite {
+            rage: 250.0,
+            rage_limit_multiplier: 1.4,
+            hunt_target: false,
+            ..Default::default()
+        };
+        apply_full_team_van_calming(&mut outside, false, 1.0);
+        assert_eq!(outside.rage, 250.0);
+        assert_eq!(outside.rage_limit_multiplier, 1.4);
+
+        let mut hunting = GhostSprite {
+            rage: 250.0,
+            rage_limit_multiplier: 1.4,
+            hunt_target: true,
+            ..Default::default()
+        };
+        apply_full_team_van_calming(&mut hunting, true, 1.0);
+        assert_eq!(hunting.rage, 250.0);
+        assert_eq!(hunting.rage_limit_multiplier, 1.4);
+        assert!(hunting.hunt_target);
+    }
 }

@@ -66,19 +66,26 @@ pub(crate) fn ghost_dying_logic_system(
 /// Updates the ghost warning field based on the intensity of nearby ghosts.
 pub(crate) fn update_ghost_warning_field(
     mut haunt_state: ResMut<HauntState>,
-    q_ghost: Query<(&GhostSprite, &Position, &GhostBehaviorDynamics)>,
+    q_ghost: Query<(&GhostSprite, &Position, &GhostBehaviorDynamics, Has<GhostDeathSignal>)>,
     time: Res<Time>,
 ) {
     haunt_state.ghost_warning_intensity = 0.0;
     haunt_state.ghost_warning_position = None;
+    haunt_state.ghost_rage_ratio = 0.0;
     haunt_state.evidences.clear();
 
     let mut max_intensity = 0.0;
+    let mut max_rage_ratio = 0.0_f32;
     let mut main_ghost_dynamics = None;
 
-    for (ghost, position, dynamics) in q_ghost.iter() {
+    for (ghost, position, dynamics, is_dying) in q_ghost.iter() {
         for evidence in ghost.class.evidences() {
             haunt_state.evidences.insert(evidence);
+        }
+
+        if !is_dying {
+            let ratio = (ghost.rage / ghost.rage_limit.max(1.0)).clamp(0.0, 1.0);
+            max_rage_ratio = max_rage_ratio.max(ratio);
         }
 
         if ghost.hunt_warning_intensity > max_intensity {
@@ -90,7 +97,7 @@ pub(crate) fn update_ghost_warning_field(
     }
 
     if main_ghost_dynamics.is_none()
-        && let Some((ghost, _, dynamics)) = q_ghost.iter().next()
+        && let Some((ghost, _, dynamics, _)) = q_ghost.iter().next()
     {
         main_ghost_dynamics = Some(*dynamics);
         haunt_state.breach_pos = ghost.spawn_point.to_position();
@@ -99,6 +106,8 @@ pub(crate) fn update_ghost_warning_field(
     if let Some(dynamics) = main_ghost_dynamics {
         haunt_state.ghost_dynamics = dynamics;
     }
+
+    haunt_state.ghost_rage_ratio = max_rage_ratio;
 
     let cur_t = time.elapsed_secs_f64();
     let wave = f64::sin(PI * cur_t * 2.0).powi(2);
@@ -176,8 +185,14 @@ pub(crate) fn sync_haunting_cleared_state(
     }
 }
 
-fn reset_haunting_cleared_state(mut cleared: ResMut<HauntingClearedState>) {
+fn reset_haunting_cleared_state(
+    mut cleared: ResMut<HauntingClearedState>,
+    mut haunt_state: Option<ResMut<HauntState>>,
+) {
     cleared.cleared = false;
+    if let Some(ref mut hs) = haunt_state {
+        hs.ghost_rage_ratio = 0.0;
+    }
 }
 
 pub(crate) fn app_setup(app: &mut App) {

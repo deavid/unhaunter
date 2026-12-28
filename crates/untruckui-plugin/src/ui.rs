@@ -59,6 +59,7 @@ fn setup_ui(
     difficulty: Res<CurrentDifficulty>, // Access the difficulty settings
     gear_registry: Res<GearSpawnerRegistry>,
     sprite_registry: Res<SpriteRegistry>,
+    mut images: ResMut<Assets<Image>>,
 ) {
     const MARGIN_PERCENT: f32 = 0.5;
     const MARGIN: UiRect = UiRect::percent(
@@ -249,7 +250,7 @@ fn setup_ui(
                 ..default()
             },
         ))
-        .with_children(|p| activity::setup_activity_ui(p, &truck_ui_assets));
+        .with_children(|p| activity::setup_activity_ui(p, &truck_ui_assets, &mut images));
 
         p.spawn((
             Node {

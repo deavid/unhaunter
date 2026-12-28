@@ -17,6 +17,8 @@ impl Plugin for UnhaunterTruckUIPlugin {
 
         super::ui::app_setup(app);
         super::sanity::app_setup(app);
+        super::sensors::app_setup(app);
+        super::activity::app_setup(app);
         super::loadoutui::app_setup(app);
         super::evidence::app_setup(app);
         super::systems::app_setup(app);
