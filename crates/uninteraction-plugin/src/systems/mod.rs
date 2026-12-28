@@ -1,4 +1,5 @@
 pub mod interactivestuff;
+pub(crate) mod miasma_door_slams;
 
 use bevy::picking::events::{Out, Over, Pointer};
 use bevy::prelude::*;
@@ -53,6 +54,7 @@ pub(crate) fn app_setup_core(app: &mut App) {
             .run_if(resource_exists::<LocalPlayerRole>)
             .run_if(in_state(unmission_core::types::SimulationState::Ready)),
     );
+    miasma_door_slams::app_setup(app);
 }
 
 pub(crate) fn app_setup_client(app: &mut App) {

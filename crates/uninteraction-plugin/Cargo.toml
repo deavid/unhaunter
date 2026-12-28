@@ -21,7 +21,11 @@ unbehavior-core = { workspace = true }
 unmapload-core = { workspace = true }
 unaudiospatial-core = { workspace = true }
 unplayer-core = { workspace = true }
+unfog-core = { workspace = true }
 
 
 bevy = { workspace = true }
 bevy_replicon = { workspace = true }
+
+[dev-dependencies]
+ndarray = { workspace = true }
