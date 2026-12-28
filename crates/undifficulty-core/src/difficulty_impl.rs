@@ -30,15 +30,15 @@ impl DifficultySettings for Difficulty {
     /// A higher value means the ghost becomes enraged more quickly.
     fn ghost_rage_likelihood(&self) -> f32 {
         match self {
-            Difficulty::TutorialChapter1 => 2.0,
-            Difficulty::TutorialChapter2 => 3.0,
-            Difficulty::TutorialChapter3 => 4.0,
-            Difficulty::TutorialChapter4 => 5.0,
-            Difficulty::TutorialChapter5 => 6.0,
-            Difficulty::StandardChallenge => 6.0, // Was LeadSpecialist
-            Difficulty::HardChallenge => 6.0,     // Was MasterSpecialist
-            Difficulty::ExpertChallenge => 6.0,   // Was ExpertOccultist
-            Difficulty::MasterChallenge => 6.0,   // Was MasterGuardian
+            Difficulty::TutorialChapter1 => 0.8,
+            Difficulty::TutorialChapter2 => 0.85,
+            Difficulty::TutorialChapter3 => 0.9,
+            Difficulty::TutorialChapter4 => 0.95,
+            Difficulty::TutorialChapter5 => 1.0,
+            Difficulty::StandardChallenge => 1.0, // Was LeadSpecialist
+            Difficulty::HardChallenge => 1.15,    // Was MasterSpecialist
+            Difficulty::ExpertChallenge => 1.25,  // Was ExpertOccultist
+            Difficulty::MasterChallenge => 1.4,   // Was MasterGuardian
         }
     }
 

@@ -484,7 +484,7 @@ pub(crate) fn calculate_rage_update(
 
     // Apply rage decay
     ghost.rage /= 1.01_f32.powf(dt / a_f);
-    ghost.rage -= dt * 0.5 / a_f; // Reduced decay to allow faster rage buildup
+    ghost.rage -= dt * 2.0 / a_f;
     if ghost.rage < 0.0 {
         ghost.rage = 0.0;
     }
@@ -503,7 +503,7 @@ pub(crate) fn calculate_rage_update(
     // Apply rage increases
     if player_in_room {
         let room_rage_increase =
-            dt * difficulty.0.ghost_rage_likelihood() * 2.4 * escalation * total_inv_sanity;
+            dt * difficulty.0.ghost_rage_likelihood() * 5.2 * escalation * total_inv_sanity;
         ghost.rage += room_rage_increase;
         if DEBUG_HUNTS && should_debug_log {
             debug!(
@@ -542,8 +542,10 @@ pub(crate) fn calculate_rage_update(
     avg_angry.push_len(angry, dt);
 
     // Calculate rage limit
-    let rage_limit =
-        620.0 * ghost.rage_limit_multiplier / (dynamics.rage_tendency_multiplier + 1.01);
+    let rage_limit = 400.0
+        * difficulty.0.ghost_rage_likelihood().sqrt()
+        * ghost.rage_limit_multiplier
+        / (dynamics.rage_tendency_multiplier + 1.01);
     ghost.rage_limit = rage_limit;
 
     // Determine if hunt should be triggered
@@ -804,5 +806,145 @@ mod tests {
         assert!(matches!(d_warn.reason, RoarReason::HuntWarningStart));
         assert!(matches!(d_warn.roar_type, RoarType::Full));
         assert!(d_warn.should_play_now);
+    }
+
+    fn run_calculate_rage_step(
+        ghost: &mut GhostSprite,
+        dynamics: &GhostBehaviorDynamics,
+        avg_angry: &mut MeanValue,
+        difficulty: undifficulty_core::difficulty::Difficulty,
+        player_vitals: PlayerVitals,
+        dt: f32,
+    ) -> RageUpdateResult {
+        use bevy::ecs::system::SystemState;
+
+        let mut world = World::new();
+        world.insert_resource(CurrentDifficulty::new(difficulty));
+        let mut topology = RoomTopology::default();
+        let pos = Position::new_i64(5, 5, 0);
+        topology
+            .room_tiles
+            .insert(pos.to_board_position(), "Hallway".to_string());
+        world.insert_resource(topology);
+        world.spawn((player_vitals, pos));
+
+        let mut state: SystemState<(
+            Query<
+                (&PlayerVitals, &Position, Option<&Hiding>),
+                (
+                    Without<PlayerSpectating>,
+                    Without<PlayerDisconnected>,
+                    Without<PlayerInactive>,
+                    Without<InTruck>,
+                ),
+            >,
+            Res<CurrentDifficulty>,
+            Res<RoomTopology>,
+        )> = SystemState::new(&mut world);
+
+        let (q_player, res_diff, res_topo) = state.get(&world);
+        calculate_rage_update(
+            ghost,
+            &pos,
+            &q_player,
+            dynamics,
+            avg_angry,
+            &res_diff,
+            &res_topo,
+            dt,
+            false,
+        )
+    }
+
+    #[test]
+    fn quiet_full_sanity_player_indoors_has_net_negative_rage_rate() {
+        let mut ghost = GhostSprite {
+            rage: 50.0,
+            hunt_count: 0,
+            ..Default::default()
+        };
+        let dynamics = GhostBehaviorDynamics::default();
+        let mut avg_angry = MeanValue::default();
+        let vitals = PlayerVitals {
+            sanity: 100.0,
+            mean_sound: 0.0,
+            health: 100.0,
+            ..Default::default()
+        };
+
+        let result = run_calculate_rage_step(
+            &mut ghost,
+            &dynamics,
+            &mut avg_angry,
+            undifficulty_core::difficulty::Difficulty::StandardChallenge,
+            vitals,
+            0.5,
+        );
+
+        assert!(
+            ghost.rage < 50.0,
+            "expected quiet 100%-sanity player on StandardChallenge to have net-negative rage rate, got rage={}",
+            ghost.rage
+        );
+        assert!(!result.should_trigger_hunt);
+    }
+
+    #[test]
+    fn low_sanity_or_escalated_hunts_produce_net_positive_rage_buildup() {
+        let dynamics = GhostBehaviorDynamics::default();
+
+        // Case 1: Low sanity (40%) at hunt_count = 0 produces net-positive rage buildup.
+        let mut low_sanity_ghost = GhostSprite {
+            rage: 20.0,
+            hunt_count: 0,
+            ..Default::default()
+        };
+        let mut avg_angry_low = MeanValue::default();
+        let low_sanity_vitals = PlayerVitals {
+            sanity: 40.0,
+            mean_sound: 0.0,
+            health: 100.0,
+            ..Default::default()
+        };
+        run_calculate_rage_step(
+            &mut low_sanity_ghost,
+            &dynamics,
+            &mut avg_angry_low,
+            undifficulty_core::difficulty::Difficulty::StandardChallenge,
+            low_sanity_vitals,
+            0.5,
+        );
+        assert!(
+            low_sanity_ghost.rage > 20.0,
+            "expected 40% sanity indoors to build rage, got rage={}",
+            low_sanity_ghost.rage
+        );
+
+        // Case 2: Even at 100% sanity, escalation after several hunts (6 hunts -> 2.08x) builds rage.
+        let mut escalated_ghost = GhostSprite {
+            rage: 0.0,
+            hunt_count: 6,
+            ..Default::default()
+        };
+        let mut avg_angry_esc = MeanValue::default();
+        let full_sanity_vitals = PlayerVitals {
+            sanity: 100.0,
+            mean_sound: 0.0,
+            health: 100.0,
+            ..Default::default()
+        };
+        run_calculate_rage_step(
+            &mut escalated_ghost,
+            &dynamics,
+            &mut avg_angry_esc,
+            undifficulty_core::difficulty::Difficulty::StandardChallenge,
+            full_sanity_vitals,
+            0.5,
+        );
+        assert!(
+            escalated_ghost.rage > 0.0,
+            "expected 6-hunt escalation indoors to build rage even at 100% sanity, got rage={}",
+            escalated_ghost.rage
+        );
     }
 }

@@ -60,29 +60,37 @@ pub(crate) struct JournalButtonParams<'w, 's> {
     pub ev_ghost_toggle: MessageWriter<'w, RequestJournalGhostToggle>,
 }
 
-pub(crate) fn formula_certainty_display(candidate_count: usize) -> (f32, String, Color) {
-    match candidate_count {
-        0 => (
+pub(crate) fn formula_certainty_display(remaining: usize, total: usize) -> (f32, String, Color) {
+    if remaining == 0 {
+        (
             0.0,
             "CONFLICT — CHECK NOTES".to_string(),
             Color::srgb(0.95, 0.25, 0.25),
-        ),
-        1 => (
+        )
+    } else if remaining == 1 {
+        (
             100.0,
             "100% — FORMULA LOCKED".to_string(),
             Color::srgb(0.25, 0.72, 1.0),
-        ),
-        n => {
-            let pct = (100.0 / n as f32).round().clamp(2.0, 99.0);
-            let color = if pct <= 10.0 {
-                Color::srgb(0.95, 0.28, 0.25)
-            } else if pct <= 49.0 {
-                Color::srgb(0.98, 0.68, 0.18)
-            } else {
-                Color::srgb(0.65, 0.90, 0.30)
-            };
-            (pct, format!("{pct:.0}% — {n} Candidates Open"), color)
-        }
+        )
+    } else if remaining >= total || total == 0 {
+        (
+            0.0,
+            format!("0% — {remaining} Candidates Open"),
+            Color::srgb(0.95, 0.28, 0.25),
+        )
+    } else {
+        let pct = (((total - remaining) as f32 / total as f32) * 100.0)
+            .round()
+            .clamp(1.0, 99.0);
+        let color = if pct <= 25.0 {
+            Color::srgb(0.95, 0.28, 0.25)
+        } else if pct <= 69.0 {
+            Color::srgb(0.98, 0.68, 0.18)
+        } else {
+            Color::srgb(0.65, 0.90, 0.30)
+        };
+        (pct, format!("{pct:.0}% — {remaining} Candidates Open"), color)
     }
 }
 
@@ -171,11 +179,9 @@ pub(crate) fn button_system(mut p: JournalButtonParams) {
     }
 
     // --- 3. CALCULATE DERIVED STATE ---
-    let possible_ghosts: Vec<GhostType> = p
-        .difficulty
-        .0
-        .ghost_set()
-        .as_vec()
+    let all_ghosts = p.difficulty.0.ghost_set().as_vec();
+    let total_ghosts = all_ghosts.len();
+    let possible_ghosts: Vec<GhostType> = all_ghosts
         .into_iter()
         .filter(|ghost_type: &GhostType| {
             let ghost_ev = ghost_type.evidences();
@@ -188,7 +194,7 @@ pub(crate) fn button_system(mut p: JournalButtonParams) {
         .collect();
 
     let (certainty_pct, certainty_label, certainty_color) =
-        formula_certainty_display(possible_ghosts.len());
+        formula_certainty_display(possible_ghosts.len(), total_ghosts);
     for (mut node, mut bg) in &mut p.q_certainty_fill {
         node.width = Val::Percent(certainty_pct);
         bg.0 = certainty_color;
@@ -412,24 +418,52 @@ mod tests {
 
     #[test]
     fn formula_certainty_display_handles_bounds_and_colors() {
-        let (pct0, label0, color0) = formula_certainty_display(0);
-        assert_eq!(pct0, 0.0);
-        assert!(label0.contains("CONFLICT"));
-        assert_eq!(color0, Color::srgb(0.95, 0.25, 0.25));
+        let (pct44, label44, color44) = formula_certainty_display(44, 44);
+        assert_eq!(pct44, 0.0);
+        assert_eq!(label44, "0% — 44 Candidates Open");
+        assert_eq!(color44, Color::srgb(0.95, 0.28, 0.25));
 
-        let (pct1, label1, color1) = formula_certainty_display(1);
+        let (pct22, label22, color22) = formula_certainty_display(22, 44);
+        assert_eq!(pct22, 50.0);
+        assert_eq!(label22, "50% — 22 Candidates Open");
+        assert_eq!(color22, Color::srgb(0.98, 0.68, 0.18));
+
+        let (pct3, label3, color3) = formula_certainty_display(3, 44);
+        assert_eq!(pct3, 93.0);
+        assert_eq!(label3, "93% — 3 Candidates Open");
+        assert_eq!(color3, Color::srgb(0.65, 0.90, 0.30));
+
+        let (pct1, label1, color1) = formula_certainty_display(1, 44);
         assert_eq!(pct1, 100.0);
-        assert!(label1.contains("100%"));
+        assert_eq!(label1, "100% — FORMULA LOCKED");
         assert_eq!(color1, Color::srgb(0.25, 0.72, 1.0));
 
-        let (pct2, label2, color2) = formula_certainty_display(2);
-        assert_eq!(pct2, 50.0);
-        assert!(label2.starts_with("50%"));
-        assert_eq!(color2, Color::srgb(0.65, 0.90, 0.30));
+        let (pct0, label0, color0) = formula_certainty_display(0, 44);
+        assert_eq!(pct0, 0.0);
+        assert_eq!(label0, "CONFLICT — CHECK NOTES");
+        assert_eq!(color0, Color::srgb(0.95, 0.25, 0.25));
 
-        let (pct44, label44, color44) = formula_certainty_display(44);
-        assert_eq!(pct44, 2.0);
-        assert!(label44.starts_with("2%"));
-        assert_eq!(color44, Color::srgb(0.95, 0.28, 0.25));
+        let (pct_low, label_low, color_low) = formula_certainty_display(35, 44);
+        assert_eq!(pct_low, 20.0);
+        assert_eq!(label_low, "20% — 35 Candidates Open");
+        assert_eq!(color_low, Color::srgb(0.95, 0.28, 0.25));
+    }
+
+    #[test]
+    fn formula_certainty_display_handles_tutorial_total_10() {
+        let (pct10, label10, color10) = formula_certainty_display(10, 10);
+        assert_eq!(pct10, 0.0);
+        assert_eq!(label10, "0% — 10 Candidates Open");
+        assert_eq!(color10, Color::srgb(0.95, 0.28, 0.25));
+
+        let (pct5, label5, color5) = formula_certainty_display(5, 10);
+        assert_eq!(pct5, 50.0);
+        assert_eq!(label5, "50% — 5 Candidates Open");
+        assert_eq!(color5, Color::srgb(0.98, 0.68, 0.18));
+
+        let (pct1, label1, color1) = formula_certainty_display(1, 10);
+        assert_eq!(pct1, 100.0);
+        assert_eq!(label1, "100% — FORMULA LOCKED");
+        assert_eq!(color1, Color::srgb(0.25, 0.72, 1.0));
     }
 }

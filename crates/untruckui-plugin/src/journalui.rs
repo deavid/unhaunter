@@ -242,8 +242,10 @@ pub(crate) fn setup_journal_ui(
     });
 
     // ---- Formula Certainty bar
-    let (init_pct, init_label, init_color) =
-        crate::journal_ui_systems::formula_certainty_display(mission_ghost_count);
+    let (init_pct, init_label, init_color) = crate::journal_ui_systems::formula_certainty_display(
+        mission_ghost_count,
+        mission_ghost_count,
+    );
     p.spawn(Node {
         flex_direction: FlexDirection::Column,
         row_gap: Val::Px(4.0 * UI_SCALE),
