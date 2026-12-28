@@ -129,6 +129,8 @@ fn app_build_inner_with_mode(
         embedded,
         procman_channel,
         hub_url,
+        agent_port,
+        agent_audio_capture,
         headless_client,
         #[cfg(not(target_arch = "wasm32"))]
         map_path,
@@ -160,7 +162,9 @@ fn app_build_inner_with_mode(
             // UnhaunterMetricsPlugin below (global DIAGNOSTIC_CHANNEL single consumer).
             let minimal = MinimalPlugins.build().disable::<TaskPoolPlugin>();
             let minimal = match embedded_kind {
-                Some(EmbeddedServerKind::SoloLockstep) => minimal.disable::<ScheduleRunnerPlugin>(),
+                Some(EmbeddedServerKind::SoloLockstep) => {
+                    minimal.disable::<ScheduleRunnerPlugin>()
+                }
                 _ => minimal.set(ScheduleRunnerPlugin::run_loop(Duration::from_micros(
                     1_000_000 / 60,
                 ))),
@@ -193,6 +197,19 @@ fn app_build_inner_with_mode(
                     filter,
                     ..default()
                 });
+            }
+            if let Some(_port) = agent_port {
+                #[cfg(all(not(target_arch = "wasm32"), feature = "agent"))]
+                {
+                    app.add_plugins(unagent_plugin::UnhaunterDebugServerPlugin { port: _port });
+                }
+                #[cfg(not(all(not(target_arch = "wasm32"), feature = "agent")))]
+                {
+                    eprintln!(
+                        "ERROR: --agent-port requires building with --features agent"
+                    );
+                    std::process::exit(1);
+                }
             }
         }
         // Force all continuous schedules to run systems one-by-one.
@@ -313,13 +330,51 @@ fn app_build_inner_with_mode(
             CustomSpritePickingPlugin,
         ));
 
-        if headless_test || headless_client || is_preview {
+        if headless_test {
             app.add_plugins(SeedlingPlugin::<NoopAudioBackend>::new());
         } else {
-            app.add_plugins(SeedlingPlugin {
-                stream_config: cpal_config,
-                ..Default::default()
-            });
+            #[cfg(all(not(target_arch = "wasm32"), feature = "agent"))]
+            {
+                if agent_audio_capture {
+                    let buf = std::sync::Arc::new(std::sync::Mutex::new(
+                        unagent_plugin::AudioCaptureRingBuffer::default(),
+                    ));
+                    app.add_plugins(SeedlingPlugin::<unagent_plugin::CapturingAudioBackend> {
+                        stream_config: unagent_plugin::CapturingAudioConfig {
+                            buffer: buf.clone(),
+                        },
+                        ..SeedlingPlugin::<unagent_plugin::CapturingAudioBackend>::new()
+                    });
+                    app.insert_resource(unagent_plugin::AudioCaptureResource(buf));
+                } else if headless_client || is_preview {
+                    app.add_plugins(SeedlingPlugin::<NoopAudioBackend>::new());
+                } else {
+                    app.add_plugins(SeedlingPlugin {
+                        stream_config: cpal_config,
+                        ..Default::default()
+                    });
+                }
+                if let Some(port) = agent_port {
+                    app.add_plugins(unagent_plugin::UnhaunterAgentPlugin { port });
+                }
+            }
+            #[cfg(not(all(not(target_arch = "wasm32"), feature = "agent")))]
+            {
+                if agent_port.is_some() || agent_audio_capture {
+                    eprintln!(
+                        "ERROR: --agent-port and --agent-audio-capture require building with --features agent"
+                    );
+                    std::process::exit(1);
+                }
+                if headless_client || is_preview {
+                    app.add_plugins(SeedlingPlugin::<NoopAudioBackend>::new());
+                } else {
+                    app.add_plugins(SeedlingPlugin {
+                        stream_config: cpal_config,
+                        ..Default::default()
+                    });
+                }
+            }
         }
 
         if mute {
@@ -768,6 +823,8 @@ mod tests {
                     embedded: false,
                     procman_channel: None,
                     hub_url: None,
+                    agent_port: None,
+                    agent_audio_capture: false,
                     headless_client: false,
                     map_path: None,
                     render_preview: None,
@@ -794,6 +851,8 @@ mod tests {
                     embedded: false,
                     procman_channel: None,
                     hub_url: None,
+                    agent_port: None,
+                    agent_audio_capture: false,
                     headless_client: true,
                     map_path: None,
                     render_preview: None,
@@ -820,6 +879,8 @@ mod tests {
                     embedded: false,
                     procman_channel: None,
                     hub_url: None,
+                    agent_port: None,
+                    agent_audio_capture: false,
                     headless_client: false,
                     map_path: None,
                     render_preview: None,

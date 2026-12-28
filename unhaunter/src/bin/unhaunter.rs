@@ -39,6 +39,12 @@ struct Args {
     #[clap(long)]
     hub_url: Option<String>,
 
+    #[clap(long)]
+    agent_port: Option<u16>,
+
+    #[clap(long, action)]
+    agent_audio_capture: bool,
+
     #[clap(long, action)]
     headless_client: bool,
 
@@ -99,6 +105,8 @@ fn main() {
         embedded: false,
         procman_channel: None,
         hub_url: args.hub_url,
+        agent_port: args.agent_port,
+        agent_audio_capture: args.agent_audio_capture,
         headless_client: args.headless_client,
         map_path: args.map,
         render_preview: args.render_preview,

@@ -17,3 +17,4 @@ bevy_asset_loader = { workspace = true }
 serde = { workspace = true }
 uninvestigation-core = { workspace = true }
 unspatial-core = { workspace = true }
+ungear-core = { workspace = true }

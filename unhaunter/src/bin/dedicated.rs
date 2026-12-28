@@ -23,6 +23,9 @@ struct Args {
     #[clap(long)]
     installation_id_file: Option<String>,
 
+    #[clap(long)]
+    agent_port: Option<u16>,
+
     #[clap(short, long, action = clap::ArgAction::Count)]
     verbose: u8,
 
@@ -60,6 +63,8 @@ fn main() {
             embedded: false,
             procman_channel: args.procman_channel,
             hub_url: args.hub_url,
+            agent_port: None,
+            agent_audio_capture: false,
             headless_client: false,
             map_path: None,
             render_preview: None,
@@ -98,6 +103,8 @@ fn main() {
         embedded: false,
         procman_channel: args.procman_channel,
         hub_url: args.hub_url,
+        agent_port: args.agent_port,
+        agent_audio_capture: false,
         headless_client: false,
         map_path: None,
         render_preview: None,

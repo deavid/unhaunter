@@ -8,6 +8,8 @@ members = [
     "crates/tools/unprocman",
     "crates/tools/text_to_speech/walkie_voice_generator",
     "crates/tools/assetidx_updater",
+    "crates/unagent-core",
+    "crates/unagent-plugin",
 
     # ── Portable Libraries ─────────────────────────────────────────────────
     # Game-agnostic Bevy plugins. Zero Unhaunter-specific knowledge.
@@ -316,6 +318,8 @@ unmetrics-core = { path = "crates/unmetrics-core" }             # Performance di
 unmetrics-plugin = { path = "crates/unmetrics-plugin" }         # Diagnostic systems
 unsettings-core = { path = "crates/unsettings-core" }           # Persistent configuration data (pure data, no game deps)
 uninvestigation-core = { path = "crates/uninvestigation-core" } # Investigation primitives: evidence and ghost identity enums
+unagent-core = { path = "crates/unagent-core" }
+unagent-plugin = { path = "crates/unagent-plugin" }
 
 # ════════════════════════════════════════════════════════════════════════════
 # Tier 1 · Domain Core
@@ -477,6 +481,9 @@ workspace = true
 [package.metadata.cargo-machete]
 ignored = ["getrandom", "getrandom_02", "getrandom_03"]
 
+[features]
+agent = ["dep:unagent-core", "dep:unagent-plugin"]
+
 [dependencies]
 clap = { workspace = true }
 wasm-bindgen = { workspace = true }
@@ -572,6 +579,8 @@ unreplicon-transport = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 image = { workspace = true }
+unagent-core = { workspace = true, optional = true }
+unagent-plugin = { workspace = true, optional = true }
 
 [[bin]]
 name = "unhaunter_game"

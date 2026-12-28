@@ -7909,6 +7909,51 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "214ca0b2191785cbc06209b9ca1861e048e39b5ba33574b3cedd58363d5bb5f6"
 
 [[package]]
+name = "unagent-core"
+version = "0.4.0-dev"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "unagent-plugin"
+version = "0.4.0-dev"
+dependencies = [
+ "axum",
+ "bevy",
+ "bevy_seedling",
+ "crossbeam-channel",
+ "image",
+ "serde",
+ "serde_json",
+ "tokio",
+ "unagent-core",
+ "unaudiospatial-core",
+ "unbehavior-core",
+ "unboard-core",
+ "uncommon-states-core",
+ "undifficulty-core",
+ "unfog-core",
+ "ungear-core",
+ "ungearitems-core",
+ "unghost-core",
+ "uninput-core",
+ "uninteraction-core",
+ "uninvestigation-core",
+ "unlight-core",
+ "unmenu-core",
+ "unmission-core",
+ "unnavigation-core",
+ "unplayer-core",
+ "unreplicon-core",
+ "unspatial-core",
+ "unsquadradio-core",
+ "untruck-core",
+ "unvitals-core",
+ "unwalkie-core",
+]
+
+[[package]]
 name = "unassetidx-updater"
 version = "0.1.0"
 dependencies = [
@@ -8420,6 +8465,8 @@ dependencies = [
  "getrandom 0.4.2",
  "image",
  "serde_json",
+ "unagent-core",
+ "unagent-plugin",
  "unassetidx-updater",
  "unaudiobg-plugin",
  "unaudiospatial-plugin",
@@ -9463,6 +9510,7 @@ dependencies = [
  "bevy",
  "bevy_asset_loader",
  "serde",
+ "ungear-core",
  "uninvestigation-core",
  "unspatial-core",
 ]

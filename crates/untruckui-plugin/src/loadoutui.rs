@@ -16,6 +16,7 @@ use unplayer_core::components::{MainPlayer, PlayerSprite};
 use unrender_std::custom_material2::UIPanelMaterial;
 use unrender_std::resources::sprite_registry::SpriteRegistry;
 use untruck_core::components::truck_ui_button::TruckUIButton;
+use untruck_core::components::truck_ui_markers::VanLoadoutButton;
 use untruck_core::types::truck_button::{TruckButtonState, TruckButtonType};
 
 use crate::assets::TruckUiAssets;
@@ -225,6 +226,7 @@ pub(crate) fn setup_loadout_ui(
                         .unwrap_or_else(|| VisualKey::new(VisualKey::NONE));
                     p.spawn(button())
                         .insert(LoadoutButton::Van(*gear_kind))
+                        .insert(VanLoadoutButton(*gear_kind))
                         .with_children(|p| {
                             p.spawn(equipment(sprite_idx));
                         });

@@ -42,7 +42,8 @@ pub struct AppArgs {
     pub embedded: bool,
     pub procman_channel: Option<String>,
     pub hub_url: Option<String>,
-    /// When `true`, runs a client app without a window, OS audio thread, or GPU surface (60 Hz headless loop).
+    pub agent_port: Option<u16>,
+    pub agent_audio_capture: bool,
     pub headless_client: bool,
     pub map_path: Option<String>,
     pub render_preview: Option<String>,
@@ -61,6 +62,8 @@ impl AppArgs {
             embedded: false,
             procman_channel: None,
             hub_url: None,
+            agent_port: None,
+            agent_audio_capture: false,
             headless_client: false,
             map_path: None,
             render_preview: None,

@@ -1,0 +1,12 @@
+[package]
+name = "unagent-core"
+version.workspace = true
+edition.workspace = true
+description = "Pure wire contracts for autonomous player perception, actions, media capture, and clock control"
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }

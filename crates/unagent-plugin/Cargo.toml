@@ -1,0 +1,44 @@
+[package]
+name = "unagent-plugin"
+version.workspace = true
+edition.workspace = true
+description = "Fair autonomous player plugin: HTTP bridge, perception, input/UI actions, screenshots, audio capture, and time control"
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bevy = { workspace = true }
+bevy_seedling = { workspace = true }
+axum = { workspace = true }
+tokio = { workspace = true }
+crossbeam-channel = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+image = { workspace = true }
+
+unagent-core = { workspace = true }
+uncommon-states-core = { workspace = true }
+unmission-core = { workspace = true }
+uninput-core = { workspace = true }
+unspatial-core = { workspace = true }
+unboard-core = { workspace = true }
+unfog-core = { workspace = true }
+unbehavior-core = { workspace = true }
+unplayer-core = { workspace = true }
+unvitals-core = { workspace = true }
+ungear-core = { workspace = true }
+ungearitems-core = { workspace = true }
+uninteraction-core = { workspace = true }
+unnavigation-core = { workspace = true }
+untruck-core = { workspace = true }
+unmenu-core = { workspace = true }
+unwalkie-core = { workspace = true }
+unaudiospatial-core = { workspace = true }
+uninvestigation-core = { workspace = true }
+unlight-core = { workspace = true }
+unreplicon-core = { workspace = true }
+unsquadradio-core = { workspace = true }
+undifficulty-core = { workspace = true }
+unghost-core = { workspace = true }
