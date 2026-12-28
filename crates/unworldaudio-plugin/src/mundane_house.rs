@@ -5,6 +5,7 @@ use rand::RngExt;
 use unaudiospatial_core::emitter::LocalAudioEmitter;
 use unbehavior_core::behavior::{AmbientSoundKind, Behavior};
 use unbehavior_core::state::TileState;
+use unboard_core::resources::mundane_emf::MundaneEmfSources;
 use unboard_core::resources::roomdb::RoomTopology;
 use uncommon_states_core::UIContextState;
 use unmission_core::events::LevelReadyEvent;
@@ -52,6 +53,7 @@ struct MundaneHouseAudioState {
     prev_temps: Vec<(BoardPosition, f32)>,
     fridge_spawned: bool,
     fridge_active_cycle: bool,
+    prev_power_on: Option<bool>,
     cache_populated: bool,
     cached_breakers: Vec<Entity>,
     cached_fridge_anchor: Option<Position>,
@@ -70,6 +72,7 @@ impl Default for MundaneHouseAudioState {
             prev_temps: Vec::new(),
             fridge_spawned: false,
             fridge_active_cycle: true,
+            prev_power_on: None,
             cache_populated: false,
             cached_breakers: Vec::new(),
             cached_fridge_anchor: None,
@@ -95,6 +98,8 @@ impl MundaneHouseAudioState {
                 self.cached_fridge_anchor = Some(*pos);
             }
         }
+        let power_on = is_building_power_on(&self.cached_breakers, q_behavior);
+        self.prev_power_on = Some(power_on);
         self.cache_populated = true;
     }
 }
@@ -196,6 +201,7 @@ fn is_player_indoors(player_pos: &Position, room_topology: &RoomTopology) -> boo
 fn update_mundane_house_oneshots(
     time: Res<Time>,
     mut state: ResMut<MundaneHouseAudioState>,
+    mundane_emf: Option<Res<MundaneEmfSources>>,
     room_topology: Res<RoomTopology>,
     thermal: Option<Res<ThermalGrid>>,
     q_player: Query<&Position, With<MainPlayer>>,
@@ -262,13 +268,18 @@ fn update_mundane_house_oneshots(
     let power_on = is_building_power_on(&state.cached_breakers, &q_behavior);
 
     // Emit at most one grounded cue, then enforce the global 12-18s silence gap.
-    if state.relay_click_timer <= 0.0 {
+    let emf_compressor_active = mundane_emf
+        .as_deref()
+        .and_then(|m| m.sources.iter().find(|s| s.compressor_active).map(|_| true))
+        .unwrap_or(state.fridge_active_cycle);
+    let compressor_changed = emf_compressor_active != state.fridge_active_cycle;
+    if state.relay_click_timer <= 0.0 || compressor_changed {
         state.relay_click_timer = rng.random_range(28.0..=65.0);
+        state.fridge_active_cycle = emf_compressor_active;
         if power_on
             && let Some(anchor) = state.cached_fridge_anchor
             && anchor.distance_zf(player_pos, 12.5) <= 14.0
         {
-            state.fridge_active_cycle = !state.fridge_active_cycle;
             let vol = rng.random_range(0.12..=0.22);
             audio.play_audio(APPLIANCE_CLICK_SOUND.to_string(), vol, &anchor);
             state.global_silence_cooldown =

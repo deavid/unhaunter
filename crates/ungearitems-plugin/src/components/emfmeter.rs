@@ -1,4 +1,7 @@
 use unaudiospatial_core::emitter::LocalAudioEmitter;
+use unboard_core::resources::mundane_emf::{
+    MAX_MUNDANE_EMF_MG, MundaneEmfSources, combine_paranormal_and_mundane_emf,
+};
 use uncommon_app_core::random_seed;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use undifficulty_core::difficulty_settings::DifficultySettings;
@@ -47,6 +50,7 @@ pub(crate) fn update_emfmeter(
     miasma: If<Res<MiasmaGrid>>,
     tg: If<Res<ThermalGrid>>,
     sg: If<Res<SoundGrid>>,
+    mundane_emf: Option<Res<MundaneEmfSources>>,
     difficulty: Res<CurrentDifficulty>,
     haunt_state: Res<HauntState>,
 ) {
@@ -158,11 +162,13 @@ pub(crate) fn update_emfmeter(
                     let mut new_emf = (avg_temp - emf.temp_l1).abs() * 3.0;
 
                     // Apply sensitivity ramp-up
-                    if let Some(start_time) = emf.start_time_secs {
+                    let sensitivity = if let Some(start_time) = emf.start_time_secs {
                         let elapsed = sec - start_time;
-                        let sensitivity = (elapsed / 5.0).clamp(0.0, 1.0);
-                        new_emf *= sensitivity;
-                    }
+                        (elapsed / 5.0).clamp(0.0, 1.0)
+                    } else {
+                        1.0
+                    };
+                    new_emf *= sensitivity;
 
                     emf.emf -= 0.2 * difficulty.0.equipment_sensitivity();
                     emf.emf /= 1.4_f32.powf(difficulty.0.equipment_sensitivity());
@@ -175,7 +181,13 @@ pub(crate) fn update_emfmeter(
                         // Capped at Level 4 (threshold is 10.0). EMF5 threshold is 20.0.
                         new_emf = f32::tanh(new_emf / 5.0) * 15.0;
                     }
-                    emf.emf = emf.emf.max(new_emf);
+                    let mundane_mg = mundane_emf
+                        .as_deref()
+                        .map(|sources| sources.sample_mg(pos) * sensitivity)
+                        .unwrap_or(0.0)
+                        .clamp(0.0, MAX_MUNDANE_EMF_MG);
+                    let combined_emf = combine_paranormal_and_mundane_emf(new_emf, mundane_mg);
+                    emf.emf = emf.emf.max(combined_emf);
                     emf.emf_level = EMFLevel::from_milligauss(emf.emf);
                 }
             }
