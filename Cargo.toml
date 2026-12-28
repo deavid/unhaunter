@@ -84,6 +84,7 @@ members = [
     "crates/untruck-plugin",
     "crates/unwalkie-core",        # Walkie-talkie communication mechanics
     "crates/unwalkie-plugin",
+    "crates/unsquadradio-core",    # Squad radio quick-callout types and state
     "crates/uncareer-core",        # Career progression state and events
     "crates/unprofile-core",       # Player save-file data structures (gameplay progression)
     "crates/unmapload-core",       # Map load protocol events (LoadLevelEvent, LevelLoadedEvent, MapEntitiesReadyEvent)
@@ -146,6 +147,7 @@ members = [
 
     # ── 4c: UI ───────────────────────────────────────────────────────────
     "crates/unpause-plugin",               # Pause screen VSA — owns pause UI, keyboard routing, and quit-mission dispatch
+    "crates/unsquadradio-plugin",          # Squad radio VSA — message relay, log, and quick-callout strip UI
     "crates/unmenu-core",                  # Meta-game main-menus common tooling
     "crates/unmenu-plugin",
     "crates/unmainmenu-plugin",            # Title screen
@@ -380,6 +382,7 @@ unwalkie-types = { path = "crates/unwalkie-types" }               # Walkie share
 unwalkie-core = { path = "crates/unwalkie-core" }                 # Walkie-talkie communication mechanics
 unwalkie-logic = { path = "crates/unwalkie-logic" }
 unwalkie-plugin = { path = "crates/unwalkie-plugin" }
+unsquadradio-core = { path = "crates/unsquadradio-core" } # Squad radio quick-callout types and state
 uncareer-core = { path = "crates/uncareer-core" }                 # Career progression state and events
 unprofile-core = { path = "crates/unprofile-core" }               # Player save-file data structures (gameplay progression)
 unmapload-core = { path = "crates/unmapload-core" }               # Map load protocol: LoadLevelEvent, LevelLoadedEvent, MapEntitiesReadyEvent
@@ -441,6 +444,7 @@ unworldaudio-plugin = { path = "crates/unworldaudio-plugin" }     # Grounded mun
 
 # ── 4c: UI ───────────────────────────────────────────────────────────────
 unpause-plugin = { path = "crates/unpause-plugin" }                             # Pause screen VSA — owns pause UI, keyboard routing, and quit-mission dispatch
+unsquadradio-plugin = { path = "crates/unsquadradio-plugin" }                   # Squad radio VSA — message relay, log, and quick-callout strip UI
 unmenu-core = { path = "crates/unmenu-core" }                                   # Meta-game main-menus common tooling
 unmenu-plugin = { path = "crates/unmenu-plugin" }
 unmainmenu-plugin = { path = "crates/unmainmenu-plugin" }                       # Title screen
@@ -542,6 +546,7 @@ unwalkie-logic = { workspace = true }
 unwalkie-plugin = { workspace = true }
 untmxmap-plugin = { workspace = true }
 unpause-plugin = { workspace = true }
+unsquadradio-plugin = { workspace = true }
 undifficulty-plugin = { workspace = true }
 uninteraction-plugin = { workspace = true }
 unhub-plugin = { workspace = true }

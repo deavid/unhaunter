@@ -5,6 +5,7 @@ use ungear_core::resources::backpack::BackpackUiState;
 use uninput_core::states::InGameUiState;
 use unmission_core::events::QuitMissionEvent;
 use unrender_std::custom_material2::UIPanelMaterial;
+use unsquadradio_core::SquadRadioUiState;
 use unreplicon_core::resources::{ClientConnectionMode, HostGone};
 
 use crate::assets::PauseAssets;
@@ -50,6 +51,7 @@ fn keyboard_pause(
     mut game_next_state: ResMut<NextState<InGameUiState>>,
     keyboard_input: Res<ButtonInput<KeyCode>>,
     backpack_ui: Option<Res<BackpackUiState>>,
+    squad_radio_ui: Option<Res<SquadRadioUiState>>,
 ) {
     if *app_state.get() != UIContextState::InGame {
         return;
@@ -58,6 +60,13 @@ fn keyboard_pause(
     if backpack_ui
         .as_ref()
         .is_some_and(|b| b.is_open || b.escape_consumed_frame || b.active_channel.is_some())
+    {
+        return;
+    }
+
+    if squad_radio_ui
+        .as_ref()
+        .is_some_and(|r| r.menu_open || r.escape_consumed_frame)
     {
         return;
     }

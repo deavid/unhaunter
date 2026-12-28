@@ -63,6 +63,7 @@ use unmanual_plugin::plugin::UnhaunterManualPlugin;
 use unmenu_plugin::plugin::UnhaunterCoreMenuPlugin;
 use unmenusettings_plugin::plugin::UnhaunterMenuSettingsPlugin;
 use unpause_plugin::plugin::UnpausePlugin;
+use unsquadradio_plugin::UnhaunterSquadRadioPlugin;
 use unsummary_plugin::plugin::{UnhaunterSummaryCorePlugin, UnhaunterSummaryPlugin};
 
 // Input & Interaction
@@ -486,6 +487,9 @@ fn app_build_inner_with_mode(
     // == DOMAIN LOGIC (Part 2: Gameplay Modes) ==
     app.add_plugins((ClassicModeOrchestratorPlugin, ClassicModeGameplayPlugin));
     app.add_plugins(UnhaunterSpatialAudioPlugin { enable: !dedicated });
+    app.add_plugins(UnhaunterSquadRadioPlugin {
+        enable_ui: !dedicated,
+    });
     // == CLIENT-ONLY PLUGINS ==
     if !dedicated {
         // Input & Foundation

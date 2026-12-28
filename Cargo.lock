@@ -8467,6 +8467,7 @@ dependencies = [
  "unsettings-plugin",
  "unsoundfield-plugin",
  "unspatial-plugin",
+ "unsquadradio-plugin",
  "unsummary-plugin",
  "unthermal-plugin",
  "untmxmap-plugin",
@@ -9071,6 +9072,7 @@ dependencies = [
  "unmission-core",
  "unrender-std",
  "unreplicon-core",
+ "unsquadradio-core",
 ]
 
 [[package]]
@@ -9325,6 +9327,33 @@ dependencies = [
  "unmetrics-core",
  "unrender-std",
  "unspatial-core",
+]
+
+[[package]]
+name = "unsquadradio-core"
+version = "0.4.0-dev"
+dependencies = [
+ "bevy",
+ "serde",
+ "uuid",
+]
+
+[[package]]
+name = "unsquadradio-plugin"
+version = "0.4.0-dev"
+dependencies = [
+ "bevy",
+ "bevy_replicon",
+ "unaudiospatial-core",
+ "unboard-core",
+ "uncommon-app-core",
+ "uncommon-states-core",
+ "uninput-core",
+ "unplayer-core",
+ "unreplicon-core",
+ "unspatial-core",
+ "unsquadradio-core",
+ "untruck-core",
 ]
 
 [[package]]
