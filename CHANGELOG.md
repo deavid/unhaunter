@@ -6,97 +6,131 @@
 
 **Online Multiplayer (Co-op):**
 
-- Added full client-server multiplayer using `bevy_replicon` and `bevy_renet2`, including WebTransport/WebSocket support
-  for WASM browser clients.
-- Added "Play Online" flow with room codenames, lobby leadership, reactive main menu connection status, and
-  protocol-hash version checks so clients know when an update is available or required.
-- Added the dedicated server ecosystem (`unhaunter_dedicated`, `unhub` matchmaking/room directory, and `unprocman`
-  on-demand server manager) with Ansible + Caddy (`conf.d/hub.caddy`, `bootstrap_caddy`) hosting support (`HOSTING.md`).
-- Added deterministic player names and callsigns, colored player name labels with shadow effects and line-of-sight
-  visibility gating, persistent `installation_id` reconnection support, UUID conflict detection, and player AFK
-  tracking.
-- Added spectator free-movement on death, synchronized mission wipe/abort/end transitions, and localized mission
+- Added full online co-op multiplayer, including browser (web) play support.
+- Added "Play Online" with private room codes, lobby leadership, live connection status on the main menu, and
+  automatic version checks so clients know when an update is available or required.
+- Added self-hosting support with a dedicated game server, room hub, and server manager, plus automated deployment
+  scripts and hosting documentation (`HOSTING.md`).
+- Unified single-player ("Solo") onto the same underlying game simulation as multiplayer, keeping Solo pause and
+  instant restarts while preventing single-player and multiplayer behavior from drifting apart.
+- Added **Squad Radio** (`[T]` quick-callout strip and fading top-left radio log, visible inside the Truck as well) for
+  room-aware co-op callouts (`Breach`, `Lights OFF`, `Hunt`, `Regroup`, `Help`, `Ready to expel`).
+- Added player names and callsigns, colored player name tags with an icon for the active held tool (hidden when out of
+  line of sight), reconnection to in-progress sessions, duplicate-session detection, and player AFK tracking.
+- Updated the Truck screens to display health and sanity for every player in the session (including `Passed Out`
+  states), alongside live **Sensors** (including selected teammate belt gear), a continuous 60-second **Roof Antenna**
+  activity trace, a multi-floor **Location Map**, and live **Camera Feeds** (deployed video cameras with remote
+  night-vision and panning, plus teammate bodycams).
+- Added free-moving spectator mode after death, synchronized mission wipe/abort/end transitions, and localized mission
   summaries.
-- Synchronized doors, light switches, fuseboxes, furniture grab/drop, deployed gear, salt/sage/repellent consumables,
-  breach/ghost state, and walkie-talkie messages across all players.
-- Truck UI now displays health and sanity for all players in the session with status colors and tint indicators.
+- Synchronized doors, light switches, fuseboxes, picking up and dropping furniture or gear, salt/sage/repellent
+  consumables, ghost state, audio cues, and walkie-talkie messages across all players.
+
+**Inventory & Controls:**
+
+- Overhauled player inventory into a single-selection 4-slot Tool Belt (`[1]`–`[4]`), a temporary Overflow Hand
+  (`OVF`) for carrying an extra loose item, and an 8-slot Backpack (`[Tab]` or the `BAG` button) for stowed gear,
+  retiring the old `[Ctrl]` peek hand and dual-hand swapping.
+- Added mouse controls across the belt, overflow slot, and backpack (click to select or toggle, hold to place on the
+  ground, click to swap items with a short rummage delay, `[Esc]` or `[Shift]` to cancel) alongside `[Q]` and
+  scroll-wheel cycling.
+- Enabled chest-clipped lights to shine in your aim direction under a one-active-carried-light rule (non-light tools
+  and lights placed on the floor stay active independently), with tactile switch sounds and belt animations.
+- Updated the Van Loadout screen for direct 4-belt + 8-backpack setup, and made crafting repellent prefer replacing
+  non-light belt items when the belt is full.
 
 **Gameplay Improvements:**
 
+- **Environmental Tension & Mission Exhale:** Miasma now reacts dynamically to ghost agitation, sound, and temperature
+  shifts with shivering wisps, branching electrical sparks, drifting miasma hazard orbs, directional door creaks and
+  slams, and a synchronized post-expulsion clearing surge that lifts indoor fog and restores lighting.
 - **Ghost Interaction System:** Ghosts now have personalities and actively interact with environmental objects, doors,
-  and breakers, complete with new particle and audio effects.
-- **Miasma Interactions & Asphyxia:** Ghosts now emit and disturb miasma (intensifying during hunts) and miasma flows
-  between floors via stairs; prolonged exposure to dense miasma causes cascading asphyxia, slowing movement, suppressing
-  passive health recovery, and draining sanity.
-- **Miasma Counterplay:** Burning sage now produces clearing smoke and flashlight beams push back and evaporate miasma
-  (with heatsink-based flashlight overheat tuning).
-- **Ghost Behavior & Difficulty Tuning:** Ghosts are mildly drawn toward nearby players (reduced while hiding), shift
-  rage tendencies over slower mood cycles, and feature higher speeds, aggression, and hunt durations across
-  difficulties.
-- **Fusebox Mechanic:** Added interactive fuseboxes across campaign maps (`stage1a`–`stage5c`).
-- **Lighting & Torch Mechanics:** Added red light charge mechanics affecting ghost behavior, and made haunted objects
-  retain a glow after being illuminated by special torches.
-- Stopped automatically exiting the truck after crafting repellent (reversing the `0.3.1` behavior to prevent random
-  repellents from failing to spawn).
-- Improved evidence perception visibility checks and ramp-up clarity, and refined ghost freezing-temperature targeting.
+  and fuseboxes, complete with new particle and audio effects.
+- **Miasma & Asphyxia:** Ghosts emit and stir up miasma (intensifying during hunts) and miasma flows between floors
+  via stairs; prolonged exposure to dense miasma causes cascading asphyxia, slowing movement, suppressing passive
+  health recovery, and draining sanity.
+- **Miasma Counterplay:** Burning sage produces clearing smoke and flashlight beams push back and evaporate miasma
+  (balanced with flashlight heat buildup).
+- **Ghost Behavior, Mood & Difficulty Tuning:** Evidence clarity fluctuates with ghost mood, missions open calmer and
+  escalate hunt by hunt, ghosts subtly favor hunting toward high-interference electronics and nearby players (reduced
+  while hiding), shift rage over slower mood cycles, and move between floors more smoothly.
+- **Tool Feedback & Torch Tuning:** Added color-coded threshold alerts on tool readouts (`EMF 5`, freezing temps,
+  `500+ CPM` Geiger, captured EVP), Spirit Box ambient darkness readiness tags, doubled UV and Red Torch power,
+  thermometer slope ticks, clearer interference readouts, and instant flashlight shutoff during hunt interference.
+- **Walkie-Talkie Overhaul & Hunt Static:** Walkie-talkie audio and subtitles now degrade with static during hunts
+  (clearing up inside the Van while preserving urgent warnings), personal coaching cues stay local in multiplayer while
+  team alerts stay synchronized, and outdated tutorial voice scripts and audio clips were refreshed to match current
+  gear and miasma mechanics.
+- **Fuseboxes:** Added interactive fuseboxes across campaign maps.
+- **Lighting & Torch Mechanics:** Added red-light charging, ink-black darkroom silhouettes with afterimages for
+  Red-Light Presence ghosts, and lingering glow on haunted objects after special torch illumination.
+- Stopped automatically exiting the truck after crafting repellent (reversing the `0.3.1` behavior so crafted
+  repellents always spawn reliably).
+- Improved evidence visibility checks and ramp-up clarity, and refined ghost freezing-temperature targeting.
 
 **Visuals & Lighting:**
 
-- Added asset upscaling support (`xbrzscale`) and new Video Settings (`ResolutionFactor` and CPU-saving presets).
-- Added hybrid scattered beam lighting, flashlight reflections on walls and fog of war, colored lights, and dynamic
-  exposure/tonemapping improvements.
-- Fixed double-tonemapping artifacts on bright lights, ghost alpha flickering, ghost colors during hunts, and stair
-  visibility bleed between floors.
-- Added a greyscale desaturation vignette overlay reflecting player asphyxia, and made ghost color/alpha shifts respond
-  faster.
+- Added upscaled sprite assets and new Video Settings (resolution scaling and CPU-saving presets).
+- Added scattered beam lighting, flashlight reflections on walls and fog of war, colored lights, and dynamic
+  exposure/brightness improvements.
+- Fixed washout artifacts on bright lights, ghost transparency flickering, ghost colors during hunts, and visibility
+  bleeding between floors on stairs.
+- Added a greyscale desaturation vignette overlay reflecting player asphyxia, and made ghost color and visibility
+  shifts respond faster.
 
 **Audio:**
 
-- Migrated the audio engine to `firewheel` + `bevy_seedling` with per-frame spatial audio updates, spatial dampening,
-  and distance-based convolution reverb.
-- Moved multiplayer ghost, interactable, gear pickup/drop, and truck audio to server-authoritative ephemeral messaging
-  (`LocalAudioEmitter` for local gear cues), with updated spatial audio pool sizing and pileup/spam thresholds.
-- Increased the WASM audio buffer size to eliminate audio crackling in browsers.
-- Added `--mute` CLI option and updated ambient audio calculations for spectating players.
+- Replaced the audio engine with a modern spatial audio pipeline featuring per-frame positioning updates, distance
+  muffling, and room reverb.
+- Reworked multiplayer sound playback for ghosts, interactables, gear pickup/drop, and truck alerts so players hear
+  consistent cues without overlap or echo spam, normalized the truck bell volume, and reduced sound pileups.
+- **Mundane House Soundscape & Footsteps:** Added ambient house cues (wood creaks, pipe knocks, window rattles, and
+  fridge hum/relay clicks tied to building power), grounded acoustics, surface-aware footsteps (wood, stone, carpet),
+  and sparser ghost vocal cooldowns.
+- Fixed audio crackling in web browsers.
+- Added a `--mute` launch option and updated ambient audio behavior while spectating.
 
 **UI/UX Enhancements:**
 
-- Added new mouse interactions and feedback for evidence and gear UI interactions.
-- Added cooldowns to truck hold-to-activate buttons and fixed accidental auto-re-pushing.
+- Anchored the active tool readout directly below the player's name tag with a compact tool icon and color-coded status
+  text, and added an `[F3]`-toggleable FPS and frame-time overlay.
+- Flipped the Journal's Formula Certainty bar to show ghost elimination progress (`0%` to `100%` when locked).
+- Sorted maps consistently (campaign, custom, then tutorial, ordered by playable floor area) and added full-house
+  preview images for maps.
+- Added new mouse interactions and visual feedback for evidence and gear menus.
+- Added cooldowns to truck hold-to-activate buttons to prevent accidental auto-re-pushing.
 - Added smooth mission-end fade overlays and cinematic handling.
-- Improved Join Room UI, hub error reporting, and lobby Start Mission button visibility.
-- Improved WASM UI scaling and fixed scrollbars not following visible items.
+- Improved the Join Room screen, server error messages, connection timeouts, unexpected-disconnect notices, and lobby
+  Start Mission / locked-map level visibility.
+- Improved web browser UI scaling and fixed map-list mousewheel and thumb-drag scrolling across single-player and
+  multiplayer lobbies.
 
 **Performance:**
 
-- Optimized map lighting, temperature field propagation, miasma simulation, repellent flask updates, asset loading, and
-  network bandwidth/LAN read latency.
+- Optimized map lighting, temperature propagation, miasma simulation, repellent updates, asset loading, and network
+  bandwidth and latency.
 
 **Other:**
 
-- Upgraded Bevy from `0.16` to `0.18` and `tiled` to `0.15`.
-- Major modular crate architecture overhaul splitting legacy `uncore`/`unstd` crates into tiered domain `-core`,
-  `-plugin`, `-logic`, and `-presentation` crates.
-- Migrated ghost radio phrasebooks from YAML to RON.
-- Added rolling alpha release workflow, matrix release builds, dedicated server packaging, and Flatpak release
-  documentation.
+- Upgraded the game engine (Bevy `0.16` to `0.18`) and map loader.
+- Reorganized the codebase into a modular multi-crate architecture.
+- Added rolling alpha releases, multi-platform release packaging (including dedicated server bundles), `--headless-client`
+  and `--low-graphics` startup flags, and Flatpak release documentation.
+- Added optional automated playtesting tools for end-to-end mission and multiplayer verification.
 
 **Fixes:**
 
-- Fixed flashlight overheat sound spam (B23), added audio pileup monitoring, and fixed spatial audio overlap, Spirit Box
-  rapid-fire sound spam, and multiplayer audio duplication across repeated ghost and interactable triggers.
-- Fixed repellent dealing different DPS depending on framerate (now FPS-independent).
-- Fixed repellent failing to replace correctly (B16), failing to activate / disappearing on drop, and sharing charges
-  incorrectly in multiplayer.
-- Fixed players losing their gear when a partner died.
-- Fixed furniture grab/drop, grabbing another player's gear, and deployed ground gear visibility.
-- Fixed recorder readings, thermometer out-of-bounds temperature lookups, and duplicate `GhostGuess` state.
-- Fixed walkie-talkie subtitles getting stuck on screen, interrupted walkie events not retrying, and evidence systems
-  spamming errors during the mission-end cinematic.
-- Fixed truck hand loading order, gear status text visibility toggle, and inventory "next item" display.
-- Fixed wall lighting / visibility overlap and double-despawning of main menu music under `--mute`.
-- Fixed deposit refund logic, no-action mission grade evaluation, and single-player mission join/end regressions.
-- Fixed WASM build/runtime issues (map entity positioning, time/randomness, HTTP requests, warnings).
+- Fixed Spirit Box rapid-fire sound spam and overlapping spatial audio playback.
+- Fixed ghost roaming in large multi-floor maps (like Tarin Library) so ghosts stop rapidly bouncing between floors,
+  and kept indoor stairs, breaches, and interactive objects as valid roaming targets.
+- Fixed frame-rate-dependent repellent damage and replacing used repellent flasks.
+- Fixed click-to-interact picking the wrong nearby target, pathfinding clipping diagonal corners, and edge-case math
+  glitches in temperature simulation.
+- Fixed EVP recorder readings and out-of-bounds thermometer temperature lookups.
+- Fixed walkie-talkie subtitles getting stuck on screen and interrupted walkie-talkie lines not retrying.
+- Fixed wall lighting and visibility overlap glitches.
+- Fixed deposit refunds, mission grading when no actions were taken, and asset folder detection across local runs and
+  packaged builds.
 
 ### Version 0.3.1 - 2025-07-10
 
