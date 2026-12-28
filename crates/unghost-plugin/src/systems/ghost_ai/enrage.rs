@@ -272,6 +272,12 @@ fn calculate_min_player_distance(
         .clamp(1.0, 1000.0)
 }
 
+/// Hunt-by-hunt escalation factor: starts peaceful at `1.0x` and grows by
+/// `+18%` per completed/triggered hunt, capping at `2.08x` after 6 hunts.
+pub(crate) fn hunt_escalation_factor(hunt_count: u32) -> f32 {
+    1.0 + 0.18 * (hunt_count.min(6) as f32)
+}
+
 /// Apply fast rage decay and gentle `rage_limit_multiplier` relaxation when
 /// every alive, active player has retreated to the Van and no hunt is active.
 pub(crate) fn apply_full_team_van_calming(
@@ -492,27 +498,32 @@ pub(crate) fn calculate_rage_update(
         );
     }
 
+    let escalation = hunt_escalation_factor(ghost.hunt_count);
+
     // Apply rage increases
     if player_in_room {
-        let room_rage_increase = dt * difficulty.0.ghost_rage_likelihood() * 5.2 * total_inv_sanity;
+        let room_rage_increase =
+            dt * difficulty.0.ghost_rage_likelihood() * 2.4 * escalation * total_inv_sanity;
         ghost.rage += room_rage_increase;
         if DEBUG_HUNTS && should_debug_log {
             debug!(
-                "[RAGE] room_rage_increase: {:.2} (difficulty={:.2})",
+                "[RAGE] room_rage_increase: {:.2} (difficulty={:.2}, escalation={:.2})",
                 room_rage_increase,
-                difficulty.0.ghost_rage_likelihood()
+                difficulty.0.ghost_rage_likelihood(),
+                escalation
             );
         }
     }
 
     let angry_rage_factor = difficulty.0.ghost_rage_likelihood();
-    let angry_increase = angry * dt / 10.0 / (1.0 + ghost.calm_time_secs) * angry_rage_factor;
+    let angry_increase =
+        angry * dt / 10.0 / (1.0 + ghost.calm_time_secs) * angry_rage_factor * escalation;
     ghost.rage += angry_increase;
 
     if DEBUG_HUNTS && should_debug_log {
         debug!(
-            "[RAGE] angry_increase: {:.2} (angry={:.2}, factor={:.2})",
-            angry_increase, angry, angry_rage_factor
+            "[RAGE] angry_increase: {:.2} (angry={:.2}, factor={:.2}, escalation={:.2})",
+            angry_increase, angry, angry_rage_factor, escalation
         );
     }
 
@@ -532,7 +543,7 @@ pub(crate) fn calculate_rage_update(
 
     // Calculate rage limit
     let rage_limit =
-        400.0 * ghost.rage_limit_multiplier / (dynamics.rage_tendency_multiplier + 1.01);
+        620.0 * ghost.rage_limit_multiplier / (dynamics.rage_tendency_multiplier + 1.01);
     ghost.rage_limit = rage_limit;
 
     // Determine if hunt should be triggered
@@ -574,7 +585,8 @@ pub(crate) fn trigger_hunt_start(
 ) {
     // Start Pre-Warning Phase (anticipatory audio muting)
     ghost.pre_warning_timer = 3.0;
-    ghost.rage_limit_multiplier *= 1.3;
+    ghost.hunt_count = ghost.hunt_count.saturating_add(1);
+    ghost.rage_limit_multiplier *= 1.08;
 
     let prev_rage = ghost.rage;
     ghost.rage /= 1.0 + difficulty.0.ghost_hunt_cooldown();
@@ -619,8 +631,8 @@ pub(crate) fn determine_roar_decision(
         };
     }
 
-    // Check for rage-based roars when not hunting
-    if ghost.rage > rage_result.rage_limit / 2.0 && ghost.hunting < 1.0 && last_roar_time > 10.0 {
+    // Check for rage-based roars when not hunting (sparse vocal budget: 40s cooldown, >70% rage limit)
+    if ghost.rage > rage_result.rage_limit * 0.7 && ghost.hunting < 1.0 && last_roar_time > 40.0 {
         // Apply rage limit multiplier decay here instead of in main function
         // Note: we can't modify ghost here, so we'll handle this in the main function
         return RoarDecision {
@@ -631,8 +643,8 @@ pub(crate) fn determine_roar_decision(
         };
     }
 
-    // Periodic snore
-    if last_roar_time > 30.0 {
+    // Periodic snore (sparse vocal budget: 90s cooldown so the building holds the calm baseline)
+    if last_roar_time > 90.0 {
         return RoarDecision {
             roar_type: RoarType::Snore,
             should_play_now: true,
@@ -671,6 +683,15 @@ pub(crate) fn debug_log_ghost_state(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hunt_escalation_factor_starts_peaceful_and_caps_at_six_hunts() {
+        assert!((hunt_escalation_factor(0) - 1.0).abs() < 1e-6);
+        assert!((hunt_escalation_factor(1) - 1.18).abs() < 1e-6);
+        assert!((hunt_escalation_factor(3) - 1.54).abs() < 1e-6);
+        assert!((hunt_escalation_factor(6) - 2.08).abs() < 1e-6);
+        assert!((hunt_escalation_factor(10) - 2.08).abs() < 1e-6);
+    }
 
     #[test]
     fn full_team_van_calming_decays_rage_and_relaxes_limit() {
@@ -723,5 +744,65 @@ mod tests {
         assert_eq!(hunting.rage, 250.0);
         assert_eq!(hunting.rage_limit_multiplier, 1.4);
         assert!(hunting.hunt_target);
+    }
+
+    #[test]
+    fn determine_roar_decision_enforces_sparse_vocal_budget() {
+        let rage_result = RageUpdateResult {
+            rage_limit: 100.0,
+            should_trigger_hunt: false,
+        };
+        let no_warning = WarningResult {
+            roar_triggered: false,
+            roar_type: RoarType::None,
+            hunt_started: false,
+        };
+
+        // Rage below 0.7 * rage_limit does not trigger RageBuildup even past 40s.
+        let mild_ghost = GhostSprite {
+            rage: 60.0,
+            hunting: 0.0,
+            ..Default::default()
+        };
+        assert!(matches!(
+            determine_roar_decision(&mild_ghost, &rage_result, &no_warning, 50.0, 0.1).reason,
+            RoarReason::None
+        ));
+
+        // Rage above 0.7 * rage_limit stays silent at 25s cooldown, fires past 40s.
+        let tense_ghost = GhostSprite {
+            rage: 75.0,
+            hunting: 0.0,
+            ..Default::default()
+        };
+        assert!(matches!(
+            determine_roar_decision(&tense_ghost, &rage_result, &no_warning, 25.0, 0.1).reason,
+            RoarReason::None
+        ));
+        let d_rage = determine_roar_decision(&tense_ghost, &rage_result, &no_warning, 41.0, 0.1);
+        assert!(matches!(d_rage.reason, RoarReason::RageBuildup));
+        assert!(matches!(d_rage.roar_type, RoarType::Dim));
+        assert!(d_rage.should_play_now);
+
+        // PeriodicSnore stays silent at 60s, fires past 90s.
+        assert!(matches!(
+            determine_roar_decision(&mild_ghost, &rage_result, &no_warning, 60.0, 0.1).reason,
+            RoarReason::None
+        ));
+        let d_snore = determine_roar_decision(&mild_ghost, &rage_result, &no_warning, 95.0, 0.1);
+        assert!(matches!(d_snore.reason, RoarReason::PeriodicSnore));
+        assert!(matches!(d_snore.roar_type, RoarType::Snore));
+        assert!(d_snore.should_play_now);
+
+        // HuntWarningStart remains immediate and unmistakable.
+        let warning = WarningResult {
+            roar_triggered: true,
+            roar_type: RoarType::Full,
+            hunt_started: false,
+        };
+        let d_warn = determine_roar_decision(&mild_ghost, &rage_result, &warning, 1.0, 0.1);
+        assert!(matches!(d_warn.reason, RoarReason::HuntWarningStart));
+        assert!(matches!(d_warn.roar_type, RoarType::Full));
+        assert!(d_warn.should_play_now);
     }
 }

@@ -59,6 +59,8 @@ pub struct UnhaunterFogPlugin;
 
 impl Plugin for UnhaunterFogPlugin {
     fn build(&self, app: &mut App) {
+        app.init_resource::<crate::sparks::SparkAudioAggregator>();
+        app.register_type::<crate::sparks::StaticSpark>();
         app.add_loading_state(
             LoadingState::new(UIContextState::EngineBoot).load_collection::<FogAssets>(),
         );
@@ -67,10 +69,14 @@ impl Plugin for UnhaunterFogPlugin {
             (
                 crate::systems::spawn_miasma,
                 crate::systems::animate_miasma_sprites,
-                crate::systems::spawn_static_sparks,
-                crate::systems::update_static_sparks,
+                crate::sparks::spawn_static_sparks,
+                crate::sparks::update_static_sparks,
             )
                 .run_if(in_state(UIContextState::InGame)),
+        );
+        app.add_systems(
+            OnExit(UIContextState::InGame),
+            crate::sparks::cleanup_static_sparks,
         );
     }
 }

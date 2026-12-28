@@ -288,13 +288,14 @@ fn sync_ghost_miasma_source(
         let move_dir = prev_dir.lerp(raw_dir, dir_alpha);
         prev_motion.insert(entity, (pos_xy, move_dir));
 
+        let escalation = crate::systems::ghost_ai::enrage::hunt_escalation_factor(ghost.hunt_count);
         let scale = hunt_force_scale(
             ghost.hunt_target,
             ghost.hunt_warning_active,
             ghost.hunt_warning_intensity,
         );
-        let hunt_emit_mult = 1.0 + 99.0 * scale;
-        source.emission_rate = 200.0 * hunt_emit_mult;
+        let hunt_emit_mult = 1.0 + 11.0 * scale;
+        source.emission_rate = 45.0 * escalation * hunt_emit_mult;
 
         let hunt_force_mult = 1.0 + 24.0 * scale;
         source.repel_strength = 0.5 * hunt_force_mult;

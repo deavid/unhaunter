@@ -142,6 +142,7 @@ members = [
     "crates/unaudiobg-plugin",
     "crates/unaudiospatial-core",   # Positional SFX data
     "crates/unaudiospatial-plugin",
+    "crates/unworldaudio-plugin",   # Grounded mundane house soundscape & fridge hum
 
     # ── 4c: UI ───────────────────────────────────────────────────────────
     "crates/unpause-plugin",               # Pause screen VSA — owns pause UI, keyboard routing, and quit-mission dispatch
@@ -436,6 +437,7 @@ unaudiobg-core = { path = "crates/unaudiobg-core" }               # Ambient and 
 unaudiobg-plugin = { path = "crates/unaudiobg-plugin" }
 unaudiospatial-core = { path = "crates/unaudiospatial-core" }     # Positional SFX data
 unaudiospatial-plugin = { path = "crates/unaudiospatial-plugin" }
+unworldaudio-plugin = { path = "crates/unworldaudio-plugin" }     # Grounded mundane house soundscape & fridge hum
 
 # ── 4c: UI ───────────────────────────────────────────────────────────────
 unpause-plugin = { path = "crates/unpause-plugin" }                             # Pause screen VSA — owns pause UI, keyboard routing, and quit-mission dispatch
@@ -499,6 +501,7 @@ uninput-plugin = { workspace = true }
 uncampaign-plugin = { workspace = true }
 unboard-plugin = { workspace = true }
 unaudiobg-plugin = { workspace = true }
+unworldaudio-plugin = { workspace = true }
 unclassic-mode-gameplay-plugin = { workspace = true }
 unclassic-mode-orchestrator-plugin = { workspace = true }
 unclassic-mode-render-plugin = { workspace = true }

@@ -27,3 +27,7 @@ ungear-core = { workspace = true }
 uninteraction-core = { workspace = true }
 unnpc-core = { workspace = true }
 untruck-core = { workspace = true }
+unaudiospatial-core = { workspace = true }
+unboard-core = { workspace = true }
+unmission-core = { workspace = true }
+rand = { workspace = true }

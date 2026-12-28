@@ -18,6 +18,7 @@ fn get_asset_types() -> Vec<(&'static str, Vec<&'static str>)> {
         ("manual", vec!["png"]),
         ("phrasebooks", vec!["ron"]),
         ("upscaled", vec!["png"]),
+        ("third_party_cc0", vec!["ogg", "png"]),
     ]
 }
 

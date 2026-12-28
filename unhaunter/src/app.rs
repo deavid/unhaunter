@@ -52,6 +52,7 @@ use unthermal_plugin::plugin::UnhaunterThermalPlugin;
 // Audio & Spatial
 use unaudiobg_plugin::plugin::UnhaunterAudioBgPlugin;
 use unaudiospatial_plugin::plugin::UnhaunterSpatialAudioPlugin;
+use unworldaudio_plugin::plugin::UnhaunterWorldAudioPlugin;
 use unwalkie_logic::plugin::UnhaunterWalkieLogicPlugin;
 use unwalkie_plugin::plugin::{UnhaunterWalkieCorePlugin, UnhaunterWalkiePlugin};
 
@@ -466,7 +467,11 @@ pub(crate) fn app_build_inner(
         ));
 
         // Audio
-        app.add_plugins((UnhaunterAudioBgPlugin, UnhaunterWalkieCorePlugin));
+        app.add_plugins((
+            UnhaunterAudioBgPlugin,
+            UnhaunterWorldAudioPlugin,
+            UnhaunterWalkieCorePlugin,
+        ));
 
         // Map & Campaign
         app.add_plugins((

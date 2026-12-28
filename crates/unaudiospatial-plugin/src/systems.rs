@@ -468,9 +468,16 @@ pub(crate) fn attach_flat_audio(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     audio_settings: Res<Persistent<AudioSettings>>,
-    q_flat: Query<(Entity, &FlatAudio), Added<FlatAudio>>,
+    q_flat: Query<
+        (
+            Entity,
+            &FlatAudio,
+            Option<&unaudiospatial_core::components::AudioPlaybackSpeed>,
+        ),
+        Added<FlatAudio>,
+    >,
 ) {
-    for (entity, flat) in q_flat.iter() {
+    for (entity, flat, speed_opt) in q_flat.iter() {
         let base_vol = audio_settings.volume_master.as_f32() * flat.volume_multiplier;
         let final_vol = match flat.category {
             AudioCategory::Effects => base_vol * audio_settings.volume_effects.as_f32(),
@@ -478,14 +485,19 @@ pub(crate) fn attach_flat_audio(
             AudioCategory::Master => base_vol,
         };
 
-        commands.entity(entity).try_insert((
-            SamplePlayer::new(asset_server.load(&flat.sound_file)),
+        let player = SamplePlayer::new(asset_server.load(&flat.sound_file));
+        let mut ec = commands.entity(entity);
+        ec.try_insert((
+            player,
             sample_effects![VolumeNode {
                 volume: Volume::Linear(final_vol),
                 ..default()
             }],
             DefaultPool,
         ));
+        if let Some(speed) = speed_opt {
+            ec.try_insert(PlaybackSettings::default().with_speed(speed.0));
+        }
     }
 }
 

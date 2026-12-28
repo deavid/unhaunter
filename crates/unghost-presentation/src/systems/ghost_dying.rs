@@ -3,11 +3,17 @@ use bevy::sprite::Sprite;
 use rand::prelude::*;
 use unboard_core::components::mapcolor::MapColor;
 use unboard_core::entity::GameSprite;
+use unboard_core::resources::board_topology::BoardTopology;
+use unboard_core::resources::visibility_data::VisibilityData;
 use uncommon_app_core::random_seed;
 use uncommon_states_core::UIContextState;
 use unghost_core::components::logic::ghost_death::GhostDeathSignal;
 use unghost_core::components::presentation::ghost_dying::GhostDying;
+use unlight_core::resources::exhale_light::{ExhaleLightPulse, ExhaleLightPulses, pulse_intensity};
+use unmission_core::types::SimulationState;
+use unplayer_core::components::MainPlayer;
 use unrender_std::components::sprite_layer::SpriteLayer;
+use unrender_std::components::visuals::Emissive;
 use unreplicon_core::resources::LocalPlayerRole;
 use unspatial_core::perspective::to_screen_coord;
 use unspatial_core::position::Position;
@@ -19,7 +25,14 @@ struct GhostDeathSmokeParticle {
     dy: f32,
 }
 
+#[derive(Component)]
+struct ExhaleLightHalo {
+    age_secs: f32,
+    duration_secs: f32,
+}
+
 pub(crate) fn app_setup(app: &mut App) {
+    app.init_resource::<ExhaleLightPulses>();
     app.add_systems(
         Update,
         (
@@ -27,20 +40,172 @@ pub(crate) fn app_setup(app: &mut App) {
             tick_ghost_dying_visuals_system,
             ghost_dying_visuals_system,
             tick_ghost_death_smoke_system,
+            tick_exhale_light_pulses_system,
         )
             .run_if(in_state(UIContextState::InGame))
             .run_if(resource_exists::<LocalPlayerRole>),
+    );
+    app.add_systems(
+        OnExit(UIContextState::InGame),
+        cleanup_exhale_light_visuals,
+    );
+    app.add_systems(
+        OnEnter(SimulationState::TearingDown),
+        cleanup_exhale_light_visuals,
     );
 }
 
 fn start_ghost_dying_visuals_system(
     mut commands: Commands,
-    query: Query<(Entity, &GhostDeathSignal), (Added<GhostDeathSignal>, Without<GhostDying>)>,
+    asset_server: Res<AssetServer>,
+    mut exhale_pulses: Option<ResMut<ExhaleLightPulses>>,
+    query: Query<
+        (Entity, &GhostDeathSignal, Option<&Position>),
+        (Added<GhostDeathSignal>, Without<GhostDying>),
+    >,
 ) {
-    for (entity, death_signal) in query.iter() {
+    for (entity, death_signal, pos_opt) in query.iter() {
         commands
             .entity(entity)
             .insert(GhostDying::new(death_signal.duration_secs));
+
+        if let Some(pos) = pos_opt {
+            const PULSE_DURATION: f32 = 4.0;
+            const PULSE_COLOR: [f32; 3] = [0.90, 0.95, 1.0];
+            if let Some(pulses) = exhale_pulses.as_deref_mut() {
+                pulses.pulses.push(ExhaleLightPulse {
+                    pos: [pos.x, pos.y, pos.z],
+                    age_secs: 0.0,
+                    duration_secs: PULSE_DURATION,
+                    radius: 7.5,
+                    color: PULSE_COLOR,
+                    intensity: 2.8,
+                });
+            }
+
+            commands.spawn((
+                Sprite {
+                    image: asset_server.load("img/particle_glow.png"),
+                    color: Color::linear_rgba(PULSE_COLOR[0], PULSE_COLOR[1], PULSE_COLOR[2], 0.0),
+                    ..default()
+                },
+                *pos,
+                GameSprite,
+                MapColor {
+                    color: Color::linear_rgba(PULSE_COLOR[0], PULSE_COLOR[1], PULSE_COLOR[2], 0.0),
+                },
+                Emissive {
+                    color: Color::linear_rgba(PULSE_COLOR[0], PULSE_COLOR[1], PULSE_COLOR[2], 1.0),
+                    intensity: 0.0,
+                    ..default()
+                },
+                SpriteLayer(6.5),
+                Visibility::Hidden,
+                Transform::from_translation(to_screen_coord(*pos)).with_scale(Vec3::splat(6.0)),
+                ExhaleLightHalo {
+                    age_secs: 0.0,
+                    duration_secs: PULSE_DURATION,
+                },
+            ));
+        }
+    }
+}
+
+fn tick_exhale_light_pulses_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut exhale_pulses: Option<ResMut<ExhaleLightPulses>>,
+    board_topology: Option<Res<BoardTopology>>,
+    q_vf: Query<&VisibilityData, With<MainPlayer>>,
+    mut q_halos: Query<(
+        Entity,
+        &Position,
+        &mut ExhaleLightHalo,
+        &mut MapColor,
+        &mut Sprite,
+        &mut Emissive,
+        &mut Transform,
+        &mut Visibility,
+    )>,
+) {
+    let dt = time.delta_secs();
+    if let Some(pulses) = exhale_pulses.as_deref_mut() {
+        for pulse in &mut pulses.pulses {
+            pulse.age_secs += dt;
+        }
+        pulses
+            .pulses
+            .retain(|pulse| pulse.age_secs < pulse.duration_secs);
+    }
+
+    let vf = q_vf.single().ok();
+    let map_size = board_topology.as_deref().map(|b| b.map_size);
+
+    for (
+        entity,
+        pos,
+        mut halo,
+        mut map_color,
+        mut sprite,
+        mut emissive,
+        mut transform,
+        mut visibility,
+    ) in q_halos.iter_mut()
+    {
+        halo.age_secs += dt;
+        if halo.age_secs >= halo.duration_secs {
+            commands.entity(entity).despawn();
+            continue;
+        }
+
+        let los_vis = match (vf, map_size) {
+            (Some(vf), Some(map_size)) => pos
+                .to_board_position()
+                .ndidx_checked(map_size)
+                .and_then(|idx| vf.visibility_field.get(idx).copied())
+                .unwrap_or(0.0)
+                .clamp(0.0, 1.0),
+            _ => 0.0,
+        };
+
+        if los_vis <= 0.001 {
+            *visibility = Visibility::Hidden;
+            map_color.color.set_alpha(0.0);
+            sprite.color.set_alpha(0.0);
+            emissive.intensity = 0.0;
+            continue;
+        }
+
+        *visibility = Visibility::Inherited;
+        let env = pulse_intensity(&ExhaleLightPulse {
+            pos: [0.0; 3],
+            age_secs: halo.age_secs,
+            duration_secs: halo.duration_secs,
+            radius: 1.0,
+            color: [1.0; 3],
+            intensity: 1.0,
+        });
+        let alpha = env * 0.45 * los_vis;
+        map_color.color.set_alpha(alpha);
+        sprite.color.set_alpha(alpha);
+        emissive.intensity = env * 3.5;
+
+        let progress = (halo.age_secs / halo.duration_secs).clamp(0.0, 1.0);
+        let scale = 6.0 + 9.0 * progress;
+        transform.scale = Vec3::new(scale, scale, 1.0);
+    }
+}
+
+fn cleanup_exhale_light_visuals(
+    mut commands: Commands,
+    mut exhale_pulses: Option<ResMut<ExhaleLightPulses>>,
+    q_halos: Query<Entity, With<ExhaleLightHalo>>,
+) {
+    if let Some(pulses) = exhale_pulses.as_deref_mut() {
+        pulses.pulses.clear();
+    }
+    for entity in q_halos.iter() {
+        commands.entity(entity).despawn();
     }
 }
 

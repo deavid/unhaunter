@@ -177,11 +177,17 @@ pub(crate) fn refresh_ghost_hunt_signals(
 }
 
 pub(crate) fn sync_haunting_cleared_state(
+    time: Res<Time>,
     mut cleared: ResMut<HauntingClearedState>,
-    q_death: Query<(), With<GhostDeathSignal>>,
+    q_death: Query<&Position, With<GhostDeathSignal>>,
 ) {
-    if !q_death.is_empty() {
+    if !q_death.is_empty() && !cleared.cleared {
         cleared.cleared = true;
+        cleared.exhale_elapsed_secs = 0.0;
+        cleared.exhale_origins = q_death.iter().map(|p| [p.x, p.y, p.z]).collect();
+    }
+    if cleared.cleared {
+        cleared.exhale_elapsed_secs += time.delta_secs();
     }
 }
 
@@ -189,7 +195,7 @@ fn reset_haunting_cleared_state(
     mut cleared: ResMut<HauntingClearedState>,
     mut haunt_state: Option<ResMut<HauntState>>,
 ) {
-    cleared.cleared = false;
+    *cleared = HauntingClearedState::default();
     if let Some(ref mut hs) = haunt_state {
         hs.ghost_rage_ratio = 0.0;
     }

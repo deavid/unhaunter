@@ -14,6 +14,10 @@ pub struct FlatAudio {
     pub category: AudioCategory,
 }
 
+/// Optional playback speed/pitch multiplier applied to a dry `FlatAudio` sample.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct AudioPlaybackSpeed(pub f64);
+
 #[derive(Component, Debug, Clone)]
 pub struct SpatialAudioInstance {
     pub sound_file: String,

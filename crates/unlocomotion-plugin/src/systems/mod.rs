@@ -1,3 +1,4 @@
+pub(crate) mod footsteps;
 pub(crate) mod net_state;
 pub(crate) mod spawn;
 
@@ -375,6 +376,7 @@ pub(crate) fn drive_character_animation(
 pub(crate) fn app_setup(app: &mut App) {
     spawn::app_setup(app);
     net_state::app_setup(app);
+    footsteps::app_setup(app);
 
     app.add_systems(
         Update,

@@ -1,0 +1,28 @@
+[package]
+name = "unworldaudio-plugin"
+version.workspace = true
+edition.workspace = true
+description = "World ambient audio cues (mundane house one-shots, fridge hum) for Unhaunter"
+repository.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+unaudiospatial-core = { workspace = true }
+unbehavior-core = { workspace = true }
+unboard-core = { workspace = true }
+uncommon-states-core = { workspace = true }
+unmission-core = { workspace = true }
+unplayer-core = { workspace = true }
+unreplicon-core = { workspace = true }
+unsettings-core = { workspace = true }
+unspatial-core = { workspace = true }
+unthermal-core = { workspace = true }
+
+bevy = { workspace = true }
+bevy_seedling = { workspace = true }
+bevy-persistent = { workspace = true }
+rand = { workspace = true }

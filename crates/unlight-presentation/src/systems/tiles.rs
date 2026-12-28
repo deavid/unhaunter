@@ -18,9 +18,11 @@ use uninteraction_core::hover::HoverState;
 use unlight_core::color_utils::lerp_color;
 use unlight_core::components::LightSensitive;
 use unlight_core::flashlight::ActiveFlashlights;
+use unlight_core::resources::exhale_light::{ExhaleLightPulse, ExhaleLightPulses};
 use unlight_core::resources::light_grid::LightGrid;
 use unlight_core::spectral::SpectralInfluence;
 use unlight_core::types::light::LightData;
+use unmission_core::resources::HauntingClearedState;
 use unplayer_core::components::MainPlayer;
 use unrender_std::components::visuals::{AlphaModulator, EctoplasmVisuals, Emissive, Ethereal};
 use unrender_std::custom_material1::CustomMaterial1;
@@ -123,6 +125,8 @@ pub(crate) fn apply_lighting_to_tiles_system(
     mut visible: Local<HashSet<Entity>>,
     mouse_visibility: Res<MouseVisibility>,
     video_settings: Res<Persistent<VideoSettings>>,
+    haunting_cleared: Option<Res<HauntingClearedState>>,
+    exhale_pulses: Option<Res<ExhaleLightPulses>>,
 ) {
     let bf = &grids.bf;
     let bcf = &grids.bcf;
@@ -168,14 +172,32 @@ pub(crate) fn apply_lighting_to_tiles_system(
 
     // --- Shared Lighting Sampling Logic ---
 
-    let sampler = LightingSampler::new(&active_flashlights.list, bf, &lg, vf, &difficulty.0);
+    let exhale_elapsed = haunting_cleared
+        .as_deref()
+        .filter(|h| h.cleared)
+        .map(|h| h.exhale_elapsed_secs);
+    let exhale_env = exhale_elapsed
+        .map(crate::tonemapping::exhale_env)
+        .unwrap_or(0.0);
+    let pulses_slice: &[ExhaleLightPulse] = exhale_pulses
+        .as_deref()
+        .map(|p| p.pulses.as_slice())
+        .unwrap_or(&[]);
+    let exhale_animating = exhale_elapsed.is_some_and(|t| t < 6.0) || !pulses_slice.is_empty();
+
+    let sampler = LightingSampler::new(&active_flashlights.list, bf, &lg, vf, &difficulty.0)
+        .with_exhale(exhale_env, pulses_slice);
 
     // --- End of Shared Lighting Sampling Logic ---
 
     // let start = Instant::now();
     let materials1 = materials1.into_inner();
 
-    let update_radius: usize = rng.random_range(8..32);
+    let update_radius: usize = if exhale_animating {
+        32
+    } else {
+        rng.random_range(8..32)
+    };
     let player_bpos = player_pos.to_board_position();
     let (map_width, map_height, map_depth) = bf.map_size;
     let player_ndidx = player_bpos.ndidx();
@@ -199,8 +221,9 @@ pub(crate) fn apply_lighting_to_tiles_system(
                     as usize
                     + 1;
                 let min_threshold = ((n * BIG_PRIME) ^ mask) % VSMALL_PRIME;
-                let skip_tile = min_threshold * dist * video_quality_recip / 9
-                    > update_radius.saturating_sub(dist + 2);
+                let skip_tile = !exhale_animating
+                    && min_threshold * dist * video_quality_recip / 9
+                        > update_radius.saturating_sub(dist + 2);
                 if vf.visibility_field[(x, y, z)] > 0.00001 {
                     if skip_tile {
                         // Skip
@@ -716,7 +739,8 @@ pub(crate) fn apply_lighting_to_tiles_system(
             let auto_hide = o_behavior
                 .map(|b| b.p.display.auto_hide)
                 .unwrap_or_default();
-            if auto_hide
+            if exhale_animating
+                || auto_hide
                 || delta > thr + min_threshold
                 || o_ethereal.is_some()
                 || o_ecto_vis.is_some()

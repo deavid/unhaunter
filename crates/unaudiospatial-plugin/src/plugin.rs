@@ -1,7 +1,12 @@
+use crate::health::{
+    AudioHealthMonitorState, AudioHealthNode, report_audio_health,
+    reset_audio_health_on_stream_restart, spawn_audio_health_monitor, wire_audio_health_monitor,
+};
 use crate::metrics;
 use crate::systems::*;
 use bevy::prelude::*;
 use bevy_asset_loader::prelude::*;
+use bevy_seedling::SeedlingSystems;
 use bevy_seedling::nodes::itd::ItdNode;
 use bevy_seedling::prelude::*;
 use unaudiospatial_core::assets::MissionAssets;
@@ -39,11 +44,20 @@ impl Plugin for UnhaunterSpatialAudioPlugin {
         app.add_message::<LocalSoundEvent>();
 
         if self.enable {
+            app.insert_resource(AudioHealthMonitorState::new());
+            app.add_observer(reset_audio_health_on_stream_restart);
+            app.register_simple_node::<AudioHealthNode>();
             app.add_loading_state(
                 LoadingState::new(UIContextState::EngineBoot).load_collection::<MissionAssets>(),
             );
-            app.add_systems(Startup, setup_unspatial_pool);
-            app.add_systems(Update, attach_flat_audio);
+            app.add_systems(Startup, (setup_unspatial_pool, spawn_audio_health_monitor));
+            app.add_systems(
+                Last,
+                wire_audio_health_monitor
+                    .after(SeedlingSystems::Connect)
+                    .before(SeedlingSystems::Flush),
+            );
+            app.add_systems(Update, (attach_flat_audio, report_audio_health));
             app.add_systems(
                 Update,
                 (

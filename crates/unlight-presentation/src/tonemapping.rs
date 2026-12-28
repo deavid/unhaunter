@@ -6,6 +6,25 @@ pub const BRIGHTNESS: f32 = 3.5;
 /// Blue tint threshold: perceived brightness below this gets progressively blue-tinted.
 const BLUE_TINT_THRESHOLD: f32 = 0.7;
 
+/// Breath-shaped exhale envelope:
+/// - 0.0..=0.8s: smooth ease-out rise from 0.0 -> 1.0
+/// - 0.8..=5.5s: smooth decay from 1.0 -> 0.22
+/// - >5.5s: settles at 0.22
+pub fn exhale_env(t: f32) -> f32 {
+    if t <= 0.0 {
+        0.0
+    } else if t < 0.8 {
+        let u = t / 0.8;
+        1.0 - (1.0 - u) * (1.0 - u)
+    } else if t < 5.5 {
+        let u = (t - 0.8) / (5.5 - 0.8);
+        let smooth = u * u * (3.0 - 2.0 * u);
+        1.0 + (0.22 - 1.0) * smooth
+    } else {
+        0.22
+    }
+}
+
 /// Artistic tonemapping: Compression curve modulated by eye adaptation.
 ///
 /// - When dark-adapted (low exposure): High contrast, fast saturation.
@@ -121,4 +140,34 @@ pub fn calc_rgba(
 
     let rgba_v = base_v * tint_v;
     LinearRgba::from_vec4(rgba_v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::exhale_env;
+
+    #[test]
+    fn exhale_env_rises_peaks_and_settles_cleanly() {
+        assert_eq!(exhale_env(-0.5), 0.0);
+        assert_eq!(exhale_env(0.0), 0.0);
+
+        let mid_rise = exhale_env(0.4);
+        assert!(mid_rise > 0.0 && mid_rise < 1.0 && mid_rise.is_finite());
+
+        let peak = exhale_env(0.8);
+        assert!((peak - 1.0).abs() < 1e-6, "expected peak 1.0, got {peak}");
+
+        let mut prev = peak;
+        for step in 9..=55 {
+            let t = step as f32 * 0.1;
+            let v = exhale_env(t);
+            assert!(v.is_finite(), "non-finite at t={t}");
+            assert!(v <= prev + 1e-6, "expected monotonic decrease at t={t}");
+            assert!((0.22 - 1e-6..=1.0 + 1e-6).contains(&v));
+            prev = v;
+        }
+
+        assert!((exhale_env(5.5) - 0.22).abs() < 1e-6);
+        assert!((exhale_env(20.0) - 0.22).abs() < 1e-6);
+    }
 }

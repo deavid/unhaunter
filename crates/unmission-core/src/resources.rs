@@ -6,11 +6,14 @@ use bevy::prelude::*;
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MissionEndRequested(pub bool);
 
-/// Tracks whether the haunting on the current mission has been cleared (ghost dying/expelled).
-#[derive(Resource, Default, Debug, Clone, Copy, Reflect)]
+/// Tracks whether the haunting on the current mission has been cleared (ghost dying/expelled),
+/// along with synchronized exhale timing and origin coordinates.
+#[derive(Resource, Default, Debug, Clone, Reflect)]
 #[reflect(Resource, Default)]
 pub struct HauntingClearedState {
     pub cleared: bool,
+    pub exhale_elapsed_secs: f32,
+    pub exhale_origins: Vec<[f32; 3]>,
 }
 
 /// Inserted by the client when ServerGamePhase::Concluding is observed.

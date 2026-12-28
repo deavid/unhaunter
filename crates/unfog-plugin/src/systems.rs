@@ -9,7 +9,6 @@ use rand::prelude::*;
 use std::ops::Range;
 use unbehavior_core::behavior::Behavior;
 use unboard_core::components::chunk::{CHUNK_SIZE_X, CHUNK_SIZE_Y, CHUNK_SIZE_Z, CellIterator};
-use unboard_core::components::mapcolor::MapColor;
 use unboard_core::components::physics::FluidEmitter;
 use unboard_core::entity::GameSprite;
 use unboard_core::resources::board_topology::{BoardCollisionField, BoardTopology};
@@ -28,7 +27,6 @@ use unmission_core::resources::HauntingClearedState;
 use unnoise_core::perlin::PerlinNoise;
 use unplayer_core::components::MainPlayer;
 use unrender_std::components::sprite_layer::SpriteLayer;
-use unrender_std::components::visuals::Emissive;
 use unsettings_core::video::VideoSettings;
 use unsoundfield_core::resources::SoundGrid;
 use unspatial_core::boardposition::BoardPosition;
@@ -274,7 +272,7 @@ pub(crate) fn blend_velocity(prev: Vec2, target: Vec2, dt: f32, tau_secs: f32) -
     prev.lerp(target, alpha)
 }
 
-fn compute_localized_agitation<'a>(
+pub(crate) fn compute_localized_agitation<'a>(
     pos: Position,
     bpos: &BoardPosition,
     sources: impl Iterator<Item = (&'a Position, &'a MiasmaSource)>,
@@ -318,139 +316,6 @@ fn compute_localized_agitation<'a>(
         .unwrap_or(0.0);
 
     (source_agitation + sound_agitation * 0.5 + thermal_agitation * 0.5).clamp(0.0, 1.0)
-}
-
-#[derive(Component, Debug, Clone, Copy, Reflect)]
-#[reflect(Component)]
-pub(crate) struct StaticSpark {
-    pub(crate) lifetime: f32,
-}
-
-pub(crate) fn compute_spark_z(player_floor_z: i64, rand_unit: f32) -> f32 {
-    player_floor_z as f32 + 0.05 + rand_unit.clamp(0.0, 1.0) * 0.35
-}
-
-pub(crate) fn spawn_static_sparks(
-    mut commands: Commands,
-    time: Res<Time>,
-    miasma: If<Res<MiasmaGrid>>,
-    q_player: Query<(&Position, &VisibilityData), With<MainPlayer>>,
-    q_sources: Query<(&Position, &MiasmaSource)>,
-    sound_grid: Option<Res<SoundGrid>>,
-    thermal_grid: Option<Res<ThermalGrid>>,
-    fog_assets: Res<FogAssets>,
-) {
-    let Ok((player_pos, vf)) = q_player.single() else {
-        return;
-    };
-    let player_bpos = player_pos.to_board_position();
-    let Some(idx) = player_bpos.ndidx_checked(miasma.pressure_field.dim()) else {
-        return;
-    };
-    let pressure = miasma.pressure_field[idx];
-    let localized_agitation = compute_localized_agitation(
-        *player_pos,
-        &player_bpos,
-        q_sources.iter(),
-        sound_grid.as_deref(),
-        thermal_grid.as_deref(),
-    );
-    if (pressure / 100.0) * localized_agitation <= 1.0 {
-        return;
-    }
-
-    let dt = time.delta_secs();
-    let mut rng = random_seed::rng();
-    let spawn_prob = (1.0 - (-dt * 6.0).exp()).clamp(0.0, 1.0);
-    if rng.random::<f32>() >= spawn_prob {
-        return;
-    }
-
-    let spark_count = rng.random_range(1..=3);
-    let vis_dim = vf.visibility_field.dim();
-    let cyan = Color::linear_rgba(0.5, 1.0, 1.0, 1.0);
-    for _ in 0..spark_count {
-        let pos = Position {
-            x: player_pos.x + rng.random_range(-3.0..3.0),
-            y: player_pos.y + rng.random_range(-3.0..3.0),
-            z: compute_spark_z(player_bpos.z, rng.random()),
-            visual_priority: 0.0,
-        };
-        let los_vis = pos
-            .to_board_position()
-            .ndidx_checked(vis_dim)
-            .and_then(|i| vf.visibility_field.get(i).copied())
-            .unwrap_or(0.0);
-        if los_vis <= 0.01 {
-            continue;
-        }
-        let angle = rng.random_range(0.0..std::f32::consts::TAU);
-        let stretch_x = rng.random_range(1.5..3.5);
-        let stretch_y = rng.random_range(0.15..0.35);
-
-        commands
-            .spawn(Sprite {
-                image: fog_assets.spark.clone(),
-                color: cyan,
-                ..default()
-            })
-            .insert(pos)
-            .insert(Transform {
-                rotation: Quat::from_rotation_z(angle),
-                scale: Vec3::new(stretch_x, stretch_y, 1.0),
-                ..default()
-            })
-            .insert(SpriteLayer(0.2))
-            .insert(GameSprite)
-            .insert(MapColor { color: cyan })
-            .insert(Emissive {
-                color: cyan,
-                intensity: 5.0,
-                ..default()
-            })
-            .insert(StaticSpark { lifetime: 0.1 });
-    }
-}
-
-pub(crate) fn update_static_sparks(
-    mut commands: Commands,
-    time: Res<Time>,
-    q_vf: Query<&VisibilityData, With<MainPlayer>>,
-    mut query: Query<(
-        Entity,
-        &Position,
-        &mut StaticSpark,
-        &mut Sprite,
-        &mut MapColor,
-        &mut Visibility,
-    )>,
-) {
-    let dt = time.delta_secs();
-    let vf = q_vf.single().ok();
-    for (entity, pos, mut spark, mut sprite, mut map_color, mut visibility) in query.iter_mut() {
-        spark.lifetime -= dt;
-        if spark.lifetime <= 0.0 {
-            commands.entity(entity).despawn();
-            continue;
-        }
-        let los_vis = vf
-            .and_then(|vf| {
-                pos.to_board_position()
-                    .ndidx_checked(vf.visibility_field.dim())
-                    .and_then(|i| vf.visibility_field.get(i).copied())
-            })
-            .unwrap_or(0.0);
-        if los_vis <= 0.01 {
-            *visibility = Visibility::Hidden;
-            sprite.color.set_alpha(0.0);
-            map_color.color.set_alpha(0.0);
-            continue;
-        }
-        *visibility = Visibility::Inherited;
-        let alpha = (spark.lifetime * 10.0).clamp(0.0, 1.0) * los_vis.clamp(0.0, 1.0);
-        sprite.color.set_alpha(alpha);
-        map_color.color.set_alpha(alpha);
-    }
 }
 
 pub(crate) fn animate_miasma_sprites(
@@ -786,8 +651,63 @@ fn source_velocity_force(cell_pos: Position, source_pos: Position, source: &Mias
 }
 
 pub(crate) fn apply_exhale_pressure_decay(pressure: &mut Array3<f32>, dt: f32) {
-    let factor = (-dt.max(0.0) * 0.75).exp();
+    let factor = (-dt.max(0.0) * 1.1).exp();
     pressure.mapv_inplace(|v| v * factor);
+}
+
+pub(crate) fn apply_exhale_radial_surge(
+    velocity: &mut Array3<Vec2>,
+    origins: &[[f32; 3]],
+    elapsed: f32,
+    dt: f32,
+) {
+    if elapsed >= 2.0 || elapsed < 0.0 || dt <= 0.0 {
+        return;
+    }
+
+    let dim = velocity.dim();
+    if dim.0 == 0 || dim.1 == 0 || dim.2 == 0 {
+        return;
+    }
+
+    let fallback = [[dim.0 as f32 * 0.5, dim.1 as f32 * 0.5, 0.0]];
+    let effective_origins = if origins.is_empty() {
+        &fallback[..]
+    } else {
+        origins
+    };
+
+    const MAX_RADIUS: f32 = 22.0;
+    const MAX_SURGE_SPEED: f32 = 4.5;
+    let push_mag = (1.0 - elapsed / 2.0).max(0.0) * 8.0 * dt;
+
+    for origin in effective_origins {
+        let oz = origin[2].round() as i64;
+        if oz < 0 || oz >= dim.2 as i64 {
+            continue;
+        }
+        let z = oz as usize;
+        let min_x = (origin[0].floor() as isize - MAX_RADIUS as isize).max(0) as usize;
+        let max_x = ((origin[0].ceil() as isize + MAX_RADIUS as isize) as usize).min(dim.0 - 1);
+        let min_y = (origin[1].floor() as isize - MAX_RADIUS as isize).max(0) as usize;
+        let max_y = ((origin[1].ceil() as isize + MAX_RADIUS as isize) as usize).min(dim.1 - 1);
+
+        for x in min_x..=max_x {
+            for y in min_y..=max_y {
+                let dx = x as f32 - origin[0];
+                let dy = y as f32 - origin[1];
+                let dist_sq = dx * dx + dy * dy;
+                if dist_sq <= 1e-4 || dist_sq >= MAX_RADIUS * MAX_RADIUS {
+                    continue;
+                }
+                let dist = dist_sq.sqrt();
+                let dir = Vec2::new(dx, dy) / dist;
+                let falloff = (1.0 - dist / MAX_RADIUS).clamp(0.0, 1.0);
+                let vel = &mut velocity[(x, y, z)];
+                *vel = (*vel + dir * push_mag * falloff).clamp_length_max(MAX_SURGE_SPEED);
+            }
+        }
+    }
 }
 
 pub(crate) fn update_miasma(
@@ -838,7 +758,8 @@ pub(crate) fn update_miasma(
         q_sources.iter().map(|(pos, src)| (*pos, *src)).collect();
 
     // --- Miasma Sources: Emission ---
-    if haunting_cleared.is_some_and(|h| h.cleared) {
+    let is_exhale = haunting_cleared.as_deref().is_some_and(|h| h.cleared);
+    if is_exhale {
         apply_exhale_pressure_decay(&mut miasma.pressure_field, dt);
     } else {
         for (s_pos, source) in &sources {
@@ -997,6 +918,10 @@ pub(crate) fn update_miasma(
                 continue;
             };
             *entry += delta;
+            if emitters_remain && !is_exhale && is_room {
+                // Gentle passive indoor dissipation (~17s half-life) prevents indefinite buildup.
+                *entry *= (-0.04 * dt.max(0.0)).exp();
+            }
             if !is_room {
                 // Evaporate miasma fast when outside.
                 *entry /= 1.00001;
@@ -1158,6 +1083,26 @@ pub(crate) fn update_miasma(
 
     // --- 3. Apply New Velocities ---
     miasma.velocity_field = new_velocities;
+
+    if let Some(cleared) = haunting_cleared.as_deref().filter(|h| h.cleared) {
+        let dim = miasma.velocity_field.dim();
+        let fallback = [[
+            dim.0 as f32 * 0.5,
+            dim.1 as f32 * 0.5,
+            player_bpos.z as f32,
+        ]];
+        let origins = if cleared.exhale_origins.is_empty() {
+            &fallback[..]
+        } else {
+            cleared.exhale_origins.as_slice()
+        };
+        apply_exhale_radial_surge(
+            &mut miasma.velocity_field,
+            origins,
+            cleared.exhale_elapsed_secs,
+            dt,
+        );
+    }
 
     measure.end_ms();
 }
@@ -1447,29 +1392,42 @@ mod tests {
     }
 
     #[test]
-    fn compute_spark_z_stays_strictly_below_floor_rounding_threshold() {
-        for floor_z in -1_i64..=3 {
-            for step in 0..=20 {
-                let rand_unit = step as f32 / 20.0;
-                let z = compute_spark_z(floor_z, rand_unit);
-                assert!(z >= floor_z as f32 + 0.05);
-                assert!(z < floor_z as f32 + 0.45);
-                assert_eq!(z.round() as i64, floor_z);
-            }
-        }
-    }
-
-    #[test]
     fn apply_exhale_pressure_decay_clears_more_than_95_percent_over_5_seconds() {
         let mut pressure = Array3::from_elem((4, 4, 1), 1000.0);
         for _ in 0..100 {
             apply_exhale_pressure_decay(&mut pressure, 0.05);
         }
         assert!(
-            pressure.iter().all(|&p| p < 50.0),
-            "expected >95% decay (< 50.0), got {:?}",
+            pressure.iter().all(|&p| p < 10.0),
+            "expected >99% decay (< 10.0 at rate 1.1), got {:?}",
             pressure[(0, 0, 0)]
         );
+    }
+
+    #[test]
+    fn apply_exhale_radial_surge_pushes_outward_on_same_floor_and_stops_after_two_seconds() {
+        let mut velocity = Array3::from_elem((32, 32, 2), Vec2::ZERO);
+        let origins = [[16.0, 16.0, 0.0]];
+
+        apply_exhale_radial_surge(&mut velocity, &origins, 0.5, 0.1);
+
+        // Right of origin on floor 0 pushes +X, left pushes -X, above pushes +Y.
+        assert!(velocity[(20, 16, 0)].x > 0.0);
+        assert!(velocity[(20, 16, 0)].y.abs() < 1e-5);
+        assert!(velocity[(12, 16, 0)].x < 0.0);
+        assert!(velocity[(16, 20, 0)].y > 0.0);
+
+        // Clamped to <= 4.5 even with huge dt.
+        apply_exhale_radial_surge(&mut velocity, &origins, 0.0, 10.0);
+        assert!(velocity[(20, 16, 0)].length() <= 4.5 + 1e-5);
+
+        // Other floor is untouched.
+        assert_eq!(velocity[(20, 16, 1)], Vec2::ZERO);
+
+        // Stops after 2.0s.
+        let mut after_velocity = Array3::from_elem((32, 32, 2), Vec2::ZERO);
+        apply_exhale_radial_surge(&mut after_velocity, &origins, 2.0, 0.1);
+        assert_eq!(after_velocity[(20, 16, 0)], Vec2::ZERO);
     }
 
     #[test]
