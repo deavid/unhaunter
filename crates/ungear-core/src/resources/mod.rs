@@ -1,2 +1,2 @@
-pub mod looking_gear;
+pub mod backpack;
 pub mod spawner;

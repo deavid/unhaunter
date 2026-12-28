@@ -3,7 +3,9 @@ use enum_iterator::Sequence;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use undifficulty_core::difficulty_settings::DifficultySettings;
 use ungear_core::components::core::{Battery, Electronic};
+use ungear_core::components::playergear::PlayerGear;
 use ungear_core::types::gear::equipment::EquipmentPosition;
+use ungear_core::types::gear::kind::GearKind;
 use ungearitems_core::components::flashlight::{Flashlight, FlashlightStatus};
 use ungearitems_core::components::quartz::{QuartzStoneData, QuartzStoneSkin};
 use ungearitems_core::components::redtorch::RedTorch;
@@ -60,13 +62,19 @@ pub(crate) fn update_flashlight_skeleton(
     for (entity, mut flashlight, mut toggle, battery, electronic, triggered) in
         q_flashlight.iter_mut()
     {
-        if triggered.is_some() && electronic.glitch_timer <= 0.0 {
-            let next_status = flashlight.status.next().unwrap_or_default();
-            let is_battery_ok = battery.level > 0.0;
-            if next_status == FlashlightStatus::Off || is_battery_ok {
-                flashlight.status = next_status;
-            } else if flashlight.status != FlashlightStatus::Off {
+        if triggered.is_some() {
+            if electronic.glitch_timer > 0.0 {
+                // During EMI glitching / hunts, pressing the switch always cuts power to Off
+                // instead of silently ignoring Triggered and leaving the light stuck on.
                 flashlight.status = FlashlightStatus::Off;
+            } else {
+                let next_status = flashlight.status.next().unwrap_or_default();
+                let is_battery_ok = battery.level > 0.0;
+                if next_status == FlashlightStatus::Off || is_battery_ok {
+                    flashlight.status = next_status;
+                } else if flashlight.status != FlashlightStatus::Off {
+                    flashlight.status = FlashlightStatus::Off;
+                }
             }
             commands.entity(entity).remove::<Triggered>();
         }
@@ -83,6 +91,110 @@ pub(crate) fn update_videocam_skeleton(
         battery.drain_rate = if toggle.is_on { 0.0001 } else { 0.0 };
     }
     measure.end_ms();
+}
+
+/// Enforces the "One Active Light on Body" rule across carried items (`belt[0..4]` + `Overflow`).
+/// Never touches `DeployedGear` on the floor or non-light items (`Thermometer`, `EMFMeter`, etc.).
+#[allow(clippy::type_complexity)]
+pub(crate) fn enforce_single_active_light_on_body(
+    q_players: Query<(Entity, &PlayerGear, Option<&LocallyOwned>)>,
+    q_kind: Query<&GearKind>,
+    mut q_light_state: Query<(
+        Option<&mut Toggleable>,
+        Option<&mut Flashlight>,
+        Option<&mut UVTorch>,
+        Option<&mut RedTorch>,
+    )>,
+    local_player_role: Option<Res<unreplicon_core::resources::LocalPlayerRole>>,
+    authority_role: Option<Res<unreplicon_core::resources::AuthorityRole>>,
+    mut last_active_light: Local<std::collections::HashMap<Entity, Entity>>,
+) {
+    // On a dedicated server (AuthorityRole without LocalPlayerRole), clients own their
+    // LocallyOwned light states; server only enforces on floor grab in handle_request_grab.
+    if authority_role.is_some() && local_player_role.is_none() {
+        return;
+    }
+    let require_local_owner = local_player_role.is_some();
+
+    for (player_entity, gear, locally_owned) in q_players.iter() {
+        if require_local_owner && locally_owned.is_none() {
+            continue;
+        }
+
+        let mut carried_lights = Vec::new();
+        for entity in gear
+            .belt
+            .iter()
+            .copied()
+            .flatten()
+            .chain(gear.overflow_entity())
+        {
+            if !carried_lights.contains(&entity)
+                && q_kind.get(entity).is_ok_and(GearKind::is_light_emitter)
+            {
+                carried_lights.push(entity);
+            }
+        }
+
+        let active_lights: Vec<Entity> = carried_lights
+            .iter()
+            .copied()
+            .filter(|&e| {
+                q_light_state
+                    .get(e)
+                    .map(|(t, fl, uv, rt)| {
+                        fl.is_some_and(|f| f.status != FlashlightStatus::Off)
+                            || uv.is_some_and(|u| u.enabled)
+                            || rt.is_some_and(|r| r.enabled)
+                            || t.is_some_and(|t| t.is_on)
+                    })
+                    .unwrap_or(false)
+            })
+            .collect();
+
+        if active_lights.is_empty() {
+            last_active_light.remove(&player_entity);
+            continue;
+        }
+
+        if active_lights.len() == 1 {
+            last_active_light.insert(player_entity, active_lights[0]);
+            continue;
+        }
+
+        // Multiple carried lights are ON: pick the newly activated / selected winner.
+        let prev = last_active_light.get(&player_entity).copied();
+        let active_hand = gear.resolved_active_hand();
+        let winner = active_lights
+            .iter()
+            .copied()
+            .find(|&e| Some(e) != prev && Some(e) == active_hand)
+            .or_else(|| active_lights.iter().copied().find(|&e| Some(e) != prev))
+            .or_else(|| active_lights.iter().copied().find(|&e| Some(e) == active_hand))
+            .unwrap_or(active_lights[0]);
+
+        for other in active_lights {
+            if other == winner {
+                continue;
+            }
+            if let Ok((t, fl, uv, rt)) = q_light_state.get_mut(other) {
+                if let Some(mut t) = t {
+                    t.is_on = false;
+                }
+                if let Some(mut f) = fl {
+                    f.status = FlashlightStatus::Off;
+                }
+                if let Some(mut u) = uv {
+                    u.enabled = false;
+                }
+                if let Some(mut r) = rt {
+                    r.enabled = false;
+                }
+            }
+        }
+
+        last_active_light.insert(player_entity, winner);
+    }
 }
 
 #[derive(Component, Debug, Clone, Copy, Default)]
@@ -230,5 +342,203 @@ mod tests {
         assert!(app.world().get::<QuartzStoneSkin>(quartz_entity).is_none());
         let events = app.world().resource::<Messages<QuartzCrackedEvent>>();
         assert_eq!(events.len(), 1);
+    }
+
+    #[test]
+    fn single_active_light_excludes_other_carried_lights_but_keeps_sensors_and_deployed_lights() {
+        let mut app = App::new();
+        app.add_systems(
+            Update,
+            (
+                update_flashlight_skeleton,
+                update_uvtorch_skeleton,
+                update_videocam_skeleton,
+                enforce_single_active_light_on_body,
+            )
+                .chain(),
+        );
+
+        let flashlight = app
+            .world_mut()
+            .spawn((
+                GearKind::Flashlight,
+                Flashlight {
+                    status: FlashlightStatus::Mid,
+                },
+                Toggleable { is_on: true },
+                Battery {
+                    level: 1.0,
+                    drain_rate: 0.0,
+                },
+                Electronic::default(),
+                LocallyOwned,
+            ))
+            .id();
+        let uv = app
+            .world_mut()
+            .spawn((
+                GearKind::UVTorch,
+                UVTorch { enabled: false },
+                Toggleable { is_on: false },
+                Battery {
+                    level: 1.0,
+                    drain_rate: 0.0,
+                },
+                LocallyOwned,
+            ))
+            .id();
+        let videocam = app
+            .world_mut()
+            .spawn((
+                GearKind::Videocam,
+                Toggleable { is_on: false },
+                Battery {
+                    level: 1.0,
+                    drain_rate: 0.0,
+                },
+                LocallyOwned,
+            ))
+            .id();
+        let thermo = app
+            .world_mut()
+            .spawn((GearKind::Thermometer, Toggleable { is_on: true }, LocallyOwned))
+            .id();
+        let deployed_uv = app
+            .world_mut()
+            .spawn((
+                GearKind::UVTorch,
+                UVTorch { enabled: true },
+                Toggleable { is_on: true },
+                Battery {
+                    level: 1.0,
+                    drain_rate: 0.0,
+                },
+                EquipmentPosition::Deployed,
+            ))
+            .id();
+
+        let mut pg = PlayerGear::default();
+        pg.add_gear_auto(flashlight);
+        pg.add_gear_auto(uv);
+        pg.add_gear_auto(videocam);
+        pg.add_gear_auto(thermo);
+        let player = app.world_mut().spawn((pg, LocallyOwned)).id();
+
+        // Frame 1: Flashlight is ON, Thermometer is ON, deployed UV on floor is ON.
+        app.update();
+        assert!(app.world().get::<Toggleable>(flashlight).unwrap().is_on);
+        assert!(app.world().get::<Toggleable>(thermo).unwrap().is_on);
+        assert!(app.world().get::<Toggleable>(deployed_uv).unwrap().is_on);
+
+        // Frame 2: Turn UVTorch ON -> Flashlight must automatically shut OFF while Thermometer & deployed UV stay ON.
+        app.world_mut().get_mut::<Toggleable>(uv).unwrap().is_on = true;
+        app.update();
+        assert!(app.world().get::<Toggleable>(uv).unwrap().is_on);
+        assert!(app.world().get::<UVTorch>(uv).unwrap().enabled);
+        assert!(!app.world().get::<Toggleable>(flashlight).unwrap().is_on);
+        assert_eq!(
+            app.world().get::<Flashlight>(flashlight).unwrap().status,
+            FlashlightStatus::Off
+        );
+        assert!(app.world().get::<Toggleable>(thermo).unwrap().is_on);
+        assert!(app.world().get::<Toggleable>(deployed_uv).unwrap().is_on);
+
+        // Frame 3: Turn Videocam ON -> UVTorch must automatically shut OFF.
+        app.world_mut()
+            .get_mut::<Toggleable>(videocam)
+            .unwrap()
+            .is_on = true;
+        app.update();
+        assert!(app.world().get::<Toggleable>(videocam).unwrap().is_on);
+        assert!(!app.world().get::<Toggleable>(uv).unwrap().is_on);
+        assert!(!app.world().get::<UVTorch>(uv).unwrap().enabled);
+        assert!(app.world().get::<Toggleable>(thermo).unwrap().is_on);
+
+        // Frame 4: Grab an already-ON RedTorch into Overflow -> Videocam must shut OFF.
+        let grabbed_red = app
+            .world_mut()
+            .spawn((
+                GearKind::RedTorch,
+                RedTorch { enabled: true },
+                Toggleable { is_on: true },
+                Battery {
+                    level: 1.0,
+                    drain_rate: 0.0,
+                },
+                LocallyOwned,
+            ))
+            .id();
+        app.world_mut()
+            .get_mut::<PlayerGear>(player)
+            .unwrap()
+            .place_grabbed_gear(grabbed_red);
+        app.update();
+        assert!(app.world().get::<Toggleable>(grabbed_red).unwrap().is_on);
+        assert!(!app.world().get::<Toggleable>(videocam).unwrap().is_on);
+        assert!(app.world().get::<Toggleable>(thermo).unwrap().is_on);
+    }
+
+    #[test]
+    fn flashlight_turns_off_immediately_when_triggered_during_glitch() {
+        let mut app = App::new();
+        app.add_systems(Update, update_flashlight_skeleton);
+
+        let low_fl = app
+            .world_mut()
+            .spawn((
+                Flashlight {
+                    status: FlashlightStatus::Low,
+                },
+                Toggleable { is_on: true },
+                Battery {
+                    level: 0.8,
+                    drain_rate: 0.0,
+                },
+                Electronic {
+                    glitch_timer: 0.5,
+                    ..default()
+                },
+                LocallyOwned,
+                Triggered,
+            ))
+            .id();
+        let off_fl = app
+            .world_mut()
+            .spawn((
+                Flashlight {
+                    status: FlashlightStatus::Off,
+                },
+                Toggleable { is_on: false },
+                Battery {
+                    level: 0.8,
+                    drain_rate: 0.0,
+                },
+                Electronic {
+                    glitch_timer: 0.5,
+                    ..default()
+                },
+                LocallyOwned,
+                Triggered,
+            ))
+            .id();
+
+        assert!(!FlashlightStatus::Low.predicted_toggle_is_on(0.8, 0.5));
+        assert!(!FlashlightStatus::Off.predicted_toggle_is_on(0.8, 0.5));
+
+        app.update();
+
+        assert_eq!(
+            app.world().get::<Flashlight>(low_fl).unwrap().status,
+            FlashlightStatus::Off
+        );
+        assert!(!app.world().get::<Toggleable>(low_fl).unwrap().is_on);
+        assert!(app.world().get::<Triggered>(low_fl).is_none());
+
+        assert_eq!(
+            app.world().get::<Flashlight>(off_fl).unwrap().status,
+            FlashlightStatus::Off
+        );
+        assert!(!app.world().get::<Toggleable>(off_fl).unwrap().is_on);
+        assert!(app.world().get::<Triggered>(off_fl).is_none());
     }
 }

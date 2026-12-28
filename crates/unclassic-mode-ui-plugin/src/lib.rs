@@ -6,7 +6,6 @@
 pub(crate) mod assets;
 pub(crate) mod game_ui;
 pub(crate) mod gear_ui;
-pub(crate) mod looking_gear;
 pub(crate) mod resources;
 pub(crate) mod systems;
 

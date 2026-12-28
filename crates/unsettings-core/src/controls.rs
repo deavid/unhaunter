@@ -1,6 +1,19 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
+fn default_belt_slots() -> [KeyCode; 4] {
+    [
+        KeyCode::Digit1,
+        KeyCode::Digit2,
+        KeyCode::Digit3,
+        KeyCode::Digit4,
+    ]
+}
+
+fn default_backpack_toggle() -> KeyCode {
+    KeyCode::Tab
+}
+
 /// Defines the keyboard controls for a player.
 #[derive(Resource, Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ControlKeys {
@@ -18,21 +31,27 @@ pub struct ControlKeys {
     pub grab: KeyCode,
     /// Key for dropping objects.
     pub drop: KeyCode,
-    /// Key for triggering the left-hand item (e.g., flashlight).
+    /// Retired legacy key for triggering the left-hand item.
     pub left_hand_trigger: KeyCode,
-    /// Key for triggering the right-hand item (e.g., EMF reader).
+    /// Key for triggering the active right-hand tool (e.g., EMF reader).
     pub right_hand_trigger: KeyCode,
-    /// Key for cycling through inventory items.
+    /// Key for cycling through belt items (`[Q]`).
     pub cycle: KeyCode,
-    /// Key for swapping left and right hand items.
+    /// Retired legacy key for swapping left and right hand items.
     pub swap: KeyCode,
+    /// Keys for quick-access belt slots `[1]`–`[4]` (tap to draw/toggle, hold to deploy/drop).
+    #[serde(default = "default_belt_slots")]
+    pub belt_slots: [KeyCode; 4],
+    /// Key for toggling the docked 2×4 Backpack overlay.
+    #[serde(default = "default_backpack_toggle")]
+    pub backpack_toggle: KeyCode,
     /// Key for changing the evidence selection in the quick menu.
     pub change_evidence: KeyCode,
     /// Key for running (hold to move faster).
     pub run: KeyCode,
-    /// Key for temporarily looking on the left hand gear
+    /// Key for temporarily peeking at the opposite hand gear.
     pub left_hand_look: KeyCode,
-    /// Key for toggling looking on the left hand gear
+    /// Retired legacy key for toggling looking on the left hand gear.
     pub left_hand_toggle: KeyCode,
     /// Key for moving the camera up.
     pub camera_up: KeyCode,
@@ -46,27 +65,7 @@ pub struct ControlKeys {
 
 impl Default for ControlKeys {
     fn default() -> Self {
-        Self {
-            up: KeyCode::KeyW,
-            down: KeyCode::KeyS,
-            left: KeyCode::KeyA,
-            right: KeyCode::KeyD,
-            activate: KeyCode::KeyE,
-            right_hand_trigger: KeyCode::KeyR,
-            left_hand_trigger: KeyCode::Tab,
-            cycle: KeyCode::KeyQ,
-            swap: KeyCode::KeyT,
-            drop: KeyCode::KeyG,
-            grab: KeyCode::KeyF,
-            change_evidence: KeyCode::KeyC,
-            run: KeyCode::ShiftLeft,
-            left_hand_look: KeyCode::ControlLeft,
-            left_hand_toggle: KeyCode::CapsLock,
-            camera_up: KeyCode::ArrowUp,
-            camera_down: KeyCode::ArrowDown,
-            camera_left: KeyCode::ArrowLeft,
-            camera_right: KeyCode::ArrowRight,
-        }
+        Self::WASD
     }
 }
 
@@ -83,15 +82,22 @@ impl ControlKeys {
         right: KeyCode::KeyD,
         activate: KeyCode::KeyE,
         right_hand_trigger: KeyCode::KeyR,
-        left_hand_trigger: KeyCode::Tab,
+        left_hand_trigger: KeyCode::NonConvert,
         cycle: KeyCode::KeyQ,
-        swap: KeyCode::KeyT,
+        swap: KeyCode::NonConvert,
+        belt_slots: [
+            KeyCode::Digit1,
+            KeyCode::Digit2,
+            KeyCode::Digit3,
+            KeyCode::Digit4,
+        ],
+        backpack_toggle: KeyCode::Tab,
         drop: KeyCode::KeyG,
         grab: KeyCode::KeyF,
         change_evidence: KeyCode::KeyC,
         run: KeyCode::ShiftLeft,
         left_hand_look: KeyCode::ControlLeft,
-        left_hand_toggle: KeyCode::CapsLock,
+        left_hand_toggle: KeyCode::NonConvert,
         camera_up: KeyCode::ArrowUp,
         camera_down: KeyCode::ArrowDown,
         camera_left: KeyCode::ArrowLeft,
@@ -104,15 +110,22 @@ impl ControlKeys {
         right: KeyCode::ArrowRight,
         activate: KeyCode::KeyE,
         right_hand_trigger: KeyCode::KeyR,
-        left_hand_trigger: KeyCode::Tab,
+        left_hand_trigger: KeyCode::NonConvert,
         cycle: KeyCode::KeyQ,
-        swap: KeyCode::KeyT,
+        swap: KeyCode::NonConvert,
+        belt_slots: [
+            KeyCode::Digit1,
+            KeyCode::Digit2,
+            KeyCode::Digit3,
+            KeyCode::Digit4,
+        ],
+        backpack_toggle: KeyCode::Tab,
         drop: KeyCode::KeyG,
         grab: KeyCode::KeyF,
         change_evidence: KeyCode::KeyC,
         run: KeyCode::ShiftLeft,
         left_hand_look: KeyCode::ControlLeft,
-        left_hand_toggle: KeyCode::CapsLock,
+        left_hand_toggle: KeyCode::NonConvert,
         camera_up: KeyCode::ArrowUp,
         camera_down: KeyCode::ArrowDown,
         camera_left: KeyCode::ArrowLeft,
@@ -124,16 +137,23 @@ impl ControlKeys {
         left: KeyCode::KeyJ,
         right: KeyCode::KeyL,
         activate: KeyCode::KeyO,
-        left_hand_trigger: KeyCode::KeyT,
+        left_hand_trigger: KeyCode::NonConvert,
         cycle: KeyCode::NonConvert,
         swap: KeyCode::NonConvert,
+        belt_slots: [
+            KeyCode::Digit1,
+            KeyCode::Digit2,
+            KeyCode::Digit3,
+            KeyCode::Digit4,
+        ],
+        backpack_toggle: KeyCode::Tab,
         grab: KeyCode::NonConvert,
         drop: KeyCode::NonConvert,
         right_hand_trigger: KeyCode::NonConvert,
         change_evidence: KeyCode::NonConvert,
         run: KeyCode::ShiftRight,
         left_hand_look: KeyCode::ShiftRight,
-        left_hand_toggle: KeyCode::Enter,
+        left_hand_toggle: KeyCode::NonConvert,
         camera_up: KeyCode::ArrowUp,
         camera_down: KeyCode::ArrowDown,
         camera_left: KeyCode::ArrowLeft,
@@ -148,6 +168,13 @@ impl ControlKeys {
         left_hand_trigger: KeyCode::NonConvert,
         cycle: KeyCode::NonConvert,
         swap: KeyCode::NonConvert,
+        belt_slots: [
+            KeyCode::NonConvert,
+            KeyCode::NonConvert,
+            KeyCode::NonConvert,
+            KeyCode::NonConvert,
+        ],
+        backpack_toggle: KeyCode::NonConvert,
         grab: KeyCode::NonConvert,
         drop: KeyCode::NonConvert,
         right_hand_trigger: KeyCode::NonConvert,

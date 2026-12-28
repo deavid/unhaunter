@@ -46,6 +46,7 @@ pub(crate) fn equipment_audio_volume(
     match ep {
         Some(EquipmentPosition::Hand(_)) => hand,
         Some(EquipmentPosition::Stowed) => stowed,
+        Some(EquipmentPosition::Backpacked) => 0.0,
         Some(EquipmentPosition::Deployed) | None => deployed,
     }
 }

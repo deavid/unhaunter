@@ -45,5 +45,10 @@ fn apply_perspective(
 
 pub(crate) fn app_setup(app: &mut App) {
     app.register_diagnostic(Diagnostic::new(APPLY_PERSPECTIVE).with_suffix("ms"));
-    app.add_systems(PostUpdate, apply_perspective);
+    app.add_systems(
+        PostUpdate,
+        apply_perspective
+            .in_set(unspatial_core::perspective::ApplyPerspectiveSet)
+            .before(bevy::transform::TransformSystems::Propagate),
+    );
 }

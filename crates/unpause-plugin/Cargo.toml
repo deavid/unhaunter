@@ -19,3 +19,4 @@ uncommon-app-core = { workspace = true }
 unrender-std = { workspace = true }
 unreplicon-core = { workspace = true }
 unmission-core = { workspace = true }
+ungear-core = { workspace = true }

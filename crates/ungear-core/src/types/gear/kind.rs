@@ -53,6 +53,23 @@ impl GearKind {
     pub fn is_some(&self) -> bool {
         !self.is_none()
     }
+
+    /// Light-emitting gear routes exclusively to the Left Hand (no dual-wielding two lights).
+    pub fn is_light_emitter(&self) -> bool {
+        matches!(
+            self,
+            GearKind::Flashlight | GearKind::UVTorch | GearKind::RedTorch | GearKind::Videocam
+        )
+    }
+
+    /// Type-locked hand designated for this gear kind.
+    pub fn designated_hand(&self) -> crate::types::gear::equipment::Hand {
+        if self.is_light_emitter() {
+            crate::types::gear::equipment::Hand::Left
+        } else {
+            crate::types::gear::equipment::Hand::Right
+        }
+    }
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq, Hash, Reflect)]

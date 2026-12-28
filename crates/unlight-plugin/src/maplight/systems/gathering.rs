@@ -171,21 +171,16 @@ pub(crate) fn gather_flashlights_system(
 
     for (pos, direction, gear) in qp.iter() {
         let mut check_gear = |entity: Entity, p: EquipmentPosition| {
+            if p == EquipmentPosition::Backpacked {
+                return;
+            }
             if let Ok((_, fl, toggle, bounce_state)) = q_flashlight.get_mut(entity)
                 && toggle.is_on
             {
-                let mut fldir = *direction;
-                if p == EquipmentPosition::Stowed {
-                    fldir = Direction {
-                        dx: fldir.dx / 1000.0,
-                        dy: fldir.dy / 1000.0,
-                        dz: fldir.dz / 1000.0,
-                    };
-                }
                 flashlights.push(raymarch_bounce(
                     entity,
                     *pos,
-                    fldir,
+                    *direction,
                     fl.power * FLASHLIGHT_POWER_FACTOR,
                     fl.color,
                     fl.light_type,
@@ -195,14 +190,14 @@ pub(crate) fn gather_flashlights_system(
             }
         };
 
-        if let Some(e) = gear.left_hand {
-            check_gear(e, EquipmentPosition::Hand(Hand::Left));
-        }
-        if let Some(e) = gear.right_hand {
+        let active = gear.resolved_active_hand();
+        if let Some(e) = active {
             check_gear(e, EquipmentPosition::Hand(Hand::Right));
         }
-        for e in &gear.inventory {
-            check_gear(*e, EquipmentPosition::Stowed);
+        for e in gear.belt.iter().copied().flatten() {
+            if Some(e) != active {
+                check_gear(e, EquipmentPosition::Stowed);
+            }
         }
     }
 

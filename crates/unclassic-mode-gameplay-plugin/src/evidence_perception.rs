@@ -3,7 +3,6 @@ use unboard_core::resources::visibility_data::VisibilityData;
 use ungear_core::components::core::{Electronic, EvidenceSensor, PerceivedClarity};
 use ungear_core::components::deployedgear::DeployedGear;
 use ungear_core::components::playergear::PlayerGear;
-use ungear_core::resources::looking_gear::LookingGear;
 use unghost_core::components::logic::ghost_sprite::GhostSprite;
 use unghost_core::components::presentation::ghost_orb_particle::GhostOrbParticle;
 use unghost_core::resources::signals::GhostHuntSignals;
@@ -23,7 +22,6 @@ fn update_current_evidence_readings_from_player_perception_system(
         (&PlayerGear, &Position, Option<&VisibilityData>),
         (With<PlayerTag>, With<MainPlayer>),
     >,
-    looking_gear: If<Res<LookingGear>>,
     q_evidence_sensor: Query<(
         &EvidenceSensor,
         &Toggleable,
@@ -106,21 +104,16 @@ fn update_current_evidence_readings_from_player_perception_system(
         }
     };
 
-    // --- Right Hand ---
-    if let Some(e) = player_gear.right_hand {
+    // --- Active Hand & Unselected Belt Slots ---
+    let active = player_gear.resolved_active_hand();
+    if let Some(e) = active {
         process_gear(e, true, true, true);
     }
 
-    // --- Left Hand ---
-    if let Some(e) = player_gear.left_hand {
-        // Status text only visible if player is holding the "look at left hand" key
-        process_gear(e, looking_gear.held, true, true);
-    }
-
-    // --- Stowed Inventory Slots ---
-    for (idx, &gear_entity) in player_gear.inventory.iter().enumerate() {
-        // Icon is visible in the first stowed preview slot; sound is audible for all stowed slots
-        process_gear(gear_entity, false, idx == 0, true);
+    for e in player_gear.belt.iter().copied().flatten() {
+        if Some(e) != active {
+            process_gear(e, false, true, true);
+        }
     }
 
     // --- Deployed Gear ---

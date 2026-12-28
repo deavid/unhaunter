@@ -9,6 +9,7 @@ use unbehavior_core::components::RoomStateDelta;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use undifficulty_core::difficulty_settings::DifficultySettings;
 use ungear_core::components::playergear::PlayerGear;
+use ungear_core::resources::backpack::BackpackUiState;
 use uninput_core::components::PlayerInput;
 use uninput_core::resources::MouseVisibility;
 use uninteraction_core::events::InteractionExecutionType;
@@ -142,7 +143,9 @@ pub(crate) fn apply_movement_intent(
     mut avg_running: Local<f32>,
     mut last_error_log: Local<f32>,
     mouse_visibility: Option<Res<MouseVisibility>>,
+    backpack_ui: Option<Res<BackpackUiState>>,
 ) {
+    let backpack_open = backpack_ui.as_ref().is_some_and(|b| b.is_open);
     let is_authority = authority.is_some();
     let dt = time.delta_secs() * 60.0;
     let now = time.elapsed_secs();
@@ -245,13 +248,16 @@ pub(crate) fn apply_movement_intent(
             continue;
         }
 
-        let speed_penalty = if player_gear.held_item.is_some() {
+        let mut speed_penalty = if player_gear.held_item.is_some() {
             0.5
         } else {
             1.0
         };
+        if backpack_open && is_main_player {
+            speed_penalty *= 0.35;
+        }
 
-        let wants_to_run = player_input.run;
+        let wants_to_run = player_input.run && !(backpack_open && is_main_player);
 
         // Use smoothed asphyxia values (already cbrt'd and cascaded through 2s→5s→60s)
         let miasma_factor = (player_vitals.asphyxia_acute / 100.0)

@@ -43,8 +43,20 @@ pub struct PlayerInput {
     /// Cycle inventory in the reverse direction.
     pub inventory_cycle_prev: bool,
 
-    /// Swap hands.
+    /// Swap hands (retired).
     pub inventory_swap: bool,
+
+    /// Tap intents for belt slots `[1]`–`[4]` (draw or toggle active item).
+    pub belt_tap: [bool; 4],
+
+    /// Held state for belt slots `[1]`–`[4]` (sustained hold drives channeled drop/deploy).
+    pub belt_hold: [bool; 4],
+
+    /// Toggle docked 2×4 Backpack overlay (`[Tab]`).
+    pub toggle_backpack: bool,
+
+    /// Snap-close Backpack overlay and cancel any active channel (`Esc`/`Shift`).
+    pub cancel_backpack: bool,
 
     /// The desired aiming direction and magnitude.
     pub aim_direction: Vec2,
@@ -65,6 +77,10 @@ impl Default for PlayerInput {
             inventory_cycle: false,
             inventory_cycle_prev: false,
             inventory_swap: false,
+            belt_tap: [false; 4],
+            belt_hold: [false; 4],
+            toggle_backpack: false,
+            cancel_backpack: false,
             aim_direction: Vec2::ZERO,
         }
     }
@@ -76,11 +92,6 @@ impl PlayerInput {
     }
 
     /// Clear transient one-shot input events.
-    ///
-    /// Only clears events that should fire for exactly one frame (e.g., interact, grab).
-    /// Persistent state like `movement`, `run`, and `aim_direction` is NOT cleared here
-    /// because it represents ongoing input state that must be read by multiple systems
-    /// within the same frame before being overwritten by the next frame's input.
     pub fn clear(&mut self) {
         self.interact = false;
         self.grab = false;
@@ -92,6 +103,9 @@ impl PlayerInput {
         self.inventory_cycle = false;
         self.inventory_cycle_prev = false;
         self.inventory_swap = false;
+        self.belt_tap = [false; 4];
+        self.toggle_backpack = false;
+        self.cancel_backpack = false;
     }
 
     /// Completely zero all input state, including persistent fields like movement and run.

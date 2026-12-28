@@ -8,7 +8,56 @@ use crate::components::playergear::HeldObject;
 use crate::types::gear::equipment::Hand;
 use crate::types::gear::kind::GearKind;
 
-/// Message sent by the client to report hand/inventory entity assignments.
+/// Action on a quick-access tool belt slot (`0..4`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum BeltAction {
+    /// Select the slot into the active hand; if already selected, toggle it.
+    DrawOrToggle,
+    /// Channeled deploy/drop onto the floor at `position` facing `direction`.
+    Drop {
+        position: [f32; 3],
+        direction: [f32; 3],
+    },
+}
+
+/// Reliable ordered client intent targeting a belt slot (`[1]`–`[4]`).
+#[derive(Debug, Clone, Serialize, Deserialize, Message)]
+pub struct RequestBeltAction {
+    pub slot: u8,
+    pub action: BeltAction,
+}
+
+/// Reliable ordered client intent to drop the unclipped Overflow Hand item onto the floor.
+#[derive(Debug, Clone, Serialize, Deserialize, Message)]
+pub struct RequestDropOverflow {
+    pub position: [f32; 3],
+    pub direction: [f32; 3],
+}
+
+/// Target for a backpack rummage transfer.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum BackpackSwapTarget {
+    /// Swap `backpack[backpack_slot]` with `belt[slot]` (either may be empty).
+    BeltSlot(u8),
+    /// Tuck the unclipped Overflow Hand item into empty `backpack[backpack_slot]`.
+    Overflow,
+}
+
+/// Reliable ordered client intent to complete a 2–3s backpack rummage swap/tuck.
+#[derive(Debug, Clone, Serialize, Deserialize, Message)]
+pub struct RequestBackpackSwap {
+    pub backpack_slot: u8,
+    pub target: BackpackSwapTarget,
+}
+
+/// Reliable ordered client intent notifying the server of rummage/channel audio start/stop
+/// so nearby teammates hear zipper/rustling cues.
+#[derive(Debug, Clone, Serialize, Deserialize, Message)]
+pub struct RequestRummageAudio {
+    pub active: bool,
+}
+
+/// Legacy export message retained only for type compatibility during transition.
 #[derive(Debug, Clone, Serialize, Deserialize, Message, Reflect, Default)]
 #[reflect(Default)]
 pub struct ExportPlayerGearMessage {
@@ -35,31 +84,35 @@ impl bevy::ecs::entity::MapEntities for ExportPlayerGearMessage {
     }
 }
 
-/// One loadout action a join client can request from the server during the truck phase.
+/// One loadout action a client can request from the server while in the Van (instant packing).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum TruckLoadoutAction {
-    /// Equip a gear item from the van inventory into the first free slot.
+    /// Equip a gear item from the van inventory into the first free belt slot, else backpack.
     AddGear(GearKind),
+    /// Pack a gear item directly into belt slot `0..4`.
+    AddToBelt { slot: u8, kind: GearKind },
+    /// Clear and return the gear item from belt slot `0..4`.
+    ClearBeltSlot(u8),
+    /// Pack a gear item directly into backpack slot `0..8`.
+    AddToBackpack { slot: u8, kind: GearKind },
+    /// Clear and return the gear item from backpack slot `0..8`.
+    ClearBackpackSlot(u8),
     /// Craft or refill repellent for the requested ghost type.
     CraftRepellent(GhostType),
-    /// Unequip the item currently held in the given hand.
+    /// Unequip the item currently held in the given hand (legacy helper).
     ClearHand(Hand),
-    /// Unequip the backpack item at the given index.
+    /// Unequip the backpack item at the given index (legacy alias for `ClearBackpackSlot`).
     ClearInventorySlot(usize),
 }
 
-/// Sent by a join client to request a loadout change during the truck phase.
-///
-/// The server processes each action and applies the same spawn/despawn logic
-/// as the host-local `button_clicked` handler, ensuring the server's copy of
-/// the player's `PlayerGear` reflects the chosen loadout.
+/// Sent by a client to request a Van loadout packing change.
 /// Transmitted on `Channel::Ordered` for reliability.
 #[derive(Debug, Clone, Serialize, Deserialize, Message)]
 pub struct TruckLoadoutMessage {
     pub action: TruckLoadoutAction,
 }
 
-/// Authoritative pickup/drop audio decision emitted by the gear domain.
+/// Authoritative pickup/drop/rummage audio decision emitted by the gear domain.
 #[derive(Debug, Clone, Serialize, Deserialize, Message, Reflect)]
 pub struct PlayerGearAudioMessage {
     pub sound_file: String,

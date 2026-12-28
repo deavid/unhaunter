@@ -4,8 +4,6 @@ use bevy::prelude::*;
 use uncommon_states_core::UIContextState;
 use ungear_core::components::core::EvidenceSensor;
 use ungear_core::components::playergear::PlayerGear;
-use ungear_core::resources::looking_gear::LookingGear;
-use ungear_core::types::gear::equipment::Hand;
 use ungear_core::ui::{EvidenceClickTarget, EvidenceUI};
 use uninput_core::components::PlayerInputMapping;
 use uninvestigation_core::components::ghost_guess::GhostGuess;
@@ -36,17 +34,13 @@ pub(crate) fn update_evidence_ui(
     mut qs: Query<Entity, With<EvidenceUI>>,
     q_gg: Query<&GhostGuess, With<MissionGoalEntity>>,
     mut writer: TextUiWriter,
-    looking_gear: Res<LookingGear>,
 ) {
     let Ok(gg) = q_gg.single() else {
         return;
     };
     for (_ps, playergear) in q_gear.iter() {
         for txt_entity in qs.iter_mut() {
-            let hand_entity = match looking_gear.hand() {
-                Hand::Left => playergear.left_hand,
-                Hand::Right => playergear.right_hand,
-            };
+            let hand_entity = playergear.resolved_active_hand();
             let o_evidence = hand_entity
                 .and_then(|e| q_sensor.get(e).ok())
                 .map(|s| s.evidence);
@@ -89,7 +83,6 @@ pub(crate) fn keyboard_evidence(
     keyboard_input: Res<ButtonInput<KeyCode>>,
     players: Query<(&PlayerInputMapping, &PlayerGear), With<MainPlayer>>,
     q_sensor: Query<&EvidenceSensor>,
-    looking_gear: Res<LookingGear>,
     mut ev_evidence_toggle: MessageWriter<RequestJournalEvidenceToggle>,
     q_gg: Query<&GhostGuess, With<MissionGoalEntity>>,
 ) {
@@ -98,10 +91,7 @@ pub(crate) fn keyboard_evidence(
         return;
     };
     for (input_mapping, playergear) in &players {
-        let hand_entity = match looking_gear.hand() {
-            Hand::Left => playergear.left_hand,
-            Hand::Right => playergear.right_hand,
-        };
+        let hand_entity = playergear.resolved_active_hand();
         let Some(evidence) = hand_entity
             .and_then(|e| q_sensor.get(e).ok())
             .map(|s| s.evidence)
@@ -122,7 +112,6 @@ pub(crate) fn click_evidence(
     q_evidence_ui: Query<(), With<EvidenceUI>>,
     q_evidence_click: Query<(), With<EvidenceClickTarget>>,
     q_parent: Query<&ChildOf>,
-    looking_gear: Res<LookingGear>,
     mut ev_evidence_toggle: MessageWriter<RequestJournalEvidenceToggle>,
     q_gg: Query<&GhostGuess, With<MissionGoalEntity>>,
 ) {
@@ -134,10 +123,7 @@ pub(crate) fn click_evidence(
         return;
     };
 
-    let hand_entity = match looking_gear.hand() {
-        Hand::Left => playergear.left_hand,
-        Hand::Right => playergear.right_hand,
-    };
+    let hand_entity = playergear.resolved_active_hand();
     let Some(evidence) = hand_entity
         .and_then(|e| q_sensor.get(e).ok())
         .map(|s| s.evidence)

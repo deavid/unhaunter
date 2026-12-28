@@ -15,6 +15,7 @@
 pub mod assets;
 pub mod components;
 pub mod difficulty_ext;
+pub mod drop_placement;
 pub mod events;
 pub mod messages;
 pub mod resources;

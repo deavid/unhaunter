@@ -201,6 +201,7 @@ pub(crate) fn update_emfmeter(
             let volume = match ep {
                 EquipmentPosition::Hand(_) => 1.0,
                 EquipmentPosition::Stowed => 0.5,
+                EquipmentPosition::Backpacked => 0.0,
                 EquipmentPosition::Deployed => 0.7,
             };
 

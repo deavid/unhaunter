@@ -17,10 +17,14 @@ pub(crate) fn app_setup(app: &mut App) {
             crate::systems::salt::salt_pile_cleanup_system.run_if(resource_exists::<AuthorityRole>),
             crate::systems::sage::update_sage_skeleton,
             crate::systems::sage::sage_authority_system.run_if(resource_exists::<AuthorityRole>),
-            crate::systems::equipment::update_uvtorch_skeleton,
-            crate::systems::equipment::update_redtorch_skeleton,
-            crate::systems::equipment::update_flashlight_skeleton,
-            crate::systems::equipment::update_videocam_skeleton,
+            (
+                crate::systems::equipment::update_uvtorch_skeleton,
+                crate::systems::equipment::update_redtorch_skeleton,
+                crate::systems::equipment::update_flashlight_skeleton,
+                crate::systems::equipment::update_videocam_skeleton,
+                crate::systems::equipment::enforce_single_active_light_on_body,
+            )
+                .chain(),
             crate::systems::equipment::update_quartz_skeleton,
         )
             .run_if(in_state(uncommon_states_core::UIContextState::InGame)),

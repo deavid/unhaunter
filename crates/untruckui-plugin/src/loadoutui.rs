@@ -4,15 +4,14 @@ use bevy::prelude::*;
 use uncommon_app_core::platform::plt::{FONT_SCALE, UI_SCALE};
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use ungear_core::assets::GearAssets;
-use ungear_core::components::playergear::PlayerGear;
+use ungear_core::components::playergear::{BELT_SLOT_COUNT, DEFAULT_BACKPACK_CAPACITY, PlayerGear};
 use ungear_core::difficulty_ext::DifficultyGearExt;
 use ungear_core::messages::{TruckLoadoutAction, TruckLoadoutMessage};
 use ungear_core::resources::spawner::GearSpawnerRegistry;
-use ungear_core::types::gear::equipment::{Hand, VisualKey};
+use ungear_core::types::gear::equipment::VisualKey;
 use ungear_core::types::gear::kind::GearKind;
 use uninput_core::states::InGameUiState;
 use uninvestigation_core::evidence::Evidence;
-use unplayer_core::components::{Inventory, InventoryNext};
 use unplayer_core::components::{MainPlayer, PlayerSprite};
 use unrender_std::custom_material2::UIPanelMaterial;
 use unrender_std::resources::sprite_registry::SpriteRegistry;
@@ -23,8 +22,8 @@ use crate::assets::TruckUiAssets;
 
 #[derive(Debug, Component, Clone)]
 pub(crate) enum LoadoutButton {
-    Inventory(Inventory),
-    InventoryNext(InventoryNext),
+    Belt(u8),
+    Backpack(u8),
     Van(GearKind),
 }
 
@@ -52,6 +51,7 @@ pub(crate) fn setup_loadout_ui(
             BackgroundColor(colors::TRUCKUI_ACCENT2_COLOR),
             BorderColor::all(colors::TRUCKUI_ACCENT_COLOR),
             Node {
+                position_type: PositionType::Relative,
                 justify_content: JustifyContent::Center,
                 justify_items: JustifyItems::Center,
                 justify_self: JustifySelf::Center,
@@ -60,8 +60,8 @@ pub(crate) fn setup_loadout_ui(
                 align_self: AlignSelf::Center,
                 border: UiRect::all(Val::Px(2.0 * UI_SCALE)),
                 margin: UiRect::all(Val::Px(3.0 * UI_SCALE)),
-                max_width: Val::Px(70.0 * UI_SCALE),
-                max_height: Val::Px(74.0 * UI_SCALE),
+                width: Val::Px(64.0 * UI_SCALE),
+                height: Val::Px(64.0 * UI_SCALE),
                 ..default()
             },
         )
@@ -77,34 +77,22 @@ pub(crate) fn setup_loadout_ui(
                 ..default()
             },
             Node {
-                width: Val::Px(64.0 * UI_SCALE),
-                height: Val::Px(64.0 * UI_SCALE),
-                margin: UiRect::all(Val::Px(-4.0)),
+                width: Val::Px(56.0 * UI_SCALE),
+                height: Val::Px(56.0 * UI_SCALE),
+                margin: UiRect::all(Val::Px(-2.0)),
                 ..default()
             },
         )
     };
     let equipment_def = || equipment(VisualKey::new(VisualKey::NONE));
 
-    let equipment_frame = |materials: &mut Assets<UIPanelMaterial>| {
-        (
-            MaterialNode(materials.add(UIPanelMaterial {
-                color: colors::TRUCKUI_BGCOLOR.into(),
-            })),
-            Node {
-                padding: UiRect::all(Val::Px(8.0 * UI_SCALE)),
-                margin: UiRect::all(Val::Px(2.0 * UI_SCALE)),
-                max_height: Val::Px(100.0 * UI_SCALE),
-                ..default()
-            },
-        )
-    };
     let left_side = |p: &mut ChildSpawnerCommands| {
+        // Section 1: Quick-access Tool Belt ([1]-[4])
         p.spawn((
-            Text::new("Player Inventory:"),
+            Text::new("Tool Belt ([1]–[4]):"),
             TextFont {
                 font: truck_ui_assets.font_chakra_light.clone(),
-                font_size: 25.0 * FONT_SCALE,
+                font_size: 22.0 * FONT_SCALE,
                 ..default()
             },
             TextColor(colors::TRUCKUI_TEXT_COLOR),
@@ -114,42 +102,90 @@ pub(crate) fn setup_loadout_ui(
                 ..default()
             },
         ));
-        p.spawn(Node {
-            justify_content: JustifyContent::FlexStart,
-            flex_direction: FlexDirection::Row,
-            flex_grow: 0.04,
-            ..default()
-        })
-        .with_children(|p| {
-            p.spawn(equipment_frame(materials)).with_children(|p| {
-                p.spawn(button())
-                    .insert(LoadoutButton::Inventory(Inventory::new_left()))
-                    .with_children(|p| {
-                        p.spawn(equipment_def()).insert(Inventory::new_left());
-                    });
-            });
-            p.spawn(equipment_frame(materials)).with_children(|p| {
-                p.spawn(button())
-                    .insert(LoadoutButton::Inventory(Inventory::new_right()))
-                    .with_children(|p| {
-                        p.spawn(equipment_def()).insert(Inventory::new_right());
-                    });
-            });
-            p.spawn(equipment_frame(materials)).with_children(|p| {
-                for i in 0..2 {
-                    p.spawn(button())
-                        .insert(LoadoutButton::InventoryNext(InventoryNext::new(i)))
-                        .with_children(|p| {
-                            p.spawn(equipment_def()).insert(InventoryNext::new(i));
-                        });
-                }
-            });
-        });
         p.spawn((
-            Text::new("Van Inventory:"),
+            MaterialNode(materials.add(UIPanelMaterial {
+                color: colors::TRUCKUI_BGCOLOR.into(),
+            })),
+            Node {
+                flex_direction: FlexDirection::Row,
+                padding: UiRect::all(Val::Px(6.0 * UI_SCALE)),
+                margin: UiRect::all(Val::Px(2.0 * UI_SCALE)),
+                align_self: AlignSelf::FlexStart,
+                ..default()
+            },
+        ))
+        .with_children(|row| {
+            for slot in 0..BELT_SLOT_COUNT as u8 {
+                row.spawn(button())
+                    .insert(LoadoutButton::Belt(slot))
+                    .with_children(|b| {
+                        b.spawn(equipment_def());
+                        b.spawn((
+                            Text::new(format!("{}", slot + 1)),
+                            TextFont {
+                                font: truck_ui_assets.font_chakra_light.clone(),
+                                font_size: 13.0 * FONT_SCALE,
+                                ..default()
+                            },
+                            TextColor(colors::TRUCKUI_TEXT_COLOR.with_alpha(0.9)),
+                            Node {
+                                position_type: PositionType::Absolute,
+                                top: Val::Px(2.0 * UI_SCALE),
+                                left: Val::Px(4.0 * UI_SCALE),
+                                ..default()
+                            },
+                        ));
+                    });
+            }
+        });
+
+        // Section 2: Backpack (8 slots, 4×2 grid)
+        p.spawn((
+            Text::new("Backpack (8 slots · stowed OFF):"),
             TextFont {
                 font: truck_ui_assets.font_chakra_light.clone(),
-                font_size: 25.0 * FONT_SCALE,
+                font_size: 22.0 * FONT_SCALE,
+                ..default()
+            },
+            TextColor(colors::TRUCKUI_TEXT_COLOR),
+            TextLayout::default(),
+            Node {
+                margin: UiRect::all(Val::Px(4.0 * UI_SCALE)),
+                ..default()
+            },
+        ));
+        p.spawn((
+            MaterialNode(materials.add(UIPanelMaterial {
+                color: colors::TRUCKUI_BGCOLOR.into(),
+            })),
+            Node {
+                display: Display::Grid,
+                grid_template_columns: RepeatedGridTrack::flex(4, 1.0),
+                grid_template_rows: RepeatedGridTrack::flex(2, 1.0),
+                row_gap: Val::Px(4.0 * UI_SCALE),
+                column_gap: Val::Px(4.0 * UI_SCALE),
+                padding: UiRect::all(Val::Px(6.0 * UI_SCALE)),
+                margin: UiRect::all(Val::Px(2.0 * UI_SCALE)),
+                align_self: AlignSelf::FlexStart,
+                ..default()
+            },
+        ))
+        .with_children(|grid| {
+            for slot in 0..DEFAULT_BACKPACK_CAPACITY as u8 {
+                grid.spawn(button())
+                    .insert(LoadoutButton::Backpack(slot))
+                    .with_children(|b| {
+                        b.spawn(equipment_def());
+                    });
+            }
+        });
+
+        // Section 3: Van Inventory
+        p.spawn((
+            Text::new("Van Inventory (click to pack):"),
+            TextFont {
+                font: truck_ui_assets.font_chakra_light.clone(),
+                font_size: 22.0 * FONT_SCALE,
                 ..default()
             },
             TextColor(colors::TRUCKUI_TEXT_COLOR),
@@ -173,9 +209,9 @@ pub(crate) fn setup_loadout_ui(
                     grid_auto_flow: GridAutoFlow::Row,
                     row_gap: Val::Px(6.0 * UI_SCALE),
                     column_gap: Val::Px(6.0 * UI_SCALE),
-                    min_height: Val::Px(200.0 * UI_SCALE),
+                    min_height: Val::Px(180.0 * UI_SCALE),
                     max_width: Val::Px(600.0 * UI_SCALE),
-                    padding: UiRect::all(Val::Px(12.0 * UI_SCALE)),
+                    padding: UiRect::all(Val::Px(10.0 * UI_SCALE)),
                     margin: UiRect::all(Val::Px(2.0 * UI_SCALE)),
                     ..default()
                 },
@@ -196,6 +232,7 @@ pub(crate) fn setup_loadout_ui(
             });
         });
     };
+
     p.spawn(Node {
         flex_direction: FlexDirection::Row,
         ..default()
@@ -234,7 +271,7 @@ pub(crate) fn setup_loadout_ui(
                 GearHelpTitle,
             ));
             p.spawn((
-                Text::new("Select which gear do you want to use to investigate. Click items on the truck inventory to bring them to your inventory. Click on items on your inventory to remove them. Hover items to see the description here."),
+                Text::new("Click items in Van Inventory to pack them instantly into your Tool Belt ([1]–[4]) first, then your 8-slot Backpack. Click any Belt or Backpack slot to return it to the van. Hover items to inspect details."),
                 TextFont {
                     font: truck_ui_assets.font_titillium_regular.clone(),
                     font_size: 16.0 * FONT_SCALE,
@@ -294,16 +331,14 @@ fn update_loadout_buttons(
             ev_clk.write(EventButtonClicked(lbut.clone()));
         }
         if *int != Interaction::None {
-            // Only update help text if hovered or pressed
             elem = Some(lbut.clone());
         }
     }
     if !changed && elem.is_none() {
-        // If nothing changed and nothing is hovered/pressed, don't update help.
         return;
     }
 
-    let Some(_p_gear) = q_gear
+    let Some(p_gear) = q_gear
         .iter()
         .find_map(|(_p, g, is_main)| if is_main { Some(g) } else { None })
     else {
@@ -312,20 +347,20 @@ fn update_loadout_buttons(
 
     let gear_kind_for_help = if let Some(lbut) = &elem {
         match lbut {
-            LoadoutButton::Inventory(inv) => {
-                let entity = match inv.hand {
-                    Hand::Left => _p_gear.left_hand,
-                    Hand::Right => _p_gear.right_hand,
-                };
-                entity
-                    .and_then(|e| q_gearkind.get(e).ok())
-                    .cloned()
-                    .unwrap_or(GearKind::None)
-            }
-            LoadoutButton::InventoryNext(invnext) => invnext
-                .idx
-                .and_then(|idx| _p_gear.inventory.get(idx))
-                .and_then(|e| q_gearkind.get(*e).ok())
+            LoadoutButton::Belt(slot) => p_gear
+                .belt
+                .get(*slot as usize)
+                .copied()
+                .flatten()
+                .and_then(|e| q_gearkind.get(e).ok())
+                .cloned()
+                .unwrap_or(GearKind::None),
+            LoadoutButton::Backpack(slot) => p_gear
+                .backpack
+                .get(*slot as usize)
+                .copied()
+                .flatten()
+                .and_then(|e| q_gearkind.get(e).ok())
                 .cloned()
                 .unwrap_or(GearKind::None),
             LoadoutButton::Van(kind) => *kind,
@@ -334,24 +369,18 @@ fn update_loadout_buttons(
         GearKind::None
     };
 
-    let click_help = if let Some(lbut) = &elem {
-        match lbut {
-            LoadoutButton::Inventory(inv) => match &inv.hand {
-                Hand::Left => "(Click to unequip Left Hand item)",
-                Hand::Right => "(Click to unequip Right Hand item)",
-            },
-            LoadoutButton::InventoryNext(_) => "(Click to unequip Backpack item)",
-            LoadoutButton::Van(_) => "(Click to equip item)",
-        }
-    } else {
-        ""
+    let click_help = match &elem {
+        Some(LoadoutButton::Belt(slot)) => format!("(Click to return Belt slot [{}] to van)", slot + 1),
+        Some(LoadoutButton::Backpack(_)) => "(Click to return Backpack item to van)".to_string(),
+        Some(LoadoutButton::Van(_)) => "(Click to pack into Belt, else Backpack)".to_string(),
+        None => String::new(),
     };
 
     let (help_title, help_text) = if matches!(gear_kind_for_help, GearKind::None) && elem.is_none()
     {
         (
             "Loadout Management:".to_string(),
-            "Select gear from the Van Inventory to add to your Player Inventory. \nClick on items in your Player Inventory to return them to the van. \nHover over any item to see its description and associated evidence here.".to_string(),
+            "Select gear from the Van Inventory to pack into your Tool Belt ([1]–[4]) or 8-slot Backpack.\nClick any Belt or Backpack slot to return it to the van.\nHover over any item to see its description and associated evidence here.".to_string(),
         )
     } else {
         let o_evidence = Evidence::try_from(&gear_kind_for_help).ok();
@@ -365,7 +394,7 @@ fn update_loadout_buttons(
         };
         let status = EvidenceStatus::from_gearkind(o_evidence, ev_state);
         let evidence_text = if status.title.trim().is_empty() {
-            "".to_string()
+            String::new()
         } else {
             format!(
                 "\n\nEvidence: {} ({})",
@@ -381,22 +410,7 @@ fn update_loadout_buttons(
 
         (
             format!("{}:", gear_name),
-            format!(
-                "{}{}{}{}",
-                gear_desc,
-                if evidence_text.is_empty() && status.help_text.is_empty() && click_help.is_empty()
-                {
-                    ""
-                } else {
-                    "\n"
-                },
-                evidence_text,
-                if status.help_text.is_empty() && click_help.is_empty() {
-                    ""
-                } else {
-                    "\n"
-                },
-            ),
+            format!("{}{}{}{}", gear_desc, evidence_text, if click_help.is_empty() { "" } else { "\n" }, click_help),
         )
     };
 
@@ -427,20 +441,20 @@ fn update_loadout_icons(
 
     for (lbut, children) in q_but.iter() {
         let kind = match lbut {
-            LoadoutButton::Inventory(inv) => {
-                let entity = match inv.hand {
-                    Hand::Left => p_gear.left_hand,
-                    Hand::Right => p_gear.right_hand,
-                };
-                entity
-                    .and_then(|e| q_gearkind.get(e).ok())
-                    .cloned()
-                    .unwrap_or(GearKind::None)
-            }
-            LoadoutButton::InventoryNext(invnext) => invnext
-                .idx
-                .and_then(|idx| p_gear.inventory.get(idx))
-                .and_then(|e| q_gearkind.get(*e).ok())
+            LoadoutButton::Belt(slot) => p_gear
+                .belt
+                .get(*slot as usize)
+                .copied()
+                .flatten()
+                .and_then(|e| q_gearkind.get(e).ok())
+                .cloned()
+                .unwrap_or(GearKind::None),
+            LoadoutButton::Backpack(slot) => p_gear
+                .backpack
+                .get(*slot as usize)
+                .copied()
+                .flatten()
+                .and_then(|e| q_gearkind.get(e).ok())
                 .cloned()
                 .unwrap_or(GearKind::None),
             LoadoutButton::Van(kind) => *kind,
@@ -481,49 +495,44 @@ fn button_clicked(
         return;
     };
     match &ev.0 {
-        LoadoutButton::Inventory(inv) => {
-            let entity = match inv.hand {
-                Hand::Left => p_gear.left_hand,
-                Hand::Right => p_gear.right_hand,
-            };
-            if entity.is_none() {
-                warn!(
-                    "Inventory button clicked but no item in hand {:?}!",
-                    inv.hand
-                );
+        LoadoutButton::Belt(slot) => {
+            let slot_idx = *slot as usize;
+            if p_gear
+                .belt
+                .get(slot_idx)
+                .copied()
+                .flatten()
+                .is_none()
+            {
                 return;
             }
             info!(
-                "TRUCK_UI_CLIENT: sending ClearHand({:?}) with local gear state left={:?} right={:?} inv={:?}",
-                inv.hand, p_gear.left_hand, p_gear.right_hand, p_gear.inventory
+                "TRUCK_UI_CLIENT: sending ClearBeltSlot({}) with belt={:?}",
+                slot, p_gear.belt
             );
-            match inv.hand {
-                Hand::Left => p_gear.left_hand = None,
-                Hand::Right => p_gear.right_hand = None,
-            }
+            p_gear.clear_belt_slot(slot_idx);
             ev_loadout.write(TruckLoadoutMessage {
-                action: TruckLoadoutAction::ClearHand(inv.hand),
+                action: TruckLoadoutAction::ClearBeltSlot(*slot),
             });
         }
-        LoadoutButton::InventoryNext(invnext) => {
-            let Some(idx) = invnext.idx else {
-                warn!("InventoryNext button clicked but no index!");
-                return;
-            };
-            if idx >= p_gear.inventory.len() {
-                warn!(
-                    "InventoryNext button clicked but index {} is out of bounds!",
-                    idx
-                );
+        LoadoutButton::Backpack(slot) => {
+            let slot_idx = *slot as usize;
+            if p_gear
+                .backpack
+                .get(slot_idx)
+                .copied()
+                .flatten()
+                .is_none()
+            {
                 return;
             }
             info!(
-                "TRUCK_UI_CLIENT: sending ClearInventorySlot({}) with local gear state left={:?} right={:?} inv={:?}",
-                idx, p_gear.left_hand, p_gear.right_hand, p_gear.inventory
+                "TRUCK_UI_CLIENT: sending ClearBackpackSlot({})",
+                slot
             );
-            let _removed = p_gear.inventory.remove(idx);
+            p_gear.clear_backpack_slot(slot_idx);
             ev_loadout.write(TruckLoadoutMessage {
-                action: TruckLoadoutAction::ClearInventorySlot(idx),
+                action: TruckLoadoutAction::ClearBackpackSlot(*slot),
             });
         }
         LoadoutButton::Van(kind) => {
@@ -531,10 +540,7 @@ fn button_clicked(
                 warn!("Van button clicked but GearKind::None!");
                 return;
             }
-            info!(
-                "TRUCK_UI_CLIENT: sending AddGear({:?}) with local gear state left={:?} right={:?} inv={:?}",
-                kind, p_gear.left_hand, p_gear.right_hand, p_gear.inventory
-            );
+            info!("TRUCK_UI_CLIENT: sending AddGear({:?})", kind);
             ev_loadout.write(TruckLoadoutMessage {
                 action: TruckLoadoutAction::AddGear(*kind),
             });

@@ -92,7 +92,7 @@ pub(crate) enum EmbeddedServerKind {
 }
 
 pub fn app_build(args: AppArgs) -> App {
-    app_build_inner(args, None, None, None)
+    app_build_inner_with_mode(args, None, None, None, false)
 }
 
 pub(crate) fn app_build_inner(
@@ -100,6 +100,22 @@ pub(crate) fn app_build_inner(
     embedded_kind: Option<EmbeddedServerKind>,
     pending_mem_server: Option<unreplicon_transport::resources::PendingMemoryServerSocket>,
     pending_mem_client: Option<unreplicon_transport::resources::PendingMemoryClientSocket>,
+) -> App {
+    app_build_inner_with_mode(
+        args,
+        embedded_kind,
+        pending_mem_server,
+        pending_mem_client,
+        false,
+    )
+}
+
+fn app_build_inner_with_mode(
+    args: AppArgs,
+    embedded_kind: Option<EmbeddedServerKind>,
+    pending_mem_server: Option<unreplicon_transport::resources::PendingMemoryServerSocket>,
+    pending_mem_client: Option<unreplicon_transport::resources::PendingMemoryClientSocket>,
+    headless_test: bool,
 ) -> App {
     let AppArgs {
         verbose,
@@ -150,16 +166,18 @@ pub(crate) fn app_build_inner(
                     .set(TaskPoolPlugin {
                         task_pool_options: TaskPoolOptions::with_num_threads(1),
                     }),
-                bevy::log::LogPlugin {
-                    level: bevy::log::Level::TRACE,
-                    filter,
-                    ..default()
-                },
                 asset_plugin,
                 bevy::diagnostic::DiagnosticsPlugin,
                 bevy::state::app::StatesPlugin,
                 bevy::transform::TransformPlugin,
             ));
+            if !headless_test {
+                app.add_plugins(bevy::log::LogPlugin {
+                    level: bevy::log::Level::TRACE,
+                    filter,
+                    ..default()
+                });
+            }
         }
         // Force all continuous schedules to run systems one-by-one.
         // This reduces overhead on dedicated servers where threading is restricted.
@@ -197,21 +215,45 @@ pub(crate) fn app_build_inner(
             schedule.set_executor_kind(ExecutorKind::SingleThreaded);
         });
     } else {
-        let default_plugins = DefaultPlugins.set(asset_plugin).set(WindowPlugin {
-            primary_window: Some(Window {
-                title: format!("Unhaunter {}", plt::VERSION),
-                resolution: default_resolution(),
-                present_mode: bevy::window::PresentMode::AutoVsync,
+        if headless_test {
+            app.add_plugins(
+                DefaultPlugins
+                    .build()
+                    .disable::<bevy::winit::WinitPlugin>()
+                    .disable::<bevy::log::LogPlugin>()
+                    .set(asset_plugin)
+                    .set(WindowPlugin {
+                        primary_window: None,
+                        exit_condition: bevy::window::ExitCondition::DontExit,
+                        ..default()
+                    })
+                    .set(bevy::render::RenderPlugin {
+                        render_creation: bevy::render::settings::RenderCreation::Automatic(
+                            bevy::render::settings::WgpuSettings {
+                                backends: None,
+                                ..default()
+                            },
+                        ),
+                        ..default()
+                    }),
+            );
+        } else {
+            let default_plugins = DefaultPlugins.set(asset_plugin).set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: format!("Unhaunter {}", plt::VERSION),
+                    resolution: default_resolution(),
+                    present_mode: bevy::window::PresentMode::AutoVsync,
+                    ..default()
+                }),
                 ..default()
-            }),
-            ..default()
-        });
+            });
 
-        app.add_plugins(default_plugins.set(bevy::log::LogPlugin {
-            level: bevy::log::Level::TRACE,
-            filter,
-            ..default()
-        }));
+            app.add_plugins(default_plugins.set(bevy::log::LogPlugin {
+                level: bevy::log::Level::TRACE,
+                filter,
+                ..default()
+            }));
+        }
         // For WASM we set a bigger audio buffer hint to prevent crackling
         #[cfg(target_arch = "wasm32")]
         let cpal_config = CpalConfig {
@@ -233,11 +275,25 @@ pub(crate) fn app_build_inner(
         app.add_plugins((
             FrameTimeDiagnosticsPlugin::new(1024),
             CustomSpritePickingPlugin,
-            SeedlingPlugin {
+        ));
+
+        #[cfg(test)]
+        let mut seedling_added = false;
+        #[cfg(test)]
+        if headless_test {
+            app.add_plugins(SeedlingPlugin::<tests::NoopAudioBackend>::new());
+            seedling_added = true;
+        }
+
+        #[cfg(not(test))]
+        let seedling_added = false;
+
+        if !seedling_added {
+            app.add_plugins(SeedlingPlugin {
                 stream_config: cpal_config,
                 ..Default::default()
-            },
-        ));
+            });
+        }
 
         if mute {
             info!("Audio muted via command line flag.");
@@ -504,4 +560,160 @@ fn default_resolution() -> WindowResolution {
     let height = 800.0 * plt::UI_SCALE;
     let width = height * plt::ASPECT_RATIO;
     WindowResolution::new(width as u32, height as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app_args::CliNetMode;
+    use bevy_seedling::firewheel::{
+        StreamInfo,
+        backend::{AudioBackend, DeviceInfoSimple, SimpleStreamConfig},
+        processor::FirewheelProcessor,
+    };
+    use std::num::NonZeroU32;
+    use std::time::Instant;
+
+    #[derive(Debug)]
+    pub(super) struct NoopAudioError;
+
+    impl core::fmt::Display for NoopAudioError {
+        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+            f.write_str("NoopAudioError")
+        }
+    }
+
+    impl std::error::Error for NoopAudioError {}
+
+    pub(super) struct NoopAudioBackend;
+
+    impl AudioBackend for NoopAudioBackend {
+        type Enumerator = ();
+        type Config = ();
+        type Instant = Instant;
+        type StartStreamError = NoopAudioError;
+        type StreamError = NoopAudioError;
+
+        fn enumerator() -> Self::Enumerator {}
+
+        fn input_devices_simple(&mut self) -> Vec<DeviceInfoSimple> {
+            vec![]
+        }
+
+        fn output_devices_simple(&mut self) -> Vec<DeviceInfoSimple> {
+            vec![DeviceInfoSimple {
+                id: "noop-test-output".into(),
+                name: "Noop Test Output".into(),
+            }]
+        }
+
+        fn convert_simple_config(&mut self, _config: &SimpleStreamConfig) -> Self::Config {}
+
+        fn delay_from_last_process(&self, process_timestamp: Self::Instant) -> Option<Duration> {
+            Some(Instant::now().saturating_duration_since(process_timestamp))
+        }
+
+        fn start_stream(
+            _config: Self::Config,
+        ) -> Result<(Self, StreamInfo), Self::StartStreamError> {
+            let sample_rate = NonZeroU32::new(48_000).unwrap();
+            Ok((
+                Self,
+                StreamInfo {
+                    prev_sample_rate: sample_rate,
+                    sample_rate,
+                    sample_rate_recip: 1.0 / sample_rate.get() as f64,
+                    max_block_frames: NonZeroU32::new(128).unwrap(),
+                    num_stream_in_channels: 0,
+                    num_stream_out_channels: 2,
+                    declick_frames: NonZeroU32::new(16).unwrap(),
+                    input_device_id: None,
+                    output_device_id: "noop-test-output".into(),
+                    input_to_output_latency_seconds: 0.0,
+                },
+            ))
+        }
+
+        fn set_processor(&mut self, _processor: FirewheelProcessor<Self>) {}
+
+        fn poll_status(&mut self) -> Result<(), Self::StreamError> {
+            Ok(())
+        }
+    }
+
+    mod schedule_init {
+        use super::*;
+        use bevy::ecs::schedule::InternedScheduleLabel;
+
+        fn assert_all_schedules_initialize(app: &mut App) {
+            app.finish();
+            app.cleanup();
+
+            let labels: Vec<InternedScheduleLabel> = app
+                .world()
+                .resource::<Schedules>()
+                .iter()
+                .map(|(_, schedule)| schedule.label())
+                .collect();
+
+            for label in labels {
+                let Some(mut schedule) = app
+                    .world_mut()
+                    .resource_mut::<Schedules>()
+                    .remove(label)
+                else {
+                    continue;
+                };
+                let result = schedule.initialize(app.world_mut());
+                app.world_mut().resource_mut::<Schedules>().insert(schedule);
+                if let Err(err) = result {
+                    panic!("Schedule {label:?} failed to initialize: {err}");
+                }
+            }
+        }
+
+        #[test]
+        fn client_app_schedules_initialize_without_cycles() {
+            let mut app = app_build_inner_with_mode(
+                AppArgs {
+                    verbose: 0,
+                    mute: true,
+                    include_draft_maps: false,
+                    net_mode: CliNetMode::Solo,
+                    installation_id_file: None,
+                    dedicated: false,
+                    embedded: false,
+                    procman_channel: None,
+                    hub_url: None,
+                },
+                None,
+                None,
+                None,
+                true,
+            );
+            assert_all_schedules_initialize(&mut app);
+        }
+
+        #[test]
+        fn server_app_schedules_initialize_without_cycles() {
+            let mut app = app_build_inner_with_mode(
+                AppArgs {
+                    verbose: 0,
+                    mute: true,
+                    include_draft_maps: false,
+                    net_mode: CliNetMode::Solo,
+                    installation_id_file: None,
+                    dedicated: true,
+                    embedded: false,
+                    procman_channel: None,
+                    hub_url: None,
+                },
+                None,
+                None,
+                None,
+                true,
+            );
+            assert_all_schedules_initialize(&mut app);
+        }
+    }
 }

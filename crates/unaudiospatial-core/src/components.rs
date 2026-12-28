@@ -14,6 +14,20 @@ pub struct FlatAudio {
     pub category: AudioCategory,
 }
 
+impl FlatAudio {
+    /// Spawns a one-shot non-spatial UI/effects sound that auto-despawns after 1.0s.
+    pub fn play_ui(commands: &mut Commands, sound_file: impl Into<String>, volume_multiplier: f32) {
+        commands.spawn((
+            Self {
+                sound_file: sound_file.into(),
+                volume_multiplier,
+                category: AudioCategory::Effects,
+            },
+            SpatialAudioDelayedDespawn::new(1.0),
+        ));
+    }
+}
+
 /// Optional playback speed/pitch multiplier applied to a dry `FlatAudio` sample.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct AudioPlaybackSpeed(pub f64);

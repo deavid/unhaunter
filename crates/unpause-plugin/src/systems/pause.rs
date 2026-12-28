@@ -1,6 +1,7 @@
 use bevy::prelude::*;
 use uncommon_app_core::platform::plt::{FONT_SCALE, UI_SCALE};
 use uncommon_states_core::UIContextState;
+use ungear_core::resources::backpack::BackpackUiState;
 use uninput_core::states::InGameUiState;
 use unmission_core::events::QuitMissionEvent;
 use unrender_std::custom_material2::UIPanelMaterial;
@@ -48,8 +49,16 @@ fn keyboard_pause(
     game_state: Res<State<InGameUiState>>,
     mut game_next_state: ResMut<NextState<InGameUiState>>,
     keyboard_input: Res<ButtonInput<KeyCode>>,
+    backpack_ui: Option<Res<BackpackUiState>>,
 ) {
     if *app_state.get() != UIContextState::InGame {
+        return;
+    }
+
+    if backpack_ui
+        .as_ref()
+        .is_some_and(|b| b.is_open || b.escape_consumed_frame || b.active_channel.is_some())
+    {
         return;
     }
 

@@ -1,21 +1,27 @@
-use super::gear_ui::{setup_ui_gear_inv_left, setup_ui_gear_inv_right};
+use super::gear_ui::{setup_ui_backpack_overlay, setup_ui_gear_inv_left, setup_ui_gear_inv_right};
+use bevy::ecs::system::SystemParam;
 use bevy::ui::BackgroundColor;
 use bevy::ui::widget::ImageNode;
 use bevy::{color::palettes::css, prelude::*};
 use bevy_persistent::Persistent;
 use unbehavior_core::behavior::Behavior;
 use unclassic_mode_core::colors;
+use unclassic_mode_core::components::GCameraArena;
 use uncommon_app_core::platform::plt::{FONT_SCALE, UI_SCALE};
 use uncommon_states_core::UIContextState;
 use ungear_core::assets::GearAssets;
-use ungear_core::components::core::{StatusAccentColor, StatusText};
+use ungear_core::components::core::{GearSprite, StatusAccentColor, StatusText};
 use ungear_core::components::playergear::PlayerGear;
-use ungear_core::resources::looking_gear::LookingGear;
-use ungear_core::types::gear::equipment::Hand;
+use ungear_core::resources::backpack::{BeltSlotAnimKind, BeltUiFeedbackState, lerp_srgba};
+use ungear_core::resources::spawner::GearSpawnerRegistry;
+use ungear_core::types::gear::equipment::VisualKey;
+use ungear_core::types::gear::kind::GearKind;
+use ungear_core::types::gear::sprite_id::GearSpriteID;
 use ungear_core::ui::{EvidenceClickTarget, EvidenceUI};
 use uninput_core::states::InGameUiState;
 use unmission_core::resources::MissionConcludingCinematic;
-use unplayer_core::components::{MainPlayer, PlayerSpectating, PlayerSprite};
+use unplayer_core::components::{MainPlayer, PlayerNameLabel, PlayerSpectating, PlayerSprite};
+use unrender_std::resources::sprite_registry::SpriteRegistry;
 use unsettings_core::game::GameplaySettings;
 use unvitals_core::components::PlayerVitals;
 use unwalkie_core::components::WalkieText;
@@ -59,7 +65,17 @@ pub(crate) struct NearCharReadoutRoot;
 #[derive(Component, Debug)]
 pub(crate) struct NearCharReadoutText;
 
+#[derive(Component, Debug)]
+struct NearCharActiveIconBox;
+
+#[derive(Component, Debug)]
+struct NearCharActiveIcon;
+
 const NEAR_CHAR_DEFAULT_TEXT_COLOR: Color = Color::srgb(0.88, 0.90, 0.94);
+const NEAR_CHAR_ACTIVE_BORDER: Color = Color::srgba(1.0, 0.80, 0.28, 0.95);
+const NEAR_CHAR_ROOT_WIDTH_PX: f32 = 400.0;
+/// `PlayerNameLabel` is `TopCenter` at `font_size: 21.0` scaled by `1/6` (`3.5` world units tall).
+const NEAR_CHAR_BELOW_NAME_WORLD_Y: f32 = 4.2;
 
 fn evidence_panel_feedback_system(
     mut q_evidence_click_panel: Query<
@@ -281,15 +297,15 @@ fn setup_ui(
     let key_legend = |p: Cb| {
         let ch_control = game_settings.character_controls.to_string();
         let controls = vec![
-            format!("[{ch_control}]: Movement"),
+            format!("[{ch_control}]: Move"),
             "[Shift]: Sprint".to_string(),
-            "[Ctrl]: Left Hand".to_string(),
+            "[1]-[4]: Belt (Hold: Drop)".to_string(),
+            "[Tab]: Backpack".to_string(),
             "[E]: Interact".to_string(),
-            "[F]: Grab/Move".to_string(),
-            "[G]: Drop".to_string(),
-            "[Q]: Next".to_string(),
-            "[T]: Swap Hands".to_string(),
-            "[C]: Change Evidence".to_string(),
+            "[F]: Grab".to_string(),
+            "[G]: Drop Prop".to_string(),
+            "[R]: Toggle".to_string(),
+            "[C]: Evidence".to_string(),
         ];
         for ctrl in controls {
             p.spawn(Node {
@@ -323,9 +339,10 @@ fn setup_ui(
     let inv_right = |p: Cb| setup_ui_gear_inv_right(p, &ui_assets, &gear_assets);
     let bottom_panel = |p: Cb| {
         p.spawn(Node {
-            min_width: Val::Px(100.0 * UI_SCALE),
-            max_width: Val::Percent(33.3),
-            align_content: AlignContent::Start,
+            min_width: Val::Px(340.0 * UI_SCALE),
+            max_width: Val::Percent(46.0),
+            align_content: AlignContent::Center,
+            align_items: AlignItems::Center,
             flex_direction: FlexDirection::Row,
             border: UiRect::all(Val::Px(1.0 * UI_SCALE)),
             padding: UiRect::all(Val::Px(1.0)),
@@ -445,16 +462,18 @@ fn setup_ui(
         .insert(BackgroundColor(colors::PANEL_BGCOLOR))
         .with_children(bottom_panel);
 
-        // Compact near-character active instrument readout just below the player.
+        setup_ui_backpack_overlay(p, &ui_assets, &gear_assets);
+
+        // Compact near-character readout pill anchored directly below the local player's name tag.
         p.spawn((
             NearCharReadoutRoot,
             Node {
                 position_type: PositionType::Absolute,
-                top: Val::Percent(57.0),
-                left: Val::Percent(0.0),
-                width: Val::Percent(100.0),
+                top: Val::Px(0.0),
+                left: Val::Px(0.0),
+                width: Val::Px(NEAR_CHAR_ROOT_WIDTH_PX * UI_SCALE),
                 justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
+                align_items: AlignItems::FlexStart,
                 display: Display::None,
                 ..default()
             },
@@ -465,20 +484,61 @@ fn setup_ui(
             wrapper
                 .spawn((
                     Node {
-                        padding: UiRect::axes(Val::Px(10.0 * UI_SCALE), Val::Px(4.0 * UI_SCALE)),
+                        flex_direction: FlexDirection::Row,
+                        align_items: AlignItems::Center,
+                        column_gap: Val::Px(5.0 * UI_SCALE),
+                        padding: UiRect::axes(Val::Px(6.0 * UI_SCALE), Val::Px(2.0 * UI_SCALE)),
                         border_radius: BorderRadius::all(Val::Px(4.0 * UI_SCALE)),
                         ..default()
                     },
-                    BackgroundColor(Color::srgba(0.04, 0.05, 0.08, 0.72)),
+                    BackgroundColor(Color::srgba(0.04, 0.05, 0.08, 0.78)),
                     Pickable::IGNORE,
                 ))
                 .with_children(|pill| {
+                    // Single active-item compact icon
+                    pill.spawn((
+                        NearCharActiveIconBox,
+                        Node {
+                            width: Val::Px(20.0 * UI_SCALE),
+                            height: Val::Px(20.0 * UI_SCALE),
+                            border: UiRect::all(Val::Px(1.5 * UI_SCALE)),
+                            border_radius: BorderRadius::all(Val::Px(3.0 * UI_SCALE)),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            display: Display::None,
+                            ..default()
+                        },
+                        BorderColor::all(NEAR_CHAR_ACTIVE_BORDER),
+                        BackgroundColor(Color::srgba(0.08, 0.11, 0.15, 0.85)),
+                        Pickable::IGNORE,
+                    ))
+                    .with_children(|icon_box| {
+                        icon_box.spawn((
+                            NearCharActiveIcon,
+                            ImageNode {
+                                image: gear_assets.gear.clone(),
+                                texture_atlas: Some(TextureAtlas {
+                                    index: GearSpriteID::None as usize,
+                                    layout: gear_assets.gear_layout.clone(),
+                                }),
+                                ..default()
+                            },
+                            Node {
+                                width: Val::Px(17.0 * UI_SCALE),
+                                height: Val::Px(17.0 * UI_SCALE),
+                                ..default()
+                            },
+                            Pickable::IGNORE,
+                        ));
+                    });
+
+                    // Compact status readout matching the character name tag size
                     pill.spawn((
                         NearCharReadoutText,
                         Text::new(""),
                         TextFont {
                             font: ui_assets.font_victor_semibold.clone(),
-                            font_size: 15.0 * FONT_SCALE,
+                            font_size: 11.5 * FONT_SCALE,
                             ..default()
                         },
                         TextColor(NEAR_CHAR_DEFAULT_TEXT_COLOR),
@@ -622,49 +682,205 @@ fn hide_near_char_readout(mut q_root: Query<&mut Node, With<NearCharReadoutRoot>
     }
 }
 
-fn update_near_char_readout(
-    q_player: Query<(&PlayerGear, Has<PlayerSpectating>), With<MainPlayer>>,
-    looking_gear: Option<Res<LookingGear>>,
-    q_status: Query<(&StatusText, Option<&StatusAccentColor>)>,
-    mut q_root: Query<&mut Node, With<NearCharReadoutRoot>>,
-    mut q_text: Query<(&mut Text, &mut TextColor), With<NearCharReadoutText>>,
-) {
-    let focused_hand = looking_gear
-        .as_ref()
-        .map(|lg| lg.hand())
-        .unwrap_or(Hand::Right);
+#[derive(SystemParam)]
+struct NearCharReadoutParams<'w, 's> {
+    q_player: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static PlayerGear,
+            &'static Transform,
+            Has<PlayerSpectating>,
+        ),
+        With<MainPlayer>,
+    >,
+    q_camera: Query<'w, 's, (&'static Camera, &'static Transform), With<GCameraArena>>,
+    q_name_labels: Query<'w, 's, (&'static ChildOf, &'static Transform), With<PlayerNameLabel>>,
+    q_status: Query<'w, 's, (&'static StatusText, Option<&'static StatusAccentColor>)>,
+    q_gearkind: Query<'w, 's, &'static GearKind>,
+    q_sprite: Query<'w, 's, &'static GearSprite>,
+    gear_registry: Option<Res<'w, GearSpawnerRegistry>>,
+    sprite_registry: Option<Res<'w, SpriteRegistry>>,
+    feedback: Option<Res<'w, BeltUiFeedbackState>>,
+}
 
-    let readout = q_player
-        .iter()
-        .next()
-        .filter(|(_, spectating)| !*spectating)
-        .and_then(|(player_gear, _)| match focused_hand {
-            Hand::Left => player_gear.left_hand,
-            Hand::Right => player_gear.right_hand,
+#[derive(SystemParam)]
+#[allow(clippy::type_complexity)]
+struct NearCharReadoutUi<'w, 's> {
+    q_root: Query<
+        'w,
+        's,
+        &'static mut Node,
+        (
+            With<NearCharReadoutRoot>,
+            Without<NearCharReadoutText>,
+            Without<NearCharActiveIconBox>,
+        ),
+    >,
+    q_text: Query<
+        'w,
+        's,
+        (&'static mut Text, &'static mut TextColor, &'static mut Node),
+        (
+            With<NearCharReadoutText>,
+            Without<NearCharReadoutRoot>,
+            Without<NearCharActiveIconBox>,
+        ),
+    >,
+    q_active_box: Query<
+        'w,
+        's,
+        (&'static mut Node, &'static mut BorderColor),
+        (
+            With<NearCharActiveIconBox>,
+            Without<NearCharReadoutRoot>,
+            Without<NearCharReadoutText>,
+        ),
+    >,
+    q_active_icon: Query<'w, 's, &'static mut ImageNode, With<NearCharActiveIcon>>,
+}
+
+fn gear_atlas_index(
+    entity: Option<Entity>,
+    q_gearkind: &Query<&GearKind>,
+    q_sprite: &Query<&GearSprite>,
+    gear_registry: &GearSpawnerRegistry,
+    sprite_registry: &SpriteRegistry,
+) -> usize {
+    let kind = entity
+        .and_then(|e| q_gearkind.get(e).ok())
+        .unwrap_or(&GearKind::None);
+    entity
+        .and_then(|e| q_sprite.get(e).ok())
+        .map(|s| sprite_registry.get(&s.0))
+        .or_else(|| {
+            gear_registry
+                .metadata
+                .get(kind)
+                .map(|m| sprite_registry.get(&m.sprite_idx))
         })
-        .and_then(|entity| q_status.get(entity).ok())
-        .and_then(|(status, accent)| {
-            let formatted = format_near_char_readout(&status.0);
-            if formatted.is_empty() {
-                None
-            } else {
-                Some((formatted, accent.and_then(|c| c.0)))
-            }
-        });
+        .unwrap_or_else(|| sprite_registry.get(&VisualKey::new(VisualKey::NONE)))
+}
 
-    let Some((formatted, accent)) = readout else {
-        for mut node in &mut q_root {
+fn update_near_char_readout(p: NearCharReadoutParams, mut ui: NearCharReadoutUi) {
+    let Some((player_entity, player_gear, player_tf, spectating)) = p.q_player.iter().next() else {
+        for mut node in &mut ui.q_root {
+            node.display = Display::None;
+        }
+        return;
+    };
+    if spectating {
+        for mut node in &mut ui.q_root {
+            node.display = Display::None;
+        }
+        return;
+    }
+
+    let Some((camera, cam_tf)) = p.q_camera.iter().next() else {
+        for mut node in &mut ui.q_root {
+            node.display = Display::None;
+        }
+        return;
+    };
+    let Some((_, label_tf)) = p
+        .q_name_labels
+        .iter()
+        .find(|(child_of, _)| child_of.parent() == player_entity)
+    else {
+        for mut node in &mut ui.q_root {
+            node.display = Display::None;
+        }
+        return;
+    };
+    // Compute same-frame world transforms directly instead of reading GlobalTransform,
+    // because UiSystems::Layout runs before TransformSystems::Propagate in Bevy 0.18.
+    let cam_gt = GlobalTransform::from(*cam_tf);
+    let label_world_pos = GlobalTransform::from(*player_tf)
+        .mul_transform(*label_tf)
+        .translation();
+    let Ok(anchor) = camera.world_to_viewport(
+        &cam_gt,
+        label_world_pos - Vec3::Y * NEAR_CHAR_BELOW_NAME_WORLD_Y,
+    ) else {
+        for mut node in &mut ui.q_root {
             node.display = Display::None;
         }
         return;
     };
 
-    for mut node in &mut q_root {
+    let active_ent = player_gear.resolved_active_hand();
+    let Some(active_entity) = active_ent else {
+        for mut node in &mut ui.q_root {
+            node.display = Display::None;
+        }
+        return;
+    };
+
+    let (formatted, accent) = p
+        .q_status
+        .get(active_entity)
+        .ok()
+        .map(|(status, accent)| {
+            (
+                format_near_char_readout(&status.0),
+                accent.and_then(|c| c.0),
+            )
+        })
+        .unwrap_or_default();
+
+    for mut node in &mut ui.q_root {
         node.display = Display::Flex;
+        node.left = Val::Px(anchor.x - (NEAR_CHAR_ROOT_WIDTH_PX * 0.5) * UI_SCALE);
+        node.top = Val::Px(anchor.y);
     }
-    for (mut text, mut color) in &mut q_text {
-        text.0.clone_from(&formatted);
-        color.0 = accent.unwrap_or(NEAR_CHAR_DEFAULT_TEXT_COLOR);
+
+    for (mut text, mut color, mut node) in &mut ui.q_text {
+        if formatted.is_empty() {
+            node.display = Display::None;
+        } else {
+            node.display = Display::Flex;
+            if text.0 != formatted {
+                text.0.clone_from(&formatted);
+            }
+            color.0 = accent.unwrap_or(NEAR_CHAR_DEFAULT_TEXT_COLOR);
+        }
+    }
+
+    let pill_border_color = match p.feedback.as_deref().and_then(|fb| fb.pill_pulse) {
+        Some(anim) => {
+            let decay = 1.0 - anim.progress();
+            match anim.kind {
+                BeltSlotAnimKind::SelectPop => {
+                    lerp_srgba(NEAR_CHAR_ACTIVE_BORDER, Color::srgba(1.0, 0.98, 0.78, 1.0), decay)
+                }
+                BeltSlotAnimKind::PowerPulse { is_on: true } => {
+                    lerp_srgba(NEAR_CHAR_ACTIVE_BORDER, Color::srgba(0.30, 0.96, 0.52, 1.0), decay)
+                }
+                BeltSlotAnimKind::PowerPulse { is_on: false } => {
+                    lerp_srgba(NEAR_CHAR_ACTIVE_BORDER, Color::srgba(0.85, 0.52, 0.22, 0.95), decay)
+                }
+                BeltSlotAnimKind::EmptyShake => NEAR_CHAR_ACTIVE_BORDER,
+            }
+        }
+        None => NEAR_CHAR_ACTIVE_BORDER,
+    };
+
+    for (mut node, mut border) in &mut ui.q_active_box {
+        node.display = Display::Flex;
+        *border = BorderColor::all(pill_border_color);
+    }
+
+    if let (Some(gear_reg), Some(sprite_reg)) =
+        (p.gear_registry.as_deref(), p.sprite_registry.as_deref())
+    {
+        let active_idx =
+            gear_atlas_index(active_ent, &p.q_gearkind, &p.q_sprite, gear_reg, sprite_reg);
+        for mut img in &mut ui.q_active_icon {
+            if let Some(atlas) = &mut img.texture_atlas {
+                atlas.index = active_idx;
+            }
+        }
     }
 }
 
@@ -679,8 +895,14 @@ pub(crate) fn app_setup(app: &mut App) {
                 toggle_held_object_ui.run_if(in_state(InGameUiState::Running)),
                 update_damage_vignette_color,
                 evidence_panel_feedback_system.run_if(in_state(UIContextState::InGame)),
-                update_near_char_readout,
             )
+                .run_if(in_state(InGameUiState::Running)),
+        )
+        .add_systems(
+            PostUpdate,
+            update_near_char_readout
+                .after(unspatial_core::perspective::ApplyPerspectiveSet)
+                .before(bevy::ui::UiSystems::Layout)
                 .run_if(in_state(InGameUiState::Running)),
         )
         .add_systems(

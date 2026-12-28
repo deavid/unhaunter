@@ -141,8 +141,10 @@ pub(crate) fn resolve_gear_sound_origin(
     (gear_pos.map(|p| [p.x, p.y, p.z]), false)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit_gear_sound(
     ev_replicated_sound: &mut MessageWriter<ToClients<ReplicatedSoundEvent>>,
+    send_mode: SendMode,
     sound_file: &str,
     volume: f32,
     gear_entity: Entity,
@@ -153,7 +155,7 @@ fn emit_gear_sound(
     let (position, is_inside_truck) =
         resolve_gear_sound_origin(gear_entity, gear_owner, gear_pos, q_players);
     ev_replicated_sound.write(ToClients {
-        mode: SendMode::Broadcast,
+        mode: send_mode,
         message: ReplicatedSoundEvent {
             sound_file: sound_file.to_string(),
             volume,
@@ -177,8 +179,10 @@ fn emit_gear_toggle_sound(
     } else {
         "sounds/switch-off-1.ogg"
     };
+    // Triggering client plays switch audio locally at 0 ms; broadcast only to other clients.
     emit_gear_sound(
         ev_replicated_sound,
+        SendMode::BroadcastExcept(from_owner_id(gear_owner)),
         sound_file,
         1.0,
         gear_entity,
@@ -465,6 +469,7 @@ fn handle_import_repellentflask(
         if !was_active && flask.active {
             emit_gear_sound(
                 &mut ev_replicated_sound,
+                SendMode::Broadcast,
                 "sounds/spray.ogg",
                 0.8,
                 entity,

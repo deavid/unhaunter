@@ -2,6 +2,10 @@ use crate::direction::Direction;
 use crate::position::Position;
 use bevy::prelude::*;
 
+/// System set for `PostUpdate` systems that project logical `Position` into Bevy `Transform`.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ApplyPerspectiveSet;
+
 // old perspective (9x20cm) const SUBTL: f32 = 9.0; new perspective (3x20cm)
 pub const SUBTL: f32 = 3.0;
 

@@ -29,6 +29,23 @@ pub enum FlashlightStatus {
     High,
 }
 
+impl FlashlightStatus {
+    /// Returns the next status in the cycle (`Off -> Low -> Mid -> High -> Off`).
+    pub fn next_status(&self) -> Self {
+        self.next().unwrap_or_default()
+    }
+
+    /// Predicts whether triggering this flashlight will leave it ON (`!= Off`).
+    pub fn predicted_toggle_is_on(&self, battery_level: f32, glitch_timer: f32) -> bool {
+        if glitch_timer > 0.0 {
+            *self != FlashlightStatus::Off
+        } else {
+            let next = self.next_status();
+            next != FlashlightStatus::Off && battery_level > 0.0
+        }
+    }
+}
+
 /// The skeleton component for a flashlight, containing only replicated state.
 #[derive(Component, Debug, Clone, Default, Serialize, Deserialize, Reflect)]
 #[reflect(Component, Default)]
