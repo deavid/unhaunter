@@ -6,6 +6,7 @@
   <property name="flavor_text" value="A large suburban house with a dark basement where lights flicker unexpectedly and heavy doors shut on their own."/>
   <property name="location_address" value="4567 Chocolate Boulevard"/>
   <property name="location_name" value="Chocolate Boulevard House"/>
+  <property name="map_preview_image" value="maps/previews/map_house2.png"/>
   <property name="mission_reward_base" type="int" value="400"/>
   <property name="required_deposit" type="int" value="0"/>
   <property name="usable_area_m2" type="int" value="220"/>

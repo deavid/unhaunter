@@ -5,6 +5,7 @@
   <property name="display_name" value="Tutorial 02: Glass House"/>
   <property name="flavor_text" value="An open glass training house built for practicing ghost tracking, lighting, and tool usage with clear sightlines."/>
   <property name="location_name" value="Glass House Training Facility"/>
+  <property name="map_preview_image" value="maps/previews/tut02_glass_house.png"/>
   <property name="mission_reward_base" type="int" value="0"/>
   <property name="required_deposit" type="int" value="0"/>
   <property name="usable_area_m2" type="int" value="225"/>

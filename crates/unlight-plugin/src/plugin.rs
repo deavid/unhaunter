@@ -32,8 +32,8 @@ impl Plugin for UnhaunterLightCorePlugin {
                         .after(BoardUpdateSet::Collision)
                         .run_if(not(in_state(SimulationState::Unloaded))),
                     maplight::systems::gathering::player_visibility_system
-                        .after(BoardUpdateSet::Lighting)
-                        .run_if(in_state(SimulationState::Ready)),
+                        .in_set(LightUpdateSet::Gather)
+                        .before(maplight::systems::gathering::update_exposure_system),
                     (
                         maplight::systems::gathering::gather_flashlights_system,
                         maplight::systems::gathering::update_exposure_system,

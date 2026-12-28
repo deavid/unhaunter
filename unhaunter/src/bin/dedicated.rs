@@ -61,6 +61,8 @@ fn main() {
             procman_channel: args.procman_channel,
             hub_url: args.hub_url,
             headless_client: false,
+            map_path: None,
+            render_preview: None,
         });
 
         app.finish();
@@ -97,5 +99,7 @@ fn main() {
         procman_channel: args.procman_channel,
         hub_url: args.hub_url,
         headless_client: false,
+        map_path: None,
+        render_preview: None,
     });
 }

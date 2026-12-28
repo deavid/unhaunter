@@ -130,7 +130,20 @@ fn app_build_inner_with_mode(
         procman_channel,
         hub_url,
         headless_client,
+        #[cfg(not(target_arch = "wasm32"))]
+        map_path,
+        #[cfg(not(target_arch = "wasm32"))]
+        render_preview,
+        #[cfg(target_arch = "wasm32")]
+            map_path: _,
+        #[cfg(target_arch = "wasm32")]
+            render_preview: _,
     } = args;
+    #[cfg(target_arch = "wasm32")]
+    let is_preview = false;
+    #[cfg(not(target_arch = "wasm32"))]
+    let is_preview = render_preview.is_some();
+    let include_draft_maps = include_draft_maps || is_preview;
     let mut app = App::new();
 
     let filter = crate::log_filter::build_log_filter(verbose);
@@ -255,10 +268,16 @@ fn app_build_inner_with_mode(
                 1.0 / 60.0,
             )));
         } else {
+            let window_resolution = if is_preview {
+                WindowResolution::new(2560, 1440)
+            } else {
+                default_resolution()
+            };
             let default_plugins = DefaultPlugins.set(asset_plugin).set(WindowPlugin {
                 primary_window: Some(Window {
                     title: format!("Unhaunter {}", plt::VERSION),
-                    resolution: default_resolution(),
+                    resolution: window_resolution,
+                    resizable: !is_preview,
                     present_mode: bevy::window::PresentMode::AutoVsync,
                     ..default()
                 }),
@@ -294,7 +313,7 @@ fn app_build_inner_with_mode(
             CustomSpritePickingPlugin,
         ));
 
-        if headless_test || headless_client {
+        if headless_test || headless_client || is_preview {
             app.add_plugins(SeedlingPlugin::<NoopAudioBackend>::new());
         } else {
             app.add_plugins(SeedlingPlugin {
@@ -565,6 +584,14 @@ fn app_build_inner_with_mode(
                 installation_id_file: installation_id_file.clone(),
             },
         ));
+
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(output_path) = render_preview {
+            app.add_plugins(crate::preview_render::PreviewRenderPlugin {
+                output_path,
+                map_path,
+            });
+        }
     }
 
     app
@@ -742,6 +769,8 @@ mod tests {
                     procman_channel: None,
                     hub_url: None,
                     headless_client: false,
+                    map_path: None,
+                    render_preview: None,
                 },
                 None,
                 None,
@@ -766,6 +795,8 @@ mod tests {
                     procman_channel: None,
                     hub_url: None,
                     headless_client: true,
+                    map_path: None,
+                    render_preview: None,
                 },
                 None,
                 None,
@@ -790,6 +821,8 @@ mod tests {
                     procman_channel: None,
                     hub_url: None,
                     headless_client: false,
+                    map_path: None,
+                    render_preview: None,
                 },
                 None,
                 None,

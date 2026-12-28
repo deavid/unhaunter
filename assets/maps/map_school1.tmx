@@ -6,6 +6,7 @@
   <property name="flavor_text" value="A sprawling university campus building where janitors refuse to work the night shift after strange echoing disturbances."/>
   <property name="location_address" value="99 Unicorn Way"/>
   <property name="location_name" value="Unicorn Way University"/>
+  <property name="map_preview_image" value="maps/previews/map_school1.png"/>
   <property name="min_player_level" type="int" value="10"/>
   <property name="mission_reward_base" type="int" value="1500"/>
   <property name="required_deposit" type="int" value="0"/>

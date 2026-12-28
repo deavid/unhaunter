@@ -7,6 +7,11 @@ use unmission_core::types::SimulationState;
 
 use crate::{metrics, systems};
 
+/// Marker resource inserted during `--render-preview` to force full-map tile
+/// and sprite lighting updates without distance culling or outside-wall hiding.
+#[derive(Resource, Debug, Clone, Copy, Default)]
+pub struct PreviewFullMapRender;
+
 pub struct UnlightPresentationPlugin;
 
 impl Plugin for UnlightPresentationPlugin {

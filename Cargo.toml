@@ -498,6 +498,21 @@ undifficulty-core = { workspace = true }
 uncommon-app-core = { workspace = true }
 unassetidx-updater = { workspace = true }
 unmission-core = { workspace = true }
+unbehavior-core = { workspace = true }
+unboard-core = { workspace = true }
+unclassic-mode-core = { workspace = true }
+unfog-core = { workspace = true }
+ungear-core = { workspace = true }
+unghost-core = { workspace = true }
+uninteraction-core = { workspace = true }
+unlight-core = { workspace = true }
+unmapload-core = { workspace = true }
+unplayer-core = { workspace = true }
+unreplicon-core = { workspace = true }
+unrender-std = { workspace = true }
+unspatial-core = { workspace = true }
+untmxmap-core = { workspace = true }
+unwalkie-core = { workspace = true }
 unvitals-plugin = { workspace = true }
 uninventory-plugin = { workspace = true }
 unlocomotion-plugin = { workspace = true }
@@ -554,6 +569,9 @@ uninteraction-plugin = { workspace = true }
 unhub-plugin = { workspace = true }
 unreplicon-plugin = { workspace = true }
 unreplicon-transport = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+image = { workspace = true }
 
 [[bin]]
 name = "unhaunter_game"

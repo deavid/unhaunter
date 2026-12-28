@@ -5,6 +5,7 @@
   <property name="display_name" value="Tutorial 01: Basics"/>
   <property name="flavor_text" value="A P.I. Training Camp walkthrough covering movement, basic equipment, and investigation fundamentals."/>
   <property name="location_name" value="P.I. Training Camp"/>
+  <property name="map_preview_image" value="maps/previews/tut01_basics.png"/>
   <property name="mission_reward_base" type="int" value="0"/>
   <property name="required_deposit" type="int" value="0"/>
   <property name="usable_area_m2" type="int" value="288"/>

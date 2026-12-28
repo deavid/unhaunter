@@ -48,6 +48,15 @@ impl Behavior {
         self.cfg.state.clone()
     }
 
+    /// Updates the tile state and recomputes derived `Properties`.
+    pub fn set_state(&mut self, state: TileState) {
+        self.cfg.state = state;
+        let mut p = Properties::default();
+        self.cfg.set_properties(&mut p);
+        p.flip = self.p.flip;
+        self.p = p;
+    }
+
     /// Returns the class of the behavior.
     ///
     /// WARNING: Do not use this function outside of the `unbehavior-core` crate.

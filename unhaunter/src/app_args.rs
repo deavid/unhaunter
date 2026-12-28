@@ -44,6 +44,8 @@ pub struct AppArgs {
     pub hub_url: Option<String>,
     /// When `true`, runs a client app without a window, OS audio thread, or GPU surface (60 Hz headless loop).
     pub headless_client: bool,
+    pub map_path: Option<String>,
+    pub render_preview: Option<String>,
 }
 
 impl AppArgs {
@@ -60,6 +62,8 @@ impl AppArgs {
             procman_channel: None,
             hub_url: None,
             headless_client: false,
+            map_path: None,
+            render_preview: None,
         }
     }
 }

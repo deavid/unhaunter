@@ -6,6 +6,7 @@
   <property name="flavor_text" value="A quiet two-story suburban house on Acorn Lane with persistent cold spots and reports of footsteps upstairs after dark."/>
   <property name="location_address" value="123 Acorn Lane"/>
   <property name="location_name" value="Acorn Lane House"/>
+  <property name="map_preview_image" value="maps/previews/map_house1.png"/>
   <property name="mission_reward_base" type="int" value="300"/>
   <property name="required_deposit" type="int" value="0"/>
   <property name="usable_area_m2" type="int" value="187"/>

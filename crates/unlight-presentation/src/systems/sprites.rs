@@ -101,6 +101,7 @@ pub(crate) fn apply_lighting_to_sprites_system(
     video_settings: Res<Persistent<VideoSettings>>,
     haunting_cleared: Option<Res<HauntingClearedState>>,
     exhale_pulses: Option<Res<ExhaleLightPulses>>,
+    preview_render: Option<Res<crate::plugin::PreviewFullMapRender>>,
 ) {
     let Ok(vf) = q_vf.single() else {
         return;
@@ -160,7 +161,10 @@ pub(crate) fn apply_lighting_to_sprites_system(
             continue;
         };
         // Reduce the chances of refreshing the sprite color by the quality setting
-        if !exhale_animating && rng.random_range(0.0..2.0) > quality_factor {
+        if preview_render.is_none()
+            && !exhale_animating
+            && rng.random_range(0.0..2.0) > quality_factor
+        {
             continue;
         }
         let bpos = pos.to_board_position_size(bf.map_size);
@@ -273,6 +277,16 @@ pub(crate) fn apply_lighting_to_sprites_system(
         }
         let visibility2 = visibility * visibility;
         let mut dcl = dst_color.to_linear();
+        if preview_render.is_some() {
+            // Soft-knee Reinhard highlight compression + subtle dark slate-blue shadow floor
+            let reinhard = |c: f32| c.max(0.0) / (1.0 + c.max(0.0) * 0.65);
+            let mcl = o_color
+                .map(|mc| mc.color.to_linear())
+                .unwrap_or(LinearRgba::WHITE);
+            dcl.red = reinhard(dcl.red).max(0.012 * mcl.red);
+            dcl.green = reinhard(dcl.green).max(0.018 * mcl.green);
+            dcl.blue = reinhard(dcl.blue).max(0.032 * mcl.blue);
+        }
         let is_hunting = o_ethereal
             .map(|e| e.warning_active || e.threat_active)
             .unwrap_or(false);

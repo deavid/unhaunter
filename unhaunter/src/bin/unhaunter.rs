@@ -41,6 +41,9 @@ struct Args {
 
     #[clap(long, action)]
     headless_client: bool,
+
+    #[clap(long)]
+    render_preview: Option<String>,
 }
 
 fn main() {
@@ -80,6 +83,11 @@ fn main() {
     }
     // ------------------
 
+    if args.render_preview.is_some() && args.map.is_none() {
+        eprintln!("ERROR: --render-preview requires --map <MAP_PATH>");
+        std::process::exit(1);
+    }
+
     unhaunter::wasm::app_run(AppArgs {
         verbose: args.verbose,
         mute: args.mute,
@@ -92,5 +100,7 @@ fn main() {
         procman_channel: None,
         hub_url: args.hub_url,
         headless_client: args.headless_client,
+        map_path: args.map,
+        render_preview: args.render_preview,
     });
 }
