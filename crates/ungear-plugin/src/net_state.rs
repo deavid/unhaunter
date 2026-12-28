@@ -15,8 +15,9 @@ use ungear_core::components::playergear::{HeldObject, PlayerGear};
 use ungear_core::difficulty_ext::DifficultyGearExt;
 use ungear_core::drop_placement::find_drop_position;
 use ungear_core::messages::{
-    BackpackSwapTarget, BeltAction, PlayerGearAudioMessage, RequestBackpackSwap, RequestBeltAction,
-    RequestDropOverflow, RequestRummageAudio, TruckLoadoutAction, TruckLoadoutMessage,
+    BackpackSwapTarget, BeltAction, PlayerGearAudioMessage, RemoteCamAction, RequestBackpackSwap,
+    RequestBeltAction, RequestDropOverflow, RequestRemoteCamControl, RequestRummageAudio,
+    TruckLoadoutAction, TruckLoadoutMessage,
 };
 use ungear_core::resources::spawner::{GearHydrated, GearMarker, GearSpawnerRegistry};
 use ungear_core::types::gear::equipment::{EquipmentPosition, Hand};
@@ -1088,6 +1089,80 @@ fn sync_deployed_equipment_position(
     }
 }
 
+/// Rotates a deployed `Videocam`'s horizontal heading by `delta_radians` (clamped to `±π/2`).
+/// Non-finite deltas are ignored; near-zero directions seed from `+X` before rotating.
+pub(crate) fn apply_remote_cam_pan(dir: &mut Direction, delta_radians: f32) {
+    if !delta_radians.is_finite() {
+        return;
+    }
+    let delta = delta_radians.clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2);
+    let len_sq = dir.dx * dir.dx + dir.dy * dir.dy;
+    let (bx, by) = if len_sq.is_finite() && len_sq > 1e-6 {
+        let inv = len_sq.sqrt().recip();
+        (dir.dx * inv, dir.dy * inv)
+    } else {
+        (1.0, 0.0)
+    };
+    let (sin_d, cos_d) = delta.sin_cos();
+    dir.dx = bx * cos_d - by * sin_d;
+    dir.dy = bx * sin_d + by * cos_d;
+    dir.dz = 0.0;
+}
+
+const REMOTE_CAM_COOLDOWN_SECS: f64 = 0.12;
+
+fn handle_request_remote_cam_control(
+    mut reader: MessageReader<FromClient<RequestRemoteCamControl>>,
+    mut q_cams: Query<(&GearKind, &mut DeployedGear, Option<&mut Toggleable>, Option<&Battery>)>,
+    q_players: Query<(&Owner, Has<unplayer_core::components::PlayerSpectating>), With<PlayerSprite>>,
+    time: Res<Time>,
+    mut last_req: Local<bevy::platform::collections::HashMap<(ClientId, bool), f64>>,
+) {
+    let now_secs = time.elapsed_secs_f64();
+    for msg in reader.read() {
+        let req = &msg.message;
+        let is_toggle = matches!(req.action, RemoteCamAction::ToggleNightVision);
+
+        // Per-client rate limit (bucketed by toggle vs pan so clicking NV and Pan together works).
+        if let Some(&prev) = last_req.get(&(msg.client_id, is_toggle))
+            && now_secs - prev < REMOTE_CAM_COOLDOWN_SECS
+        {
+            continue;
+        }
+
+        // Reject spectators from remotely toggling or panning deployed Videocams.
+        if let ClientId::Client(_) = msg.client_id
+            && q_players
+                .iter()
+                .any(|(o, spectating)| from_owner_id(o.0) == msg.client_id && spectating)
+        {
+            continue;
+        }
+
+        let Ok((kind, mut deployed, toggleable, battery)) = q_cams.get_mut(req.entity) else {
+            continue;
+        };
+        if *kind != GearKind::Videocam {
+            continue;
+        }
+        last_req.insert((msg.client_id, is_toggle), now_secs);
+        match req.action {
+            RemoteCamAction::ToggleNightVision => {
+                if let Some(mut tog) = toggleable {
+                    // Refuse turning ON when battery is depleted to avoid 1-frame flicker.
+                    if !tog.is_on && battery.is_some_and(|b| b.level <= 0.0) {
+                        continue;
+                    }
+                    tog.is_on = !tog.is_on;
+                }
+            }
+            RemoteCamAction::PanDelta(delta_rad) => {
+                apply_remote_cam_pan(&mut deployed.direction, delta_rad);
+            }
+        }
+    }
+}
+
 pub(crate) fn app_setup(app: &mut App) {
     app.add_client_message::<TruckLoadoutMessage>(Channel::Ordered);
     app.add_client_message::<RequestBeltAction>(Channel::Ordered);
@@ -1097,6 +1172,7 @@ pub(crate) fn app_setup(app: &mut App) {
     app.add_server_message::<PlayerGearAudioMessage>(Channel::Ordered);
     app.add_mapped_client_message::<RequestGrab>(Channel::Ordered);
     app.add_mapped_client_message::<RequestDrop>(Channel::Ordered);
+    app.add_mapped_client_message::<RequestRemoteCamControl>(Channel::Ordered);
 
     app.add_systems(
         Update,
@@ -1107,6 +1183,7 @@ pub(crate) fn app_setup(app: &mut App) {
             handle_request_drop_overflow,
             handle_request_backpack_swap,
             handle_request_rummage_audio,
+            handle_request_remote_cam_control,
         )
             .run_if(resource_exists::<AuthorityRole>)
             .run_if(in_state(SimulationState::Ready)),
@@ -1214,6 +1291,135 @@ mod tests {
                 .get::<unreplicon_core::components::OwnershipSentMarker>(player_entity)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn remote_cam_control_validates_deployed_videocam_and_pans_22_5_deg() {
+        let mut dir = Direction {
+            dx: 1.0,
+            dy: 0.0,
+            dz: 0.0,
+        };
+        let step = 22.5_f32.to_radians();
+        apply_remote_cam_pan(&mut dir, step);
+        assert!((dir.dx - step.cos()).abs() < 1e-4);
+        assert!((dir.dy - step.sin()).abs() < 1e-4);
+        apply_remote_cam_pan(&mut dir, -step);
+        assert!((dir.dx - 1.0).abs() < 1e-4);
+        assert!(dir.dy.abs() < 1e-4);
+        // Non-finite delta is safely ignored.
+        apply_remote_cam_pan(&mut dir, f32::NAN);
+        assert!((dir.dx - 1.0).abs() < 1e-4);
+
+        let mut app = App::new();
+        app.init_resource::<Time>();
+        app.add_message::<FromClient<RequestRemoteCamControl>>();
+        app.add_systems(Update, handle_request_remote_cam_control);
+
+        let cam = app
+            .world_mut()
+            .spawn((
+                GearKind::Videocam,
+                DeployedGear {
+                    direction: Direction {
+                        dx: 1.0,
+                        dy: 0.0,
+                        dz: 0.0,
+                    },
+                },
+                Toggleable { is_on: false },
+            ))
+            .id();
+        let non_cam = app
+            .world_mut()
+            .spawn((
+                GearKind::EMFMeter,
+                DeployedGear {
+                    direction: Direction {
+                        dx: 1.0,
+                        dy: 0.0,
+                        dz: 0.0,
+                    },
+                },
+                Toggleable { is_on: false },
+            ))
+            .id();
+
+        app.world_mut().write_message(FromClient {
+            client_id: ClientId::Client(Entity::from_bits(1)),
+            message: RequestRemoteCamControl {
+                entity: cam,
+                action: RemoteCamAction::ToggleNightVision,
+            },
+        });
+        app.world_mut().write_message(FromClient {
+            client_id: ClientId::Client(Entity::from_bits(1)),
+            message: RequestRemoteCamControl {
+                entity: cam,
+                action: RemoteCamAction::PanDelta(step),
+            },
+        });
+        app.world_mut().write_message(FromClient {
+            client_id: ClientId::Client(Entity::from_bits(1)),
+            message: RequestRemoteCamControl {
+                entity: non_cam,
+                action: RemoteCamAction::ToggleNightVision,
+            },
+        });
+        app.update();
+
+        assert!(app.world().get::<Toggleable>(cam).unwrap().is_on);
+        let cam_dir = app.world().get::<DeployedGear>(cam).unwrap().direction;
+        assert!((cam_dir.dx - step.cos()).abs() < 1e-4);
+        assert!((cam_dir.dy - step.sin()).abs() < 1e-4);
+        // Non-Videocam entity must be rejected untouched.
+        assert!(!app.world().get::<Toggleable>(non_cam).unwrap().is_on);
+
+        // Dead battery must refuse turning NV ON (prevents 1-frame flicker).
+        let dead_cam = app
+            .world_mut()
+            .spawn((
+                GearKind::Videocam,
+                DeployedGear {
+                    direction: Direction {
+                        dx: 1.0,
+                        dy: 0.0,
+                        dz: 0.0,
+                    },
+                },
+                Toggleable { is_on: false },
+                Battery {
+                    level: 0.0,
+                    drain_rate: 0.01,
+                },
+            ))
+            .id();
+        app.world_mut().write_message(FromClient {
+            client_id: ClientId::Client(Entity::from_bits(2)),
+            message: RequestRemoteCamControl {
+                entity: dead_cam,
+                action: RemoteCamAction::ToggleNightVision,
+            },
+        });
+        app.update();
+        assert!(!app.world().get::<Toggleable>(dead_cam).unwrap().is_on);
+
+        // Spectating client must be rejected from panning/toggling Videocams.
+        let spec_client = Entity::from_bits(3);
+        app.world_mut().spawn((
+            Owner(OwnerId::Client(spec_client)),
+            PlayerSprite::default(),
+            unplayer_core::components::PlayerSpectating,
+        ));
+        app.world_mut().write_message(FromClient {
+            client_id: ClientId::Client(spec_client),
+            message: RequestRemoteCamControl {
+                entity: cam,
+                action: RemoteCamAction::ToggleNightVision,
+            },
+        });
+        app.update();
+        assert!(app.world().get::<Toggleable>(cam).unwrap().is_on);
     }
 
     fn make_board_field(free: bool) -> BoardCollisionField {

@@ -124,10 +124,31 @@ pub(crate) fn queue_pickup_request(
     }
 }
 
+/// Resolves the drop facing direction from cursor aim, falling back to locomotion movement
+/// only when cursor aim magnitude is near zero.
+pub(crate) fn resolve_drop_direction(aim: &Direction, movement: &Direction) -> Direction {
+    let aim_len_sq = aim.dx * aim.dx + aim.dy * aim.dy;
+    if aim_len_sq.is_finite() && aim_len_sq > 1e-4 {
+        let inv = aim_len_sq.sqrt().recip();
+        Direction {
+            dx: aim.dx * inv,
+            dy: aim.dy * inv,
+            dz: 0.0,
+        }
+    } else {
+        Direction {
+            dx: movement.dx,
+            dy: movement.dy,
+            dz: movement.dz,
+        }
+    }
+}
+
 pub(crate) fn queue_drop_request(
     mut players: Query<(
         &mut PlayerGear,
         &Position,
+        &Direction,
         &mut PlayerInput,
         &PlayerLocomotionState,
     )>,
@@ -136,7 +157,9 @@ pub(crate) fn queue_drop_request(
     pickables: Query<&Position, (With<FloorItemCollidable>, Without<PlayerSprite>)>,
     mut writer_drop: MessageWriter<RequestDrop>,
 ) {
-    for (mut player_gear, player_pos, mut player_input, player_loco) in players.iter_mut() {
+    for (mut player_gear, player_pos, player_dir, mut player_input, player_loco) in
+        players.iter_mut()
+    {
         if player_input.drop {
             player_input.drop = false;
             let floor_positions: Vec<Position> = pickables.iter().copied().collect();
@@ -171,11 +194,7 @@ pub(crate) fn queue_drop_request(
             // Remove LocallyOwned - the server dictates inventory slots.
             commands.entity(entity).remove::<LocallyOwned>();
 
-            let drop_direction = Direction {
-                dx: player_loco.movement.dx,
-                dy: player_loco.movement.dy,
-                dz: player_loco.movement.dz,
-            };
+            let drop_direction = resolve_drop_direction(player_dir, &player_loco.movement);
             commands
                 .entity(entity)
                 .insert((FloorItemCollidable, drop_pos, drop_direction));
@@ -453,4 +472,38 @@ pub(crate) fn app_setup(app: &mut App) {
         )
             .run_if(in_state(UIContextState::InGame)),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_drop_direction_prefers_cursor_aim_and_falls_back_to_movement() {
+        let aim = Direction {
+            dx: 3.0,
+            dy: 4.0,
+            dz: 0.0,
+        };
+        let move_zero = Direction::zero();
+        let d = resolve_drop_direction(&aim, &move_zero);
+        assert!((d.dx - 0.6).abs() < 1e-4);
+        assert!((d.dy - 0.8).abs() < 1e-4);
+        assert_eq!(d.dz, 0.0);
+
+        // Near-zero cursor aim falls back to locomotion movement.
+        let aim_tiny = Direction {
+            dx: 0.001,
+            dy: -0.001,
+            dz: 0.0,
+        };
+        let move_dir = Direction {
+            dx: 0.0,
+            dy: -1.0,
+            dz: 0.0,
+        };
+        let fallback = resolve_drop_direction(&aim_tiny, &move_dir);
+        assert_eq!(fallback.dx, 0.0);
+        assert_eq!(fallback.dy, -1.0);
+    }
 }

@@ -34,11 +34,15 @@ fn update_current_evidence_readings_from_player_perception_system(
     q_light: Query<(&LightEmitter, &Toggleable, &Position)>,
     light_grid: If<Res<LightGrid>>,
     hunt_signals: Res<GhostHuntSignals>,
+    active_vp: Option<Res<unspatial_core::viewpoint::ActiveViewpoint>>,
     time: Res<Time>,
 ) {
     let Some((player_gear, player_pos, vis_data)) = player_query.iter().next() else {
         return;
     };
+    let remote_vp = active_vp.as_deref().filter(|v| v.is_remote_feed());
+    let view_pos = remote_vp.map(|v| &v.position).unwrap_or(player_pos);
+    let is_remote_feed = remote_vp.is_some();
 
     let delta_time = time.delta_secs();
     let current_time = time.elapsed_secs_f64();
@@ -76,7 +80,7 @@ fn update_current_evidence_readings_from_player_perception_system(
                 // Environmental fallbacks / Special Conditions
                 if evidence == Evidence::FloatingOrbs {
                     // Floating orbs are visible if lights are off and actual orbs are visible near the player/camera.
-                    let bpos = player_pos.to_board_position();
+                    let bpos = view_pos.to_board_position();
                     let lux = light_grid
                         .light_field
                         .get(bpos.ndidx())
@@ -90,7 +94,7 @@ fn update_current_evidence_readings_from_player_perception_system(
                     const ORB_VISIBILITY_RANGE: f32 = 8.0;
                     let mut orbs_visible = 0;
                     for orb_pos in q_orb.iter() {
-                        if orb_pos.distance(player_pos) < ORB_VISIBILITY_RANGE {
+                        if orb_pos.distance(view_pos) < ORB_VISIBILITY_RANGE {
                             orbs_visible += 1;
                         }
                     }
@@ -117,18 +121,18 @@ fn update_current_evidence_readings_from_player_perception_system(
     }
 
     // --- Deployed Gear ---
-    // Check all deployed gear with minimal visibility requirements.
+    // Check all deployed gear with minimal visibility requirements from the active viewpoint.
     for (entity, gear_pos, _deployed) in q_deployed_gear.iter() {
-        let dist = player_pos.distance(gear_pos);
+        let dist = view_pos.distance(gear_pos);
 
         // Strict Floor Check: Gear on a different floor (Z-level) is ignored.
         // Assuming integer Z levels, a difference of >= 0.5 means a different floor.
-        if (player_pos.z - gear_pos.z).abs() >= 0.5 {
+        if (view_pos.z - gear_pos.z).abs() >= 0.5 {
             continue;
         }
 
         // Approx 10 tiles ~ 15-20 meters.
-        // The player needs to be somewhat close to validly "perceive" the evidence.
+        // The player/camera needs to be somewhat close to validly "perceive" the evidence.
         if dist < 8.0 {
             let mut is_visible = true;
             // Check visibility against obstructions (walls)
@@ -152,11 +156,8 @@ fn update_current_evidence_readings_from_player_perception_system(
 
             // Visible nearby. Status text is small, readable if very close and visible.
             let can_read_status = is_visible && dist < 2.5;
-            // Sound is audible if nearby. Reduced to require closer proximity.
-            // Sound flows through walls to some extent, but we count it only if somewhat close.
-            // But if it's completely invisible (thick wall), maybe we should suppress?
-            // For now, let's keep sound independent of visibility but rely on distance and floor check.
-            let can_hear = dist < 6.5;
+            // Sound is audible if nearby; on remote CCTV monitors, rely strictly on visual cues.
+            let can_hear = !is_remote_feed && dist < 6.5;
             // Icon is the gear sprite itself. Reduced significantly so player must be close to "see" the reading.
             let can_see_icon = is_visible && dist < 4.5;
 

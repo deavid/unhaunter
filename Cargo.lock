@@ -9479,6 +9479,7 @@ dependencies = [
  "bevy_asset_loader",
  "bevy_platform",
  "unaudiospatial-core",
+ "unbehavior-core",
  "unboard-core",
  "unclassic-mode-core",
  "uncommon-app-core",

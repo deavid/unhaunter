@@ -1,4 +1,4 @@
-use super::{activity, journalui, loadoutui, sanity, sensors};
+use super::{activity, camera_feed, feed_selector, journalui, loadoutui, location_map, sanity, sensors};
 use crate::assets::TruckUiAssets;
 use crate::colors;
 use bevy::prelude::*;
@@ -15,6 +15,11 @@ use untruck_core::components::truck_ui_button::TruckButtonTypeExt;
 use untruck_core::components::truck_ui_markers::TruckUI;
 use untruck_core::types::tab::{TabContents, TabState};
 use untruck_core::types::truck_button::TruckButtonType;
+
+/// Marker for the middle column panel in `TruckUI` (given its own `UIPanelMaterial` handle so
+/// `Camera Feed` can make the monitor cutout transparent without affecting left/right columns).
+#[derive(Component, Debug)]
+pub(crate) struct TruckMidColumnPanel;
 
 /// Trait to prevent CurrentDifficulty spilling to uncore
 pub(crate) trait FromTab {
@@ -82,6 +87,19 @@ fn setup_ui(
     let panel_material = materials.add(UIPanelMaterial {
         color: colors::TRUCKUI_PANEL_BGCOLOR.into(),
     });
+    let mid_panel_material = materials.add(UIPanelMaterial {
+        color: colors::TRUCKUI_PANEL_BGCOLOR.into(),
+    });
+    let is_tutorial = matches!(
+        difficulty.0,
+        undifficulty_core::difficulty::Difficulty::TutorialChapter1
+            | undifficulty_core::difficulty::Difficulty::TutorialChapter2
+    );
+    let default_tab = if is_tutorial {
+        TabContents::Journal
+    } else {
+        TabContents::Loadout
+    };
     let sensors = |p: Cb| sensors::setup_sensors_ui(p, &truck_ui_assets);
     let left_column = |p: Cb| {
         p.spawn((
@@ -159,7 +177,7 @@ fn setup_ui(
                 Node {
                     padding: UiRect::new(
                         Val::Px(10.0 * UI_SCALE),
-                        Val::Px(30.0 * UI_SCALE),
+                        Val::Px(16.0 * UI_SCALE),
                         Val::ZERO,
                         Val::ZERO,
                     ),
@@ -204,7 +222,12 @@ fn setup_ui(
         })
         .insert(BorderColor::all(colors::TRUCKUI_ACCENT_COLOR));
 
-        let base_node = Node {
+        let base_node = |tab: &TabContents| Node {
+            display: if *tab == default_tab {
+                Display::Flex
+            } else {
+                Display::None
+            },
             justify_content: JustifyContent::FlexStart,
             flex_direction: FlexDirection::Column,
             row_gap: Val::Percent(MARGIN_PERCENT),
@@ -212,7 +235,7 @@ fn setup_ui(
             flex_shrink: 0.0,
             ..default()
         };
-        p.spawn((base_node.clone(), TabContents::Loadout))
+        p.spawn((base_node(&TabContents::Loadout), TabContents::Loadout))
             .with_children(|p| {
                 loadoutui::setup_loadout_ui(
                     p,
@@ -224,16 +247,18 @@ fn setup_ui(
                     &sprite_registry,
                 )
             });
-        p.spawn((base_node.clone(), TabContents::Journal))
+        p.spawn((
+            base_node(&TabContents::LocationMap),
+            TabContents::LocationMap,
+        ))
+        .with_children(|p| location_map::setup_location_map_ui(p, &truck_ui_assets));
+        p.spawn((
+            base_node(&TabContents::CameraFeed),
+            TabContents::CameraFeed,
+        ))
+        .with_children(|p| camera_feed::setup_camera_feed_ui(p, &truck_ui_assets));
+        p.spawn((base_node(&TabContents::Journal), TabContents::Journal))
             .with_children(|p| journalui::setup_journal_ui(p, &truck_ui_assets, &difficulty));
-
-        p.spawn(Node {
-            justify_content: JustifyContent::FlexStart,
-            flex_direction: FlexDirection::Column,
-            row_gap: Val::Percent(MARGIN_PERCENT),
-            flex_grow: 1.0,
-            ..default()
-        });
     };
     let right_column = |p: Cb| {
         p.spawn((
@@ -347,7 +372,8 @@ fn setup_ui(
         .with_children(left_column);
 
         p.spawn((
-            MaterialNode(panel_material.clone()),
+            TruckMidColumnPanel,
+            MaterialNode(mid_panel_material.clone()),
             Node {
                 border: UiRect::all(Val::Px(1.0)),
                 padding: UiRect::all(Val::Px(1.0)),
@@ -403,6 +429,7 @@ fn setup_ui(
 
 fn update_tab_interactions(
     mut materials: ResMut<Assets<UIPanelMaterial>>,
+    mut pending_switch: ResMut<feed_selector::PendingTruckTabSwitch>,
     mut qt: Query<(
         Ref<Interaction>,
         &mut TruckTab, // This is uncore::components::truck_ui::TruckTab
@@ -412,7 +439,8 @@ fn update_tab_interactions(
     mut qc: Query<(&mut Node, &TabContents)>, // This TabContents is uncore::components::truck_ui::TabContents
     mut text_query: Query<(&mut TextColor, &mut TextFont)>,
 ) {
-    let mut new_selected_cnt = None;
+    let programmatic_target = pending_switch.0.take();
+    let mut new_selected_cnt = programmatic_target.clone();
     let mut changed = 0;
     for (int, _, _, _) in &qt {
         if !int.is_changed() {
@@ -420,16 +448,18 @@ fn update_tab_interactions(
         }
         changed += 1;
     }
-    for (int, tt, _, _) in &qt {
-        if !int.is_changed() {
-            continue;
-        }
-        let int_val = *int.into_inner();
-        if tt.state == TabState::Pressed && int_val == Interaction::Hovered {
-            new_selected_cnt = Some(tt.contents.clone());
-        }
-        if changed > 1 && tt.state == TabState::Selected {
-            new_selected_cnt = Some(tt.contents.clone());
+    if new_selected_cnt.is_none() {
+        for (int, tt, _, _) in &qt {
+            if !int.is_changed() {
+                continue;
+            }
+            let int_val = *int.into_inner();
+            if tt.state == TabState::Pressed && int_val == Interaction::Hovered {
+                new_selected_cnt = Some(tt.contents.clone());
+            }
+            if changed > 1 && tt.state == TabState::Selected {
+                new_selected_cnt = Some(tt.contents.clone());
+            }
         }
     }
     let new_selection = new_selected_cnt.is_some();
@@ -439,7 +469,15 @@ fn update_tab_interactions(
         }
         let int_val = *int.into_inner();
 
-        if tt.state == TabState::Selected && new_selection && changed <= 1 {
+        if let Some(ref target_tab) = programmatic_target {
+            if tt.state != TabState::Disabled {
+                tt.state = if tt.contents == *target_tab {
+                    TabState::Selected
+                } else {
+                    TabState::Default
+                };
+            }
+        } else if tt.state == TabState::Selected && new_selection && changed <= 1 {
             tt.state = TabState::Default;
         } else if tt.state == TabState::Pressed && int_val == Interaction::Hovered {
             tt.state = TabState::Selected;

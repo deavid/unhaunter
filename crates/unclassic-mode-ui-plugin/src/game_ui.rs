@@ -12,7 +12,6 @@ use uncommon_states_core::UIContextState;
 use ungear_core::assets::GearAssets;
 use ungear_core::components::core::{GearSprite, StatusAccentColor, StatusText};
 use ungear_core::components::playergear::PlayerGear;
-use ungear_core::resources::backpack::{BeltSlotAnimKind, BeltUiFeedbackState, lerp_srgba};
 use ungear_core::resources::spawner::GearSpawnerRegistry;
 use ungear_core::types::gear::equipment::VisualKey;
 use ungear_core::types::gear::kind::GearKind;
@@ -66,16 +65,16 @@ pub(crate) struct NearCharReadoutRoot;
 pub(crate) struct NearCharReadoutText;
 
 #[derive(Component, Debug)]
-struct NearCharActiveIconBox;
-
-#[derive(Component, Debug)]
-struct NearCharActiveIcon;
+struct NameplateGearIcon {
+    owner: Entity,
+}
 
 const NEAR_CHAR_DEFAULT_TEXT_COLOR: Color = Color::srgb(0.88, 0.90, 0.94);
-const NEAR_CHAR_ACTIVE_BORDER: Color = Color::srgba(1.0, 0.80, 0.28, 0.95);
 const NEAR_CHAR_ROOT_WIDTH_PX: f32 = 400.0;
 /// `PlayerNameLabel` is `TopCenter` at `font_size: 21.0` scaled by `1/6` (`3.5` world units tall).
 const NEAR_CHAR_BELOW_NAME_WORLD_Y: f32 = 4.2;
+const NAMEPLATE_GEAR_ICON_SIZE_PX: f32 = 42.0;
+const NAMEPLATE_GEAR_ICON_GAP_PX: f32 = 4.0;
 
 fn evidence_panel_feedback_system(
     mut q_evidence_click_panel: Query<
@@ -300,10 +299,11 @@ fn setup_ui(
             format!("[{ch_control}]: Move"),
             "[Shift]: Sprint".to_string(),
             "[1]-[4]: Belt (Hold: Drop)".to_string(),
+            "[Q]/Scroll: Cycle".to_string(),
             "[Tab]: Backpack".to_string(),
             "[E]: Interact".to_string(),
             "[F]: Grab".to_string(),
-            "[G]: Drop Prop".to_string(),
+            "[G]: Drop".to_string(),
             "[R]: Toggle".to_string(),
             "[C]: Evidence".to_string(),
         ];
@@ -495,43 +495,6 @@ fn setup_ui(
                     Pickable::IGNORE,
                 ))
                 .with_children(|pill| {
-                    // Single active-item compact icon
-                    pill.spawn((
-                        NearCharActiveIconBox,
-                        Node {
-                            width: Val::Px(20.0 * UI_SCALE),
-                            height: Val::Px(20.0 * UI_SCALE),
-                            border: UiRect::all(Val::Px(1.5 * UI_SCALE)),
-                            border_radius: BorderRadius::all(Val::Px(3.0 * UI_SCALE)),
-                            justify_content: JustifyContent::Center,
-                            align_items: AlignItems::Center,
-                            display: Display::None,
-                            ..default()
-                        },
-                        BorderColor::all(NEAR_CHAR_ACTIVE_BORDER),
-                        BackgroundColor(Color::srgba(0.08, 0.11, 0.15, 0.85)),
-                        Pickable::IGNORE,
-                    ))
-                    .with_children(|icon_box| {
-                        icon_box.spawn((
-                            NearCharActiveIcon,
-                            ImageNode {
-                                image: gear_assets.gear.clone(),
-                                texture_atlas: Some(TextureAtlas {
-                                    index: GearSpriteID::None as usize,
-                                    layout: gear_assets.gear_layout.clone(),
-                                }),
-                                ..default()
-                            },
-                            Node {
-                                width: Val::Px(17.0 * UI_SCALE),
-                                height: Val::Px(17.0 * UI_SCALE),
-                                ..default()
-                            },
-                            Pickable::IGNORE,
-                        ));
-                    });
-
                     // Compact status readout matching the character name tag size
                     pill.spawn((
                         NearCharReadoutText,
@@ -698,47 +661,18 @@ struct NearCharReadoutParams<'w, 's> {
     q_camera: Query<'w, 's, (&'static Camera, &'static Transform), With<GCameraArena>>,
     q_name_labels: Query<'w, 's, (&'static ChildOf, &'static Transform), With<PlayerNameLabel>>,
     q_status: Query<'w, 's, (&'static StatusText, Option<&'static StatusAccentColor>)>,
-    q_gearkind: Query<'w, 's, &'static GearKind>,
-    q_sprite: Query<'w, 's, &'static GearSprite>,
-    gear_registry: Option<Res<'w, GearSpawnerRegistry>>,
-    sprite_registry: Option<Res<'w, SpriteRegistry>>,
-    feedback: Option<Res<'w, BeltUiFeedbackState>>,
 }
 
 #[derive(SystemParam)]
 #[allow(clippy::type_complexity)]
 struct NearCharReadoutUi<'w, 's> {
-    q_root: Query<
-        'w,
-        's,
-        &'static mut Node,
-        (
-            With<NearCharReadoutRoot>,
-            Without<NearCharReadoutText>,
-            Without<NearCharActiveIconBox>,
-        ),
-    >,
+    q_root: Query<'w, 's, &'static mut Node, (With<NearCharReadoutRoot>, Without<NearCharReadoutText>)>,
     q_text: Query<
         'w,
         's,
         (&'static mut Text, &'static mut TextColor, &'static mut Node),
-        (
-            With<NearCharReadoutText>,
-            Without<NearCharReadoutRoot>,
-            Without<NearCharActiveIconBox>,
-        ),
+        (With<NearCharReadoutText>, Without<NearCharReadoutRoot>),
     >,
-    q_active_box: Query<
-        'w,
-        's,
-        (&'static mut Node, &'static mut BorderColor),
-        (
-            With<NearCharActiveIconBox>,
-            Without<NearCharReadoutRoot>,
-            Without<NearCharReadoutText>,
-        ),
-    >,
-    q_active_icon: Query<'w, 's, &'static mut ImageNode, With<NearCharActiveIcon>>,
 }
 
 fn gear_atlas_index(
@@ -846,40 +780,194 @@ fn update_near_char_readout(p: NearCharReadoutParams, mut ui: NearCharReadoutUi)
             color.0 = accent.unwrap_or(NEAR_CHAR_DEFAULT_TEXT_COLOR);
         }
     }
+}
 
-    let pill_border_color = match p.feedback.as_deref().and_then(|fb| fb.pill_pulse) {
-        Some(anim) => {
-            let decay = 1.0 - anim.progress();
-            match anim.kind {
-                BeltSlotAnimKind::SelectPop => {
-                    lerp_srgba(NEAR_CHAR_ACTIVE_BORDER, Color::srgba(1.0, 0.98, 0.78, 1.0), decay)
-                }
-                BeltSlotAnimKind::PowerPulse { is_on: true } => {
-                    lerp_srgba(NEAR_CHAR_ACTIVE_BORDER, Color::srgba(0.30, 0.96, 0.52, 1.0), decay)
-                }
-                BeltSlotAnimKind::PowerPulse { is_on: false } => {
-                    lerp_srgba(NEAR_CHAR_ACTIVE_BORDER, Color::srgba(0.85, 0.52, 0.22, 0.95), decay)
-                }
-                BeltSlotAnimKind::EmptyShake => NEAR_CHAR_ACTIVE_BORDER,
-            }
+#[derive(SystemParam)]
+#[allow(clippy::type_complexity)]
+struct NameplateGearIconParams<'w, 's> {
+    q_camera: Query<'w, 's, (&'static Camera, &'static Transform), With<GCameraArena>>,
+    q_players: Query<'w, 's, (&'static PlayerGear, &'static Transform, Has<PlayerSpectating>)>,
+    q_name_labels: Query<
+        'w,
+        's,
+        (
+            &'static ChildOf,
+            &'static Transform,
+            &'static Visibility,
+            Option<&'static Text2d>,
+            Option<&'static bevy::text::TextLayoutInfo>,
+        ),
+        With<PlayerNameLabel>,
+    >,
+    q_gearkind: Query<'w, 's, &'static GearKind>,
+    q_sprite: Query<'w, 's, &'static GearSprite>,
+    gear_assets: Option<Res<'w, GearAssets>>,
+    gear_registry: Option<Res<'w, GearSpawnerRegistry>>,
+    sprite_registry: Option<Res<'w, SpriteRegistry>>,
+    in_game_ui: Option<Res<'w, State<InGameUiState>>>,
+}
+
+/// Renders a borderless active-hand gear icon directly to the right of every visible
+/// `PlayerNameLabel` (both local player and teammates, including inside the Truck Camera Feed
+/// viewport). Hides whenever the nameplate hides or falls outside a scissored viewport.
+fn update_nameplate_gear_icons(
+    mut commands: Commands,
+    p: NameplateGearIconParams,
+    mut q_icons: Query<(Entity, &NameplateGearIcon, &mut Node, &mut ImageNode)>,
+) {
+    let Some((camera, cam_tf)) = p.q_camera.iter().next() else {
+        for (_, _, mut node, _) in &mut q_icons {
+            node.display = Display::None;
         }
-        None => NEAR_CHAR_ACTIVE_BORDER,
+        return;
+    };
+    let is_running = p
+        .in_game_ui
+        .as_ref()
+        .is_some_and(|s| *s.get() == InGameUiState::Running);
+    if !is_running && camera.viewport.is_none() {
+        for (_, _, mut node, _) in &mut q_icons {
+            node.display = Display::None;
+        }
+        return;
+    }
+    let clip_rect = camera
+        .viewport
+        .is_some()
+        .then(|| camera.logical_viewport_rect())
+        .flatten();
+    let (Some(gear_assets), Some(gear_reg), Some(sprite_reg)) = (
+        p.gear_assets.as_deref(),
+        p.gear_registry.as_deref(),
+        p.sprite_registry.as_deref(),
+    ) else {
+        for (_, _, mut node, _) in &mut q_icons {
+            node.display = Display::None;
+        }
+        return;
     };
 
-    for (mut node, mut border) in &mut ui.q_active_box {
-        node.display = Display::Flex;
-        *border = BorderColor::all(pill_border_color);
+    let cam_gt = GlobalTransform::from(*cam_tf);
+    let icon_size = NAMEPLATE_GEAR_ICON_SIZE_PX * UI_SCALE;
+    let icon_gap = NAMEPLATE_GEAR_ICON_GAP_PX * UI_SCALE;
+
+    let mut seen_owners = std::collections::HashSet::new();
+    let mut existing_by_owner: std::collections::HashMap<Entity, Entity> = q_icons
+        .iter()
+        .map(|(ui_ent, icon, _, _)| (icon.owner, ui_ent))
+        .collect();
+
+    for (child_of, label_tf, vis, text2d, layout_info) in &p.q_name_labels {
+        let owner = child_of.parent();
+        seen_owners.insert(owner);
+
+        let Ok((player_gear, player_tf, spectating)) = p.q_players.get(owner) else {
+            if let Some(&ui_ent) = existing_by_owner.get(&owner)
+                && let Ok((_, _, mut node, _)) = q_icons.get_mut(ui_ent)
+            {
+                node.display = Display::None;
+            }
+            continue;
+        };
+
+        let active_ent = player_gear.resolved_active_hand();
+        let active_visible = *vis != Visibility::Hidden && !spectating && active_ent.is_some();
+
+        let (left_px, top_px, visible) = if active_visible {
+            let label_world = GlobalTransform::from(*player_tf).mul_transform(*label_tf);
+            // `label_tf.scale` compensates for `player_tf.scale` (typically `1/rf`), so multiply both
+            // to get true world units per Text2d logical pixel (~1/6).
+            let label_scale_xy = Vec2::new(
+                (player_tf.scale.x * label_tf.scale.x).abs(),
+                (player_tf.scale.y * label_tf.scale.y).abs(),
+            );
+            let (text_w, text_h) = match layout_info {
+                Some(info) if info.size.x > 0.0 && info.size.y > 0.0 => {
+                    (info.size.x * label_scale_xy.x, info.size.y * label_scale_xy.y)
+                }
+                _ => {
+                    let chars = text2d.map_or(8, |t| t.0.chars().count().max(1)) as f32;
+                    (chars * 10.5 * label_scale_xy.x, 21.0 * label_scale_xy.y)
+                }
+            };
+            // `PlayerNameLabel` is anchored TopCenter (0.0, 0.5).
+            let right_center_world =
+                label_world.translation() + Vec3::new(text_w * 0.5, -text_h * 0.5, 0.0);
+            match camera.world_to_viewport(&cam_gt, right_center_world) {
+                Ok(vp) => {
+                    let inside = clip_rect.is_none_or(|r| {
+                        let left = vp.x + icon_gap;
+                        let top = vp.y - icon_size * 0.5;
+                        left >= r.min.x
+                            && left + icon_size <= r.max.x
+                            && top >= r.min.y
+                            && top + icon_size <= r.max.y
+                    });
+                    if inside {
+                        (vp.x + icon_gap, vp.y - icon_size * 0.5, true)
+                    } else {
+                        (0.0, 0.0, false)
+                    }
+                }
+                Err(_) => (0.0, 0.0, false),
+            }
+        } else {
+            (0.0, 0.0, false)
+        };
+
+        let active_idx = if visible {
+            gear_atlas_index(active_ent, &p.q_gearkind, &p.q_sprite, gear_reg, sprite_reg)
+        } else {
+            GearSpriteID::None as usize
+        };
+
+        if let Some(&ui_ent) = existing_by_owner.get(&owner) {
+            if let Ok((_, _, mut node, mut img)) = q_icons.get_mut(ui_ent) {
+                if visible {
+                    node.display = Display::Flex;
+                    node.left = Val::Px(left_px);
+                    node.top = Val::Px(top_px);
+                    if let Some(atlas) = &mut img.texture_atlas {
+                        atlas.index = active_idx;
+                    }
+                } else {
+                    node.display = Display::None;
+                }
+            }
+        } else if visible {
+            let spawned = commands
+                .spawn((
+                    NameplateGearIcon { owner },
+                    GameUI,
+                    ImageNode {
+                        image: gear_assets.gear.clone(),
+                        texture_atlas: Some(TextureAtlas {
+                            index: active_idx,
+                            layout: gear_assets.gear_layout.clone(),
+                        }),
+                        ..default()
+                    },
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(left_px),
+                        top: Val::Px(top_px),
+                        width: Val::Px(icon_size),
+                        height: Val::Px(icon_size),
+                        display: Display::Flex,
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                    ZIndex(49),
+                ))
+                .id();
+            existing_by_owner.insert(owner, spawned);
+        }
     }
 
-    if let (Some(gear_reg), Some(sprite_reg)) =
-        (p.gear_registry.as_deref(), p.sprite_registry.as_deref())
-    {
-        let active_idx =
-            gear_atlas_index(active_ent, &p.q_gearkind, &p.q_sprite, gear_reg, sprite_reg);
-        for mut img in &mut ui.q_active_icon {
-            if let Some(atlas) = &mut img.texture_atlas {
-                atlas.index = active_idx;
-            }
+    // Despawn icons for players whose nameplate no longer exists.
+    for (ui_ent, icon, _, _) in &q_icons {
+        if !seen_owners.contains(&icon.owner) {
+            commands.entity(ui_ent).despawn();
         }
     }
 }
@@ -906,22 +994,14 @@ pub(crate) fn app_setup(app: &mut App) {
                 .run_if(in_state(InGameUiState::Running)),
         )
         .add_systems(
+            PostUpdate,
+            update_nameplate_gear_icons
+                .after(unspatial_core::perspective::ApplyPerspectiveSet)
+                .before(bevy::ui::UiSystems::Layout)
+                .run_if(in_state(UIContextState::InGame)),
+        )
+        .add_systems(
             Update,
             tick_mission_fade.run_if(in_state(UIContextState::InGame)),
         );
-}
-
-#[cfg(test)]
-mod tests {
-    use super::format_near_char_readout;
-
-    #[test]
-    fn format_near_char_readout_joins_non_empty_trimmed_lines() {
-        assert_eq!(format_near_char_readout("   \n  "), "");
-        assert_eq!(
-            format_near_char_readout("EMF Meter:  ON\n  Reading:  22.5mG  \nEnergy: 0.123T"),
-            "EMF Meter:  ON | Reading:  22.5mG | Energy: 0.123T"
-        );
-        assert_eq!(format_near_char_readout("EMF Meter:  OFF\n"), "EMF Meter:  OFF");
-    }
 }

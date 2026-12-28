@@ -1,4 +1,5 @@
 use bevy::color::palettes::css;
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy_persistent::Persistent;
 use bevy_platform::collections::{HashMap, HashSet};
@@ -75,6 +76,19 @@ fn resolve_tile_sample_position(pos: Position, o_behavior: Option<&Behavior>) ->
         .unwrap_or(pos)
 }
 
+#[derive(Default)]
+pub(crate) struct ViewpointTileState {
+    last_vp_gen: Option<u64>,
+    force_refresh_frames: u8,
+}
+
+#[derive(SystemParam)]
+pub(crate) struct TileLightingExtras<'w> {
+    haunting_cleared: Option<Res<'w, HauntingClearedState>>,
+    exhale_pulses: Option<Res<'w, ExhaleLightPulses>>,
+    active_vp: Option<Res<'w, unspatial_core::viewpoint::ActiveViewpoint>>,
+}
+
 #[expect(clippy::type_complexity)]
 pub(crate) fn apply_lighting_to_tiles_system(
     mut qt2: Query<
@@ -125,9 +139,16 @@ pub(crate) fn apply_lighting_to_tiles_system(
     mut visible: Local<HashSet<Entity>>,
     mouse_visibility: Res<MouseVisibility>,
     video_settings: Res<Persistent<VideoSettings>>,
-    haunting_cleared: Option<Res<HauntingClearedState>>,
-    exhale_pulses: Option<Res<ExhaleLightPulses>>,
+    extras: TileLightingExtras,
+    mut vp_state: Local<ViewpointTileState>,
 ) {
+    let haunting_cleared = extras.haunting_cleared;
+    let exhale_pulses = extras.exhale_pulses;
+    let active_vp = extras.active_vp;
+    let ViewpointTileState {
+        last_vp_gen,
+        force_refresh_frames,
+    } = &mut *vp_state;
     let bf = &grids.bf;
     let bcf = &grids.bcf;
     let bef = &grids.bef;
@@ -159,7 +180,20 @@ pub(crate) fn apply_lighting_to_tiles_system(
         return;
     }
 
-    if let Some((pos, _direction, _gear, _)) = qp.iter().find(|x| x.3) {
+    if let Some(vp) = active_vp.as_deref() {
+        if *last_vp_gen != Some(vp.generation) {
+            *last_vp_gen = Some(vp.generation);
+            *force_refresh_frames = 3;
+        }
+        if vp.is_remote_feed() {
+            player_pos = vp.position;
+        }
+    } else if let Some((pos, _direction, _gear, _)) = qp.iter().find(|x| x.3) {
+        player_pos = *pos;
+    }
+    if active_vp.as_deref().is_some_and(|v| !v.is_remote_feed())
+        && let Some((pos, _direction, _gear, _)) = qp.iter().find(|x| x.3)
+    {
         player_pos = *pos;
     }
 
@@ -184,6 +218,10 @@ pub(crate) fn apply_lighting_to_tiles_system(
         .map(|p| p.pulses.as_slice())
         .unwrap_or(&[]);
     let exhale_animating = exhale_elapsed.is_some_and(|t| t < 6.0) || !pulses_slice.is_empty();
+    let force_full_refresh = exhale_animating || *force_refresh_frames > 0;
+    if *force_refresh_frames > 0 {
+        *force_refresh_frames -= 1;
+    }
 
     let sampler = LightingSampler::new(&active_flashlights.list, bf, &lg, vf, &difficulty.0)
         .with_exhale(exhale_env, pulses_slice);
@@ -193,7 +231,7 @@ pub(crate) fn apply_lighting_to_tiles_system(
     // let start = Instant::now();
     let materials1 = materials1.into_inner();
 
-    let update_radius: usize = if exhale_animating {
+    let update_radius: usize = if force_full_refresh {
         32
     } else {
         rng.random_range(8..32)
@@ -221,7 +259,7 @@ pub(crate) fn apply_lighting_to_tiles_system(
                     as usize
                     + 1;
                 let min_threshold = ((n * BIG_PRIME) ^ mask) % VSMALL_PRIME;
-                let skip_tile = !exhale_animating
+                let skip_tile = !force_full_refresh
                     && min_threshold * dist * video_quality_recip / 9
                         > update_radius.saturating_sub(dist + 2);
                 if vf.visibility_field[(x, y, z)] > 0.00001 {

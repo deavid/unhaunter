@@ -7,6 +7,7 @@ use unrender_std::custom_material1::CustomMaterial1;
 use unreplicon_core::components::LobbyInfo;
 use unreplicon_core::identity::generate_deterministic_name;
 use unspatial_core::position::Position;
+use unspatial_core::viewpoint::ActiveViewpoint;
 
 /// Marker for the hydrated player name label.
 #[derive(Component)]
@@ -93,22 +94,33 @@ fn update_player_name_visibility_system(
     q_all_players: Query<&PlayerSprite>,
     q_lobby: Query<&LobbyInfo>,
     materials1: Res<Assets<CustomMaterial1>>,
+    active_viewpoint: Option<Res<ActiveViewpoint>>,
 ) {
     let Ok((main_entity, main_pos, main_input)) = q_main_player.single() else {
         return;
     };
+    let remote_vp = active_viewpoint.as_deref().filter(|v| v.is_remote_feed());
+    let viewing_remote_feed = remote_vp.is_some();
 
     let lobby_info = q_lobby.single().ok();
     let aim_dir = main_input.aim_direction.normalize_or_zero();
 
     let mut best_target: Option<(Entity, f32)> = None;
+    let mut remote_visible: Vec<Entity> = Vec::new();
 
     for (entity, pos, _sprite, mat_handle) in q_other_players.iter() {
-        if let Some(mat) = materials1.get(mat_handle) {
-            if mat.data.color.alpha < 0.9 {
-                continue;
+        let Some(mat) = materials1.get(mat_handle) else {
+            continue;
+        };
+        if mat.data.color.alpha < 0.9 {
+            continue;
+        }
+        if let Some(vp) = remote_vp {
+            let is_bodycam_owner = vp.entity == Some(entity);
+            let dist_to_vp = pos.delta(vp.position).distance();
+            if is_bodycam_owner || dist_to_vp <= 12.0 {
+                remote_visible.push(entity);
             }
-        } else {
             continue;
         }
         let delta = pos.delta(*main_pos);
@@ -160,11 +172,21 @@ fn update_player_name_visibility_system(
         text_color.0 = color;
 
         if parent_entity == main_entity {
-            *visibility = Visibility::Inherited;
+            *visibility = if viewing_remote_feed {
+                Visibility::Hidden
+            } else {
+                Visibility::Inherited
+            };
             continue;
         }
 
-        if let Some((target_entity, _)) = best_target {
+        if viewing_remote_feed {
+            *visibility = if remote_visible.contains(&parent_entity) {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+        } else if let Some((target_entity, _)) = best_target {
             if parent_entity == target_entity {
                 *visibility = Visibility::Inherited;
             } else {

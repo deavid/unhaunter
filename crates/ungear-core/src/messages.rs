@@ -119,3 +119,25 @@ pub struct PlayerGearAudioMessage {
     pub volume: f32,
     pub position: Position,
 }
+
+/// Remote camera command issued from the Mission Truck `Camera Feed` tab.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum RemoteCamAction {
+    /// Toggles the deployed `Videocam`'s IR night-vision light (`Toggleable.is_on`).
+    ToggleNightVision,
+    /// Rotates `DeployedGear.direction` horizontally by `delta_radians` (clamped to `±π/2`).
+    PanDelta(f32),
+}
+
+/// Reliable ordered client→server RPC to control a deployed `Videocam` remotely.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Message)]
+pub struct RequestRemoteCamControl {
+    pub entity: Entity,
+    pub action: RemoteCamAction,
+}
+
+impl bevy::ecs::entity::MapEntities for RequestRemoteCamControl {
+    fn map_entities<M: bevy::ecs::entity::EntityMapper>(&mut self, mapper: &mut M) {
+        self.entity = mapper.get_mapped(self.entity);
+    }
+}

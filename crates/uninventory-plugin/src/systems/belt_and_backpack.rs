@@ -70,6 +70,7 @@ pub(crate) fn belt_and_backpack_system(
         (
             &PlayerGear,
             &Position,
+            &Direction,
             &mut PlayerInput,
             &PlayerLocomotionState,
         ),
@@ -98,7 +99,9 @@ pub(crate) fn belt_and_backpack_system(
 ) {
     backpack_ui.escape_consumed_frame = false;
 
-    let Ok((player_gear, player_pos, mut player_input, player_loco)) = q_player.single_mut() else {
+    let Ok((player_gear, player_pos, player_dir, mut player_input, player_loco)) =
+        q_player.single_mut()
+    else {
         return;
     };
 
@@ -372,11 +375,7 @@ pub(crate) fn belt_and_backpack_system(
     }
 
     if let Some(channel) = completed {
-        let drop_dir = Direction {
-            dx: player_loco.movement.dx,
-            dy: player_loco.movement.dy,
-            dz: player_loco.movement.dz,
-        };
+        let drop_dir = super::resolve_drop_direction(player_dir, &player_loco.movement);
         match channel {
             InventoryChannel::DeployBelt { slot, .. } => {
                 hold_state.deployed_this_hold[slot as usize] = true;

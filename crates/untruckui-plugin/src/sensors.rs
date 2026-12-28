@@ -1,12 +1,14 @@
 use crate::assets::TruckUiAssets;
 use crate::colors;
+use crate::feed_selector::{MapSensorHoverHighlight, SelectedCameraFeed};
 use bevy::prelude::*;
 use unboard_core::resources::board_topology::BoardTopology;
 use unboard_core::resources::roomdb::RoomTopology;
 use uncommon_app_core::platform::plt::{FONT_SCALE, UI_SCALE};
 use uncommon_app_core::utils::temperature::kelvin_to_celsius;
-use ungear_core::components::core::{Electronic, ItemName, StatusText};
+use ungear_core::components::core::{Electronic, ItemName, StatusAccentColor, StatusText};
 use ungear_core::components::deployedgear::DeployedGear;
+use ungear_core::components::playergear::PlayerGear;
 use ungear_core::types::gear::kind::GearKind;
 use ungearitems_core::components::emfmeter::{EMFLevel, EMFMeter};
 use ungearitems_core::components::geigercounter::GeigerCounter;
@@ -15,31 +17,58 @@ use ungearitems_core::components::thermometer::Thermometer;
 use uninput_core::states::InGameUiState;
 use uninteraction_core::interaction::Toggleable;
 use unmission_core::types::SimulationState;
+use unplayer_core::components::{PlayerDisconnected, PlayerSpectating, PlayerSprite};
+use unreplicon_core::identity::generate_deterministic_name;
 use unspatial_core::position::Position;
+use unspatial_core::viewpoint::{ActiveViewpoint, RemoteFeedKind, ViewMode};
+use untruck_core::components::truck_tab::TruckTab;
+use untruck_core::types::tab::{TabContents, TabState};
 
 const TEXT_MARGIN: UiRect = UiRect::percent(2.0 * UI_SCALE, 0.0, 0.0, 0.0);
 const REFRESH_INTERVAL_SECS: f32 = 0.25;
 const EMPTY_SENSORS_LABEL: &str = "No active sensors deployed";
 
 // Spec 01 permanent threshold accent colors.
-const COLOR_FREEZING: Color = Color::srgb(0.45, 0.85, 1.0);
-const COLOR_EMF5: Color = Color::srgb(1.0, 0.58, 0.15);
-const COLOR_GEIGER_HIGH: Color = Color::srgb(1.0, 0.82, 0.20);
-const COLOR_EVP_CAPTURED: Color = Color::srgb(0.35, 0.95, 0.50);
+pub(crate) const COLOR_FREEZING: Color = Color::srgb(0.45, 0.85, 1.0);
+pub(crate) const COLOR_EMF5: Color = Color::srgb(1.0, 0.58, 0.15);
+pub(crate) const COLOR_GEIGER_HIGH: Color = Color::srgb(1.0, 0.82, 0.20);
+pub(crate) const COLOR_EVP_CAPTURED: Color = Color::srgb(0.35, 0.95, 0.50);
+
+const SENSOR_ROW_BG_NORMAL: Color = Color::srgba(0.05, 0.07, 0.09, 0.55);
+const SENSOR_ROW_BG_HIGHLIGHT: Color = Color::srgba(0.14, 0.25, 0.32, 0.92);
+const SENSOR_ROW_BORDER_HIGHLIGHT: Color = Color::srgb(0.55, 0.95, 1.0);
 
 #[derive(Component, Debug)]
 pub(crate) struct SensorsListContainer;
+
+#[derive(Component, Debug, Clone, Copy)]
+pub(crate) struct SensorRowEntity(pub(crate) Entity);
+
+#[derive(Component, Debug, Clone, Copy)]
+struct SensorRowAccent(Color);
 
 #[derive(Resource, Debug, Default)]
 struct SensorsUiThrottle {
     accum: f32,
     force_refresh: bool,
-    last_rows: Vec<(String, String, String, [u8; 4])>,
+    last_bodycam_target: Option<(Entity, String)>,
+    last_belt_rows: Vec<(u8, Entity, String, String, [u8; 4])>,
+    last_rows: Vec<(Entity, String, String, String, [u8; 4])>,
     last_identities: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone)]
+struct BeltSensorRow {
+    slot_index: u8,
+    entity: Entity,
+    tool_name: String,
+    reading: String,
+    accent: Color,
+}
+
+#[derive(Debug, Clone)]
 struct SensorRow {
+    entity: Entity,
     floor: i64,
     tool_name: String,
     location_label: String,
@@ -216,8 +245,195 @@ pub(crate) fn setup_sensors_ui(p: &mut ChildSpawnerCommands, handles: &TruckUiAs
 fn reset_sensors_throttle(mut throttle: ResMut<SensorsUiThrottle>) {
     throttle.accum = REFRESH_INTERVAL_SECS;
     throttle.force_refresh = true;
+    throttle.last_bodycam_target = None;
+    throttle.last_belt_rows.clear();
     throttle.last_rows.clear();
     throttle.last_identities.clear();
+}
+
+fn short_player_display_name(full_name: &str) -> String {
+    full_name
+        .split_whitespace()
+        .last()
+        .unwrap_or(full_name)
+        .to_string()
+}
+
+fn resolve_active_bodycam_entity(
+    active_vp: Option<&ActiveViewpoint>,
+    feed: Option<&SelectedCameraFeed>,
+    q_tabs: &Query<&TruckTab>,
+) -> Option<Entity> {
+    if !q_tabs.is_empty() {
+        let feed_tab_selected = q_tabs.iter().any(|t| {
+            matches!(t.contents, TabContents::CameraFeed | TabContents::LocationMap)
+                && t.state == TabState::Selected
+        });
+        if !feed_tab_selected {
+            return None;
+        }
+        if let Some(f) = feed {
+            return match f.current() {
+                Some((_, _, entry)) if entry.kind == RemoteFeedKind::Bodycam => Some(entry.entity),
+                _ => None,
+            };
+        }
+    }
+    match active_vp.map(|vp| vp.mode) {
+        Some(ViewMode::RemoteFeed {
+            entity,
+            kind: RemoteFeedKind::Bodycam,
+        }) => Some(entity),
+        _ => None,
+    }
+}
+
+fn resolve_bodycam_name(
+    entity: Entity,
+    feed: Option<&SelectedCameraFeed>,
+    q_players: &Query<
+        (&PlayerGear, Option<&PlayerSprite>),
+        (Without<PlayerSpectating>, Without<PlayerDisconnected>),
+    >,
+) -> String {
+    if let Some(entry) = feed.and_then(|f| f.sources.iter().find(|e| e.entity == entity))
+        && !entry.short_name.is_empty()
+    {
+        return entry.short_name.clone();
+    }
+    if let Ok((_, Some(ps))) = q_players.get(entity) {
+        let full = generate_deterministic_name(ps.id);
+        let short = short_player_display_name(&full);
+        if !short.is_empty() {
+            return short;
+        }
+    }
+    "Teammate".to_string()
+}
+
+fn resolve_tool_name(
+    item_name: Option<&ItemName>,
+    gear_kind: Option<&GearKind>,
+    is_recorder: bool,
+    fallback: &str,
+) -> String {
+    if is_recorder || gear_kind == Some(&GearKind::Recorder) {
+        "EVP Recorder".to_string()
+    } else {
+        item_name
+            .map(|n| n.0.clone())
+            .filter(|s| !s.is_empty())
+            .or_else(|| gear_kind.map(|k| format!("{k:?}")))
+            .unwrap_or_else(|| fallback.to_string())
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn format_belt_item_reading(
+    toggleable: Option<&Toggleable>,
+    thermometer: Option<&Thermometer>,
+    emf: Option<&EMFMeter>,
+    geiger: Option<&GeigerCounter>,
+    recorder: Option<&Recorder>,
+    electronic: Option<&Electronic>,
+    status_text: Option<&StatusText>,
+    status_accent: Option<&StatusAccentColor>,
+) -> (String, Color) {
+    if toggleable.is_some_and(|t| !t.is_on) {
+        return ("OFF".to_string(), colors::TRUCKUI_TEXT_COLOR.with_alpha(0.55));
+    }
+    let (reading, default_accent) = format_sensor_reading(
+        thermometer,
+        emf,
+        geiger,
+        recorder,
+        electronic,
+        status_text,
+    );
+    let accent = if default_accent != colors::TRUCKUI_TEXT_COLOR {
+        default_accent
+    } else {
+        status_accent.and_then(|c| c.0).unwrap_or(default_accent)
+    };
+    (reading, accent)
+}
+
+fn spawn_section_header(
+    list: &mut ChildSpawnerCommands,
+    handles: &TruckUiAssets,
+    label: &str,
+    top_margin: f32,
+) {
+    list.spawn((
+        Text::new(label),
+        TextLayout::new_with_no_wrap(),
+        TextFont {
+            font: handles.font_titillium_semibold.clone(),
+            font_size: 13.0 * FONT_SCALE,
+            ..default()
+        },
+        TextColor(colors::TRUCKUI_ACCENT_COLOR.with_alpha(0.85)),
+        Node {
+            margin: UiRect::top(Val::Px(top_margin * UI_SCALE)),
+            ..default()
+        },
+    ));
+}
+
+fn spawn_sensor_row(
+    list: &mut ChildSpawnerCommands,
+    handles: &TruckUiAssets,
+    entity: Entity,
+    title: String,
+    reading: &str,
+    accent: Color,
+    highlighted: bool,
+) {
+    list.spawn((
+        SensorRowEntity(entity),
+        SensorRowAccent(accent),
+        Interaction::None,
+        Pickable::default(),
+        Node {
+            flex_direction: FlexDirection::Column,
+            padding: UiRect::axes(Val::Px(4.0 * UI_SCALE), Val::Px(2.0 * UI_SCALE)),
+            border: UiRect::left(Val::Px(3.0 * UI_SCALE)),
+            overflow: Overflow::clip_x(),
+            ..default()
+        },
+        BorderColor::all(if highlighted {
+            SENSOR_ROW_BORDER_HIGHLIGHT
+        } else {
+            accent
+        }),
+        BackgroundColor(if highlighted {
+            SENSOR_ROW_BG_HIGHLIGHT
+        } else {
+            SENSOR_ROW_BG_NORMAL
+        }),
+    ))
+    .with_children(|item| {
+        item.spawn((
+            Text::new(title),
+            TextLayout::new_with_no_wrap(),
+            TextFont {
+                font: handles.font_chakra_light.clone(),
+                font_size: 15.0 * FONT_SCALE,
+                ..default()
+            },
+            TextColor(colors::TRUCKUI_ACCENT3_COLOR),
+        ));
+        item.spawn((
+            Text::new(reading),
+            TextLayout::new_with_no_wrap(),
+            TextFont {
+                font: handles.font_chakra_light.clone(),
+                font_size: 16.0 * FONT_SCALE,
+                ..default()
+            },
+            TextColor(accent),
+        ));
+    });
 }
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
@@ -225,10 +441,30 @@ fn update_sensors_ui(
     mut commands: Commands,
     time: Res<Time>,
     handles: Res<TruckUiAssets>,
+    hover_state: Res<MapSensorHoverHighlight>,
     room_topology: Res<RoomTopology>,
     board_topology: Option<Res<BoardTopology>>,
+    active_vp: Option<Res<ActiveViewpoint>>,
+    feed: Option<Res<SelectedCameraFeed>>,
     mut throttle: ResMut<SensorsUiThrottle>,
     q_container: Query<Entity, With<SensorsListContainer>>,
+    q_tabs: Query<&TruckTab>,
+    q_players: Query<
+        (&PlayerGear, Option<&PlayerSprite>),
+        (Without<PlayerSpectating>, Without<PlayerDisconnected>),
+    >,
+    q_belt_items: Query<(
+        Option<&Toggleable>,
+        Option<&ItemName>,
+        Option<&StatusText>,
+        Option<&StatusAccentColor>,
+        Option<&GearKind>,
+        Option<&Thermometer>,
+        Option<&EMFMeter>,
+        Option<&GeigerCounter>,
+        Option<&Recorder>,
+        Option<&Electronic>,
+    )>,
     q_deployed: Query<
         (
             Entity,
@@ -246,6 +482,21 @@ fn update_sensors_ui(
         With<DeployedGear>,
     >,
 ) {
+    let bodycam_target = resolve_active_bodycam_entity(
+        active_vp.as_deref(),
+        feed.as_deref(),
+        &q_tabs,
+    )
+    .filter(|entity| q_players.contains(*entity))
+    .map(|entity| {
+        let short_name = resolve_bodycam_name(entity, feed.as_deref(), &q_players);
+        (entity, short_name)
+    });
+
+    if throttle.last_bodycam_target != bodycam_target {
+        throttle.force_refresh = true;
+    }
+
     throttle.accum += time.delta_secs();
     if !throttle.force_refresh && throttle.accum < REFRESH_INTERVAL_SECS {
         return;
@@ -256,6 +507,50 @@ fn update_sensors_ui(
     let Ok(container_entity) = q_container.single() else {
         return;
     };
+
+    let mut belt_rows: Vec<BeltSensorRow> = Vec::new();
+    if let Some((teammate_entity, _)) = &bodycam_target
+        && let Ok((player_gear, _)) = q_players.get(*teammate_entity)
+    {
+        for (slot_idx, slot_opt) in player_gear.belt.iter().enumerate() {
+            let Some(item_entity) = *slot_opt else {
+                continue;
+            };
+            let Ok((
+                toggleable,
+                item_name,
+                status_text,
+                status_accent,
+                gear_kind,
+                thermometer,
+                emf,
+                geiger,
+                recorder,
+                electronic,
+            )) = q_belt_items.get(item_entity)
+            else {
+                continue;
+            };
+            let tool_name = resolve_tool_name(item_name, gear_kind, recorder.is_some(), "Gear");
+            let (reading, accent) = format_belt_item_reading(
+                toggleable,
+                thermometer,
+                emf,
+                geiger,
+                recorder,
+                electronic,
+                status_text,
+                status_accent,
+            );
+            belt_rows.push(BeltSensorRow {
+                slot_index: slot_idx as u8,
+                entity: item_entity,
+                tool_name,
+                reading,
+                accent,
+            });
+        }
+    }
 
     let deployed_total = q_deployed.iter().count();
     let mut rows: Vec<SensorRow> = q_deployed
@@ -275,15 +570,8 @@ fn update_sensors_ui(
                 recorder,
                 electronic,
             )| {
-                let tool_name = if recorder.is_some() || gear_kind == Some(&GearKind::Recorder) {
-                    "EVP Recorder".to_string()
-                } else {
-                    item_name
-                        .map(|n| n.0.clone())
-                        .filter(|s| !s.is_empty())
-                        .or_else(|| gear_kind.map(|k| format!("{k:?}")))
-                        .unwrap_or_else(|| "Sensor".to_string())
-                };
+                let tool_name =
+                    resolve_tool_name(item_name, gear_kind, recorder.is_some(), "Sensor");
                 let (floor, location_label) =
                     resolve_location_label(pos, &room_topology, board_topology.as_deref());
                 let (reading, accent) = format_sensor_reading(
@@ -295,6 +583,7 @@ fn update_sensors_ui(
                     status_text,
                 );
                 SensorRow {
+                    entity,
                     floor,
                     tool_name,
                     location_label,
@@ -328,10 +617,23 @@ fn update_sensors_ui(
         throttle.last_identities = identities;
     }
 
-    let snapshot: Vec<(String, String, String, [u8; 4])> = rows
+    let belt_snapshot: Vec<(u8, Entity, String, String, [u8; 4])> = belt_rows
         .iter()
         .map(|r| {
             (
+                r.slot_index,
+                r.entity,
+                r.tool_name.clone(),
+                r.reading.clone(),
+                color_key(r.accent),
+            )
+        })
+        .collect();
+    let snapshot: Vec<(Entity, String, String, String, [u8; 4])> = rows
+        .iter()
+        .map(|r| {
+            (
+                r.entity,
                 r.tool_name.clone(),
                 r.location_label.clone(),
                 r.reading.clone(),
@@ -339,14 +641,19 @@ fn update_sensors_ui(
             )
         })
         .collect();
-    if throttle.last_rows == snapshot {
+    if throttle.last_bodycam_target == bodycam_target
+        && throttle.last_belt_rows == belt_snapshot
+        && throttle.last_rows == snapshot
+    {
         return;
     }
+    throttle.last_bodycam_target = bodycam_target.clone();
+    throttle.last_belt_rows = belt_snapshot;
     throttle.last_rows = snapshot;
 
     commands.entity(container_entity).despawn_children();
     commands.entity(container_entity).with_children(|list| {
-        if rows.is_empty() {
+        if belt_rows.is_empty() && rows.is_empty() {
             list.spawn((
                 Text::new(EMPTY_SENSORS_LABEL),
                 TextFont {
@@ -359,39 +666,94 @@ fn update_sensors_ui(
             return;
         }
 
+        if let Some((_, short_name)) = &bodycam_target
+            && !belt_rows.is_empty()
+        {
+            spawn_section_header(list, &handles, &format!("BODYCAM — {short_name}"), 0.0);
+            for row in &belt_rows {
+                let highlighted = hover_state.hovered_entity == Some(row.entity);
+                spawn_sensor_row(
+                    list,
+                    &handles,
+                    row.entity,
+                    format!("[{}] {}", row.slot_index + 1, row.tool_name),
+                    &row.reading,
+                    row.accent,
+                    highlighted,
+                );
+            }
+            if !rows.is_empty() {
+                spawn_section_header(list, &handles, "FLOOR SENSORS", 4.0);
+            }
+        }
+
         for row in &rows {
-            list.spawn((
-                Node {
-                    flex_direction: FlexDirection::Column,
-                    padding: UiRect::axes(Val::Px(4.0 * UI_SCALE), Val::Px(2.0 * UI_SCALE)),
-                    border: UiRect::left(Val::Px(3.0 * UI_SCALE)),
-                    ..default()
-                },
-                BorderColor::all(row.accent),
-                BackgroundColor(Color::srgba(0.05, 0.07, 0.09, 0.55)),
-            ))
-            .with_children(|item| {
-                item.spawn((
-                    Text::new(format!("{} — {}", row.tool_name, row.location_label)),
-                    TextFont {
-                        font: handles.font_chakra_light.clone(),
-                        font_size: 15.0 * FONT_SCALE,
-                        ..default()
-                    },
-                    TextColor(colors::TRUCKUI_ACCENT3_COLOR),
-                ));
-                item.spawn((
-                    Text::new(&row.reading),
-                    TextFont {
-                        font: handles.font_chakra_light.clone(),
-                        font_size: 16.0 * FONT_SCALE,
-                        ..default()
-                    },
-                    TextColor(row.accent),
-                ));
-            });
+            let highlighted = hover_state.hovered_entity == Some(row.entity);
+            spawn_sensor_row(
+                list,
+                &handles,
+                row.entity,
+                format!("{} — {}", row.tool_name, row.location_label),
+                &row.reading,
+                row.accent,
+                highlighted,
+            );
         }
     });
+}
+
+fn sync_sensors_hover_highlight(
+    mut hover_state: ResMut<MapSensorHoverHighlight>,
+    mut prev_row_hovered: Local<Option<Entity>>,
+    mut q_rows: Query<(
+        &SensorRowEntity,
+        &SensorRowAccent,
+        &Interaction,
+        &mut BackgroundColor,
+        &mut BorderColor,
+    )>,
+) {
+    let mut currently_hovered: Option<Entity> = None;
+    for (row_ent, _, interaction, _, _) in &q_rows {
+        if matches!(*interaction, Interaction::Hovered | Interaction::Pressed) {
+            currently_hovered = Some(row_ent.0);
+            break;
+        }
+    }
+
+    if let Some(ent) = currently_hovered {
+        if hover_state.hovered_entity != Some(ent) {
+            hover_state.hovered_entity = Some(ent);
+        }
+        *prev_row_hovered = Some(ent);
+    } else if let Some(prev) = *prev_row_hovered {
+        if hover_state.hovered_entity == Some(prev) {
+            hover_state.hovered_entity = None;
+        }
+        *prev_row_hovered = None;
+    }
+
+    for (row_ent, row_accent, interaction, mut bg, mut border) in &mut q_rows {
+        let highlighted = hover_state.hovered_entity == Some(row_ent.0)
+            || matches!(*interaction, Interaction::Hovered | Interaction::Pressed);
+        let target_bg = if highlighted {
+            SENSOR_ROW_BG_HIGHLIGHT
+        } else {
+            SENSOR_ROW_BG_NORMAL
+        };
+        let target_border = if highlighted {
+            SENSOR_ROW_BORDER_HIGHLIGHT
+        } else {
+            row_accent.0
+        };
+        if bg.0 != target_bg {
+            bg.0 = target_bg;
+        }
+        let expected_border = BorderColor::all(target_border);
+        if *border != expected_border {
+            *border = expected_border;
+        }
+    }
 }
 
 pub(crate) fn app_setup(app: &mut App) {
@@ -399,7 +761,9 @@ pub(crate) fn app_setup(app: &mut App) {
         .add_systems(OnEnter(InGameUiState::Truck), reset_sensors_throttle)
         .add_systems(
             Update,
-            update_sensors_ui
+            (update_sensors_ui, sync_sensors_hover_highlight)
+                .chain()
+                .after(crate::feed_selector::refresh_camera_feed_sources)
                 .run_if(in_state(InGameUiState::Truck))
                 .run_if(in_state(SimulationState::Ready)),
         );
@@ -418,5 +782,751 @@ mod tests {
         let (text, color) = format_sensor_reading(None, None, None, Some(&rec), None, None);
         assert_eq!(text, "EVP CAPTURED (x2)");
         assert_eq!(color, COLOR_EVP_CAPTURED);
+    }
+
+    #[test]
+    fn hover_sync_reflects_map_and_row_without_clobbering() {
+        let mut app = App::new();
+        app.init_resource::<MapSensorHoverHighlight>();
+        app.add_systems(Update, sync_sensors_hover_highlight);
+
+        let sensor_a = app.world_mut().spawn_empty().id();
+        let sensor_b = app.world_mut().spawn_empty().id();
+
+        let row_a = app
+            .world_mut()
+            .spawn((
+                SensorRowEntity(sensor_a),
+                SensorRowAccent(COLOR_EMF5),
+                Interaction::None,
+                BackgroundColor(SENSOR_ROW_BG_NORMAL),
+                BorderColor::all(COLOR_EMF5),
+            ))
+            .id();
+        let row_b = app
+            .world_mut()
+            .spawn((
+                SensorRowEntity(sensor_b),
+                SensorRowAccent(COLOR_FREEZING),
+                Interaction::None,
+                BackgroundColor(SENSOR_ROW_BG_NORMAL),
+                BorderColor::all(COLOR_FREEZING),
+            ))
+            .id();
+
+        // 1. Hovering from Location Map highlights row_b without row_a clobbering it.
+        app.world_mut()
+            .resource_mut::<MapSensorHoverHighlight>()
+            .hovered_entity = Some(sensor_b);
+        app.update();
+        assert_eq!(
+            app.world().get::<BackgroundColor>(row_b).unwrap().0,
+            SENSOR_ROW_BG_HIGHLIGHT
+        );
+        assert_eq!(
+            app.world().get::<BackgroundColor>(row_a).unwrap().0,
+            SENSOR_ROW_BG_NORMAL
+        );
+
+        // 2. Hovering row_a updates shared MapSensorHoverHighlight to sensor_a.
+        *app.world_mut().get_mut::<Interaction>(row_a).unwrap() = Interaction::Hovered;
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<MapSensorHoverHighlight>()
+                .hovered_entity,
+            Some(sensor_a)
+        );
+        assert_eq!(
+            app.world().get::<BackgroundColor>(row_a).unwrap().0,
+            SENSOR_ROW_BG_HIGHLIGHT
+        );
+
+        // 3. Leaving row_a clears MapSensorHoverHighlight when it still owns the hover.
+        *app.world_mut().get_mut::<Interaction>(row_a).unwrap() = Interaction::None;
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<MapSensorHoverHighlight>()
+                .hovered_entity,
+            None
+        );
+    }
+
+    #[test]
+    fn replaced_sensor_with_identical_reading_rebinds_row_entity() {
+        use std::time::Duration;
+
+        let mut app = App::new();
+        app.init_resource::<Time>();
+        app.insert_resource(TruckUiAssets {
+            font_londrina_light: Handle::default(),
+            font_chakra_light: Handle::default(),
+            font_titillium_regular: Handle::default(),
+            font_titillium_semibold: Handle::default(),
+        });
+        app.init_resource::<MapSensorHoverHighlight>();
+        app.init_resource::<RoomTopology>();
+        app.insert_resource(SensorsUiThrottle {
+            accum: REFRESH_INTERVAL_SECS,
+            force_refresh: true,
+            ..default()
+        });
+        app.add_systems(Update, update_sensors_ui);
+
+        app.world_mut().spawn(SensorsListContainer);
+
+        let sensor_a = app
+            .world_mut()
+            .spawn((
+                DeployedGear {
+                    direction: unspatial_core::direction::Direction::new_right(),
+                },
+                Position::new_i64(2, 3, 0),
+                Toggleable { is_on: true },
+                ItemName::new("EMF Meter"),
+                EMFMeter::default(),
+            ))
+            .id();
+
+        app.update();
+        let bound_a: Vec<Entity> = app
+            .world_mut()
+            .query::<&SensorRowEntity>()
+            .iter(app.world())
+            .map(|r| r.0)
+            .collect();
+        assert_eq!(bound_a, vec![sensor_a]);
+
+        // Replace sensor_a with sensor_b having identical tool name, location, reading, and accent.
+        app.world_mut().despawn(sensor_a);
+        let sensor_b = app
+            .world_mut()
+            .spawn((
+                DeployedGear {
+                    direction: unspatial_core::direction::Direction::new_right(),
+                },
+                Position::new_i64(2, 3, 0),
+                Toggleable { is_on: true },
+                ItemName::new("EMF Meter"),
+                EMFMeter::default(),
+            ))
+            .id();
+
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_secs_f32(REFRESH_INTERVAL_SECS + 0.05));
+        app.update();
+
+        let bound_b: Vec<Entity> = app
+            .world_mut()
+            .query::<&SensorRowEntity>()
+            .iter(app.world())
+            .map(|r| r.0)
+            .collect();
+        assert_eq!(bound_b, vec![sensor_b]);
+    }
+
+    fn setup_sensors_test_app() -> (App, Entity) {
+        let mut app = App::new();
+        app.init_resource::<Time>();
+        app.insert_resource(TruckUiAssets {
+            font_londrina_light: Handle::default(),
+            font_chakra_light: Handle::default(),
+            font_titillium_regular: Handle::default(),
+            font_titillium_semibold: Handle::default(),
+        });
+        app.init_resource::<MapSensorHoverHighlight>();
+        app.init_resource::<RoomTopology>();
+        app.init_resource::<ActiveViewpoint>();
+        app.init_resource::<SelectedCameraFeed>();
+        app.insert_resource(SensorsUiThrottle {
+            accum: REFRESH_INTERVAL_SECS,
+            force_refresh: true,
+            ..default()
+        });
+        app.add_systems(Update, update_sensors_ui);
+        let container = app.world_mut().spawn(SensorsListContainer).id();
+        (app, container)
+    }
+
+    fn collect_sensor_panel_snapshot(world: &World, container: Entity) -> (Vec<String>, Vec<Entity>) {
+        let mut texts = Vec::new();
+        let mut row_entities = Vec::new();
+        let Some(children) = world.get::<Children>(container) else {
+            return (texts, row_entities);
+        };
+        for child in children.iter() {
+            if let Some(txt) = world.get::<Text>(child) {
+                texts.push(txt.0.clone());
+            }
+            if let Some(row_ent) = world.get::<SensorRowEntity>(child) {
+                row_entities.push(row_ent.0);
+                if let Some(row_children) = world.get::<Children>(child) {
+                    for rc in row_children.iter() {
+                        if let Some(txt) = world.get::<Text>(rc) {
+                            texts.push(txt.0.clone());
+                        }
+                    }
+                }
+            }
+        }
+        (texts, row_entities)
+    }
+
+    fn make_bodycam_entry(entity: Entity, short_name: &str, sort_id: u64) -> crate::feed_selector::CameraFeedEntry {
+        crate::feed_selector::CameraFeedEntry {
+            entity,
+            kind: RemoteFeedKind::Bodycam,
+            label: format!("BODYCAM — {short_name} (F0)"),
+            short_name: short_name.to_string(),
+            position: Position::new_i64(0, 0, 0),
+            floor_z: 0,
+            tmx_floor: 0,
+            room_name: "Hallway".to_string(),
+            is_nv_on: false,
+            in_truck: false,
+            sort_id,
+        }
+    }
+
+    #[test]
+    fn bodycam_shows_only_four_belt_items_above_floor_sensors_excluding_backpack_and_overflow() {
+        use ungear_core::components::playergear::ActiveHandSlot;
+
+        let (mut app, container) = setup_sensors_test_app();
+
+        let belt_0 = app
+            .world_mut()
+            .spawn((
+                Toggleable { is_on: true },
+                ItemName::new("Thermometer"),
+                Thermometer {
+                    temp: 269.95, // -3.2 C
+                    ..default()
+                },
+            ))
+            .id();
+        let belt_1 = app
+            .world_mut()
+            .spawn((
+                Toggleable { is_on: true },
+                ItemName::new("EMF Meter"),
+                EMFMeter {
+                    emf: 21.4,
+                    emf_level: EMFLevel::EMF5,
+                    ..default()
+                },
+            ))
+            .id();
+        let belt_2 = app
+            .world_mut()
+            .spawn((
+                Toggleable { is_on: false },
+                ItemName::new("Geiger Counter"),
+                GeigerCounter {
+                    sound_display: 650.0,
+                    ..default()
+                },
+            ))
+            .id();
+        let belt_3 = app
+            .world_mut()
+            .spawn((
+                Toggleable { is_on: true },
+                ItemName::new("Flashlight"),
+                StatusText("Flashlight: ON\nBattery: 88%".to_string()),
+            ))
+            .id();
+        let backpack_item = app
+            .world_mut()
+            .spawn((
+                Toggleable { is_on: true },
+                ItemName::new("Recorder"),
+                Recorder {
+                    evp_recorded_count: 3,
+                    ..default()
+                },
+            ))
+            .id();
+        let overflow_item = app
+            .world_mut()
+            .spawn((
+                Toggleable { is_on: true },
+                ItemName::new("Spirit Box"),
+                StatusText("Spirit Box: ON\nScanning..".to_string()),
+            ))
+            .id();
+
+        let mut gear = PlayerGear {
+            belt: [Some(belt_0), Some(belt_1), Some(belt_2), Some(belt_3)],
+            active_slot: Some(ActiveHandSlot::Overflow(overflow_item)),
+            ..default()
+        };
+        gear.backpack[0] = Some(backpack_item);
+        gear.sync_legacy_mirrors();
+
+        let teammate = app.world_mut().spawn(gear).id();
+
+        let floor_sensor = app
+            .world_mut()
+            .spawn((
+                DeployedGear {
+                    direction: unspatial_core::direction::Direction::new_right(),
+                },
+                Position::new_i64(2, 3, 0),
+                Toggleable { is_on: true },
+                ItemName::new("Geiger Counter"),
+                GeigerCounter {
+                    sound_display: 520.0,
+                    ..default()
+                },
+            ))
+            .id();
+
+        app.world_mut().spawn(TruckTab {
+            tabname: "Camera Feed".to_string(),
+            state: TabState::Selected,
+            contents: TabContents::CameraFeed,
+        });
+
+        {
+            let mut feed = app.world_mut().resource_mut::<SelectedCameraFeed>();
+            feed.sources.push(make_bodycam_entry(teammate, "Alice", 1));
+            feed.selected_entity = Some(teammate);
+        }
+        app.world_mut()
+            .resource_mut::<ActiveViewpoint>()
+            .set_target(
+                ViewMode::RemoteFeed {
+                    entity: teammate,
+                    kind: RemoteFeedKind::Bodycam,
+                },
+                Some(teammate),
+                Position::new_i64(0, 0, 0),
+                unspatial_core::direction::Direction::zero(),
+            );
+
+        app.update();
+
+        let (texts, row_entities) = collect_sensor_panel_snapshot(app.world(), container);
+        assert_eq!(
+            row_entities,
+            vec![belt_0, belt_1, belt_2, belt_3, floor_sensor]
+        );
+        assert!(!row_entities.contains(&backpack_item));
+        assert!(!row_entities.contains(&overflow_item));
+        assert_eq!(texts[0], "BODYCAM — Alice");
+        assert_eq!(texts[1], "[1] Thermometer");
+        assert_eq!(texts[2], "-3.2°C");
+        assert_eq!(texts[3], "[2] EMF Meter");
+        assert_eq!(texts[4], "EMF 5 (21.4mG)");
+        assert_eq!(texts[5], "[3] Geiger Counter");
+        assert_eq!(texts[6], "OFF");
+        assert_eq!(texts[7], "[4] Flashlight");
+        assert_eq!(texts[8], "Battery: 88%");
+        assert_eq!(texts[9], "FLOOR SENSORS");
+        assert_eq!(texts[10], "Geiger Counter — Exterior");
+        assert_eq!(texts[11], "520 CPM");
+        assert!(!texts.iter().any(|t| t.contains("EVP") || t.contains("Spirit Box")));
+    }
+
+    #[test]
+    fn videocam_or_non_camerafeed_tab_shows_only_deployed_floor_sensors() {
+        use std::time::Duration;
+
+        let (mut app, container) = setup_sensors_test_app();
+
+        let belt_0 = app
+            .world_mut()
+            .spawn((
+                Toggleable { is_on: true },
+                ItemName::new("EMF Meter"),
+                EMFMeter::default(),
+            ))
+            .id();
+        let teammate = app
+            .world_mut()
+            .spawn(PlayerGear {
+                belt: [Some(belt_0), None, None, None],
+                ..default()
+            })
+            .id();
+        let videocam = app
+            .world_mut()
+            .spawn((
+                DeployedGear {
+                    direction: unspatial_core::direction::Direction::new_right(),
+                },
+                Position::new_i64(5, 5, 0),
+                Toggleable { is_on: false },
+                GearKind::Videocam,
+            ))
+            .id();
+        let floor_sensor = app
+            .world_mut()
+            .spawn((
+                DeployedGear {
+                    direction: unspatial_core::direction::Direction::new_right(),
+                },
+                Position::new_i64(2, 3, 0),
+                Toggleable { is_on: true },
+                ItemName::new("EMF Meter"),
+                EMFMeter::default(),
+            ))
+            .id();
+
+        let cam_tab = app
+            .world_mut()
+            .spawn(TruckTab {
+                tabname: "Camera Feed".to_string(),
+                state: TabState::Selected,
+                contents: TabContents::CameraFeed,
+            })
+            .id();
+        let map_tab = app
+            .world_mut()
+            .spawn(TruckTab {
+                tabname: "Location Map".to_string(),
+                state: TabState::Default,
+                contents: TabContents::LocationMap,
+            })
+            .id();
+
+        // 1. Videocam selected on Camera Feed tab -> only floor sensor shown.
+        {
+            let mut feed = app.world_mut().resource_mut::<SelectedCameraFeed>();
+            feed.sources.push(crate::feed_selector::CameraFeedEntry {
+                entity: videocam,
+                kind: RemoteFeedKind::Videocam,
+                label: "CAM 01 — Exterior (F0)".to_string(),
+                short_name: "CAM 01".to_string(),
+                position: Position::new_i64(5, 5, 0),
+                floor_z: 0,
+                tmx_floor: 0,
+                room_name: "Exterior".to_string(),
+                is_nv_on: true,
+                in_truck: false,
+                sort_id: 1,
+            });
+            feed.sources.push(make_bodycam_entry(teammate, "Bob", 2));
+            feed.selected_entity = Some(videocam);
+        }
+        app.world_mut()
+            .resource_mut::<ActiveViewpoint>()
+            .set_target(
+                ViewMode::RemoteFeed {
+                    entity: videocam,
+                    kind: RemoteFeedKind::Videocam,
+                },
+                Some(videocam),
+                Position::new_i64(5, 5, 0),
+                unspatial_core::direction::Direction::new_right(),
+            );
+
+        app.update();
+        let (texts, row_entities) = collect_sensor_panel_snapshot(app.world(), container);
+        assert_eq!(row_entities, vec![floor_sensor]);
+        assert!(!texts.iter().any(|t| t.contains("BODYCAM") || t.contains("FLOOR SENSORS")));
+
+        // 2. Switch to Bodycam while Camera Feed tab is active -> belt appears immediately.
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_secs_f32(0.01));
+        app.world_mut()
+            .resource_mut::<SelectedCameraFeed>()
+            .selected_entity = Some(teammate);
+        app.world_mut()
+            .resource_mut::<ActiveViewpoint>()
+            .set_target(
+                ViewMode::RemoteFeed {
+                    entity: teammate,
+                    kind: RemoteFeedKind::Bodycam,
+                },
+                Some(teammate),
+                Position::new_i64(0, 0, 0),
+                unspatial_core::direction::Direction::zero(),
+            );
+
+        app.update();
+        let (_, row_entities) = collect_sensor_panel_snapshot(app.world(), container);
+        assert_eq!(row_entities, vec![belt_0, floor_sensor]);
+
+        // 3. Location Map tab shares the feed selector bar -> belt rows stay visible.
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_secs_f32(0.01));
+        app.world_mut().get_mut::<TruckTab>(cam_tab).unwrap().state = TabState::Default;
+        app.world_mut().get_mut::<TruckTab>(map_tab).unwrap().state = TabState::Selected;
+
+        app.update();
+        let (_, row_entities) = collect_sensor_panel_snapshot(app.world(), container);
+        assert_eq!(row_entities, vec![belt_0, floor_sensor]);
+
+        // 4. Leave Camera Feed / Location Map (e.g. Loadout) -> belt rows vanish immediately.
+        let loadout_tab = app
+            .world_mut()
+            .spawn(TruckTab {
+                tabname: "Loadout".to_string(),
+                state: TabState::Selected,
+                contents: TabContents::Loadout,
+            })
+            .id();
+        app.world_mut().get_mut::<TruckTab>(map_tab).unwrap().state = TabState::Default;
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_secs_f32(0.01));
+        let _ = loadout_tab;
+
+        app.update();
+        let (texts, row_entities) = collect_sensor_panel_snapshot(app.world(), container);
+        assert_eq!(row_entities, vec![floor_sensor]);
+        assert!(!texts.iter().any(|t| t.contains("BODYCAM") || t.contains("FLOOR SENSORS")));
+    }
+
+    #[test]
+    fn switching_teammate_bodycams_refreshes_immediately_without_stale_rows() {
+        use std::time::Duration;
+
+        let (mut app, container) = setup_sensors_test_app();
+
+        let a_belt_0 = app
+            .world_mut()
+            .spawn((
+                Toggleable { is_on: true },
+                ItemName::new("Thermometer"),
+                Thermometer {
+                    temp: 283.15, // 10.0 C
+                    ..default()
+                },
+            ))
+            .id();
+        let teammate_a = app
+            .world_mut()
+            .spawn(PlayerGear {
+                belt: [Some(a_belt_0), None, None, None],
+                ..default()
+            })
+            .id();
+
+        let b_belt_0 = app
+            .world_mut()
+            .spawn((
+                Toggleable { is_on: true },
+                ItemName::new("Thermometer"),
+                Thermometer {
+                    temp: 283.15, // identical 10.0 C reading to ensure entity cache key triggers!
+                    ..default()
+                },
+            ))
+            .id();
+        let teammate_b = app
+            .world_mut()
+            .spawn(PlayerGear {
+                belt: [Some(b_belt_0), None, None, None],
+                ..default()
+            })
+            .id();
+
+        app.world_mut().spawn(TruckTab {
+            tabname: "Camera Feed".to_string(),
+            state: TabState::Selected,
+            contents: TabContents::CameraFeed,
+        });
+
+        {
+            let mut feed = app.world_mut().resource_mut::<SelectedCameraFeed>();
+            feed.sources.push(make_bodycam_entry(teammate_a, "Alice", 1));
+            feed.sources.push(make_bodycam_entry(teammate_b, "Bob", 2));
+            feed.selected_entity = Some(teammate_a);
+        }
+        app.world_mut()
+            .resource_mut::<ActiveViewpoint>()
+            .set_target(
+                ViewMode::RemoteFeed {
+                    entity: teammate_a,
+                    kind: RemoteFeedKind::Bodycam,
+                },
+                Some(teammate_a),
+                Position::new_i64(0, 0, 0),
+                unspatial_core::direction::Direction::zero(),
+            );
+
+        app.update();
+        let (texts_a, rows_a) = collect_sensor_panel_snapshot(app.world(), container);
+        assert_eq!(rows_a, vec![a_belt_0]);
+        assert_eq!(texts_a[0], "BODYCAM — Alice");
+
+        // Switch immediately to Teammate B within 0.01s (< REFRESH_INTERVAL_SECS).
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_secs_f32(0.01));
+        app.world_mut()
+            .resource_mut::<SelectedCameraFeed>()
+            .selected_entity = Some(teammate_b);
+        app.world_mut()
+            .resource_mut::<ActiveViewpoint>()
+            .set_target(
+                ViewMode::RemoteFeed {
+                    entity: teammate_b,
+                    kind: RemoteFeedKind::Bodycam,
+                },
+                Some(teammate_b),
+                Position::new_i64(0, 0, 0),
+                unspatial_core::direction::Direction::zero(),
+            );
+
+        app.update();
+        let (texts_b, rows_b) = collect_sensor_panel_snapshot(app.world(), container);
+        assert_eq!(rows_b, vec![b_belt_0]);
+        assert_eq!(texts_b[0], "BODYCAM — Bob");
+        assert!(!texts_b.iter().any(|t| t.contains("Alice")));
+
+        // Switch immediately back to Teammate A within 0.01s.
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_secs_f32(0.01));
+        app.world_mut()
+            .resource_mut::<SelectedCameraFeed>()
+            .selected_entity = Some(teammate_a);
+        app.world_mut()
+            .resource_mut::<ActiveViewpoint>()
+            .set_target(
+                ViewMode::RemoteFeed {
+                    entity: teammate_a,
+                    kind: RemoteFeedKind::Bodycam,
+                },
+                Some(teammate_a),
+                Position::new_i64(0, 0, 0),
+                unspatial_core::direction::Direction::zero(),
+            );
+
+        app.update();
+        let (texts_a2, rows_a2) = collect_sensor_panel_snapshot(app.world(), container);
+        assert_eq!(rows_a2, vec![a_belt_0]);
+        assert_eq!(texts_a2[0], "BODYCAM — Alice");
+        assert!(!texts_a2.iter().any(|t| t.contains("Bob")));
+    }
+
+    #[test]
+    fn empty_feed_sources_and_disconnected_or_spectating_players_are_filtered() {
+        use std::time::Duration;
+
+        let (mut app, container) = setup_sensors_test_app();
+        app.add_systems(
+            Update,
+            crate::feed_selector::refresh_camera_feed_sources.before(update_sensors_ui),
+        );
+
+        let belt_spec = app
+            .world_mut()
+            .spawn((
+                Toggleable { is_on: true },
+                ItemName::new("Thermometer"),
+                Thermometer::default(),
+            ))
+            .id();
+        let belt_disc = app
+            .world_mut()
+            .spawn((
+                Toggleable { is_on: true },
+                ItemName::new("EMF Meter"),
+                EMFMeter::default(),
+            ))
+            .id();
+
+        let spectating_player = app
+            .world_mut()
+            .spawn((
+                PlayerSprite {
+                    id: uuid::Uuid::from_u128(1),
+                    ..default()
+                },
+                Position::new_i64(1, 1, 0),
+                PlayerGear {
+                    belt: [Some(belt_spec), None, None, None],
+                    ..default()
+                },
+                PlayerSpectating,
+            ))
+            .id();
+        let disconnected_player = app
+            .world_mut()
+            .spawn((
+                PlayerSprite {
+                    id: uuid::Uuid::from_u128(2),
+                    ..default()
+                },
+                Position::new_i64(2, 2, 0),
+                PlayerGear {
+                    belt: [Some(belt_disc), None, None, None],
+                    ..default()
+                },
+                PlayerDisconnected,
+            ))
+            .id();
+
+        app.world_mut().spawn(TruckTab {
+            tabname: "Camera Feed".to_string(),
+            state: TabState::Selected,
+            contents: TabContents::CameraFeed,
+        });
+
+        // Stale ActiveViewpoint pointing at disconnected_player while feed.sources is empty.
+        app.world_mut()
+            .resource_mut::<ActiveViewpoint>()
+            .set_target(
+                ViewMode::RemoteFeed {
+                    entity: disconnected_player,
+                    kind: RemoteFeedKind::Bodycam,
+                },
+                Some(disconnected_player),
+                Position::new_i64(2, 2, 0),
+                unspatial_core::direction::Direction::zero(),
+            );
+
+        app.update();
+        assert!(
+            app.world()
+                .resource::<SelectedCameraFeed>()
+                .sources
+                .is_empty(),
+            "spectating and disconnected players must be excluded from SelectedCameraFeed"
+        );
+        let (texts, rows) = collect_sensor_panel_snapshot(app.world(), container);
+        assert!(rows.is_empty());
+        assert!(!texts.iter().any(|t| t.contains("BODYCAM")));
+
+        // Even if SelectedCameraFeed manually contains spectating/disconnected entries,
+        // sensors.rs excludes both from bodycam_target.
+        {
+            let mut feed = app.world_mut().resource_mut::<SelectedCameraFeed>();
+            feed.sources.push(make_bodycam_entry(spectating_player, "Spec", 1));
+            feed.selected_entity = Some(spectating_player);
+        }
+        // Directly verify resolve_active_bodycam_entity doesn't fall through when feed.sources is empty.
+        use bevy::ecs::system::RunSystemOnce;
+        let stale_vp = app.world().resource::<ActiveViewpoint>().clone();
+        let mut tab_world = World::new();
+        tab_world.spawn(TruckTab {
+            tabname: "Camera Feed".to_string(),
+            state: TabState::Selected,
+            contents: TabContents::CameraFeed,
+        });
+        let resolved = tab_world
+            .run_system_once(move |q_tabs: Query<&TruckTab>| {
+                let empty_feed = SelectedCameraFeed::default();
+                resolve_active_bodycam_entity(Some(&stale_vp), Some(&empty_feed), &q_tabs)
+            })
+            .unwrap();
+        assert_eq!(resolved, None);
+
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_secs_f32(REFRESH_INTERVAL_SECS + 0.05));
+        app.update();
+        let (texts_after, rows_after) = collect_sensor_panel_snapshot(app.world(), container);
+        assert!(rows_after.is_empty());
+        assert!(!texts_after.iter().any(|t| t.contains("BODYCAM")));
     }
 }

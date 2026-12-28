@@ -301,10 +301,25 @@ pub fn local_spatial_audio_playback(
     measure.end_ms();
 }
 
+/// Resolves listener pose and optional CCTV mic attenuation `(gain, muffle_cap_hz)`
+/// when `ActiveViewpoint` is watching a remote camera feed.
+pub fn resolve_audio_listener<'a>(
+    local_pos: &'a Position,
+    local_dir: &'a Direction,
+    active_vp: Option<&'a unspatial_core::viewpoint::ActiveViewpoint>,
+) -> (&'a Position, &'a Direction, f32, Option<f32>) {
+    if let Some(vp) = active_vp.filter(|v| v.is_remote_feed()) {
+        (&vp.position, &vp.direction, 0.65, Some(1800.0))
+    } else {
+        (local_pos, local_dir, 1.0, None)
+    }
+}
+
 pub fn spatial_audio_playback(
     mut sound_events: MessageReader<SoundEvent>,
     asset_server: Res<AssetServer>,
     qp: Query<(&Position, &Direction), With<SpatialListener>>,
+    active_vp: Option<Res<unspatial_core::viewpoint::ActiveViewpoint>>,
     mut commands: Commands,
     audio_settings: Res<Persistent<AudioSettings>>,
     time: Res<Time>,
@@ -323,25 +338,41 @@ pub fn spatial_audio_playback(
         measure.end_ms();
         return;
     };
+    let (listener_pos, listener_dir, cctv_gain, cctv_cap_hz) =
+        resolve_audio_listener(player_position, player_dir, active_vp.as_deref());
 
     for sound_event in sound_events.read() {
-        if !player_position.is_finite() && can_log {
-            error!("Player position is not finite: {player_position:?}");
+        if !listener_pos.is_finite() && can_log {
+            error!("Listener position is not finite: {listener_pos:?}");
             *last_error_log = now;
             can_log = false;
         }
 
+        let is_positional = sound_event.position.is_some();
+        let mut adjusted = sound_event.clone();
+        let muffle_cap = if is_positional {
+            adjusted.volume *= cctv_gain;
+            cctv_cap_hz
+        } else {
+            None
+        };
+        let (eff_pos, eff_dir) = if is_positional {
+            (listener_pos, listener_dir)
+        } else {
+            (player_position, player_dir)
+        };
+
         play_sound_event(
-            sound_event,
-            player_position,
-            player_dir,
+            &adjusted,
+            eff_pos,
+            eff_dir,
             &audio_settings,
             &asset_server,
             &mut commands,
             &q_instances,
             cur_frame,
             now,
-            None,
+            muffle_cap,
         );
     }
     measure.end_ms();
@@ -352,6 +383,7 @@ pub fn replicated_spatial_audio_playback(
     mut sound_events: MessageReader<ReplicatedSoundEvent>,
     asset_server: Res<AssetServer>,
     qp: Query<(&Position, &Direction, Option<&Owner>, Option<&AcousticZone>), With<SpatialListener>>,
+    active_vp: Option<Res<unspatial_core::viewpoint::ActiveViewpoint>>,
     mut commands: Commands,
     audio_settings: Res<Persistent<AudioSettings>>,
     time: Res<Time>,
@@ -370,12 +402,14 @@ pub fn replicated_spatial_audio_playback(
         measure.end_ms();
         return;
     };
+    let (listener_pos, listener_dir, cctv_gain, cctv_cap_hz) =
+        resolve_audio_listener(player_position, player_dir, active_vp.as_deref());
 
     let local_owner_id = local_owner.map(|o| o.0);
 
     for ev in sound_events.read() {
-        if !player_position.is_finite() && can_log {
-            error!("Player position is not finite: {player_position:?}");
+        if !listener_pos.is_finite() && can_log {
+            error!("Listener position is not finite: {listener_pos:?}");
             *last_error_log = now;
             can_log = false;
         }
@@ -395,6 +429,12 @@ pub fn replicated_spatial_audio_playback(
             volume *= 0.2;
             muffle_cap_hz = Some(muffle_cap_hz.map_or(400.0, |c| c.min(400.0)));
         }
+        if ev.position.is_some() {
+            volume *= cctv_gain;
+            if let Some(cap) = cctv_cap_hz {
+                muffle_cap_hz = Some(muffle_cap_hz.map_or(cap, |c| c.min(cap)));
+            }
+        }
 
         let sound_event = SoundEvent {
             sound_file: ev.sound_file.clone(),
@@ -409,8 +449,16 @@ pub fn replicated_spatial_audio_playback(
 
         play_sound_event(
             &sound_event,
-            player_position,
-            player_dir,
+            if ev.position.is_some() {
+                listener_pos
+            } else {
+                player_position
+            },
+            if ev.position.is_some() {
+                listener_dir
+            } else {
+                player_dir
+            },
             &audio_settings,
             &asset_server,
             &mut commands,
@@ -469,11 +517,7 @@ pub(crate) fn attach_flat_audio(
     asset_server: Res<AssetServer>,
     audio_settings: Res<Persistent<AudioSettings>>,
     q_flat: Query<
-        (
-            Entity,
-            &FlatAudio,
-            Option<&unaudiospatial_core::components::AudioPlaybackSpeed>,
-        ),
+        (Entity, &FlatAudio, Option<&unaudiospatial_core::components::AudioPlaybackSpeed>),
         Added<FlatAudio>,
     >,
 ) {
@@ -503,6 +547,7 @@ pub(crate) fn attach_flat_audio(
 
 pub fn update_spatial_audio(
     qp: Query<(&Position, &Direction), With<SpatialListener>>,
+    active_vp: Option<Res<unspatial_core::viewpoint::ActiveViewpoint>>,
     audio_settings: Res<Persistent<AudioSettings>>,
     q_audio: Query<(&SpatialAudioInstance, &SampleEffects)>,
     mut q_basic: Query<&mut SpatialBasicNode>,
@@ -511,16 +556,31 @@ pub fn update_spatial_audio(
     let Ok((player_position, player_dir)) = qp.single() else {
         return;
     };
+    let (listener_pos, listener_dir, _cctv_gain, cctv_cap_hz) =
+        resolve_audio_listener(player_position, player_dir, active_vp.as_deref());
 
     let is_mono = audio_settings.sound_output == SoundOutput::Mono;
 
     for (instance, effects) in q_audio.iter() {
-        let params =
-            compute_spatial_params(player_position, player_dir, instance.position, is_mono);
+        let (eff_pos, eff_dir, eff_cap) = if instance.position.is_some() {
+            (
+                listener_pos,
+                listener_dir,
+                match (instance.muffle_cutoff_cap_hz, cctv_cap_hz) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (Some(a), None) => Some(a),
+                    (None, Some(b)) => Some(b),
+                    (None, None) => None,
+                },
+            )
+        } else {
+            (player_position, player_dir, instance.muffle_cutoff_cap_hz)
+        };
+        let params = compute_spatial_params(eff_pos, eff_dir, instance.position, is_mono);
 
         if let Ok(mut basic_node) = q_basic.get_effect_mut(effects) {
             basic_node.offset = params.offset;
-            basic_node.muffle_cutoff_hz = match instance.muffle_cutoff_cap_hz {
+            basic_node.muffle_cutoff_hz = match eff_cap {
                 Some(cap) => params.muffle_cutoff_hz.min(cap),
                 None => params.muffle_cutoff_hz,
             };

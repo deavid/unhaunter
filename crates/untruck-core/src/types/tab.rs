@@ -45,8 +45,8 @@ impl TabContents {
     pub fn default_state(&self) -> TabState {
         match self {
             TabContents::Loadout => TabState::Default,
-            TabContents::LocationMap => TabState::Disabled,
-            TabContents::CameraFeed => TabState::Disabled,
+            TabContents::LocationMap => TabState::Default,
+            TabContents::CameraFeed => TabState::Default,
             TabContents::Journal => TabState::Default,
         }
     }

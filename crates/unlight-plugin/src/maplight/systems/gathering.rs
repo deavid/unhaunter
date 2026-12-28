@@ -18,12 +18,29 @@ use unmetrics_core::metrics::SendMetric;
 use unplayer_core::components::{MainPlayer, PlayerSpectating};
 use unspatial_core::direction::Direction;
 use unspatial_core::position::Position;
+use unspatial_core::viewpoint::ActiveViewpoint;
+
+/// Resolves `(origin_pos, origin_dir, mutate_room_topology)` for `player_visibility_system`.
+/// Strictly disables `room_topology` mutations while watching a remote feed so remote room
+/// observation never fires local room-entry / walkie triggers on `MainPlayer`.
+pub(crate) fn resolve_visibility_origin<'a>(
+    local_pos: &'a Position,
+    local_dir: &'a Direction,
+    active_vp: Option<&'a ActiveViewpoint>,
+) -> (&'a Position, &'a Direction, bool) {
+    if let Some(vp) = active_vp.filter(|v| v.is_remote_feed()) {
+        (&vp.position, &vp.direction, false)
+    } else {
+        (local_pos, local_dir, true)
+    }
+}
 
 pub(crate) fn player_visibility_system(
     mut q_vf: Query<(&Position, &Direction, &mut VisibilityData), With<MainPlayer>>,
     bcf: Res<BoardCollisionField>,
     mut room_topology: ResMut<RoomTopology>,
     lg: Option<Res<LightGrid>>,
+    active_vp: Option<Res<ActiveViewpoint>>,
 ) {
     if bcf.0.dim().0 == 0 || bcf.0.dim().1 == 0 || bcf.0.dim().2 == 0 {
         return;
@@ -31,6 +48,7 @@ pub(crate) fn player_visibility_system(
     let measure = PLAYER_VISIBILITY.clone().time_measure();
 
     let exposure = lg.map(|x| x.exposure.current).unwrap_or(1.0);
+    let vp_ref = active_vp.as_deref();
 
     for (pos, dir, mut vf) in q_vf.iter_mut() {
         if vf.visibility_field.dim() != bcf.0.dim() {
@@ -38,13 +56,20 @@ pub(crate) fn player_visibility_system(
         } else {
             vf.visibility_field.fill(-0.001_f32);
         }
+        let (origin_pos, origin_dir, mutate_room_topology) =
+            resolve_visibility_origin(pos, dir, vp_ref);
+        let rt_opt = if mutate_room_topology {
+            Some(&mut *room_topology)
+        } else {
+            None
+        };
         // Calculate visibility
         compute_visibility(
             &mut vf.visibility_field,
             &bcf.0,
-            pos,
-            Some(&mut room_topology),
-            Some(dir),
+            origin_pos,
+            rt_opt,
+            Some(origin_dir),
             Some(exposure),
             false,
         );
@@ -237,6 +262,7 @@ pub(crate) fn update_exposure_system(
     q_vf: Query<&VisibilityData, With<MainPlayer>>,
     active_flashlights: Res<ActiveFlashlights>,
     mut lg: If<ResMut<LightGrid>>,
+    active_vp: Option<Res<ActiveViewpoint>>,
     time: Res<Time>,
 ) {
     let Ok(vf) = q_vf.single() else {
@@ -246,7 +272,11 @@ pub(crate) fn update_exposure_system(
         return;
     }
 
-    let Some((pos, _)) = qp.iter().find(|x| x.1) else {
+    let pos = if let Some(vp) = active_vp.as_deref().filter(|v| v.is_remote_feed()) {
+        &vp.position
+    } else if let Some((pos, _)) = qp.iter().find(|x| x.1) {
+        pos
+    } else {
         return;
     };
 
@@ -286,7 +316,71 @@ pub(crate) fn update_exposure_system(
         .sum();
     cursor_exp += fl_total_power.sqrt();
 
-    // FIR Filter with Hann Window (240 frames)
-    lg.exposure.add_sample(cursor_exp * CORRECTION_FACTOR);
-    lg.exposure.update(time.delta_secs());
+    // FIR Filter with Hann Window (240 frames).
+    // Remote CCTV feeds get slower auto-exposure adaptation (~0.35x) and slightly compressed
+    // dynamic range so watching from the van feels like a cheaper camera sensor.
+    let is_remote = active_vp
+        .as_deref()
+        .is_some_and(ActiveViewpoint::is_remote_feed);
+    let sample_exp = if is_remote {
+        let compressed = (cursor_exp * CORRECTION_FACTOR).max(0.0).powf(0.85);
+        compressed.clamp(0.18, 2.2)
+    } else {
+        cursor_exp * CORRECTION_FACTOR
+    };
+    let adapt_dt = if is_remote {
+        time.delta_secs() * 0.35
+    } else {
+        time.delta_secs()
+    };
+    lg.exposure.add_sample(sample_exp);
+    lg.exposure.update(adapt_dt);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use unspatial_core::viewpoint::{RemoteFeedKind, ViewMode};
+
+    #[test]
+    fn remote_feed_disables_room_topology_mutation_guard() {
+        let local_pos = Position::new_i64(2, 3, 0);
+        let local_dir = Direction {
+            dx: 1.0,
+            dy: 0.0,
+            dz: 0.0,
+        };
+
+        // Without ActiveViewpoint or in LocalPlayer mode: mutates local room_topology.
+        let (p, d, mutate) = resolve_visibility_origin(&local_pos, &local_dir, None);
+        assert_eq!(*p, local_pos);
+        assert_eq!(*d, local_dir);
+        assert!(mutate);
+
+        let mut vp = ActiveViewpoint::default();
+        let (_, _, mutate_local) = resolve_visibility_origin(&local_pos, &local_dir, Some(&vp));
+        assert!(mutate_local);
+
+        // In RemoteFeed mode: uses remote pose AND forbids room_topology mutation!
+        let cam_pos = Position::new_i64(14, 18, 1);
+        let cam_dir = Direction {
+            dx: 0.0,
+            dy: -1.0,
+            dz: 0.0,
+        };
+        let cam_ent = Entity::from_bits(77);
+        vp.set_target(
+            ViewMode::RemoteFeed {
+                entity: cam_ent,
+                kind: RemoteFeedKind::Videocam,
+            },
+            Some(cam_ent),
+            cam_pos,
+            cam_dir,
+        );
+        let (rp, rd, mutate_remote) = resolve_visibility_origin(&local_pos, &local_dir, Some(&vp));
+        assert_eq!(*rp, cam_pos);
+        assert_eq!(*rd, cam_dir);
+        assert!(!mutate_remote);
+    }
 }

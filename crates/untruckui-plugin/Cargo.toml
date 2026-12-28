@@ -31,6 +31,7 @@ uninvestigation-core = { workspace = true }
 unmapload-core = { workspace = true }
 unaudiospatial-core = { workspace = true }
 unboard-core = { workspace = true }
+unbehavior-core = { workspace = true }
 unspatial-core = { workspace = true }
 unfog-core = { workspace = true }
 unthermal-core = { workspace = true }
