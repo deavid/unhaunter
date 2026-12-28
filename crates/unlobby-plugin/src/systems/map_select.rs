@@ -72,10 +72,12 @@ pub(crate) fn setup_ui(
                         width: Val::Percent(90.0),
                         height: Val::Percent(100.0),
                         flex_direction: FlexDirection::Column,
-                        overflow: Overflow::clip_y(),
+                        justify_content: JustifyContent::Start,
+                        overflow: Overflow::scroll_y(),
                         ..default()
                     },
                     ScrollableListContainer,
+                    ScrollPosition::default(),
                 ));
 
                 scroll_area.with_children(|sa| {
@@ -225,5 +227,50 @@ pub(crate) fn update_preview(
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mp_map_select_spawns_scrollable_container_with_scroll_position_and_overflow() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.insert_resource(MenuAssets {
+            title: Handle::default(),
+            menu_background: Handle::default(),
+            menu_background_low_contrast: Handle::default(),
+            scroll_arrow_up: Handle::default(),
+            scroll_arrow_down: Handle::default(),
+            scroll_thumb: Handle::default(),
+            scroll_track: Handle::default(),
+            font_londrina_light: Handle::default(),
+            font_titillium_light: Handle::default(),
+            font_titillium_regular: Handle::default(),
+            font_kode_bold: Handle::default(),
+        });
+        app.insert_resource(Maps::default());
+        app.insert_resource(MapSelectMapping::default());
+        app.insert_resource(StateEntryTimer::default());
+        app.add_systems(Startup, setup_ui);
+        app.update();
+
+        let mut q = app
+            .world_mut()
+            .query_filtered::<(&Node, Option<&ScrollPosition>), With<ScrollableListContainer>>();
+        let (node, scroll_pos) = q
+            .single(app.world())
+            .expect("MP map select must spawn a ScrollableListContainer");
+        assert_eq!(
+            node.overflow.y,
+            OverflowAxis::Scroll,
+            "MP map select must use Overflow::scroll_y()"
+        );
+        assert!(
+            scroll_pos.is_some(),
+            "MP map select ScrollableListContainer must have ScrollPosition"
+        );
     }
 }

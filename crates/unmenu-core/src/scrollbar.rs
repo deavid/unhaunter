@@ -59,11 +59,14 @@ pub fn build_scrollbar_ui(scrollbar: &mut ChildSpawnerCommands, ui_assets: &Menu
                 })
                 .insert(Interaction::default())
                 .with_children(|button| {
-                    button.spawn(ImageNode {
-                        image: ui_assets.scroll_arrow_up.clone(),
-                        color: Color::WHITE,
-                        ..default()
-                    });
+                    button.spawn((
+                        ImageNode {
+                            image: ui_assets.scroll_arrow_up.clone(),
+                            color: Color::WHITE,
+                            ..default()
+                        },
+                        Pickable::IGNORE,
+                    ));
                 });
 
             // Track and thumb container
@@ -114,11 +117,14 @@ pub fn build_scrollbar_ui(scrollbar: &mut ChildSpawnerCommands, ui_assets: &Menu
                         })
                         .insert(Interaction::default())
                         .with_children(|thumb| {
-                            thumb.spawn(ImageNode {
-                                image: ui_assets.scroll_thumb.clone(),
-                                color: Color::srgba(0.6, 0.6, 0.6, 0.4),
-                                ..default()
-                            });
+                            thumb.spawn((
+                                ImageNode {
+                                    image: ui_assets.scroll_thumb.clone(),
+                                    color: Color::srgba(0.6, 0.6, 0.6, 0.4),
+                                    ..default()
+                                },
+                                Pickable::IGNORE,
+                            ));
                         });
                 });
 
@@ -135,11 +141,14 @@ pub fn build_scrollbar_ui(scrollbar: &mut ChildSpawnerCommands, ui_assets: &Menu
                 })
                 .insert(Interaction::default())
                 .with_children(|button| {
-                    button.spawn(ImageNode {
-                        image: ui_assets.scroll_arrow_down.clone(),
-                        color: Color::WHITE,
-                        ..default()
-                    });
+                    button.spawn((
+                        ImageNode {
+                            image: ui_assets.scroll_arrow_down.clone(),
+                            color: Color::WHITE,
+                            ..default()
+                        },
+                        Pickable::IGNORE,
+                    ));
                 });
         });
 }
