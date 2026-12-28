@@ -98,6 +98,11 @@ pub fn app_build(args: AppArgs) -> App {
 
     let filter = crate::log_filter::build_log_filter(verbose);
 
+    let asset_plugin = bevy::asset::AssetPlugin {
+        file_path: uncommon_app_core::utils::find_assets::bevy_asset_file_path(),
+        ..default()
+    };
+
     if dedicated {
         app.add_plugins((
             MinimalPlugins
@@ -113,7 +118,7 @@ pub fn app_build(args: AppArgs) -> App {
                 filter,
                 ..default()
             },
-            bevy::asset::AssetPlugin::default(),
+            asset_plugin,
             bevy::diagnostic::DiagnosticsPlugin,
             bevy::state::app::StatesPlugin,
             bevy::transform::TransformPlugin,
@@ -154,7 +159,7 @@ pub fn app_build(args: AppArgs) -> App {
             schedule.set_executor_kind(ExecutorKind::SingleThreaded);
         });
     } else {
-        let default_plugins = DefaultPlugins.set(WindowPlugin {
+        let default_plugins = DefaultPlugins.set(asset_plugin).set(WindowPlugin {
             primary_window: Some(Window {
                 title: format!("Unhaunter {}", plt::VERSION),
                 resolution: default_resolution(),

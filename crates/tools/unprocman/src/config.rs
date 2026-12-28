@@ -5,7 +5,7 @@ use std::path::Path;
 use uuid::Uuid;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct ProcManConfig {
+pub(crate) struct ProcManConfig {
     pub hub_addr: String,
     pub public_addr: String,
     pub installation_id: Uuid,
@@ -24,13 +24,13 @@ pub struct ProcManConfig {
 }
 
 /// Generates a cryptographically random 256-bit HMAC secret, hex-encoded.
-pub fn generate_hmac_secret() -> String {
+pub(crate) fn generate_hmac_secret() -> String {
     let mut rng = rand::rng();
     let bytes: [u8; 32] = rng.random();
     bytes.iter().map(|b| format!("{:02x}", b)).collect()
 }
 
-pub async fn load_config(path: impl AsRef<Path>) -> Result<ProcManConfig> {
+pub(crate) async fn load_config(path: impl AsRef<Path>) -> Result<ProcManConfig> {
     if !path.as_ref().exists() {
         let default_config = ProcManConfig {
             hub_addr: "localhost:11000".to_string(),
@@ -51,7 +51,7 @@ pub async fn load_config(path: impl AsRef<Path>) -> Result<ProcManConfig> {
     Ok(config)
 }
 
-pub async fn save_config(path: impl AsRef<Path>, config: &ProcManConfig) -> Result<()> {
+pub(crate) async fn save_config(path: impl AsRef<Path>, config: &ProcManConfig) -> Result<()> {
     let content = ron::ser::to_string_pretty(config, ron::ser::PrettyConfig::default())?;
     tokio::fs::write(path, content).await?;
     Ok(())

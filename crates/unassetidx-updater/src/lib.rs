@@ -1,9 +1,9 @@
 #![cfg(not(target_arch = "wasm32"))]
 
-use std::env;
 use std::fs::File;
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use uncommon_app_core::utils::find_assets::find_assets_directory;
 use walkdir::WalkDir;
 
 fn get_asset_types() -> Vec<(&'static str, Vec<&'static str>)> {
@@ -21,33 +21,6 @@ fn get_asset_types() -> Vec<(&'static str, Vec<&'static str>)> {
     ]
 }
 
-fn find_assets_directory() -> Result<PathBuf, String> {
-    if let Ok(cwd) = env::current_dir() {
-        let assets_path = cwd.join("assets");
-        if assets_path.is_dir() {
-            return Ok(assets_path);
-        }
-    }
-
-    if let Ok(manifest_dir) = env::var("CARGO_MANIFEST_DIR") {
-        let assets_path = PathBuf::from(manifest_dir).join("assets");
-        if assets_path.is_dir() {
-            return Ok(assets_path);
-        }
-    }
-
-    if let Ok(executable_path) = env::current_exe() {
-        if let Some(executable_dir) = executable_path.parent() {
-            let assets_path = executable_dir.join("assets");
-            if assets_path.is_dir() {
-                return Ok(assets_path);
-            }
-        }
-    }
-
-    Err("Could not find assets directory".into())
-}
-
 fn get_asset_list(assets_dir: &Path) -> Result<Vec<String>, String> {
     let mut list = vec![];
 
@@ -63,7 +36,8 @@ fn get_asset_list(assets_dir: &Path) -> Result<Vec<String>, String> {
 }
 
 pub fn update_assetidx_files() -> Result<(), String> {
-    let assets_dir = find_assets_directory()?;
+    let assets_dir =
+        find_assets_directory().ok_or_else(|| "Could not find assets directory".to_string())?;
     let asset_list = get_asset_list(&assets_dir)?;
     let asset_types = get_asset_types();
 

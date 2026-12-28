@@ -72,7 +72,7 @@ fn append_line(path: &Path, line: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn write_stats(kind: &str, state: &HubState, path: &Path) {
+pub(crate) fn write_stats(kind: &str, state: &HubState, path: &Path) {
     let line = build_log_line(kind, state);
     tracing::info!("Stats: {}", line);
     if let Err(e) = append_line(path, &line) {

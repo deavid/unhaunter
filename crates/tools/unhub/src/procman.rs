@@ -6,7 +6,7 @@ use tokio_util::codec::{Framed, LinesCodec};
 use tracing::{error, info, warn};
 use unhub_client::protocol::ProcManMessage;
 
-pub async fn run_procman_listener(state: HubState, addr: SocketAddr) -> anyhow::Result<()> {
+pub(crate) async fn run_procman_listener(state: HubState, addr: SocketAddr) -> anyhow::Result<()> {
     let listener = TcpListener::bind(addr).await?;
     info!("ProcMan listener running on {}", addr);
 
@@ -71,7 +71,7 @@ async fn handle_procman_connection(
     // Resolve the public_addr hostname to all IPs once at handshake time so
     // that clients always receive raw IP:port addresses. IPv4 addresses are sorted first.
     let public_addrs: Vec<String> =
-        match tokio::net::lookup_host(format!("{}:0", &public_addr)).await {
+        match tokio::net::lookup_host(format!("{}:0", public_addr)).await {
             Ok(addrs) => {
                 let mut ipv4: Vec<String> = Vec::new();
                 let mut ipv6: Vec<String> = Vec::new();

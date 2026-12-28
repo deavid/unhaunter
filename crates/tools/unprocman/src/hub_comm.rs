@@ -6,7 +6,7 @@ use tokio_util::codec::{Framed, LinesCodec};
 use tracing::{error, info, warn};
 use unhub_client::protocol::ProcManMessage;
 
-pub async fn run_hub_comm(manager: Arc<ServerManager>) -> anyhow::Result<()> {
+pub(crate) async fn run_hub_comm(manager: Arc<ServerManager>) -> anyhow::Result<()> {
     let hub_addr = manager.config.hub_addr.clone();
 
     loop {

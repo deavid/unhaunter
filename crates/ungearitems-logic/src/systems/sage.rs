@@ -28,19 +28,10 @@ pub(crate) fn sage_authority_system(
     mut q_ghost: Query<(&mut GhostSprite, &Position)>,
     _authority: Res<AuthorityRole>,
     time: Res<Time>,
-    mut miasma_grid: ResMut<MiasmaGrid>,
 ) {
     let dt = time.delta_secs();
     for (sage, sage_pos) in q_sage.iter() {
         if sage.is_active && !sage.consumed {
-            // Apply smoke to grid at sage location
-            let bpos = sage_pos.to_board_position();
-            let (width, height, depth) = miasma_grid.smoke_field.dim();
-            if bpos.is_valid((width, height, depth)) {
-                miasma_grid.smoke_field[bpos.ndidx()] += 0.12 * dt;
-                miasma_grid.pressure_field[bpos.ndidx()] *= 0.9;
-            }
-
             for (mut ghost, ghost_pos) in q_ghost.iter_mut() {
                 let dist2 = sage_pos.distance2(ghost_pos);
                 if dist2 < 6.0 * 6.0 {
@@ -52,5 +43,94 @@ pub(crate) fn sage_authority_system(
                 }
             }
         }
+    }
+}
+
+pub(crate) fn sage_miasma_system(
+    q_sage: Query<(&SageBundleData, &Position)>,
+    time: Res<Time>,
+    mut miasma_grid: ResMut<MiasmaGrid>,
+) {
+    let dt = time.delta_secs();
+    let (width, height, depth) = miasma_grid.smoke_field.dim();
+    for (sage, sage_pos) in q_sage.iter() {
+        if sage.is_active && !sage.consumed {
+            let bpos = sage_pos.to_board_position();
+            if bpos.is_valid((width, height, depth)) {
+                miasma_grid.smoke_field[bpos.ndidx()] += 0.12 * dt;
+                miasma_grid.pressure_field[bpos.ndidx()] *= 0.9;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ndarray::Array3;
+    use std::time::Duration;
+
+    #[test]
+    fn sage_authority_system_calms_ghost_without_miasma_grid() {
+        let mut app = App::new();
+        let mut time = Time::<()>::default();
+        time.advance_by(Duration::from_secs_f32(0.5));
+        app.insert_resource(time);
+        app.insert_resource(AuthorityRole);
+        app.add_systems(Update, sage_authority_system);
+
+        app.world_mut().spawn((
+            SageBundleData {
+                is_active: true,
+                consumed: false,
+            },
+            Position::new_i64(2, 2, 0),
+        ));
+        let ghost_entity = app
+            .world_mut()
+            .spawn((
+                GhostSprite {
+                    rage: 50.0,
+                    calm_time_secs: 0.0,
+                    ..default()
+                },
+                Position::new_i64(3, 2, 0),
+            ))
+            .id();
+
+        app.update();
+
+        let ghost = app.world().get::<GhostSprite>(ghost_entity).unwrap();
+        assert!(ghost.rage < 50.0);
+        assert!(ghost.calm_time_secs > 0.0);
+    }
+
+    #[test]
+    fn sage_miasma_system_updates_miasma_grid() {
+        let mut app = App::new();
+        let mut time = Time::<()>::default();
+        time.advance_by(Duration::from_secs_f32(0.5));
+        app.insert_resource(time);
+        app.insert_resource(MiasmaGrid {
+            pressure_field: Array3::from_elem((4, 4, 1), 100.0),
+            velocity_field: Array3::from_elem((4, 4, 1), Vec2::ZERO),
+            smoke_field: Array3::from_elem((4, 4, 1), 0.0),
+            room_modifiers: Default::default(),
+        });
+        app.add_systems(Update, sage_miasma_system);
+
+        app.world_mut().spawn((
+            SageBundleData {
+                is_active: true,
+                consumed: false,
+            },
+            Position::new_i64(1, 2, 0),
+        ));
+
+        app.update();
+
+        let miasma = app.world().resource::<MiasmaGrid>();
+        assert!(miasma.smoke_field[(1, 2, 0)] > 0.0);
+        assert!(miasma.pressure_field[(1, 2, 0)] < 100.0);
     }
 }

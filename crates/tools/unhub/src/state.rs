@@ -8,7 +8,7 @@ use unhub_client::protocol::{LibraryEntry, RoomSummary};
 use uuid::Uuid;
 
 #[derive(Clone)]
-pub struct HubState {
+pub(crate) struct HubState {
     pub rooms: Arc<DashMap<String, RoomSummary>>,
     pub procmans: Arc<DashMap<Uuid, ProcManSession>>,
     pub config: Arc<tokio::sync::RwLock<HubConfig>>,
@@ -26,7 +26,7 @@ pub struct HubState {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct HubConfig {
+pub(crate) struct HubConfig {
     pub version: u32,
     #[serde(default = "default_api_bind")]
     pub api_bind: String,
@@ -52,13 +52,13 @@ fn default_procman_bind() -> String {
     "127.0.0.1:11000".to_string()
 }
 
-pub struct NonceEntry {
+pub(crate) struct NonceEntry {
     pub player_uuid: Uuid,
     pub client_ip: std::net::IpAddr,
     pub issued_at: std::time::Instant,
 }
 
-pub struct ProcManSession {
+pub(crate) struct ProcManSession {
     pub tx: tokio::sync::mpsc::UnboundedSender<unhub_client::protocol::ProcManMessage>,
     pub library: Vec<LibraryEntry>,
     /// Original hostname (or IP) from the ProcMan config's `public_addr` field.
@@ -73,7 +73,7 @@ pub struct ProcManSession {
 }
 
 impl HubState {
-    pub fn new(config: HubConfig) -> Self {
+    pub(crate) fn new(config: HubConfig) -> Self {
         Self {
             rooms: Arc::new(DashMap::new()),
             procmans: Arc::new(DashMap::new()),

@@ -12,26 +12,26 @@ use unreplicon_core::messages::HubConnectionRequested;
 use unreplicon_core::resources::RoomIdentification;
 
 #[derive(Resource, Default)]
-pub struct RoomCodeInput(pub String);
+pub(crate) struct RoomCodeInput(pub String);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Component)]
-pub enum HubMenuID {
+pub(crate) enum HubMenuID {
     CreateRoom,
     JoinRoom,
     Back,
 }
 
 #[derive(Component, Clone, Copy)]
-pub struct HubMenuMarker;
+pub(crate) struct HubMenuMarker;
 
 #[derive(Component)]
-pub struct HubCodeDisplay;
+pub(crate) struct HubCodeDisplay;
 
 #[derive(Component)]
-pub struct HubCodeText;
+pub(crate) struct HubCodeText;
 
 #[derive(Component)]
-pub struct HubStatusLabel;
+pub(crate) struct HubStatusLabel;
 
 impl std::fmt::Display for HubMenuID {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -44,7 +44,7 @@ impl std::fmt::Display for HubMenuID {
     }
 }
 
-pub fn setup_hub_ui(mut commands: Commands, ui_assets: Res<MenuAssets>) {
+pub(crate) fn setup_hub_ui(mut commands: Commands, ui_assets: Res<MenuAssets>) {
     commands.spawn(Camera2d).insert(MCamera);
     commands.insert_resource(RoomCodeInput::default());
 
@@ -130,7 +130,7 @@ pub fn setup_hub_ui(mut commands: Commands, ui_assets: Res<MenuAssets>) {
     });
 }
 
-pub fn hub_menu_event(
+pub(crate) fn hub_menu_event(
     mut click_events: MessageReader<MenuItemClicked>,
     mut escape_events: MessageReader<MenuEscapeEvent>,
     mut next_app_state: ResMut<NextState<UIContextState>>,
@@ -188,7 +188,7 @@ pub fn hub_menu_event(
     }
 }
 
-pub fn despawn_hub_ui(
+pub(crate) fn despawn_hub_ui(
     mut commands: Commands,
     query_ui: Query<Entity, With<MenuUI>>,
     query_cam: Query<Entity, With<MCamera>>,
@@ -201,7 +201,7 @@ pub fn despawn_hub_ui(
     }
 }
 
-pub fn update_code_input(
+pub(crate) fn update_code_input(
     mut evr_char: MessageReader<KeyboardInput>,
     mut code_input: ResMut<RoomCodeInput>,
     mut q_text: Query<&mut Text, With<HubCodeText>>,
@@ -304,7 +304,7 @@ fn pick_best_addr(addrs: &[String]) -> String {
         })
 }
 
-pub fn handle_hub_responses(
+pub(crate) fn handle_hub_responses(
     mut hub_status: ResMut<HubStatus>,
     mut room_ident: ResMut<RoomIdentification>,
     mut hub_conn_events: MessageWriter<HubConnectionRequested>,
@@ -356,7 +356,7 @@ pub fn handle_hub_responses(
 /// While is_connecting, poll for a replicated LobbyInfo entity. Once one
 /// arrives, start a short countdown before entering Lobby to let remaining
 /// replication packets settle.
-pub fn await_lobby_then_transition(
+pub(crate) fn await_lobby_then_transition(
     mut hub_status: ResMut<HubStatus>,
     q_lobby: Query<(), With<LobbyInfo>>,
     mut next_app_state: ResMut<NextState<UIContextState>>,
@@ -380,7 +380,7 @@ pub fn await_lobby_then_transition(
 }
 
 /// Updates the Hub screen status label to give connecting feedback.
-pub fn update_hub_status_label(
+pub(crate) fn update_hub_status_label(
     hub_status: Res<HubStatus>,
     mut q_label: Query<(&mut Text, &mut TextColor), With<HubStatusLabel>>,
 ) {

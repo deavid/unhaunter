@@ -59,11 +59,7 @@ fn validate_destination_enhanced(
     }
 
     // 4. Check for clear path from source to destination (except source position)
-    if !has_clear_path(source, destination, board_topology, board_collision) {
-        return false;
-    }
-
-    true
+    has_clear_path(source, destination, board_topology, board_collision)
 }
 
 /// Checks if there's a clear path from source to destination

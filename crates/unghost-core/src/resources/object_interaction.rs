@@ -39,7 +39,7 @@ impl Default for ObjectInteractionConfig {
             attractive_influence_multiplier: 1.0,
             repulsive_influence_multiplier: 1.0,
             player_curiosity_multiplier: 0.5,
-            num_destination_points_to_sample: 10,
+            num_destination_points_to_sample: 20,
         }
     }
 }

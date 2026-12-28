@@ -55,17 +55,12 @@ mod tests {
     fn test_format() {
         let uuid = Uuid::new_v4();
         let name = generate_deterministic_name(uuid);
-        // Format: C.C.Surname1-Surname2 (Nickname)
-        // Example: B.D.Smith-Johnson (Time)
+        // Format: C.C.Surname1-Surname2 (nickname currently omitted)
+        // Example: B.D.Smith-Johnson
         assert!(name.contains('.'));
         assert!(name.contains('-'));
-        assert!(name.contains('('));
-        assert!(name.contains(')'));
 
-        let parts: Vec<&str> = name
-            .split(['.', '-', ' ', '(', ')'])
-            .filter(|s| !s.is_empty())
-            .collect();
-        assert_eq!(parts.len(), 5, "Name was: {}", name);
+        let parts: Vec<&str> = name.split(['.', '-']).filter(|s| !s.is_empty()).collect();
+        assert_eq!(parts.len(), 4, "Name was: {}", name);
     }
 }

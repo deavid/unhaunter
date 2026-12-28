@@ -193,3 +193,5 @@ pub(crate) fn app_setup(app: &mut App) {
     crate::systems::dynamic_behavior_update::app_setup(app);
     crate::systems::sound_field_pulse::app_setup(app);
 }
+#[cfg(test)]
+mod reproduction_test;

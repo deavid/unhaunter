@@ -5,6 +5,7 @@ use unbehavior_core::components::{InteractableByGhost, Movable};
 use unboard_core::components::physics::{FluidEmitter, ThermalEmitter};
 use unboard_core::components::spawning::HostileSpawnPoint;
 use unboard_core::entity::GameSprite;
+use unfog_core::components::MiasmaSource;
 use unghost_core::components::logic::ghost_breach::GhostBreach;
 use unghost_core::components::logic::ghost_influence::GhostInfluence;
 use unghost_core::components::logic::ghost_sprite::GhostSprite;
@@ -88,6 +89,7 @@ fn ghost_hydration_system(
                 ..default()
             })
             .insert(FluidEmitter::default())
+            .insert(MiasmaSource::default())
             .insert(SoundFieldSource::default())
             .insert(Replicated)
             .insert(LerpPosition::new(*pos))
@@ -122,6 +124,7 @@ fn breach_hydration_system(
                 ..default()
             })
             .insert(FluidEmitter::default())
+            .insert(MiasmaSource::default())
             .insert(SoundFieldSource::default())
             .insert(Replicated)
             .remove::<GhostBreachSpawnRequest>();
@@ -169,6 +172,7 @@ fn hydrate_ghost_local_field_components(
                 ..default()
             })
             .insert(FluidEmitter::default())
+            .insert(MiasmaSource::default())
             .insert(SoundFieldSource::default())
             .insert(LerpPosition::new(*pos));
     }

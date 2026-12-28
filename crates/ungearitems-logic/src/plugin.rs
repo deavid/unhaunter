@@ -25,6 +25,12 @@ pub(crate) fn app_setup(app: &mut App) {
         )
             .run_if(in_state(uncommon_states_core::UIContextState::InGame)),
     );
+    app.add_systems(
+        Update,
+        crate::systems::sage::sage_miasma_system
+            .run_if(in_state(unmission_core::types::SimulationState::Ready))
+            .run_if(resource_exists::<unfog_core::miasma::MiasmaGrid>),
+    );
 }
 
 pub struct UnhaunterGearItemsLogicPlugin;

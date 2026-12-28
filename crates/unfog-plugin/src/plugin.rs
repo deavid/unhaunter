@@ -1,15 +1,24 @@
 use bevy::prelude::*;
+use bevy_asset_loader::prelude::*;
 use uncommon_states_core::UIContextState;
 use unmission_core::types::SimulationState;
 
 use crate::metrics;
+use unfog_core::components::MiasmaSource;
 use unfog_core::resources::MiasmaConfig;
+
+#[derive(AssetCollection, Resource, Debug, Clone)]
+pub(crate) struct FogAssets {
+    #[asset(path = "img/miasma-base-01.png")]
+    pub(crate) miasma: Handle<Image>,
+}
 
 pub struct UnhaunterFogCorePlugin;
 
 impl Plugin for UnhaunterFogCorePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<MiasmaConfig>();
+        app.register_type::<MiasmaSource>();
 
         app.add_systems(Update, crate::systems::init_miasma_grid);
         app.add_systems(
@@ -47,6 +56,9 @@ pub struct UnhaunterFogPlugin;
 
 impl Plugin for UnhaunterFogPlugin {
     fn build(&self, app: &mut App) {
+        app.add_loading_state(
+            LoadingState::new(UIContextState::EngineBoot).load_collection::<FogAssets>(),
+        );
         app.add_systems(
             Update,
             (

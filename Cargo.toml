@@ -202,15 +202,12 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 ron = "0.12"
 image = "0.25"
-regex = "1.12"
 clap = { version = "4.6", features = ["derive"] }
 fastapprox = "0.3"
 anyhow = "1.0"
 thiserror = "2.0"
 ordered-float = { version = "5.2", features = ["serde"] }
-hierarchical_pathfinding = "0.5"
 walkdir = "2.5"
-glob = "0.3"
 tiled = { version = "0.15", default-features = false }
 wasm-bindgen = "0.2"
 normalize-path = "0.2"
@@ -262,7 +259,6 @@ bevy_asset_loader = { version = "0.26", features = ["2d"] }
 bevy_math = "0.18"
 bevy-persistent = { version = "0.10", features = ["all"] }
 bevy_platform = "0.18"
-bevy_dylib = "0.18"
 bevy_picking = "0.18"
 ndarray = "0.17"
 sha2 = "0.11"
@@ -275,7 +271,6 @@ bevy_renet2 = { version = "0.14", features = [
     "wt_client_transport",
     "ws_client_transport",
 ] }
-renet2 = { version = "0.14" }
 renet2_netcode = { package = "renet2_netcode", version = "0.14" }
 postcard = { version = "1.1", features = ["alloc"] }
 hmac = "0.13"
@@ -297,14 +292,6 @@ semver = "1"
 # winit is not for WASM, and needs to be in sync with bevy version
 winit = "0.30"
 
-
-# ── Tools ────────────────────────────────────────────────────────────────────
-# Development / build-time utilities; not part of the game runtime.
-ghost_list = { path = "crates/tools/ghost_list" }
-ghost_radio = { path = "crates/tools/ghost_radio" }
-unhub = { path = "crates/tools/unhub" }
-unprocman = { path = "crates/tools/unprocman" }
-walkie_voice_generator = { path = "crates/tools/text_to_speech/walkie_voice_generator" }
 
 # ── Portable Libraries ───────────────────────────────────────────────────────
 # Game-agnostic Bevy plugins. Zero Unhaunter-specific knowledge.

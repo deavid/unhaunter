@@ -12,7 +12,7 @@ use unhub_client::protocol::{
 };
 
 #[derive(Clone)]
-pub struct BinaryInfo {
+pub(crate) struct BinaryInfo {
     pub bundle_dir: PathBuf,
     pub binary_path: PathBuf,
     pub version: String,
@@ -23,7 +23,7 @@ enum ServerControl {
     Kill { reason: String },
 }
 
-pub struct ServerProcess {
+pub(crate) struct ServerProcess {
     pub port: u16,
     pub room_code: Option<String>,
     pub secret: Option<String>,
@@ -38,7 +38,7 @@ pub struct ServerProcess {
     control_tx: tokio::sync::mpsc::UnboundedSender<ServerControl>,
 }
 
-pub struct ServerManager {
+pub(crate) struct ServerManager {
     pub config: crate::config::ProcManConfig,
     pub servers: Arc<Mutex<HashMap<u16, ServerProcess>>>,
     pub library: Arc<Mutex<Vec<BinaryInfo>>>,
@@ -47,7 +47,7 @@ pub struct ServerManager {
 }
 
 impl ServerManager {
-    pub fn new(config: crate::config::ProcManConfig) -> Self {
+    pub(crate) fn new(config: crate::config::ProcManConfig) -> Self {
         Self {
             config,
             servers: Arc::new(Mutex::new(HashMap::new())),
@@ -57,7 +57,7 @@ impl ServerManager {
         }
     }
 
-    pub async fn scan_library(self: &Arc<Self>) -> anyhow::Result<()> {
+    pub(crate) async fn scan_library(self: &Arc<Self>) -> anyhow::Result<()> {
         let root = PathBuf::from(&self.config.library_dir);
         if tokio::fs::metadata(&root).await.is_err() {
             warn!("Library directory does not exist: {}", root.display());
@@ -156,7 +156,7 @@ impl ServerManager {
         Ok(())
     }
 
-    pub async fn get_library_entries(&self) -> Vec<LibraryEntry> {
+    pub(crate) async fn get_library_entries(&self) -> Vec<LibraryEntry> {
         let lib = self.library.lock().await;
         lib.iter()
             .map(|b| LibraryEntry {
@@ -166,7 +166,7 @@ impl ServerManager {
             .collect()
     }
 
-    pub async fn maintain_pool(self: &Arc<Self>) -> anyhow::Result<()> {
+    pub(crate) async fn maintain_pool(self: &Arc<Self>) -> anyhow::Result<()> {
         let mut servers = self.servers.lock().await;
 
         // Reclaim unused assigned rooms (state cleanup, not idle pooling)
@@ -447,7 +447,7 @@ impl ServerManager {
         Ok(())
     }
 
-    pub async fn assign_room(
+    pub(crate) async fn assign_room(
         self: &Arc<Self>,
         room_code: String,
         secret: String,

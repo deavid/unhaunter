@@ -2,6 +2,7 @@ use bevy::prelude::*;
 use unboard_core::components::physics::{FluidEmitter, ThermalEmitter};
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use undifficulty_core::difficulty_settings::DifficultySettings;
+use unfog_core::components::MiasmaSource;
 use unghost_core::components::logic::ghost_breach::GhostBreach;
 use unghost_core::components::logic::ghost_sprite::{GhostBehaviorDynamics, GhostSprite};
 use unghost_core::resources::haunt_state::HauntState;
@@ -9,6 +10,7 @@ use uninvestigation_core::evidence::Evidence;
 use unmetrics_core::metrics::SendMetric;
 use unnoise_core::perlin::{LONG_TERM_NOISE_FREQ, PerlinNoise, SHORT_TERM_NOISE_FREQ};
 use unsoundfield_core::components::SoundFieldSource;
+use unspatial_core::position::Position;
 
 use crate::metrics;
 
@@ -176,6 +178,32 @@ fn sync_ghost_field_sources(
     measure.end_ms();
 }
 
+fn sync_ghost_miasma_source(mut q_ghosts: Query<(&Position, &GhostSprite, &mut MiasmaSource)>) {
+    for (pos, ghost, mut source) in q_ghosts.iter_mut() {
+        let hunt_emit_mult = if ghost.hunting > 0.0 { 100.0 } else { 1.0 };
+        source.emission_rate = 200.0 * hunt_emit_mult;
+
+        let hunt_force_mult = if ghost.hunting > 0.0 { 25.0 } else { 1.0 };
+        source.repel_strength = 0.5 * hunt_force_mult;
+        source.repel_radius = 5.0;
+
+        let move_dir = ghost
+            .target_point
+            .map(|target| {
+                (target.to_vec3() - pos.to_vec3())
+                    .truncate()
+                    .normalize_or_zero()
+            })
+            .unwrap_or(Vec2::ZERO);
+        let warp_mult = if ghost.warp > 0.0 { 10.0 } else { 2.0 };
+        source.directional_push = move_dir * (0.5 * hunt_force_mult * warp_mult);
+        source.directional_radius = 8.0;
+
+        source.attract_strength = 0.01 * hunt_force_mult;
+        source.attract_min_radius = 15.0;
+    }
+}
+
 pub(crate) fn app_setup(app: &mut bevy::prelude::App) {
     app.add_systems(
         bevy::prelude::Update,
@@ -183,6 +211,7 @@ pub(crate) fn app_setup(app: &mut bevy::prelude::App) {
             update_ghost_behavior_dynamics_system
                 .run_if(resource_exists::<unreplicon_core::resources::AuthorityRole>),
             sync_ghost_field_sources,
+            sync_ghost_miasma_source,
         )
             .chain(),
     );

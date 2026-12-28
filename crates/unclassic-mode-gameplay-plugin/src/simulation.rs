@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 use unmission_core::types::SimulationState;
 
-pub fn simulation_state_transitions(mut next_sim_state: ResMut<NextState<SimulationState>>) {
+pub(crate) fn simulation_state_transitions(mut next_sim_state: ResMut<NextState<SimulationState>>) {
     next_sim_state.set(SimulationState::Ready);
 }
 

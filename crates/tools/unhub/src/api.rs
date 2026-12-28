@@ -163,7 +163,7 @@ fn evaluate_client_status(
     }
 }
 
-pub async fn ping(
+pub(crate) async fn ping(
     State(state): State<HubState>,
     Json(payload): Json<PingRequest>,
 ) -> Json<PingResponse> {
@@ -213,14 +213,14 @@ pub async fn ping(
     })
 }
 
-pub async fn health(State(state): State<HubState>) -> Json<HealthResponse> {
+pub(crate) async fn health(State(state): State<HubState>) -> Json<HealthResponse> {
     Json(HealthResponse {
         hub_version: env!("CARGO_PKG_VERSION").to_string(),
         uptime_seconds: state.start_time.elapsed().as_secs(),
     })
 }
 
-pub async fn challenge(
+pub(crate) async fn challenge(
     State(state): State<HubState>,
     axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
     headers: axum::http::HeaderMap,
@@ -300,7 +300,7 @@ pub async fn challenge(
     }))
 }
 
-pub async fn create_room(
+pub(crate) async fn create_room(
     State(state): State<HubState>,
     axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
     headers: axum::http::HeaderMap,
@@ -592,7 +592,7 @@ pub async fn create_room(
     ))
 }
 
-pub async fn join_room(
+pub(crate) async fn join_room(
     State(state): State<HubState>,
     Path(code): Path<String>,
     Json(payload): Json<JoinRoomRequest>,
