@@ -29,3 +29,6 @@ unmission-core = { workspace = true }
 unreplicon-core = { workspace = true }
 bevy = { workspace = true }
 bevy_platform = { workspace = true }
+
+[dev-dependencies]
+ndarray = { workspace = true }

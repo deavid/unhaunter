@@ -57,11 +57,131 @@ fn decay_evidence_clarity_system(
     measure.end_ms();
 }
 
+fn reset_current_evidence_readings(mut evidence_readings: ResMut<CurrentEvidenceReadings>) {
+    *evidence_readings = CurrentEvidenceReadings::default();
+}
+
 pub(crate) fn app_setup(app: &mut App) {
+    use uncommon_states_core::UIContextState;
+    use unmission_core::events::LevelReadyEvent;
+    use unmission_core::types::SimulationState;
+
     app.add_systems(
         Update,
-        decay_evidence_clarity_system.run_if(bevy::prelude::in_state(
-            uncommon_states_core::UIContextState::InGame,
-        )),
+        decay_evidence_clarity_system.run_if(in_state(UIContextState::InGame)),
     );
+    app.add_systems(
+        Update,
+        reset_current_evidence_readings.run_if(on_message::<LevelReadyEvent>),
+    );
+    app.add_systems(
+        OnExit(UIContextState::InGame),
+        reset_current_evidence_readings,
+    );
+    app.add_systems(
+        OnEnter(SimulationState::TearingDown),
+        reset_current_evidence_readings,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::state::app::StatesPlugin;
+    use uncommon_states_core::UIContextState;
+    use unmission_core::events::LevelReadyEvent;
+    use unmission_core::types::SimulationState;
+
+    fn build_reset_test_app() -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, StatesPlugin));
+        app.init_state::<UIContextState>();
+        app.init_state::<SimulationState>();
+        app.add_message::<LevelReadyEvent>();
+        app.init_resource::<CurrentEvidenceReadings>();
+        app_setup(&mut app);
+        app
+    }
+
+    fn seed_clarity(app: &mut App, evidence: Evidence, value: f32) {
+        let mut readings = app.world_mut().resource_mut::<CurrentEvidenceReadings>();
+        readings.readings[evidence as usize].clarity = value;
+        readings.readings[evidence as usize].last_updated_time = 42.0;
+    }
+
+    #[test]
+    fn current_evidence_readings_resets_on_exit_in_game() {
+        let mut app = build_reset_test_app();
+        app.world_mut()
+            .resource_mut::<NextState<UIContextState>>()
+            .set(UIContextState::InGame);
+        app.update();
+
+        seed_clarity(&mut app, Evidence::EMFLevel5, 0.9);
+        assert!(
+            app.world()
+                .resource::<CurrentEvidenceReadings>()
+                .is_clearly_visible(Evidence::EMFLevel5, 0.5)
+        );
+
+        app.world_mut()
+            .resource_mut::<NextState<UIContextState>>()
+            .set(UIContextState::MainMenu);
+        app.update();
+
+        let reading = app
+            .world()
+            .resource::<CurrentEvidenceReadings>()
+            .get_reading(Evidence::EMFLevel5)
+            .copied()
+            .unwrap();
+        assert_eq!(reading.clarity, 0.0);
+        assert_eq!(reading.last_updated_time, 0.0);
+    }
+
+    #[test]
+    fn current_evidence_readings_resets_on_tearing_down() {
+        let mut app = build_reset_test_app();
+        app.world_mut()
+            .resource_mut::<NextState<SimulationState>>()
+            .set(SimulationState::Ready);
+        app.update();
+
+        seed_clarity(&mut app, Evidence::UVEctoplasm, 0.85);
+
+        app.world_mut()
+            .resource_mut::<NextState<SimulationState>>()
+            .set(SimulationState::TearingDown);
+        app.update();
+
+        assert_eq!(
+            app.world()
+                .resource::<CurrentEvidenceReadings>()
+                .get_reading(Evidence::UVEctoplasm)
+                .unwrap()
+                .clarity,
+            0.0
+        );
+    }
+
+    #[test]
+    fn current_evidence_readings_resets_on_level_ready_event() {
+        let mut app = build_reset_test_app();
+        app.update();
+
+        seed_clarity(&mut app, Evidence::FloatingOrbs, 0.95);
+
+        app.world_mut()
+            .write_message(LevelReadyEvent { open_van: false });
+        app.update();
+
+        assert_eq!(
+            app.world()
+                .resource::<CurrentEvidenceReadings>()
+                .get_reading(Evidence::FloatingOrbs)
+                .unwrap()
+                .clarity,
+            0.0
+        );
+    }
 }

@@ -28,7 +28,6 @@ pub struct WalkieEventStats {
 }
 
 #[derive(Resource, Serialize, Deserialize, Debug, Clone, Default)]
-#[serde(deny_unknown_fields)]
 pub struct PlayerProfileData {
     #[serde(default)]
     pub installation_id: Uuid,
@@ -43,8 +42,6 @@ pub struct PlayerProfileData {
     /// Tracks statistics for each walkie event, keyed by the event ID
     #[serde(default)]
     pub walkie_event_stats: HashMap<String, WalkieEventStats>,
-    #[serde(default)]
-    pub times_evidence_acknowledged_on_gear: HashMap<Evidence, u32>,
     #[serde(default)]
     pub times_evidence_acknowledged_in_journal: HashMap<Evidence, u32>,
 }

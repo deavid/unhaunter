@@ -8118,6 +8118,7 @@ version = "0.4.0-dev"
 dependencies = [
  "bevy",
  "bevy_platform",
+ "ndarray",
  "unbehavior-core",
  "unboard-core",
  "unclassic-mode-core",
@@ -8346,7 +8347,6 @@ name = "ungearitems-plugin"
 version = "0.4.0-dev"
 dependencies = [
  "bevy",
- "bevy-persistent",
  "bevy_replicon",
  "ndarray",
  "rand 0.10.1",
@@ -8365,7 +8365,6 @@ dependencies = [
  "unlight-core",
  "unmetrics-core",
  "unplayer-core",
- "unprofile-core",
  "unrender-std",
  "unreplicon-core",
  "unsoundfield-core",

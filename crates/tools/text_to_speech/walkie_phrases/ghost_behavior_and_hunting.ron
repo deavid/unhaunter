@@ -64,11 +64,6 @@ WalkiePhraseFile(
           tags: [DirectHint, ImmediateResponse, ConcernedWarning, ContextualHint, ShortBrevity, PlayerStruggling],
         ),
         WalkieLineEntry(
-          tts_text: "That [table/bed/wardrobe] nearby looks like a good place to disappear for a bit. Try interacting with it to hide!",
-          subtitle_text: "That [table/bed/wardrobe] nearby looks like a good place to disappear for a bit. Try interacting with it to hide!",
-          tags: [Guidance, ContextualHint, FirstTimeHint, MediumLength, PlayerStruggling], // Placeholder for specific furniture if possible, else generic "furniture"
-        ),
-        WalkieLineEntry(
           tts_text: "It is hunting and you are near cover! Get hidden, quickly!",
           subtitle_text: "It's hunting and you're near cover! Get hidden, quickly!",
           tags: [UrgentReminder, DirectHint, ShortBrevity, PlayerStruggling], // UrgentReminder is ReminderHigh
@@ -82,11 +77,6 @@ WalkiePhraseFile(
           tts_text: "You have a chance to hide from the hunt right there! Interact with that large object!",
           subtitle_text: "You've a chance to hide from the hunt right there! Interact with that large object!",
           tags: [DirectHint, ImmediateResponse, MediumLength, PlayerStruggling],
-        ),
-        WalkieLineEntry(
-          tts_text: "The ghost is on your tail! That nearby [hiding spot type] is your best bet. Get to it!",
-          subtitle_text: "The ghost is on your tail! That nearby [hiding spot type] is your best bet. Get to it!",
-          tags: [ConcernedWarning, DirectHint, ContextualHint, ShortBrevity, PlayerStruggling],
         ),
         WalkieLineEntry(
           tts_text: "While it is hunting, standing in the open is a bad idea. You are close to a hiding spot, use the interact key!",

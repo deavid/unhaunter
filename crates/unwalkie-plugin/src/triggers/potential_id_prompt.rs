@@ -1,12 +1,15 @@
 use bevy::prelude::*;
-use bevy_persistent::Persistent;
+use uncommon_states_core::UIContextState;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use unghost_core::difficulty_ext::DifficultyGhostExt;
 use uninvestigation_core::components::ghost_guess::GhostGuess;
 use uninvestigation_core::evidence::Evidence;
 use uninvestigation_core::resources::current_evidence_readings::CurrentEvidenceReadings;
 use uninvestigation_core::resources::potential_id_timer::{PotentialIDData, PotentialIDTimer};
-use unprofile_core::profile::PlayerProfileData;
+use unmission_core::events::LevelReadyEvent;
+use unmission_core::resources::HauntingClearedState;
+use unmission_core::types::SimulationState;
+use unplayer_core::components::{MainPlayer, PlayerSpectating};
 use unreplicon_core::components::MissionGoalEntity;
 use unwalkie_core::messages::ProposeWalkieEvent;
 use unwalkie_core::{
@@ -14,19 +17,33 @@ use unwalkie_core::{
     resources::WalkiePlay,
 };
 
-// PotentialIDTimer struct definition removed from here
+fn reset_potential_id_timer_on_exit(mut timer: ResMut<PotentialIDTimer>) {
+    timer.data = None;
+}
 
+#[allow(clippy::too_many_arguments)]
 fn potential_id_prompt_system(
     mut timer: ResMut<PotentialIDTimer>,
+    app_state: Res<State<UIContextState>>,
+    sim_state: Option<Res<State<SimulationState>>>,
+    haunting_cleared: Option<Res<HauntingClearedState>>,
+    mut ev_level_ready: Option<MessageReader<LevelReadyEvent>>,
+    q_active_player: Query<(), (With<MainPlayer>, Without<PlayerSpectating>)>,
     current_evidence_readings: Res<CurrentEvidenceReadings>,
     q_gg: Query<&GhostGuess, With<MissionGoalEntity>>,
-    player_profile: Res<Persistent<PlayerProfileData>>,
     difficulty: Res<CurrentDifficulty>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     mut ev_walkie_talking: MessageReader<WalkieTalkingEvent>,
     time: Res<Time>,
 ) {
+    if ev_level_ready
+        .as_mut()
+        .is_some_and(|r| r.read().count() > 0)
+    {
+        timer.data = None;
+    }
+
     if ev_walkie_talking
         .read()
         .any(|e| matches!(e.event, WalkieEvent::PotentialGhostIDWithNewEvidence))
@@ -38,10 +55,19 @@ fn potential_id_prompt_system(
     }
 
     let difficulty_info = &difficulty.0;
-    if !difficulty_info.is_tutorial_difficulty() {
+    if !difficulty_info.is_tutorial_difficulty()
+        || *app_state.get() != UIContextState::InGame
+        || sim_state
+            .as_deref()
+            .is_some_and(|s| *s != SimulationState::Ready)
+        || haunting_cleared.as_deref().is_some_and(|s| s.cleared)
+        || q_active_player.is_empty()
+    {
+        timer.data = None;
         return;
     }
     let Ok(ghost_guess) = q_gg.single() else {
+        timer.data = None;
         return;
     };
 
@@ -145,22 +171,9 @@ fn potential_id_prompt_system(
 
                 if possible_ghosts.len() == 1 {
                     let identified_ghost = possible_ghosts[0];
-                    let initial_ack_count = player_profile
-                        .times_evidence_acknowledged_on_gear
-                        .get(&current_ev_candidate)
-                        .copied()
-                        .unwrap_or(0);
-
-                    // info!(
-                    //     "Potential ID timer started for {:?} with ghost {:?}. Initial ack: {}",
-                    //     current_ev_candidate,
-                    //     identified_ghost.name(),
-                    //     initial_ack_count
-                    // );
                     timer.data = Some(PotentialIDData {
                         evidence: current_ev_candidate,
                         ghost_type: identified_ghost,
-                        ack_count: initial_ack_count,
                         detection_time: time.elapsed_secs(),
                     });
                     break; // Start timer for the first one found, then process it next frame
@@ -171,38 +184,112 @@ fn potential_id_prompt_system(
 
     // --- Part d: Check Active Timer and Trigger Walkie ---
     if let Some(ref potential_data) = timer.data {
-        let timed_evidence = potential_data.evidence;
-        let initial_ack_count = potential_data.ack_count;
         let detection_time = potential_data.detection_time;
 
         if time.elapsed_secs() - detection_time > PROMPT_DELAY_SECONDS {
-            let current_ack_count = player_profile
-                .times_evidence_acknowledged_on_gear
-                .get(&timed_evidence)
-                .copied()
-                .unwrap_or(0);
-
-            if current_ack_count == initial_ack_count {
-                crate::triggers::net::walkie_set_or_propose(
-                    WalkieEvent::PotentialGhostIDWithNewEvidence,
-                    time.elapsed_secs_f64(),
-                    &mut walkie_play,
-                    &mut ev_propose,
-                );
-            } else {
-                // info!(
-                //     "Player acknowledged evidence {:?} on gear (current_ack_count: {}, initial_ack_count: {}). Clearing potential ID timer.",
-                //     timed_evidence, current_ack_count, initial_ack_count
-                // );
-                timer.data = None; // Clear timer
-            }
-        } else {
-            // Timer active, waiting for delay.
-            // info!("Potential ID timer for {:?} active, waiting for delay. Time left: {:.1}s", timed_evidence, PROMPT_DELAY_SECONDS - (time.elapsed_secs() - detection_time));
+            crate::triggers::net::walkie_set_or_propose(
+                WalkieEvent::PotentialGhostIDWithNewEvidence,
+                time.elapsed_secs_f64(),
+                &mut walkie_play,
+                &mut ev_propose,
+            );
         }
     }
 }
 
 pub(crate) fn app_setup(app: &mut App) {
     app.add_systems(Update, potential_id_prompt_system);
+    app.add_systems(
+        OnExit(UIContextState::InGame),
+        reset_potential_id_timer_on_exit,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::state::app::StatesPlugin;
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+    use undifficulty_core::difficulty::Difficulty;
+
+    fn setup_potential_id_app() -> (App, Entity) {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, StatesPlugin));
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs(1)));
+        app.init_state::<UIContextState>();
+        app.init_state::<SimulationState>();
+        app.insert_resource(NextState::Pending(UIContextState::InGame));
+        app.insert_resource(NextState::Pending(SimulationState::Ready));
+        app.insert_resource(CurrentDifficulty(Difficulty::TutorialChapter1));
+        app.insert_resource(HauntingClearedState::default());
+        app.init_resource::<PotentialIDTimer>();
+        app.init_resource::<WalkiePlay>();
+        app.add_message::<ProposeWalkieEvent>();
+        app.add_message::<WalkieTalkingEvent>();
+
+        let ghosts = Difficulty::TutorialChapter1.ghost_set().as_vec();
+        let unique_ev = Evidence::all()
+            .find(|ev| ghosts.iter().filter(|g| g.evidences().contains(ev)).count() == 1)
+            .expect("expected distinguishing evidence");
+        let mut readings = CurrentEvidenceReadings::default();
+        readings.readings[unique_ev as usize].clarity = 0.9;
+        app.insert_resource(readings);
+
+        app.world_mut()
+            .spawn((GhostGuess::default(), MissionGoalEntity));
+        let player = app.world_mut().spawn(MainPlayer).id();
+        app_setup(&mut app);
+        app.update();
+        (app, player)
+    }
+
+    #[test]
+    fn potential_id_guards_spectator_cleared_non_ready_and_resets_on_exit() {
+        let (mut app, player) = setup_potential_id_app();
+
+        // Active living player in Ready state starts timer
+        app.update();
+        assert!(app.world().resource::<PotentialIDTimer>().data.is_some());
+
+        // Spectator clears timer and prevents re-arming
+        app.world_mut().entity_mut(player).insert(PlayerSpectating);
+        app.update();
+        assert!(app.world().resource::<PotentialIDTimer>().data.is_none());
+
+        app.world_mut()
+            .entity_mut(player)
+            .remove::<PlayerSpectating>();
+        app.update();
+        assert!(app.world().resource::<PotentialIDTimer>().data.is_some());
+
+        // HauntingClearedState.cleared clears timer
+        app.insert_resource(HauntingClearedState {
+            cleared: true,
+            ..Default::default()
+        });
+        app.update();
+        assert!(app.world().resource::<PotentialIDTimer>().data.is_none());
+
+        app.insert_resource(HauntingClearedState {
+            cleared: false,
+            ..Default::default()
+        });
+        app.update();
+        assert!(app.world().resource::<PotentialIDTimer>().data.is_some());
+
+        // SimulationState != Ready clears timer
+        app.insert_resource(NextState::Pending(SimulationState::TearingDown));
+        app.update();
+        assert!(app.world().resource::<PotentialIDTimer>().data.is_none());
+
+        app.insert_resource(NextState::Pending(SimulationState::Ready));
+        app.update();
+        assert!(app.world().resource::<PotentialIDTimer>().data.is_some());
+
+        // OnExit(UIContextState::InGame) clears timer
+        app.insert_resource(NextState::Pending(UIContextState::MainMenu));
+        app.update();
+        assert!(app.world().resource::<PotentialIDTimer>().data.is_none());
+    }
 }

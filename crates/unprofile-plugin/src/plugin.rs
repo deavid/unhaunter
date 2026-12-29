@@ -174,3 +174,17 @@ fn recover_stuck_insurance_deposit(mut player_profile: ResMut<Persistent<PlayerP
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loads_legacy_beta5_profile_with_removed_gear_ack_field() {
+        let ron_text =
+            include_str!("../tests/fixtures/player_profiles/player_profile_v0_3_0_beta5.ron");
+        let parsed: PlayerProfileData =
+            ron::from_str(ron_text).expect("legacy beta5 profile should deserialize cleanly");
+        assert!(parsed.progression.bank >= 0);
+    }
+}

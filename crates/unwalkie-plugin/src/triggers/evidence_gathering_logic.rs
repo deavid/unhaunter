@@ -6,9 +6,12 @@ use undifficulty_core::current_difficulty::CurrentDifficulty;
 use ungear_core::components::core::EvidenceSensor;
 use ungear_core::components::playergear::PlayerGear;
 use unghost_core::resources::haunt_state::HauntState;
+use uninteraction_core::interaction::Toggleable;
 use uninvestigation_core::components::ghost_guess::GhostGuess;
 use uninvestigation_core::evidence::Evidence;
 use uninvestigation_core::resources::current_evidence_readings::CurrentEvidenceReadings;
+use unmission_core::resources::HauntingClearedState;
+use unmission_core::types::SimulationState;
 use unplayer_core::components::{MainPlayer, PlayerSpectating, PlayerSprite};
 use unreplicon_core::components::MissionGoalEntity;
 use untruck_core::components::in_truck::InTruck;
@@ -29,12 +32,14 @@ struct IncorrectEvidenceMarkedState {
 fn trigger_emf_non_emf5_fixation_system(
     time: Res<Time>,
     app_state: Res<State<UIContextState>>,
+    sim_state: Option<Res<State<SimulationState>>>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     mut ev_walkie_talking: MessageReader<WalkieTalkingEvent>,
     q_gg: Query<&GhostGuess, With<MissionGoalEntity>>,
     q_active_player: Query<(), (With<MainPlayer>, Without<PlayerSpectating>)>,
     haunt_state: Res<HauntState>,
+    haunting_cleared: Option<Res<HauntingClearedState>>,
     current_difficulty_res: Res<CurrentDifficulty>,
     mut incorrect_marker_state: Local<IncorrectEvidenceMarkedState>,
 ) {
@@ -48,7 +53,12 @@ fn trigger_emf_non_emf5_fixation_system(
     let difficulty_info = &current_difficulty_res.0;
     if !difficulty_info.is_tutorial_difficulty()
         || *app_state.get() != UIContextState::InGame
+        || sim_state
+            .as_deref()
+            .is_some_and(|s| *s != SimulationState::Ready)
         || q_active_player.is_empty()
+        || haunting_cleared.as_deref().is_some_and(|s| s.cleared)
+        || haunt_state.evidences.is_empty()
     {
         *incorrect_marker_state = IncorrectEvidenceMarkedState::default();
         return;
@@ -107,12 +117,14 @@ struct ConflictingEvidenceTracker {
 fn trigger_journal_conflicting_evidence_system(
     time: Res<Time>,
     app_state: Res<State<UIContextState>>,
+    sim_state: Option<Res<State<SimulationState>>>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     mut ev_walkie_talking: MessageReader<WalkieTalkingEvent>,
     q_gg: Query<&GhostGuess, With<MissionGoalEntity>>,
     q_active_player: Query<(), (With<MainPlayer>, Without<PlayerSpectating>)>,
     haunt_state: Res<HauntState>,
+    haunting_cleared: Option<Res<HauntingClearedState>>,
     mut tracker: Local<ConflictingEvidenceTracker>,
     current_difficulty_res: Res<CurrentDifficulty>,
 ) {
@@ -124,9 +136,16 @@ fn trigger_journal_conflicting_evidence_system(
     }
 
     // 1. System Run Condition Checks
+    // Never accuse the player of conflicting evidence after the haunting is cleared or when
+    // `haunt_state.evidences` is empty (expelling the ghost clears it while GhostGuess stays intact).
     if *app_state.get() != UIContextState::InGame
+        || sim_state
+            .as_deref()
+            .is_some_and(|s| *s != SimulationState::Ready)
         || !current_difficulty_res.0.is_tutorial_difficulty()
         || q_active_player.is_empty()
+        || haunting_cleared.as_deref().is_some_and(|s| s.cleared)
+        || haunt_state.evidences.is_empty()
     {
         *tracker = ConflictingEvidenceTracker::default();
         return;
@@ -187,6 +206,8 @@ const TIME_VISIBLE_FOR_CKEY_HINT_SECONDS: f64 = 10.0;
 fn trigger_clear_evidence_no_action_ckey_system(
     time: Res<Time>,
     app_state: Res<State<UIContextState>>,
+    sim_state: Option<Res<State<SimulationState>>>,
+    haunting_cleared: Option<Res<HauntingClearedState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     mut ev_walkie_talking: MessageReader<WalkieTalkingEvent>,
@@ -201,7 +222,7 @@ fn trigger_clear_evidence_no_action_ckey_system(
         ),
     >,
     mut tracked_state: ResMut<ClearEvidenceTrackedState>,
-    q_evidence_sensor: Query<&EvidenceSensor>,
+    q_evidence_sensor: Query<(&EvidenceSensor, Option<&Toggleable>)>,
 ) {
     if ev_walkie_talking
         .read()
@@ -210,7 +231,13 @@ fn trigger_clear_evidence_no_action_ckey_system(
         tracked_state.tracked_clear_evidence.clear();
     }
 
-    if *app_state.get() != UIContextState::InGame || player_query.is_empty() {
+    if *app_state.get() != UIContextState::InGame
+        || sim_state
+            .as_deref()
+            .is_some_and(|s| *s != SimulationState::Ready)
+        || haunting_cleared.as_deref().is_some_and(|s| s.cleared)
+        || player_query.is_empty()
+    {
         tracked_state.tracked_clear_evidence.clear();
         return;
     }
@@ -239,8 +266,9 @@ fn trigger_clear_evidence_no_action_ckey_system(
             let is_sensor_for_evidence = |entity: Option<Entity>| {
                 entity
                     .and_then(|e| q_evidence_sensor.get(e).ok())
-                    .map(|s| s.evidence == evidence_type)
-                    .unwrap_or(false)
+                    .is_some_and(|(s, toggle)| {
+                        s.evidence == evidence_type && toggle.is_none_or(|t| t.is_on)
+                    })
             };
 
             if is_sensor_for_evidence(player_gear.resolved_active_hand())
@@ -289,6 +317,8 @@ const TIME_UNLOGGED_FOR_TRUCK_HINT_SECONDS: f64 = 45.0;
 fn trigger_clear_evidence_no_action_truck_system(
     time: Res<Time>,
     app_state: Res<State<UIContextState>>,
+    sim_state: Option<Res<State<SimulationState>>>,
+    haunting_cleared: Option<Res<HauntingClearedState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     mut ev_walkie_talking: MessageReader<WalkieTalkingEvent>,
@@ -311,7 +341,13 @@ fn trigger_clear_evidence_no_action_truck_system(
         tracked_state.tracked_for_no_action_truck.clear();
     }
 
-    if *app_state.get() != UIContextState::InGame || q_field_player.is_empty() {
+    if *app_state.get() != UIContextState::InGame
+        || sim_state
+            .as_deref()
+            .is_some_and(|s| *s != SimulationState::Ready)
+        || haunting_cleared.as_deref().is_some_and(|s| s.cleared)
+        || q_field_player.is_empty()
+    {
         // Only trigger this hint when living MainPlayer is NOT in the truck
         tracked_state.tracked_for_no_action_truck.clear();
         return;
@@ -376,6 +412,8 @@ struct InTruckNoJournalActionState {
 fn trigger_in_truck_with_evidence_no_journal_system(
     time: Res<Time>,
     app_state: Res<State<UIContextState>>,
+    sim_state: Option<Res<State<SimulationState>>>,
+    haunting_cleared: Option<Res<HauntingClearedState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     mut ev_walkie_talking: MessageReader<WalkieTalkingEvent>,
@@ -391,7 +429,12 @@ fn trigger_in_truck_with_evidence_no_journal_system(
         system_state.hinted_this_truck_session = true;
     }
 
-    if *app_state.get() != UIContextState::InGame {
+    if *app_state.get() != UIContextState::InGame
+        || sim_state
+            .as_deref()
+            .is_some_and(|s| *s != SimulationState::Ready)
+        || haunting_cleared.as_deref().is_some_and(|s| s.cleared)
+    {
         system_state.time_entered_truck_with_unlogged_evidence = None;
         system_state.hinted_this_truck_session = false;
         system_state.last_seen_guess = None;
@@ -466,6 +509,9 @@ const CLEAR_EVIDENCE_CONFIRMATION_THRESHOLD: f32 = 0.5;
 fn trigger_evidence_confirmed_feedback_system(
     time: Res<Time>,
     app_state: Res<State<UIContextState>>,
+    sim_state: Option<Res<State<SimulationState>>>,
+    haunt_state: Res<HauntState>,
+    haunting_cleared: Option<Res<HauntingClearedState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     mut ev_walkie_talking: MessageReader<WalkieTalkingEvent>,
@@ -474,6 +520,12 @@ fn trigger_evidence_confirmed_feedback_system(
     q_active_player: Query<(), (With<MainPlayer>, Without<PlayerSpectating>)>,
     current_difficulty_res: Res<CurrentDifficulty>,
 ) {
+    let is_ready_and_active = *app_state.get() == UIContextState::InGame
+        && sim_state
+            .as_deref()
+            .is_none_or(|s| *s == SimulationState::Ready)
+        && !haunting_cleared.as_deref().is_some_and(|s| s.cleared);
+
     for talking_ev in ev_walkie_talking.read() {
         let confirmed_evidence = match talking_ev.event {
             WalkieEvent::FreezingTempsEvidenceConfirmed => Some(Evidence::FreezingTemp),
@@ -486,14 +538,17 @@ fn trigger_evidence_confirmed_feedback_system(
             WalkieEvent::CPM500EvidenceConfirmed => Some(Evidence::CPM500),
             _ => None,
         };
-        if let Some(evidence_type) = confirmed_evidence {
+        if let Some(evidence_type) = confirmed_evidence
+            && is_ready_and_active
+            && haunt_state.evidences.contains(&evidence_type)
+        {
             walkie_play.set_evidence_hint(evidence_type, time.elapsed_secs_f64());
         }
     }
 
     let difficulty_info = &current_difficulty_res.0;
     if !difficulty_info.is_tutorial_difficulty()
-        || *app_state.get() != UIContextState::InGame
+        || !is_ready_and_active
         || q_active_player.is_empty()
     {
         return;
@@ -503,6 +558,10 @@ fn trigger_evidence_confirmed_feedback_system(
     use enum_iterator::all;
 
     for evidence_type in all::<Evidence>() {
+        // Never confirm stale/non-ghost clarity as real evidence
+        if !haunt_state.evidences.contains(&evidence_type) {
+            continue;
+        }
         // Iterate through all defined Evidence types
         if let Some(reading) = evidence_readings.get_reading(evidence_type)
             && reading.clarity >= CLEAR_EVIDENCE_CONFIRMATION_THRESHOLD
@@ -602,10 +661,40 @@ mod tests {
         );
         assert_eq!(app.world().resource::<WalkiePlay>().event, None);
 
-        // Living MainPlayer -> EMFNonEMF5Fixation fires locally after >10s
+        // Living MainPlayer with empty HauntState.evidences must NOT trigger EMFNonEMF5Fixation
         app.world_mut()
             .entity_mut(player)
             .remove::<PlayerSpectating>();
+        app.update();
+        app.update();
+        assert_eq!(
+            app.world().resource::<WalkiePlay>().event,
+            None,
+            "empty haunt_state.evidences must not trigger EMFNonEMF5Fixation"
+        );
+
+        // Cleared haunting must NOT trigger EMFNonEMF5Fixation even with non-empty evidences
+        app.world_mut()
+            .resource_mut::<HauntState>()
+            .evidences
+            .insert(Evidence::FreezingTemp);
+        app.world_mut().insert_resource(HauntingClearedState {
+            cleared: true,
+            ..Default::default()
+        });
+        app.update();
+        app.update();
+        assert_eq!(
+            app.world().resource::<WalkiePlay>().event,
+            None,
+            "cleared haunting must not trigger EMFNonEMF5Fixation"
+        );
+        app.world_mut().insert_resource(HauntingClearedState {
+            cleared: false,
+            ..Default::default()
+        });
+
+        // Living MainPlayer with active haunting & non-EMF5 evidence -> EMFNonEMF5Fixation fires locally after >10s
         app.update(); // starts conflict timer
         app.update(); // +11s > 10s
         let proposal_count = app
@@ -666,6 +755,65 @@ mod tests {
         assert_eq!(proposals, vec![WalkieEvent::JournalConflictingEvidence]);
         assert_eq!(app.world().resource::<WalkiePlay>().event, None);
 
+        // Once HauntingClearedState is cleared (or haunt_state.evidences is empty after expel),
+        // correct journal marks must NEVER trigger JournalConflictingEvidence.
+        {
+            let mut g = app.world_mut().get_mut::<GhostGuess>(guess_ent).unwrap();
+            g.evidences_found.insert(Evidence::FreezingTemp);
+            g.evidences_missing.clear();
+        }
+        app.world_mut()
+            .resource_mut::<HauntState>()
+            .evidences
+            .clear();
+        app.world_mut()
+            .resource_mut::<Messages<ProposeWalkieEvent>>()
+            .clear();
+        for _ in 0..7 {
+            app.update();
+        }
+        assert!(
+            app.world_mut()
+                .resource_mut::<Messages<ProposeWalkieEvent>>()
+                .drain()
+                .next()
+                .is_none(),
+            "empty haunt_state.evidences must not trigger JournalConflictingEvidence"
+        );
+
+        app.world_mut()
+            .resource_mut::<HauntState>()
+            .evidences
+            .insert(Evidence::EMFLevel5);
+        app.world_mut().insert_resource(HauntingClearedState {
+            cleared: true,
+            ..Default::default()
+        });
+        for _ in 0..7 {
+            app.update();
+        }
+        assert!(
+            app.world_mut()
+                .resource_mut::<Messages<ProposeWalkieEvent>>()
+                .drain()
+                .next()
+                .is_none(),
+            "cleared haunting must not trigger JournalConflictingEvidence"
+        );
+        app.world_mut().insert_resource(HauntingClearedState {
+            cleared: false,
+            ..Default::default()
+        });
+        app.world_mut()
+            .get_mut::<GhostGuess>(guess_ent)
+            .unwrap()
+            .evidences_found
+            .clear();
+        app.world_mut()
+            .resource_mut::<HauntState>()
+            .evidences
+            .clear();
+
         // Extend: InTruckWithEvidenceNoJournal uses GhostGuess + CurrentEvidenceReadings and ignores spectators
         app.world_mut()
             .get_mut::<GhostGuess>(guess_ent)
@@ -706,6 +854,141 @@ mod tests {
         assert_eq!(
             app.world().resource::<WalkiePlay>().event,
             Some(WalkieEvent::InTruckWithEvidenceNoJournal)
+        );
+    }
+
+    #[test]
+    fn evidence_confirmed_requires_real_ghost_evidence_ready_and_not_cleared() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin));
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs(1)));
+        app.init_state::<UIContextState>();
+        app.init_state::<SimulationState>();
+        app.insert_resource(NextState::Pending(UIContextState::InGame));
+        app.insert_resource(NextState::Pending(SimulationState::Ready));
+        app.insert_resource(WalkiePlay {
+            last_message_time: -10_000.0,
+            ..Default::default()
+        });
+        app.insert_resource(CurrentDifficulty(Difficulty::TutorialChapter2));
+        app.insert_resource(HauntState::default());
+        app.insert_resource(HauntingClearedState::default());
+        let mut readings = CurrentEvidenceReadings::default();
+        readings.readings[Evidence::EMFLevel5 as usize].clarity = 0.9;
+        app.insert_resource(readings);
+        app.add_message::<ProposeWalkieEvent>();
+        app.add_message::<WalkieTalkingEvent>();
+        app_setup(&mut app);
+        app.update();
+
+        app.world_mut()
+            .spawn((MissionGoalEntity, GhostGuess::default()));
+        app.world_mut().spawn((MainPlayer, PlayerSprite::default()));
+
+        // Stale clarity for evidence NOT in haunt_state.evidences must NOT trigger or blink journal button
+        app.world_mut().write_message(WalkieTalkingEvent {
+            event: WalkieEvent::EMFLevel5EvidenceConfirmed,
+        });
+        app.update();
+        assert_eq!(app.world().resource::<WalkiePlay>().event, None);
+        assert!(
+            app.world()
+                .resource::<WalkiePlay>()
+                .evidence_hinted_not_logged_via_walkie
+                .is_none()
+        );
+
+        // Add EMF5 to haunt_state.evidences, but gate out on SimulationState != Ready
+        app.world_mut()
+            .resource_mut::<HauntState>()
+            .evidences
+            .insert(Evidence::EMFLevel5);
+        app.insert_resource(NextState::Pending(SimulationState::TearingDown));
+        app.update();
+        assert_eq!(app.world().resource::<WalkiePlay>().event, None);
+
+        // Ready, but haunting is cleared -> must NOT trigger
+        app.insert_resource(NextState::Pending(SimulationState::Ready));
+        app.insert_resource(HauntingClearedState {
+            cleared: true,
+            ..Default::default()
+        });
+        app.update();
+        assert_eq!(app.world().resource::<WalkiePlay>().event, None);
+
+        // Ready and not cleared, with real ghost evidence -> fires EMFLevel5EvidenceConfirmed
+        app.insert_resource(HauntingClearedState {
+            cleared: false,
+            ..Default::default()
+        });
+        app.update();
+        assert_eq!(
+            app.world().resource::<WalkiePlay>().event,
+            Some(WalkieEvent::EMFLevel5EvidenceConfirmed)
+        );
+    }
+
+    #[test]
+    fn clear_evidence_ckey_ignores_off_active_hand_sensor() {
+        use ungear_core::components::playergear::ActiveHandSlot;
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin));
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs(6)));
+        app.world_mut()
+            .resource_mut::<Time<Virtual>>()
+            .set_max_delta(Duration::from_secs(60));
+        app.init_state::<UIContextState>();
+        app.init_state::<SimulationState>();
+        app.insert_resource(NextState::Pending(UIContextState::InGame));
+        app.insert_resource(NextState::Pending(SimulationState::Ready));
+        app.insert_resource(WalkiePlay {
+            last_message_time: -10_000.0,
+            ..Default::default()
+        });
+        app.insert_resource(CurrentDifficulty(Difficulty::TutorialChapter2));
+        app.insert_resource(HauntState::default());
+        app.insert_resource(HauntingClearedState::default());
+        let mut readings = CurrentEvidenceReadings::default();
+        readings.readings[Evidence::EMFLevel5 as usize].clarity = 0.9;
+        app.insert_resource(readings);
+        app.add_message::<ProposeWalkieEvent>();
+        app.add_message::<WalkieTalkingEvent>();
+        app_setup(&mut app);
+        app.update();
+
+        app.world_mut()
+            .spawn((MissionGoalEntity, GhostGuess::default()));
+        let sensor = app
+            .world_mut()
+            .spawn((
+                EvidenceSensor {
+                    evidence: Evidence::EMFLevel5,
+                },
+                Toggleable { is_on: false },
+            ))
+            .id();
+        let mut gear = PlayerGear::default();
+        gear.belt[0] = Some(sensor);
+        gear.active_slot = Some(ActiveHandSlot::Belt(0));
+        gear.sync_legacy_mirrors();
+        app.world_mut()
+            .spawn((MainPlayer, PlayerSprite::default(), gear));
+
+        // OFF sensor in hand must NOT trigger even after 18s (> 10s threshold)
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(app.world().resource::<WalkiePlay>().event, None);
+
+        // Switching sensor ON allows ClearEvidenceFoundNoActionCKey to fire after >= 10s
+        app.world_mut().get_mut::<Toggleable>(sensor).unwrap().is_on = true;
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(
+            app.world().resource::<WalkiePlay>().event,
+            Some(WalkieEvent::ClearEvidenceFoundNoActionCKey)
         );
     }
 }

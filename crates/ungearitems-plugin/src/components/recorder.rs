@@ -1,4 +1,3 @@
-use bevy_persistent::Persistent;
 use unaudiospatial_core::emitter::LocalAudioEmitter;
 use uncommon_app_core::random_seed;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
@@ -8,7 +7,6 @@ use ungear_core::components::core::{
 };
 use unghost_core::resources::haunt_state::HauntState;
 use uninteraction_core::interaction::Toggleable;
-use unprofile_core::profile::PlayerProfileData;
 use unsoundfield_core::resources::SoundGrid;
 
 use bevy::prelude::*;
@@ -43,7 +41,6 @@ pub(crate) fn update_recorder(
     sg: If<Res<SoundGrid>>,
     haunt_state: Res<HauntState>,
     difficulty: Res<CurrentDifficulty>,
-    player_profile: If<Res<Persistent<PlayerProfileData>>>,
 ) {
     let measure = metrics::SOUND_UPDATE.time_measure();
     for (
@@ -163,13 +160,7 @@ pub(crate) fn update_recorder(
                 gs_audio.play_audio("sounds/effects-chirp-high.ogg".into(), volume, pos);
 
                 // Update blinking_hint_active
-                const HINT_ACKNOWLEDGE_THRESHOLD: u32 = 3;
-                let count = player_profile
-                    .times_evidence_acknowledged_on_gear
-                    .get(&Evidence::EVPRecording)
-                    .copied()
-                    .unwrap_or(0);
-                recorder.blinking_hint_active = count < HINT_ACKNOWLEDGE_THRESHOLD;
+                recorder.blinking_hint_active = true;
             }
 
             if recorder.evp_recorded_time_secs > 0.0 {

@@ -2,49 +2,8 @@ use bevy::prelude::*;
 use uninput_core::states::InGameUiState;
 use uninvestigation_core::components::ghost_guess::GhostGuess;
 use unreplicon_core::components::MissionGoalEntity;
-use untruck_core::components::truck_ui_button::TruckUIButton;
 use untruck_core::components::truck_ui_markers::TruckUIGhostGuess;
 use untruck_core::journal::ForceDiscardEvidenceEvent;
-use untruck_core::types::truck_button::{TruckButtonState, TruckButtonType};
-
-/// System that handles ForceDiscardEvidenceEvents even when not in truck.
-/// Only locks the local UI button; `AuthorityRole` owns mutating `GhostGuess`.
-fn force_discard_evidence_system(
-    mut interaction_query: Query<&mut TruckUIButton, With<Button>>,
-    mut ev_force_discard: MessageReader<ForceDiscardEvidenceEvent>,
-) {
-    for event in ev_force_discard.read() {
-        debug!(
-            "Journal: Received ForceDiscardEvidenceEvent for {:?}",
-            event.0
-        );
-
-        let mut button_found = false;
-        for mut tui_button in interaction_query.iter_mut() {
-            if let TruckButtonType::Evidence(evidence_type) = tui_button.class
-                && evidence_type == event.0
-            {
-                debug!(
-                    "Journal: Setting evidence {:?} button from {:?} to Discard",
-                    evidence_type, tui_button.status
-                );
-                tui_button.status = TruckButtonState::Discard;
-                tui_button.computer_locked = true;
-                button_found = true;
-                break;
-            }
-        }
-
-        if button_found {
-            debug!(
-                "Journal: ForceDiscardEvidenceEvent locked UI button for {:?}",
-                event.0
-            );
-        } else {
-            warn!("Journal: Could not find evidence button for {:?}", event.0);
-        }
-    }
-}
 
 fn ghost_guess_system(
     q_gg_res: Query<&GhostGuess, (With<MissionGoalEntity>, Changed<GhostGuess>)>,
@@ -73,6 +32,5 @@ pub(crate) fn app_setup(app: &mut App) {
     app.add_systems(
         Update,
         ghost_guess_system.run_if(in_state(InGameUiState::Truck)),
-    )
-    .add_systems(Update, force_discard_evidence_system);
+    );
 }

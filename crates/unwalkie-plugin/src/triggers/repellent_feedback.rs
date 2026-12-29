@@ -7,7 +7,6 @@ use uninvestigation_core::components::ghost_guess::GhostGuess;
 use uninvestigation_core::evidence::Evidence;
 use uninvestigation_core::ghost::GhostType;
 use unreplicon_core::components::MissionGoalEntity;
-use untruck_core::journal::ForceDiscardEvidenceEvent;
 use unwalkie_core::events::walkie_types::{WalkieEvent, WalkieTalkingEvent};
 use unwalkie_core::messages::ProposeIncorrectRepellentHint;
 use unwalkie_core::resources::WalkiePlay;
@@ -39,7 +38,6 @@ fn repellent_feedback_trigger_system(
     walkie_play: Res<WalkiePlay>,
     mut ev_propose_incorrect: MessageWriter<ProposeIncorrectRepellentHint>,
     mut ev_walkie_talking: MessageReader<WalkieTalkingEvent>,
-    mut ev_force_discard: MessageWriter<ForceDiscardEvidenceEvent>,
     mut hints_given: ResMut<RepellentHintsGiven>,
     app_state: Res<State<UIContextState>>,
 ) {
@@ -81,9 +79,6 @@ fn repellent_feedback_trigger_system(
                 hints_given.last_proposed_time.remove(&rt);
                 hints_given.hints_given.insert(rt);
             }
-
-            // Fire the local UI event on all clients so the journal button locks immediately.
-            ev_force_discard.write(ForceDiscardEvidenceEvent(discarded_ev));
         }
     }
 
@@ -200,7 +195,6 @@ mod tests {
         });
         app.add_message::<ProposeIncorrectRepellentHint>();
         app.add_message::<WalkieTalkingEvent>();
-        app.add_message::<ForceDiscardEvidenceEvent>();
         app.world_mut().spawn((MissionGoalEntity, initial_guess));
         app_setup(&mut app);
         app.update(); // transition state to InGame
@@ -298,15 +292,7 @@ mod tests {
         assert!(!hints.pending_proposals.contains(&GhostType::BeanSidhe));
         assert!(!hints.ready_to_play.contains(&GhostType::BeanSidhe));
 
-        // Client fires local UI lock ForceDiscardEvidenceEvent only; GhostGuess stays untouched locally.
-        let discard_count = app
-            .world_mut()
-            .resource_mut::<Messages<ForceDiscardEvidenceEvent>>()
-            .drain()
-            .filter(|m| m.0 == authority_chosen)
-            .count();
-        assert_eq!(discard_count, 1);
-
+        // Local UI no longer fires ForceDiscardEvidenceEvent; authority replicates GhostGuess.evidences_locked.
         let local_guess = app
             .world_mut()
             .query_filtered::<&GhostGuess, With<MissionGoalEntity>>()

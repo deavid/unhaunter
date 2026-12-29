@@ -15,6 +15,8 @@ use uninvestigation_core::evidence::Evidence;
 use unplayer_core::components::{MainPlayer, PlayerSpectating, PlayerSprite};
 
 use uncommon_states_core::UIContextState;
+use unmission_core::resources::HauntingClearedState;
+use unmission_core::types::SimulationState;
 use unspatial_core::position::Position;
 use untruck_core::components::in_truck::InTruck;
 use unwalkie_core::events::walkie_types::WalkieEvent;
@@ -240,6 +242,8 @@ struct IneffectiveToolInHotspotTracker {
 fn trigger_did_not_switch_starting_gear_in_hotspot_system(
     time: Res<Time>,
     app_state: Res<State<UIContextState>>,
+    sim_state: Option<Res<State<SimulationState>>>,
+    haunting_cleared: Option<Res<HauntingClearedState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     player_query: Query<
@@ -264,7 +268,13 @@ fn trigger_did_not_switch_starting_gear_in_hotspot_system(
     mut gear_transitions: Local<GearTransitionState>,
 ) {
     // 1. System Run Condition & Chapter Check
-    if *app_state.get() != UIContextState::InGame {
+    if *app_state.get() != UIContextState::InGame
+        || sim_state
+            .as_deref()
+            .is_some_and(|s| *s != SimulationState::Ready)
+        || haunting_cleared.as_deref().is_some_and(|s| s.cleared)
+        || haunt_state.evidences.is_empty()
+    {
         if tracker.is_some() {
             *tracker = None;
         }

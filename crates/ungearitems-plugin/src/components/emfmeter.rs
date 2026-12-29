@@ -1,4 +1,3 @@
-use bevy_persistent::Persistent;
 use unaudiospatial_core::emitter::LocalAudioEmitter;
 use uncommon_app_core::random_seed;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
@@ -11,7 +10,6 @@ use ungear_core::components::core::{
 use unghost_core::resources::haunt_state::HauntState;
 use uninteraction_core::interaction::Toggleable;
 use unmetrics_core::metrics::SendMetric;
-use unprofile_core::profile::PlayerProfileData;
 use unsoundfield_core::resources::SoundGrid;
 use unthermal_core::resources::ThermalGrid;
 
@@ -51,7 +49,6 @@ pub(crate) fn update_emfmeter(
     sg: If<Res<SoundGrid>>,
     difficulty: Res<CurrentDifficulty>,
     haunt_state: Res<HauntState>,
-    player_profile: If<Res<Persistent<PlayerProfileData>>>,
 ) {
     let measure = metrics::EMF_UPDATE.time_measure();
     for (
@@ -186,17 +183,7 @@ pub(crate) fn update_emfmeter(
             let sec = gs_audio.time.elapsed_secs();
             if emf.last_meter_update_secs + 0.5 < sec {
                 // Update blinking_hint_active
-                const HINT_ACKNOWLEDGE_THRESHOLD: u32 = 3;
-                if emf.emf_level == EMFLevel::EMF5 {
-                    let count = player_profile
-                        .times_evidence_acknowledged_on_gear
-                        .get(&Evidence::EMFLevel5)
-                        .copied()
-                        .unwrap_or(0);
-                    emf.blinking_hint_active = count < HINT_ACKNOWLEDGE_THRESHOLD;
-                } else {
-                    emf.blinking_hint_active = false;
-                }
+                emf.blinking_hint_active = emf.emf_level == EMFLevel::EMF5;
             }
             let volume = match ep {
                 EquipmentPosition::Hand(_) => 1.0,

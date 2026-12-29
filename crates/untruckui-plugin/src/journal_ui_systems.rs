@@ -112,7 +112,9 @@ pub(crate) fn button_system(mut p: JournalButtonParams) {
 
     // --- 1. GATHER INPUTS ---
     for (interaction, _, _, _, tui_button) in &mut p.interaction_query {
-        if tui_button.disabled || tui_button.hold_duration.is_some() || tui_button.computer_locked {
+        let is_locked = tui_button.computer_locked
+            || matches!(tui_button.class, TruckButtonType::Evidence(ev) if gg.evidences_locked.contains(&ev));
+        if tui_button.disabled || tui_button.hold_duration.is_some() || is_locked {
             continue;
         }
 
@@ -229,6 +231,8 @@ pub(crate) fn button_system(mut p: JournalButtonParams) {
                 }
             }
             TruckButtonType::Evidence(ev) => {
+                tui_button.computer_locked = gg.evidences_locked.contains(&ev);
+
                 // Secondary check: is the gear for this evidence even available?
                 let gear_available = p
                     .difficulty
@@ -469,5 +473,86 @@ mod tests {
         assert_eq!(pct1, 100.0);
         assert_eq!(label1, "100% — FORMULA LOCKED");
         assert_eq!(color1, Color::srgb(0.25, 0.72, 1.0));
+    }
+
+    #[test]
+    fn button_system_drives_computer_locked_from_ghost_guess_evidences_locked() {
+        use super::*;
+        let mut app = App::new();
+        app.insert_resource(CurrentDifficulty::new(
+            undifficulty_core::difficulty::Difficulty::StandardChallenge,
+        ));
+        app.init_resource::<ButtonInput<KeyCode>>();
+        app.init_resource::<WalkiePlay>();
+        app.init_resource::<PotentialIDTimer>();
+        app.init_resource::<Time>();
+        let tmp_path = std::env::temp_dir().join(format!(
+            "unhaunter_journal_locked_test_{}.ron",
+            std::process::id()
+        ));
+        let persistent_profile = Persistent::<PlayerProfileData>::builder()
+            .name("test_profile")
+            .format(bevy_persistent::StorageFormat::RonPrettyWithStructNames)
+            .path(&tmp_path)
+            .default(PlayerProfileData::default())
+            .build()
+            .expect("build persistent profile");
+        app.insert_resource(persistent_profile);
+        app.add_message::<RequestJournalEvidenceToggle>();
+        app.add_message::<RequestJournalGhostToggle>();
+        app.add_message::<TruckUIEvent>();
+        app.add_systems(Update, button_system);
+
+        let mut gg = GhostGuess::default();
+        gg.evidences_locked.insert(Evidence::CPM500);
+        gg.evidences_missing.insert(Evidence::CPM500);
+        app.world_mut().spawn((MissionGoalEntity, gg));
+
+        let locked_btn = app
+            .world_mut()
+            .spawn((
+                Button,
+                Interaction::None,
+                BackgroundColor::default(),
+                BorderColor::default(),
+                TruckUIButton::from(TruckButtonType::Evidence(Evidence::CPM500)),
+            ))
+            .with_children(|p| {
+                p.spawn(TextColor::default());
+            })
+            .id();
+        let unlocked_btn = app
+            .world_mut()
+            .spawn((
+                Button,
+                Interaction::None,
+                BackgroundColor::default(),
+                BorderColor::default(),
+                TruckUIButton::from(TruckButtonType::Evidence(Evidence::EMFLevel5)),
+            ))
+            .with_children(|p| {
+                p.spawn(TextColor::default());
+            })
+            .id();
+
+        app.update();
+        let _ = std::fs::remove_file(&tmp_path);
+
+        assert!(
+            app.world()
+                .get::<TruckUIButton>(locked_btn)
+                .unwrap()
+                .computer_locked
+        );
+        assert_eq!(
+            app.world().get::<TruckUIButton>(locked_btn).unwrap().status,
+            TruckButtonState::Discard
+        );
+        assert!(
+            !app.world()
+                .get::<TruckUIButton>(unlocked_btn)
+                .unwrap()
+                .computer_locked
+        );
     }
 }

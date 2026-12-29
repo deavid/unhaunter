@@ -1,12 +1,9 @@
-use bevy_persistent::Persistent;
 use unaudiospatial_core::emitter::LocalAudioEmitter;
 use uncommon_app_core::random_seed;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use undifficulty_core::difficulty_settings::DifficultySettings;
 use unghost_core::resources::haunt_state::HauntState;
-use uninvestigation_core::evidence::Evidence;
 use unmetrics_core::metrics::SendMetric;
-use unprofile_core::profile::PlayerProfileData;
 use unsoundfield_core::resources::SoundGrid;
 use unspatial_core::position::Position;
 
@@ -59,7 +56,6 @@ pub(crate) fn update_geigercounter(
     sg: If<Res<SoundGrid>>,
     difficulty: Res<CurrentDifficulty>,
     haunt_state: Res<HauntState>,
-    player_profile: If<Res<Persistent<PlayerProfileData>>>,
 ) {
     let measure = metrics::GEIGER_UPDATE.time_measure();
     for (
@@ -155,18 +151,9 @@ pub(crate) fn update_geigercounter(
             geiger.sound_display = geiger.output_sound; // Update the display value
 
             // Update blinking_hint_active
-            const HINT_ACKNOWLEDGE_THRESHOLD: u32 = 3;
             // Consider evidence showing if cpm is >= 500 and not glitching
-            if geiger.sound_display >= 499.9 && electronic.glitch_timer <= 0.0 {
-                let count = player_profile
-                    .times_evidence_acknowledged_on_gear
-                    .get(&Evidence::CPM500)
-                    .copied()
-                    .unwrap_or(0);
-                geiger.blinking_hint_active = count < HINT_ACKNOWLEDGE_THRESHOLD;
-            } else {
-                geiger.blinking_hint_active = false;
-            }
+            geiger.blinking_hint_active =
+                geiger.sound_display >= 499.9 && electronic.glitch_timer <= 0.0;
         } else {
             // Ensure blinking_hint_active is false if not updating display this frame,
             // or if we want it to strictly follow the evidence condition.

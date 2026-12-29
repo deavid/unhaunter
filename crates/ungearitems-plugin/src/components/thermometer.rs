@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 
 use bevy::prelude::*;
-use bevy_persistent::Persistent;
 use rand::RngExt;
 use unaudiospatial_core::emitter::LocalAudioEmitter;
 use uncommon_app_core::random_seed;
@@ -17,9 +16,7 @@ use ungear_core::types::gear::sprite_id::GearSpriteID;
 use ungear_core::types::gear::utils::on_off;
 use ungearitems_core::components::thermometer::Thermometer;
 use uninteraction_core::interaction::Toggleable;
-use uninvestigation_core::evidence::Evidence;
 use unmetrics_core::metrics::SendMetric;
-use unprofile_core::profile::PlayerProfileData;
 use unreplicon_core::resources::LocalPlayerRole;
 use unspatial_core::position::Position;
 use unthermal_core::resources::ThermalGrid;
@@ -61,7 +58,6 @@ pub(crate) fn update_thermometer(
     mut gs_audio: LocalAudioEmitter,
     tg: If<Res<ThermalGrid>>,
     difficulty: Res<CurrentDifficulty>,
-    player_profile: Res<Persistent<PlayerProfileData>>,
     mut last_ticks: Local<HashMap<Entity, f32>>,
 ) {
     let measure = metrics::TEMPERATURE_UPDATE.time_measure();
@@ -124,17 +120,8 @@ pub(crate) fn update_thermometer(
 
             if thermometer.frame_counter % 5 == 0 {
                 // Update blinking_hint_active
-                const HINT_ACKNOWLEDGE_THRESHOLD: u32 = 3;
-                if kelvin_to_celsius(thermometer.temp) < 0.0 && electronic.glitch_timer <= 0.0 {
-                    let count = player_profile
-                        .times_evidence_acknowledged_on_gear
-                        .get(&Evidence::FreezingTemp)
-                        .copied()
-                        .unwrap_or(0);
-                    thermometer.blinking_hint_active = count < HINT_ACKNOWLEDGE_THRESHOLD;
-                } else {
-                    thermometer.blinking_hint_active = false;
-                }
+                thermometer.blinking_hint_active =
+                    kelvin_to_celsius(thermometer.temp) < 0.0 && electronic.glitch_timer <= 0.0;
             }
 
             // Ensure blinking_hint_active is false if not updating temp this frame,
