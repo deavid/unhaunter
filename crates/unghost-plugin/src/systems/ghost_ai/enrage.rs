@@ -2,6 +2,7 @@ use super::movement::spawn_salty_trace;
 use super::roar::{RoarDecision, RoarReason, RoarType, execute_roar_decision};
 use crate::metrics::GHOST_ENRAGE;
 use crate::utils::{mean::MeanValue, time::PrintingTimer};
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy_replicon::prelude::ToClients;
 use rand::RngExt;
@@ -15,6 +16,8 @@ use undifficulty_core::difficulty_settings::DifficultySettings;
 use unghost_core::components::logic::ghost_death::GhostDeathSignal;
 use unghost_core::components::logic::ghost_sprite::{GhostBehaviorDynamics, GhostSprite};
 use unghost_core::events::GhostAudioMessage;
+use unghost_core::types::ghost::personality::GhostPersonality;
+use unlight_core::resources::light_grid::LightGrid;
 
 use unmetrics_core::metrics::SendMetric;
 use unplayer_core::components::{
@@ -41,6 +44,13 @@ type ActivePlayerFilter = (
     Without<PlayerLeftMission>,
     Without<InTruck>,
 );
+
+#[derive(SystemParam)]
+pub(crate) struct EnrageAudioParams<'w> {
+    local_audio: LocalAudioEmitter<'w>,
+    ev_audio: MessageWriter<'w, ToClients<GhostAudioMessage>>,
+    local_player_role: Option<Res<'w, unreplicon_core::resources::LocalPlayerRole>>,
+}
 
 /// Manages the ghost's rage level, hunting behavior, and player interactions
 /// during a hunt.
@@ -74,13 +84,12 @@ pub(crate) fn ghost_enrage(
     mut last_roar: Local<f32>,
     difficulty: Res<CurrentDifficulty>,
     room_topology: Res<RoomTopology>,
+    light_grid: Option<Res<LightGrid>>,
     mut ev_ambient_mute: Option<MessageWriter<AmbientSoundMuteEvent>>,
-    mut local_audio: LocalAudioEmitter,
-    mut ev_audio: MessageWriter<ToClients<GhostAudioMessage>>,
-    local_player_role: Option<Res<unreplicon_core::resources::LocalPlayerRole>>,
+    mut audio: EnrageAudioParams,
 ) {
     let measure = GHOST_ENRAGE.time_measure();
-    let has_local_player = local_player_role.is_some();
+    let has_local_player = audio.local_player_role.is_some();
 
     timer.tick(time.delta());
     let dt = time.delta_secs();
@@ -131,8 +140,8 @@ pub(crate) fn ghost_enrage(
                     &roar_decision,
                     &mut last_roar,
                     ghost_position,
-                    &mut local_audio,
-                    &mut ev_audio,
+                    &mut audio.local_audio,
+                    &mut audio.ev_audio,
                     has_local_player,
                 );
             }
@@ -157,6 +166,7 @@ pub(crate) fn ghost_enrage(
             &mut avg_angry,
             &difficulty,
             &room_topology,
+            light_grid.as_deref(),
             dt,
             should_debug_log,
         );
@@ -190,8 +200,8 @@ pub(crate) fn ghost_enrage(
             &roar_decision,
             &mut last_roar,
             ghost_position,
-            &mut local_audio,
-            &mut ev_audio,
+            &mut audio.local_audio,
+            &mut audio.ev_audio,
             has_local_player,
         );
 
@@ -419,7 +429,46 @@ pub(crate) fn handle_warning_phases(
     result
 }
 
+/// Computes the combined non-hunt rage buildup multiplier from temperament,
+/// room crowd count (`>= 2`), and light level (for `darkness_keeper` ghosts),
+/// strictly clamped within `[0.70, 1.45]`.
+pub(crate) fn compute_personality_rage_multiplier(
+    personality: &GhostPersonality,
+    players_in_ghost_room: usize,
+    ghost_lux: Option<f32>,
+) -> f32 {
+    let mut mul = if personality.base_rage_buildup_mul.is_finite() {
+        personality.base_rage_buildup_mul
+    } else {
+        1.0
+    };
+    if players_in_ghost_room >= 2 {
+        let crowd = if personality.crowd_rage_mul.is_finite() {
+            personality.crowd_rage_mul
+        } else {
+            1.0
+        };
+        mul *= crowd;
+    }
+    if personality.darkness_preference > 0.6
+        && let Some(lux) = ghost_lux
+        && lux.is_finite()
+    {
+        if lux > 0.55 {
+            mul *= 1.20;
+        } else if lux < 0.08 {
+            mul *= 0.85;
+        }
+    }
+    if mul.is_finite() {
+        mul.clamp(0.70, 1.45)
+    } else {
+        1.0
+    }
+}
+
 /// Calculate rage update and return result information
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn calculate_rage_update(
     ghost: &mut GhostSprite,
     ghost_position: &Position,
@@ -428,13 +477,18 @@ pub(crate) fn calculate_rage_update(
     avg_angry: &mut MeanValue,
     difficulty: &Res<CurrentDifficulty>,
     room_topology: &Res<RoomTopology>,
+    light_grid: Option<&LightGrid>,
     dt: f32,
     should_debug_log: bool,
 ) -> RageUpdateResult {
     // Calculate player-induced rage
     let mut total_angry2 = 0.0;
     let mut player_in_room = false;
+    let mut players_in_ghost_room = 0usize;
     let mut total_inv_sanity = 0.0;
+    let ghost_room = room_topology
+        .room_tiles
+        .get(&ghost_position.to_board_position());
 
     const SOUND_RAGE_60HZ_COEFF: f32 = 3000.1 / 60.0;
     for (player_vitals, player_pos, _) in q_player.iter() {
@@ -467,14 +521,27 @@ pub(crate) fn calculate_rage_update(
             angry2 * inv_sanity + mean_sound.sqrt() * inv_sanity * SOUND_RAGE_60HZ_COEFF;
 
         let player_board_position = player_pos.to_board_position();
-        if room_topology
-            .room_tiles
-            .contains_key(&player_board_position)
-        {
+        if let Some(player_room) = room_topology.room_tiles.get(&player_board_position) {
             player_in_room = true;
             total_inv_sanity += inv_sanity;
+            if player_vitals.health > 0.0 && ghost_room == Some(player_room) {
+                players_in_ghost_room += 1;
+            }
         }
     }
+
+    let ghost_lux = light_grid.and_then(|lg| {
+        let bpos = ghost_position.to_board_position();
+        let dim = lg.light_field.dim();
+        bpos.ndidx_checked(dim)
+            .and_then(|idx| lg.light_field.get(idx))
+            .map(|field| field.lux)
+    });
+    let personality_rage_mul = compute_personality_rage_multiplier(
+        &ghost.effective_personality(),
+        players_in_ghost_room,
+        ghost_lux,
+    );
 
     let angry = total_angry2.sqrt();
     let a_f = 1.0 + (avg_angry.avg() * 2.0).powi(2);
@@ -508,8 +575,12 @@ pub(crate) fn calculate_rage_update(
 
     // Apply rage increases
     if player_in_room {
-        let room_rage_increase =
-            dt * difficulty.0.ghost_rage_likelihood() * 5.2 * escalation * total_inv_sanity;
+        let room_rage_increase = dt
+            * difficulty.0.ghost_rage_likelihood()
+            * 5.2
+            * escalation
+            * total_inv_sanity
+            * personality_rage_mul;
         ghost.rage += room_rage_increase;
         if DEBUG_HUNTS && should_debug_log {
             debug!(
@@ -522,8 +593,10 @@ pub(crate) fn calculate_rage_update(
     }
 
     let angry_rage_factor = difficulty.0.ghost_rage_likelihood();
-    let angry_increase =
-        angry * dt / 10.0 / (1.0 + ghost.calm_time_secs) * angry_rage_factor * escalation;
+    let angry_increase = angry * dt / 10.0 / (1.0 + ghost.calm_time_secs)
+        * angry_rage_factor
+        * escalation
+        * personality_rage_mul;
     ghost.rage += angry_increase;
 
     if DEBUG_HUNTS && should_debug_log {
@@ -858,7 +931,7 @@ mod tests {
 
         let (q_player, res_diff, res_topo) = state.get(&world);
         calculate_rage_update(
-            ghost, &pos, &q_player, dynamics, avg_angry, &res_diff, &res_topo, dt, false,
+            ghost, &pos, &q_player, dynamics, avg_angry, &res_diff, &res_topo, None, dt, false,
         )
     }
 
@@ -1195,5 +1268,142 @@ mod tests {
         assert!(res_spike.hunt_started);
         assert!(spike_ghost.hunt_target);
         assert!(!spike_ghost.hunt_warning_active);
+    }
+
+    #[test]
+    fn personality_rage_multiplier_is_strictly_clamped_and_responds_to_light_and_crowds() {
+        use unghost_core::types::ghost::personality::GhostTypePersonalityExt;
+        use uninvestigation_core::ghost::GhostType;
+
+        let dk = GhostType::BaobhanSith.personality();
+        assert!((compute_personality_rage_multiplier(&dk, 1, Some(0.80)) - 1.20).abs() < 1e-5);
+        assert!((compute_personality_rage_multiplier(&dk, 1, Some(0.02)) - 0.85).abs() < 1e-5);
+        assert!((compute_personality_rage_multiplier(&dk, 1, Some(0.30)) - 1.0).abs() < 1e-5);
+
+        let territorial = GhostType::Gashadokuro.personality();
+        let terr_solo = compute_personality_rage_multiplier(&territorial, 1, None);
+        let terr_crowd = compute_personality_rage_multiplier(&territorial, 2, None);
+        assert!(terr_crowd > terr_solo);
+        assert!((0.70..=1.45).contains(&terr_crowd));
+
+        let shy = GhostType::Orla.personality();
+        let shy_crowd = compute_personality_rage_multiplier(&shy, 3, None);
+        assert!((shy_crowd - 0.78).abs() < 1e-5);
+
+        // Extreme synthetic values still clamp strictly within [0.70, 1.45].
+        let extreme_high = GhostPersonality {
+            base_rage_buildup_mul: 2.5,
+            crowd_rage_mul: 2.5,
+            darkness_preference: 1.0,
+            ..Default::default()
+        };
+        assert_eq!(
+            compute_personality_rage_multiplier(&extreme_high, 4, Some(1.0)),
+            1.45
+        );
+
+        let extreme_low = GhostPersonality {
+            base_rage_buildup_mul: 0.3,
+            crowd_rage_mul: 0.3,
+            darkness_preference: 1.0,
+            ..Default::default()
+        };
+        assert_eq!(
+            compute_personality_rage_multiplier(&extreme_low, 4, Some(0.0)),
+            0.70
+        );
+
+        // All 44 ghosts with extreme jitter + light + crowd combinations stay in [0.70, 1.45].
+        for ghost in GhostType::all() {
+            for seed in [0_u64, 17, 999] {
+                let p = ghost.personality().with_jitter(seed);
+                for players in [0_usize, 1, 3] {
+                    for lux in [None, Some(0.0), Some(0.3), Some(0.9)] {
+                        let m = compute_personality_rage_multiplier(&p, players, lux);
+                        assert!(
+                            (0.70..=1.45).contains(&m),
+                            "{ghost:?} seed={seed} players={players} lux={lux:?} gave out-of-bounds rage mul {m}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn calculate_rage_update_modulates_darkness_keeper_by_light_grid() {
+        use bevy::ecs::system::SystemState;
+        use uninvestigation_core::ghost::GhostType;
+
+        let make_rage_after_step = |lux: f32| -> f32 {
+            let mut world = World::new();
+            world.insert_resource(CurrentDifficulty::new(
+                undifficulty_core::difficulty::Difficulty::StandardChallenge,
+            ));
+            let pos = Position::new_i64(0, 0, 0);
+            let mut topology = RoomTopology::default();
+            topology
+                .room_tiles
+                .insert(pos.to_board_position(), "Study".to_string());
+            world.insert_resource(topology);
+
+            let mut lg = LightGrid::default();
+            lg.light_field[(0, 0, 0)].lux = lux;
+
+            world.spawn((
+                PlayerVitals {
+                    sanity: 40.0,
+                    mean_sound: 0.0,
+                    health: 100.0,
+                    ..Default::default()
+                },
+                pos,
+            ));
+
+            type RageState<'w, 's> = SystemState<(
+                Query<
+                    'w,
+                    's,
+                    (
+                        &'static PlayerVitals,
+                        &'static Position,
+                        Option<&'static Hiding>,
+                    ),
+                    ActivePlayerFilter,
+                >,
+                Res<'w, CurrentDifficulty>,
+                Res<'w, RoomTopology>,
+            )>;
+            let mut state: RageState<'_, '_> = SystemState::new(&mut world);
+            let (qp, diff, topo) = state.get(&world);
+
+            let mut ghost = GhostSprite {
+                class: GhostType::BaobhanSith,
+                rage: 20.0,
+                ..Default::default()
+            };
+            let dynamics = GhostBehaviorDynamics::default();
+            let mut avg_angry = MeanValue::default();
+            calculate_rage_update(
+                &mut ghost,
+                &pos,
+                &qp,
+                &dynamics,
+                &mut avg_angry,
+                &diff,
+                &topo,
+                Some(&lg),
+                0.5,
+                false,
+            );
+            ghost.rage
+        };
+
+        let bright_rage = make_rage_after_step(0.85);
+        let dark_rage = make_rage_after_step(0.02);
+        assert!(
+            bright_rage > dark_rage,
+            "expected darkness_keeper in bright light ({bright_rage}) to build more rage than in dark ({dark_rage})"
+        );
     }
 }

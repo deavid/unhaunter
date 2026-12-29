@@ -8,6 +8,7 @@ use unboard_core::resources::board_topology::{BoardCollisionField, BoardTopology
 use unboard_core::resources::roomdb::RoomTopology;
 use uncommon_app_core::random_seed;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
+use undifficulty_core::difficulty::Difficulty;
 use undifficulty_core::difficulty_settings::DifficultySettings;
 use ungear_core::components::playergear::PlayerGear;
 use ungear_core::types::gear::kind::GearKind;
@@ -47,6 +48,135 @@ const DISCHARGE_WARP_TRIGGER_CHANCE: i32 = 250;
 const BASE_WARP_TRIGGER_CHANCE: i32 = 500;
 const HUNT_DRAIN_BONUS_IN_RED: f32 = 0.65;
 const RED_SEEK_RADIUS: i64 = 3;
+const STALKER_LONE_PLAYER_MAX_DIST: f32 = 12.0;
+const STALKER_CROWD_SEP_DIST: f32 = 5.5;
+
+/// Computes the non-hunt breach attraction divisor after applying the ghost's
+/// `breach_tether_mul`, clamping near `1.0` on `TutorialChapter1..2` so early
+/// tutorial players do not lose the ghost across the house.
+pub(crate) fn effective_breach_attraction(difficulty: Difficulty, breach_tether_mul: f32) -> f32 {
+    let clean_mul = if breach_tether_mul.is_finite() {
+        breach_tether_mul
+    } else {
+        1.0
+    };
+    let effective_mul = match difficulty {
+        Difficulty::TutorialChapter1 | Difficulty::TutorialChapter2 => clean_mul.clamp(0.85, 1.15),
+        _ => clean_mul,
+    };
+    (difficulty.ghost_attraction_to_breach() * effective_mul).max(0.01)
+}
+
+/// Validates a single stalker-bias destination candidate, ensuring finite coordinates,
+/// valid map bounds, indoor room membership, and `ghost_free` collision.
+pub(crate) fn validate_stalker_candidate(
+    cand: Position,
+    bf: &BoardTopology,
+    room_topology: &RoomTopology,
+    board_collision: &BoardCollisionField,
+) -> Option<Position> {
+    if !cand.x.is_finite() || !cand.y.is_finite() || !cand.z.is_finite() {
+        return None;
+    }
+    let bpos = cand.to_board_position();
+    if bpos.is_valid(bf.map_size)
+        && room_topology.room_tiles.contains_key(&bpos)
+        && board_collision.0[bpos.ndidx()].ghost_free
+    {
+        Some(cand)
+    } else {
+        None
+    }
+}
+
+/// Picks a stalker-bias destination near a solitary indoor player when allowed by
+/// difficulty (`TutorialChapter1..2` disabled), personality (`breach_tether_mul < 0.6`),
+/// and floor-change hysteresis (`floor_stay_timer >= 8.0` for cross-floor targets).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn select_stalker_bias_target(
+    difficulty: Difficulty,
+    breach_tether_mul: f32,
+    ghost_pos: Position,
+    floor_stay_timer: f32,
+    active_player_positions: &[Position],
+    bf: &BoardTopology,
+    room_topology: &RoomTopology,
+    board_collision: &BoardCollisionField,
+    rng: &mut impl Rng,
+) -> Option<Position> {
+    if matches!(
+        difficulty,
+        Difficulty::TutorialChapter1 | Difficulty::TutorialChapter2
+    ) || !breach_tether_mul.is_finite()
+        || breach_tether_mul >= 0.6
+    {
+        return None;
+    }
+
+    let indoor_players: Vec<Position> = active_player_positions
+        .iter()
+        .copied()
+        .filter(|p| {
+            p.x.is_finite()
+                && p.y.is_finite()
+                && p.z.is_finite()
+                && room_topology
+                    .room_tiles
+                    .contains_key(&p.to_board_position())
+        })
+        .collect();
+
+    let lone_pos = find_farthest_lone_indoor_player(
+        &ghost_pos,
+        &indoor_players,
+        STALKER_LONE_PLAYER_MAX_DIST,
+    )?;
+
+    if lone_pos.z.round() != ghost_pos.z.round() && floor_stay_timer < 8.0 {
+        return None;
+    }
+
+    let max_x = bf.map_size.0.saturating_sub(1) as f32;
+    let max_y = bf.map_size.1.saturating_sub(1) as f32;
+    let max_z = bf.map_size.2.saturating_sub(1) as f32;
+    for _ in 0..8 {
+        let angle = rng.random_range(0.0..std::f32::consts::TAU);
+        let radius = rng.random_range(3.0..=5.0);
+        let cand = Position {
+            x: (lone_pos.x + angle.cos() * radius).clamp(0.0, max_x),
+            y: (lone_pos.y + angle.sin() * radius).clamp(0.0, max_y),
+            z: lone_pos.z.round().clamp(0.0, max_z),
+            visual_priority: 0.0,
+        };
+        if let Some(valid) = validate_stalker_candidate(cand, bf, room_topology, board_collision) {
+            return Some(valid);
+        }
+    }
+    None
+}
+
+/// Finds the farthest solitary living indoor player within `max_dist` tiles of `ghost_pos`.
+/// A player is considered solitary when no other indoor player is within `5.5` tiles.
+pub(crate) fn find_farthest_lone_indoor_player(
+    ghost_pos: &Position,
+    players: &[Position],
+    max_dist: f32,
+) -> Option<Position> {
+    let max_dist_sq = max_dist * max_dist;
+    let sep_sq = STALKER_CROWD_SEP_DIST * STALKER_CROWD_SEP_DIST;
+    players
+        .iter()
+        .enumerate()
+        .filter(|(i, p)| {
+            ghost_pos.distance2(p) <= max_dist_sq
+                && players
+                    .iter()
+                    .enumerate()
+                    .all(|(j, other)| *i == j || p.distance2(other) > sep_sq)
+        })
+        .map(|(_, p)| *p)
+        .max_by(|a, b| ghost_pos.distance2(a).total_cmp(&ghost_pos.distance2(b)))
+}
 const EMI_TARGETING_MIN: f32 = 0.85;
 const EMI_TARGETING_MAX: f32 = 1.25;
 const EMI_TARGETING_SATURATION_RATE: f32 = 2.1;
@@ -446,130 +576,169 @@ pub(crate) fn ghost_movement(
 
             // --- Sample Potential Destinations and Calculate Scores ---
             if !hunt {
-                let mut candidate_positions: Vec<Position> =
-                    Vec::with_capacity(config.num_destination_points_to_sample + 4);
+                let personality = ghost.effective_personality();
+                let stalker_bias_target = if personality.breach_tether_mul.is_finite()
+                    && personality.breach_tether_mul < 0.6
+                    && !matches!(
+                        difficulty.0,
+                        Difficulty::TutorialChapter1 | Difficulty::TutorialChapter2
+                    )
+                    && rng.random_bool(0.25)
+                {
+                    let active_player_positions: Vec<Position> = qp
+                        .iter()
+                        .filter(|(_, v, _, _)| v.health > 0.0)
+                        .map(|(ppos, _, _, _)| *ppos)
+                        .collect();
+                    select_stalker_bias_target(
+                        difficulty.0,
+                        personality.breach_tether_mul,
+                        *pos,
+                        ghost.floor_stay_timer,
+                        &active_player_positions,
+                        &bf,
+                        &room_topology,
+                        &board_collision,
+                        &mut rng,
+                    )
+                } else {
+                    None
+                };
 
-                for _ in 0..config.num_destination_points_to_sample {
-                    let mut candidate_dest = ghost.spawn_point.to_position(); // Base for wandering
-                    let wander: f32 = rng.random_range(0.001..1.0_f32).powf(6.0) * 12.0 + 0.5;
-                    let dx: f32 = (0..5).map(|_| rng.random_range(-1.0..1.0)).sum();
-                    let dy: f32 = (0..5).map(|_| rng.random_range(-1.0..1.0)).sum();
-                    let dz: f32 = (0..5).map(|_| rng.random_range(-0.5..0.5)).sum(); // Allow Z exploration for samples
-                    let dist_norm_factor: f32 = (0..5).map(|_| rng.random_range(0.2..wander)).sum();
-                    let dd_sample = ((dx * dx + dy * dy + dz * dz).sqrt()
-                        / dist_norm_factor.max(0.01))
-                    .max(0.01);
+                if let Some(biased) = stalker_bias_target {
+                    target_point = biased;
+                } else {
+                    let mut candidate_positions: Vec<Position> =
+                        Vec::with_capacity(config.num_destination_points_to_sample + 4);
 
-                    candidate_dest.x =
-                        (candidate_dest.x + pos.x * wander) / (1.0 + wander) + dx / dd_sample;
-                    candidate_dest.y =
-                        (candidate_dest.y + pos.y * wander) / (1.0 + wander) + dy / dd_sample;
-                    candidate_dest.z =
-                        (candidate_dest.z + pos.z * wander) / (1.0 + wander) + dz / dd_sample;
-                    candidate_dest.z = candidate_dest.z.round(); // Snap to floor
+                    for _ in 0..config.num_destination_points_to_sample {
+                        let mut candidate_dest = ghost.spawn_point.to_position(); // Base for wandering
+                        let wander: f32 = rng.random_range(0.001..1.0_f32).powf(6.0) * 12.0 + 0.5;
+                        let dx: f32 = (0..5).map(|_| rng.random_range(-1.0..1.0)).sum();
+                        let dy: f32 = (0..5).map(|_| rng.random_range(-1.0..1.0)).sum();
+                        let dz: f32 = (0..5).map(|_| rng.random_range(-0.5..0.5)).sum(); // Allow Z exploration for samples
+                        let dist_norm_factor: f32 =
+                            (0..5).map(|_| rng.random_range(0.2..wander)).sum();
+                        let dd_sample = ((dx * dx + dy * dy + dz * dz).sqrt()
+                            / dist_norm_factor.max(0.01))
+                        .max(0.01);
 
-                    // Clamp candidate destination to map bounds before scoring
-                    candidate_dest.x = candidate_dest.x.clamp(0.0, (bf.map_size.0 - 1) as f32);
-                    candidate_dest.y = candidate_dest.y.clamp(0.0, (bf.map_size.1 - 1) as f32);
-                    candidate_dest.z = candidate_dest.z.clamp(0.0, (bf.map_size.2 - 1) as f32);
-                    candidate_positions.push(candidate_dest);
-                }
+                        candidate_dest.x =
+                            (candidate_dest.x + pos.x * wander) / (1.0 + wander) + dx / dd_sample;
+                        candidate_dest.y =
+                            (candidate_dest.y + pos.y * wander) / (1.0 + wander) + dy / dd_sample;
+                        candidate_dest.z =
+                            (candidate_dest.z + pos.z * wander) / (1.0 + wander) + dz / dd_sample;
+                        candidate_dest.z = candidate_dest.z.round(); // Snap to floor
 
-                // Always include the breach and attractive haunted objects as roaming candidates
-                // so segmented / multi-floor maps still pull the ghost back when objects are moved.
-                let attractive_iter = object_query.iter().filter_map(|(opos, inf)| {
-                    if matches!(inf.influence_type, InfluenceType::Attractive) {
-                        Some((*opos, inf.charge_value))
-                    } else {
-                        None
+                        // Clamp candidate destination to map bounds before scoring
+                        candidate_dest.x = candidate_dest.x.clamp(0.0, (bf.map_size.0 - 1) as f32);
+                        candidate_dest.y = candidate_dest.y.clamp(0.0, (bf.map_size.1 - 1) as f32);
+                        candidate_dest.z = candidate_dest.z.clamp(0.0, (bf.map_size.2 - 1) as f32);
+                        candidate_positions.push(candidate_dest);
                     }
-                });
-                candidate_positions.extend(collect_anchor_candidates(
-                    ghost.spawn_point.to_position(),
-                    attractive_iter,
-                    bf.map_size,
-                ));
 
-                let breach_z = ghost.spawn_point.to_position().z.round() as i32;
-                let attractive_charges: Vec<(i32, f32)> = object_query
-                    .iter()
-                    .filter_map(|(opos, inf)| {
+                    // Always include the breach and attractive haunted objects as roaming candidates
+                    // so segmented / multi-floor maps still pull the ghost back when objects are moved.
+                    let attractive_iter = object_query.iter().filter_map(|(opos, inf)| {
                         if matches!(inf.influence_type, InfluenceType::Attractive) {
-                            Some((opos.z.round() as i32, inf.charge_value))
+                            Some((*opos, inf.charge_value))
                         } else {
                             None
                         }
-                    })
-                    .collect();
-                let active_player_floors: Vec<i32> = qp
-                    .iter()
-                    .filter(|(_, v, _, _)| v.health > 0.0)
-                    .map(|(ppos, _, _, _)| ppos.z.round() as i32)
-                    .collect();
-                let cur_floor_z = pos.z.round() as i32;
-                let cur_business = compute_floor_business(
-                    cur_floor_z,
-                    breach_z,
-                    &attractive_charges,
-                    &active_player_floors,
-                );
+                    });
+                    candidate_positions.extend(collect_anchor_candidates(
+                        ghost.spawn_point.to_position(),
+                        attractive_iter,
+                        bf.map_size,
+                    ));
 
-                let mut potential_destinations: Vec<(f32, Position)> =
-                    Vec::with_capacity(candidate_positions.len());
-
-                for candidate_dest in candidate_positions {
-                    let mut score = 1.0; // Base score
-                    score +=
-                        calculate_object_influence_score(candidate_dest, &object_query, &config)
-                            / difficulty.0.ghost_attraction_to_breach().max(0.1); // Scale object influence
-                    score += calculate_player_curiosity_score(
-                        candidate_dest,
-                        &qp,
-                        &q_gear_state,
-                        &config,
-                    ); // Add player curiosity attraction
-                    let dest_business = compute_floor_business(
-                        candidate_dest.z.round() as i32,
+                    let breach_z = ghost.spawn_point.to_position().z.round() as i32;
+                    let attractive_charges: Vec<(i32, f32)> = object_query
+                        .iter()
+                        .filter_map(|(opos, inf)| {
+                            if matches!(inf.influence_type, InfluenceType::Attractive) {
+                                Some((opos.z.round() as i32, inf.charge_value))
+                            } else {
+                                None
+                            }
+                        })
+                        .collect();
+                    let active_player_floors: Vec<i32> = qp
+                        .iter()
+                        .filter(|(_, v, _, _)| v.health > 0.0)
+                        .map(|(ppos, _, _, _)| ppos.z.round() as i32)
+                        .collect();
+                    let cur_floor_z = pos.z.round() as i32;
+                    let cur_business = compute_floor_business(
+                        cur_floor_z,
                         breach_z,
                         &attractive_charges,
                         &active_player_floors,
                     );
-                    let penalty = 1.0
-                        + calculate_movement_penalties(
+
+                    let effective_attraction =
+                        effective_breach_attraction(difficulty.0, personality.breach_tether_mul);
+
+                    let mut potential_destinations: Vec<(f32, Position)> =
+                        Vec::with_capacity(candidate_positions.len());
+
+                    for candidate_dest in candidate_positions {
+                        let mut score = 1.0; // Base score
+                        score += calculate_object_influence_score(
                             candidate_dest,
-                            &pos,
-                            &ghost,
-                            &bf,
-                            &board_collision,
-                            &difficulty,
-                            cur_business,
-                            dest_business,
-                        )
-                        .abs()
-                            / 10.0;
-                    score /= penalty;
-                    potential_destinations.push((score, candidate_dest));
-                }
+                            &object_query,
+                            &config,
+                        ) / effective_attraction; // Scale object influence
+                        score += calculate_player_curiosity_score(
+                            candidate_dest,
+                            &qp,
+                            &q_gear_state,
+                            &config,
+                        ); // Add player curiosity attraction
+                        let dest_business = compute_floor_business(
+                            candidate_dest.z.round() as i32,
+                            breach_z,
+                            &attractive_charges,
+                            &active_player_floors,
+                        );
+                        let penalty = 1.0
+                            + calculate_movement_penalties(
+                                candidate_dest,
+                                &pos,
+                                &ghost,
+                                &bf,
+                                &board_collision,
+                                &difficulty,
+                                cur_business,
+                                dest_business,
+                            )
+                            .abs()
+                                / 10.0;
+                        score /= penalty;
+                        potential_destinations.push((score, candidate_dest));
+                    }
 
-                // --- Select Destination with Highest Score ---
-                let mut best_destination = ghost.spawn_point.to_position();
-                best_destination.z = pos.z.round().clamp(0.0, (bf.map_size.2 - 1) as f32); // Default to current floor
+                    // --- Select Destination with Highest Score ---
+                    let mut best_destination = ghost.spawn_point.to_position();
+                    best_destination.z = pos.z.round().clamp(0.0, (bf.map_size.2 - 1) as f32); // Default to current floor
 
-                let mut best_score = f32::MIN;
+                    let mut best_score = f32::MIN;
 
-                for (score, point) in potential_destinations {
-                    if score > best_score {
-                        let point_bpos = point.to_board_position();
-                        if point_bpos.is_valid(bf.map_size)
-                            && room_topology.room_tiles.contains_key(&point_bpos)
-                            && board_collision.0[point_bpos.ndidx()].ghost_free
-                        {
-                            best_score = score;
-                            best_destination = point;
+                    for (score, point) in potential_destinations {
+                        if score > best_score {
+                            let point_bpos = point.to_board_position();
+                            if point_bpos.is_valid(bf.map_size)
+                                && room_topology.room_tiles.contains_key(&point_bpos)
+                                && board_collision.0[point_bpos.ndidx()].ghost_free
+                            {
+                                best_score = score;
+                                best_destination = point;
+                            }
                         }
                     }
+                    target_point = best_destination;
                 }
-                target_point = best_destination;
             }
             // Clamp final target_point to map bounds (important if not from sampling or if sampling failed)
             target_point.x = target_point.x.clamp(0.0, (bf.map_size.0 - 1) as f32);
@@ -1110,5 +1279,251 @@ mod tests {
         // Hunt target bypasses hysteresis even when floor_stay_timer < 8.0
         let hunt_p = effective_floor_change_penalty(0.0, 8.0, 3.0, true);
         assert!((hunt_p - base_p).abs() < 1e-6);
+    }
+
+    #[test]
+    fn effective_breach_attraction_scales_patrol_tether_and_protects_early_tutorials() {
+        use undifficulty_core::difficulty::Difficulty;
+
+        // Standard challenge multiplies cleanly by breach_tether_mul (floored at 0.01).
+        assert!(
+            (effective_breach_attraction(Difficulty::StandardChallenge, 1.85) - 1.85).abs() < 1e-5
+        );
+        assert!(
+            (effective_breach_attraction(Difficulty::StandardChallenge, 0.42) - 0.42).abs() < 1e-5
+        );
+
+        // TutorialChapter1..2 clamp extreme tether multipliers near 1.0 so new players don't lose the ghost.
+        let tut1_stalker = effective_breach_attraction(Difficulty::TutorialChapter1, 0.42);
+        let tut1_homebody = effective_breach_attraction(Difficulty::TutorialChapter1, 1.85);
+        assert!((tut1_stalker - 8.5).abs() < 1e-4);
+        assert!((tut1_homebody - 11.5).abs() < 1e-4);
+
+        let tut2_stalker = effective_breach_attraction(Difficulty::TutorialChapter2, 0.42);
+        assert!((tut2_stalker - 6.8).abs() < 1e-4);
+    }
+
+    #[test]
+    fn master_challenge_keeps_all_six_families_differentiated_above_safety_floor() {
+        use undifficulty_core::difficulty::Difficulty;
+        use unghost_core::types::ghost::personality::GhostPersonality;
+
+        let stalker = effective_breach_attraction(
+            Difficulty::MasterChallenge,
+            GhostPersonality::wandering_stalker().breach_tether_mul,
+        );
+        let darkness = effective_breach_attraction(
+            Difficulty::MasterChallenge,
+            GhostPersonality::darkness_keeper().breach_tether_mul,
+        );
+        let poltergeist = effective_breach_attraction(
+            Difficulty::MasterChallenge,
+            GhostPersonality::restless_poltergeist().breach_tether_mul,
+        );
+        let shy = effective_breach_attraction(
+            Difficulty::MasterChallenge,
+            GhostPersonality::shy_elusive().breach_tether_mul,
+        );
+        let threshold = effective_breach_attraction(
+            Difficulty::MasterChallenge,
+            GhostPersonality::threshold_guardian().breach_tether_mul,
+        );
+        let homebody = effective_breach_attraction(
+            Difficulty::MasterChallenge,
+            GhostPersonality::territorial_homebody().breach_tether_mul,
+        );
+
+        assert!((stalker - 0.021).abs() < 1e-5);
+        assert!((darkness - 0.05).abs() < 1e-5);
+        assert!((poltergeist - 0.05).abs() < 1e-5);
+        assert!((shy - 0.05).abs() < 1e-5);
+        assert!((threshold - 0.0625).abs() < 1e-5);
+        assert!((homebody - 0.0925).abs() < 1e-5);
+        assert!(
+            stalker > 0.01 && stalker < darkness && darkness < threshold && threshold < homebody
+        );
+    }
+
+    #[test]
+    fn stalker_bias_respects_tutorial_floor_hysteresis_indoor_and_finite_guards() {
+        use bevy::ecs::system::SystemState;
+        use rand::SeedableRng;
+        use unbehavior_core::behavior::{Behavior, BehaviorProperties, SpriteConfig};
+        use unboard_core::utils::rebuild_collision_data;
+        use undifficulty_core::difficulty::Difficulty;
+
+        let mut app = App::new();
+        let mut bf = BoardTopology::from_world(app.world_mut());
+        bf.map_size = (24, 24, 2);
+        let mut room_topology = RoomTopology::default();
+        let mut walkable = Behavior::from_config(SpriteConfig::from_class_str(
+            None,
+            "A1x1x1".to_string(),
+            0,
+            BehaviorProperties::from_map(Default::default()),
+        ));
+        walkable.p.movement.walkable = true;
+
+        for z in 0..2 {
+            for y in 2..22 {
+                for x in 2..22 {
+                    room_topology
+                        .room_tiles
+                        .insert(BoardPosition { x, y, z }, "Hallway".to_string());
+                    app.world_mut()
+                        .spawn((Position::new_i64(x, y, z), walkable.clone()));
+                }
+            }
+        }
+        // Also make (0,0,0) walkable outdoors for the finite/room guard test at the end.
+        app.world_mut()
+            .spawn((Position::new_i64(0, 0, 0), walkable));
+
+        let mut board_collision = BoardCollisionField::default();
+        let mut state: SystemState<Query<(Entity, &Position, &Behavior)>> =
+            SystemState::new(app.world_mut());
+        let qt = state.get(app.world());
+        rebuild_collision_data(&bf, &mut board_collision, &qt);
+
+        let ghost_pos = Position::new_i64(10, 10, 0);
+        let same_floor_lone = Position::new_i64(18, 10, 0);
+        let other_floor_lone = Position::new_i64(18, 10, 1);
+        let outdoor_lone = Position::new_i64(0, 0, 0); // not in room_tiles
+        let mut rng = rand::rngs::StdRng::seed_from_u64(42);
+
+        // Baseline: StandardChallenge, same floor, indoor lone player -> selects valid finite indoor target.
+        let picked = select_stalker_bias_target(
+            Difficulty::StandardChallenge,
+            0.42,
+            ghost_pos,
+            10.0,
+            &[same_floor_lone],
+            &bf,
+            &room_topology,
+            &board_collision,
+            &mut rng,
+        );
+        assert!(picked.is_some());
+
+        // Guard 1: TutorialChapter1 and TutorialChapter2 disable stalker bias.
+        for tut in [Difficulty::TutorialChapter1, Difficulty::TutorialChapter2] {
+            assert_eq!(
+                select_stalker_bias_target(
+                    tut,
+                    0.42,
+                    ghost_pos,
+                    10.0,
+                    &[same_floor_lone],
+                    &bf,
+                    &room_topology,
+                    &board_collision,
+                    &mut rng,
+                ),
+                None
+            );
+        }
+
+        // Guard 2: Floor-change hysteresis blocks cross-floor target when floor_stay_timer < 8.0,
+        // and permits it once floor_stay_timer >= 8.0.
+        assert_eq!(
+            select_stalker_bias_target(
+                Difficulty::StandardChallenge,
+                0.42,
+                ghost_pos,
+                3.0,
+                &[other_floor_lone],
+                &bf,
+                &room_topology,
+                &board_collision,
+                &mut rng,
+            ),
+            None
+        );
+        assert!(
+            select_stalker_bias_target(
+                Difficulty::StandardChallenge,
+                0.42,
+                ghost_pos,
+                8.0,
+                &[other_floor_lone],
+                &bf,
+                &room_topology,
+                &board_collision,
+                &mut rng,
+            )
+            .is_some()
+        );
+
+        // Guard 3: Outdoor players (not in room_tiles) are ignored.
+        assert_eq!(
+            select_stalker_bias_target(
+                Difficulty::StandardChallenge,
+                0.42,
+                Position::new_i64(4, 4, 0),
+                10.0,
+                &[outdoor_lone],
+                &bf,
+                &room_topology,
+                &board_collision,
+                &mut rng,
+            ),
+            None
+        );
+
+        // Guard 4: Non-finite candidate coordinates are rejected even if NaN would cast to (0,0,0).
+        room_topology
+            .room_tiles
+            .insert(BoardPosition { x: 0, y: 0, z: 0 }, "Porch".to_string());
+        assert_eq!(
+            validate_stalker_candidate(
+                Position {
+                    x: f32::NAN,
+                    y: 5.0,
+                    z: 0.0,
+                    visual_priority: 0.0,
+                },
+                &bf,
+                &room_topology,
+                &board_collision,
+            ),
+            None
+        );
+        assert_eq!(
+            validate_stalker_candidate(
+                Position {
+                    x: 5.0,
+                    y: f32::INFINITY,
+                    z: 0.0,
+                    visual_priority: 0.0,
+                },
+                &bf,
+                &room_topology,
+                &board_collision,
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn find_farthest_lone_indoor_player_ignores_crowds_and_beyond_12_tiles() {
+        let ghost = Position::new_i64(0, 0, 0);
+        let paired_a = Position::new_i64(8, 0, 0);
+        let paired_b = Position::new_i64(9, 1, 0); // within 5.5 tiles of paired_a -> not lone
+        let lone_mid = Position::new_i64(0, 7, 0); // lone, 7 tiles
+        let lone_far = Position::new_i64(-10, 0, 0); // lone, 10 tiles
+        let too_far = Position::new_i64(0, -14, 0); // > 12 tiles
+
+        let chosen = find_farthest_lone_indoor_player(
+            &ghost,
+            &[paired_a, paired_b, lone_mid, lone_far, too_far],
+            12.0,
+        );
+        assert_eq!(chosen, Some(lone_far));
+
+        // If everyone is paired and within 12 tiles, returns None.
+        assert_eq!(
+            find_farthest_lone_indoor_player(&ghost, &[paired_a, paired_b], 12.0),
+            None
+        );
     }
 }
