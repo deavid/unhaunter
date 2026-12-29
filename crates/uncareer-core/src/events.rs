@@ -14,6 +14,14 @@ pub struct CareerRewardCalculatedEvent {
     pub difficulty: Difficulty,
     pub mission_successful: bool,
     pub time_taken_secs: f32,
+    /// Garnished amount applied toward `ProgressionData.insurer_debt` on winning payouts.
+    pub insurer_recoup_garnish: i64,
+    /// New uninsured debt added on fatal paid contracts (`required_deposit > 0`).
+    pub insurer_debt_added: i64,
+    /// Updated remaining insurer debt after this contract settles.
+    pub insurer_debt_remaining: i64,
+    /// Updated insurer risk tier after this contract settles.
+    pub insurer_risk_tier: u8,
 }
 
 /// Emitted by `uncareer-plugin` when the local player dies.

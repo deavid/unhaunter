@@ -186,9 +186,10 @@ fn handle_selection_input(
                 };
                 *launch.session_origin = origin;
 
-                if let Err(error_msg) = player_profile
+                let effective_deposit = player_profile
                     .progression
-                    .update_deposit(mission_data.required_deposit)
+                    .effective_required_deposit(mission_data.required_deposit);
+                if let Err(error_msg) = player_profile.progression.update_deposit(effective_deposit)
                 {
                     info!("{}", error_msg);
                     if let Ok(mut text) = q_desc_text.single_mut() {
@@ -237,6 +238,7 @@ fn format_mission_details(
     m: &untmxmap_core::types::mission_data::TmxMissionData,
     mode: MissionSelectMode,
     dif: &CurrentDifficulty,
+    risk_tier: u8,
 ) -> (String, String) {
     let (dname, dmult, prefix) = match mode {
         MissionSelectMode::Campaign => (
@@ -270,7 +272,16 @@ fn format_mission_details(
     }
     lines.push(String::new());
     lines.push(format!("{}: <{}> ({}x score)", prefix, dname, dmult));
-    lines.push(format!("Required Deposit: ${}", m.required_deposit));
+    let effective_deposit =
+        uncareer_core::economy::effective_required_deposit(m.required_deposit, risk_tier);
+    if effective_deposit > m.required_deposit {
+        lines.push(format!(
+            "Required Deposit: ${} (base ${}, Risk Tier {})",
+            effective_deposit, m.required_deposit, risk_tier
+        ));
+    } else {
+        lines.push(format!("Required Deposit: ${}", effective_deposit));
+    }
     lines.push(format!(
         "Reward: ${} (${:.0} - ${:.0})",
         m.mission_reward_base,
@@ -296,6 +307,7 @@ pub(crate) fn update_mission_selection(
     ui_mapping: Res<UIMissionMapping>,
     mission_select_mode: Res<CurrentMissionSelectMode>,
     difficulty_resource: Res<CurrentDifficulty>,
+    player_profile: Res<PlayerProfileStore>,
 ) {
     for ev in ev_menu_selection.read() {
         if ev.0 < ui_mapping.ui_to_map_index.len() {
@@ -304,6 +316,7 @@ pub(crate) fn update_mission_selection(
                 &map.mission_data,
                 mission_select_mode.0,
                 &difficulty_resource,
+                player_profile.progression.insurer_risk_tier,
             );
 
             if let Ok(mut t) = q_desc_text.single_mut() {
@@ -334,8 +347,10 @@ fn get_most_advanced_affordable_mission_idx(
         .enumerate()
         .rev()
         .find(|(_, (_, map_info))| {
-            let needed = map_info.mission_data.required_deposit
-                - player_profile.progression.insurance_deposit;
+            let effective_deposit = player_profile
+                .progression
+                .effective_required_deposit(map_info.mission_data.required_deposit);
+            let needed = effective_deposit - player_profile.progression.insurance_deposit;
             needed <= 0 || player_profile.progression.bank >= needed
         })
         .map(|(idx, _)| idx)
@@ -440,6 +455,7 @@ pub(crate) fn setup_ui(
             &available_maps[default_sel].1.mission_data,
             mission_select_mode.0,
             &difficulty_resource,
+            player_profile_resource.progression.insurer_risk_tier,
         )
     } else {
         (
@@ -633,5 +649,79 @@ fn trigger_initial_scroll_if_needed(
     {
         ev_keyboard_nav.write(KeyboardNavigate(target_idx));
         initial_scroll_target.0 = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use undifficulty_core::difficulty::Difficulty;
+    use unprofile_core::profile::PlayerProfileData;
+    use untmxmap_core::types::{mission_data::TmxMissionData, root::map::Map};
+
+    fn test_map(name: &str, required_deposit: i64) -> Map {
+        let path = format!("maps/{name}.tmx");
+        Map {
+            name: name.to_string(),
+            path: path.clone(),
+            handle: Handle::default(),
+            mission_data: TmxMissionData {
+                id: path.clone(),
+                map_filepath: path,
+                display_name: name.to_string(),
+                flavor_text: String::new(),
+                order: String::new(),
+                difficulty: Difficulty::StandardChallenge,
+                is_campaign_mission: true,
+                preview_image_path: String::new(),
+                location_name: String::new(),
+                location_address: String::new(),
+                mission_reward_base: 500,
+                required_deposit,
+                grade_a_score_threshold: 1000,
+                grade_b_score_threshold: 700,
+                grade_c_score_threshold: 400,
+                grade_d_score_threshold: 100,
+                min_player_level: 1,
+                usable_area_m2: None,
+            },
+        }
+    }
+
+    #[test]
+    fn mission_select_enforces_effective_required_deposit_at_high_risk_tier() {
+        let cheap = test_map("cheap", 100);
+        let pricey = test_map("pricey", 200);
+        let sorted = vec![(0usize, &cheap), (1usize, &pricey)];
+
+        // Risk tier 3 adds +25%: 100 -> 125, 200 -> 250.
+        // With bank = 210, player can afford base 200, but NOT effective 250.
+        let mut profile = PlayerProfileData::default();
+        profile.progression.bank = 210;
+        profile.progression.insurer_risk_tier = 3;
+
+        assert_eq!(
+            get_most_advanced_affordable_mission_idx(&sorted, &profile),
+            0,
+            "Risk tier 3 surcharge (+25%) must prevent defaulting to a map requiring $250 when bank is $210"
+        );
+
+        let (details, _) = format_mission_details(
+            &pricey.mission_data,
+            MissionSelectMode::Campaign,
+            &CurrentDifficulty::default(),
+            profile.progression.insurer_risk_tier,
+        );
+        assert!(
+            details.contains("Required Deposit: $250 (base $200, Risk Tier 3)"),
+            "Expected risk-adjusted deposit breakdown in details, got:\n{details}"
+        );
+
+        // Also confirm progression.update_deposit rejects the launch at risk tier 3.
+        let eff = profile
+            .progression
+            .effective_required_deposit(pricey.mission_data.required_deposit);
+        assert_eq!(eff, 250);
+        assert!(profile.progression.update_deposit(eff).is_err());
     }
 }

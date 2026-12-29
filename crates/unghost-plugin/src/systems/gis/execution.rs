@@ -14,7 +14,9 @@ use unghost_core::events::{
 };
 use uninteraction_core::events::{InteractionExecutionType, RoomChangedEvent};
 use uninteraction_core::interaction::ExecuteInteractionEvent;
+use uninvestigation_core::components::ghost_guess::GhostGuess;
 use unmetrics_core::metrics::SendMetric;
+use unreplicon_core::components::MissionGoalEntity;
 use unspatial_core::position::Position;
 
 use crate::metrics;
@@ -185,6 +187,7 @@ fn ghost_interaction_execution_system(
         Option<&RoomStateDelta>,
     )>,
     q_objects: Query<&Position, With<InteractableByGhost>>,
+    mut q_guess: Query<&mut GhostGuess, With<MissionGoalEntity>>,
     mut ev_interaction_executor: MessageWriter<ExecuteInteractionEvent>,
     mut ev_bdr: MessageWriter<BoardTopologyToRebuild>,
     mut ev_room: MessageWriter<RoomChangedEvent>,
@@ -245,7 +248,7 @@ fn ghost_interaction_execution_system(
 
             GhostInteractionType::Throw => {
                 if let Some(destination) = event.destination {
-                    execute_throw_interaction(
+                    if execute_throw_interaction(
                         &mut commands,
                         &mut local_audio,
                         &mut ev_audio,
@@ -257,7 +260,9 @@ fn ghost_interaction_execution_system(
                         &board_topology,
                         &board_collision,
                         has_local_player,
-                    );
+                    ) {
+                        record_throw_impact(&mut q_guess);
+                    }
                 } else {
                     error!(
                         "GIS execution -> Throw interaction for {:?} FAILED: missing destination (should not happen after target selection)",
@@ -454,7 +459,13 @@ fn execute_door_creak_interaction(
     }
 }
 
-/// Execute throw interaction (object flies through air)
+fn record_throw_impact(q_guess: &mut Query<&mut GhostGuess, With<MissionGoalEntity>>) {
+    for mut guess in q_guess.iter_mut() {
+        guess.ghost_throw_impacts = guess.ghost_throw_impacts.saturating_add(1);
+    }
+}
+
+/// Execute throw interaction (object flies through air). Returns `true` if a throw launched.
 fn execute_throw_interaction(
     commands: &mut Commands,
     local_audio: &mut LocalAudioEmitter,
@@ -472,7 +483,7 @@ fn execute_throw_interaction(
     board_topology: &BoardTopology,
     board_collision: &BoardCollisionField,
     has_local_player: bool,
-) {
+) -> bool {
     if let Ok((_, current_position, _, _)) = q_targets.get(target) {
         let mut rng = random_seed::rng();
 
@@ -502,6 +513,7 @@ fn execute_throw_interaction(
                 0.8,
                 *current_position,
             );
+            return true;
         } else {
             warn!(
                 "GIS execution -> Throw interaction for {:?} FAILED: could not find valid destination after 30 attempts (blocked paths, objects too close, or no valid tiles near ({:.2}, {:.2}, {:.2}))",
@@ -514,6 +526,7 @@ fn execute_throw_interaction(
             target
         );
     }
+    false
 }
 
 /// Execute nudge interaction (small object movement)
@@ -722,6 +735,37 @@ fn execute_trip_breaker_interaction(
         error!(
             "GIS execution -> TripBreaker interaction for {:?} FAILED: target entity not found or missing components",
             target
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn record_throw_impact_increments_ghost_guess_counter() {
+        let mut app = App::new();
+        let goal_ent = app
+            .world_mut()
+            .spawn((MissionGoalEntity, GhostGuess::default()))
+            .id();
+
+        app.add_systems(
+            Update,
+            |mut q: Query<&mut GhostGuess, With<MissionGoalEntity>>| {
+                record_throw_impact(&mut q);
+            },
+        );
+        app.update();
+        app.update();
+
+        assert_eq!(
+            app.world()
+                .get::<GhostGuess>(goal_ent)
+                .unwrap()
+                .ghost_throw_impacts,
+            2
         );
     }
 }

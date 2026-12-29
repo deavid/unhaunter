@@ -209,7 +209,7 @@ pub(crate) fn sort_and_label_feed_entries(entries: &mut [CameraFeedEntry]) {
 }
 
 /// Formats a canonical TMX floor number as `F2`, `F1`, `F0`, `B1`, `B2`...
-pub(crate) fn format_tmx_floor_short(tmx_floor: i32) -> String {
+pub fn format_tmx_floor_short(tmx_floor: i32) -> String {
     if tmx_floor < 0 {
         format!("B{}", tmx_floor.abs())
     } else {

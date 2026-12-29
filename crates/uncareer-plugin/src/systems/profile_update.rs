@@ -16,9 +16,12 @@ pub(crate) fn apply_career_reward_to_profile(
         return;
     };
     for ev in ev_reward.read() {
-        // 1. Update bank and deposit
-        player_profile.progression.bank += ev.money_earned + ev.deposit_refunded;
+        // 1. Update bank, deposit, and insurer debt/risk tier
+        player_profile.progression.bank =
+            (player_profile.progression.bank + ev.money_earned + ev.deposit_refunded).max(0);
         player_profile.progression.insurance_deposit = 0;
+        player_profile.progression.insurer_debt = ev.insurer_debt_remaining.max(0);
+        player_profile.progression.insurer_risk_tier = ev.insurer_risk_tier;
 
         // 2. Update XP and level
         player_profile.progression.player_xp += ev.xp_awarded;
@@ -53,6 +56,10 @@ pub(crate) fn apply_career_reward_to_profile(
 
         if let Some(ref mut sd) = sd {
             sd.final_bank_total = player_profile.progression.bank;
+            sd.player_level_after = player_profile.progression.player_level;
+            sd.player_level_progress_after = player_profile.progression.get_level_progress();
+            sd.insurer_debt_remaining = player_profile.progression.insurer_debt;
+            sd.insurer_risk_tier = player_profile.progression.insurer_risk_tier;
         }
 
         if let Err(e) = player_profile.persist() {

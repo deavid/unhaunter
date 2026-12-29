@@ -1,6 +1,7 @@
 use bevy::prelude::*;
 use uncareer_core::events::{CareerDeathRecordedEvent, CareerRewardCalculatedEvent};
 use uncommon_states_core::UIContextState;
+use unmission_core::types::SummaryEnterSet;
 use unprofile_core::events::DepositStakedEvent;
 use unreplicon_core::resources::LocalPlayerRole;
 
@@ -16,7 +17,13 @@ pub(crate) fn app_setup(app: &mut App) {
     app.add_message::<CareerDeathRecordedEvent>();
     app.add_message::<DepositStakedEvent>();
 
-    // 3. Register systems
+    // 3. Configure deterministic Summary entry ordering
+    app.configure_sets(
+        OnEnter(UIContextState::Summary),
+        SummaryEnterSet::CalculateRewards.before(SummaryEnterSet::BuildUi),
+    );
+
+    // 4. Register systems
     app.add_systems(
         Update,
         (reward::store_deposit_stake, reward::record_career_death)
@@ -37,6 +44,8 @@ pub(crate) fn app_setup(app: &mut App) {
     // summary screen is entered.
     app.add_systems(
         OnEnter(UIContextState::Summary),
-        reward::calculate_and_emit_rewards.run_if(resource_exists::<LocalPlayerRole>),
+        reward::calculate_and_emit_rewards
+            .in_set(SummaryEnterSet::CalculateRewards)
+            .run_if(resource_exists::<LocalPlayerRole>),
     );
 }

@@ -10,6 +10,12 @@ pub struct ProgressionData {
     pub player_xp: i64,
     #[serde(default)]
     pub player_level: i32,
+    /// Uninsured emergency-response debt owed to the agency insurer after fatal paid contracts.
+    #[serde(default)]
+    pub insurer_debt: i64,
+    /// Insurer risk rating tier (0 = baseline, up to 3 = +25% upfront deposit multiplier).
+    #[serde(default)]
+    pub insurer_risk_tier: u8,
 }
 
 impl Default for ProgressionData {
@@ -19,6 +25,8 @@ impl Default for ProgressionData {
             insurance_deposit: 0,
             player_xp: 0,
             player_level: 1,
+            insurer_debt: 0,
+            insurer_risk_tier: 0,
         }
     }
 }
@@ -39,6 +47,12 @@ impl ProgressionData {
     /// Gets the current progress towards the next level as a float between 0.0 and 1.0.
     pub fn get_level_progress(&self) -> f32 {
         (Self::calculate_player_level(self.player_xp).fract()) as f32
+    }
+
+    /// Computes the effective upfront deposit required for a contract given the player's
+    /// current `insurer_risk_tier`. `$0`-deposit contracts always return `$0`.
+    pub fn effective_required_deposit(&self, base_deposit: i64) -> i64 {
+        crate::economy::effective_required_deposit(base_deposit, self.insurer_risk_tier)
     }
 
     /// Updates the player insurance deposit and bank balance.

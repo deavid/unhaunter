@@ -8,7 +8,7 @@ use bevy::prelude::*;
 use bevy_platform::collections::{HashMap, HashSet};
 use bevy_replicon::prelude::Remote;
 use ndarray::Array3;
-use unboard_core::entity::GameSprite;
+use unboard_core::entity::{GameSprite, MapTileSprite};
 use unboard_core::resources::board_topology::{
     BoardCollisionField, BoardEntityField, BoardTopology,
 };
@@ -20,7 +20,7 @@ use undifficulty_core::difficulty_settings::DifficultySettings;
 use unmapload_core::events::loadlevel::LevelLoadedEvent;
 use unmapload_core::resources::SpriteDB;
 use unmission_core::events::MapGeometryInitializedEvent;
-use unmission_core::types::SimulationState;
+use unmission_core::types::{MissionExitSet, SimulationState};
 use unreplicon_core::resources::AuthorityRole;
 use unspatial_core::position::Position;
 use untmxmap_core::events::LevelDataEvent;
@@ -317,15 +317,42 @@ pub(crate) fn reset_level_resources(
     next_sim_state.set(SimulationState::Unloaded);
 }
 
+/// Immediately despawns non-replicated map/game sprites and hides/strips visuals on all
+/// replicated (`With<Remote>`) entities when exiting `InGame`, preventing world bleed onto
+/// the Summary screen before Replicon finishes tearing down the mission session.
+pub(crate) fn teardown_map_visuals_on_exit(
+    mut commands: Commands,
+    q_local: Query<Entity, (Or<(With<GameSprite>, With<MapTileSprite>)>, Without<Remote>)>,
+    q_remote: Query<Entity, (Or<(With<GameSprite>, With<MapTileSprite>)>, With<Remote>)>,
+) {
+    for entity in q_local.iter() {
+        commands.entity(entity).despawn();
+    }
+    for entity in q_remote.iter() {
+        commands
+            .entity(entity)
+            .insert(Visibility::Hidden)
+            .remove::<(Sprite, Mesh2d)>();
+    }
+    debug!("Map visuals torn down on InGame exit (local despawned, remote visuals stripped).");
+}
+
 fn teardown_map_entities(
     mut commands: Commands,
-    qgs: Query<Entity, (With<GameSprite>, Without<Remote>)>,
+    q_local: Query<Entity, (Or<(With<GameSprite>, With<MapTileSprite>)>, Without<Remote>)>,
+    q_remote: Query<Entity, (Or<(With<GameSprite>, With<MapTileSprite>)>, With<Remote>)>,
     mut bf: ResMut<BoardTopology>,
     mut bcf: ResMut<BoardCollisionField>,
     mut bef: ResMut<BoardEntityField>,
 ) {
-    for entity in qgs.iter() {
+    for entity in q_local.iter() {
         commands.entity(entity).despawn();
+    }
+    for entity in q_remote.iter() {
+        commands
+            .entity(entity)
+            .insert(Visibility::Hidden)
+            .remove::<(Sprite, Mesh2d)>();
     }
 
     bf.reset();
@@ -336,7 +363,14 @@ fn teardown_map_entities(
 }
 
 pub(crate) fn app_setup(app: &mut App) {
-    app.add_systems(OnExit(UIContextState::InGame), reset_level_resources);
+    app.configure_sets(
+        OnExit(UIContextState::InGame),
+        MissionExitSet::Snapshot.before(MissionExitSet::Teardown),
+    );
+    app.add_systems(
+        OnExit(UIContextState::InGame),
+        (teardown_map_visuals_on_exit, reset_level_resources).in_set(MissionExitSet::Teardown),
+    );
     app.add_systems(OnEnter(SimulationState::Unloaded), teardown_map_entities);
     app.add_systems(
         PostUpdate,

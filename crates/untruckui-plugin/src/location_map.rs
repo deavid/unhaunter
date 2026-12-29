@@ -81,72 +81,72 @@ const COLOR_EMI_UNSTABLE: Color = Color::srgb(1.0, 0.42, 0.30);
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct StaticRoomLabel {
-    pub(crate) name: String,
-    pub(crate) centroid_xy: (f32, f32),
-    pub(crate) tile_count: usize,
-    pub(crate) width_tiles: u32,
+pub struct StaticRoomLabel {
+    pub name: String,
+    pub centroid_xy: (f32, f32),
+    pub tile_count: usize,
+    pub width_tiles: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct StaticDoorMarker {
-    pub(crate) x: i64,
-    pub(crate) y: i64,
+pub struct StaticDoorMarker {
+    pub x: i64,
+    pub y: i64,
     /// `true` when the wall runs North-South (passage goes East-West),
     /// `false` when the wall runs East-West (passage goes North-South).
-    pub(crate) vertical_wall: bool,
+    pub vertical_wall: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct StaticStairMarker {
-    pub(crate) x: f32,
-    pub(crate) y: f32,
-    pub(crate) stair_offset: i32,
+pub struct StaticStairMarker {
+    pub x: f32,
+    pub y: f32,
+    pub stair_offset: i32,
     /// ASCII-only destination label (`"^ F1"` or `"v B1"`).
-    pub(crate) dest_label: String,
+    pub dest_label: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct StaticStairTile {
-    pub(crate) x: i64,
-    pub(crate) y: i64,
-    pub(crate) stair_offset: i32,
-    pub(crate) horizontal_steps: bool,
+pub struct StaticStairTile {
+    pub x: i64,
+    pub y: i64,
+    pub stair_offset: i32,
+    pub horizontal_steps: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct StaticBreakerMarker {
-    pub(crate) x: i64,
-    pub(crate) y: i64,
+pub struct StaticBreakerMarker {
+    pub x: i64,
+    pub y: i64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct StaticBlueprintFloor {
-    pub(crate) z: i64,
-    pub(crate) tmx_floor: i32,
-    pub(crate) min_x: i64,
-    pub(crate) min_y: i64,
-    pub(crate) max_x: i64,
-    pub(crate) max_y: i64,
-    pub(crate) tile_px: u32,
-    pub(crate) tex_w: u32,
-    pub(crate) tex_h: u32,
-    pub(crate) room_tiles: BTreeSet<(i64, i64)>,
-    pub(crate) wall_tiles: BTreeSet<(i64, i64)>,
-    pub(crate) rooms: Vec<StaticRoomLabel>,
-    pub(crate) doors: Vec<StaticDoorMarker>,
-    pub(crate) stair_tiles: Vec<StaticStairTile>,
-    pub(crate) stairs: Vec<StaticStairMarker>,
-    pub(crate) breakers: Vec<StaticBreakerMarker>,
-    pub(crate) van_pos: Option<(f32, f32)>,
+pub struct StaticBlueprintFloor {
+    pub z: i64,
+    pub tmx_floor: i32,
+    pub min_x: i64,
+    pub min_y: i64,
+    pub max_x: i64,
+    pub max_y: i64,
+    pub tile_px: u32,
+    pub tex_w: u32,
+    pub tex_h: u32,
+    pub room_tiles: BTreeSet<(i64, i64)>,
+    pub wall_tiles: BTreeSet<(i64, i64)>,
+    pub rooms: Vec<StaticRoomLabel>,
+    pub doors: Vec<StaticDoorMarker>,
+    pub stair_tiles: Vec<StaticStairTile>,
+    pub stairs: Vec<StaticStairMarker>,
+    pub breakers: Vec<StaticBreakerMarker>,
+    pub van_pos: Option<(f32, f32)>,
 }
 
 impl StaticBlueprintFloor {
-    pub(crate) fn width_tiles(&self) -> u32 {
+    pub fn width_tiles(&self) -> u32 {
         (self.max_x - self.min_x + 1).max(1) as u32
     }
 
-    pub(crate) fn height_tiles(&self) -> u32 {
+    pub fn height_tiles(&self) -> u32 {
         (self.max_y - self.min_y + 1).max(1) as u32
     }
 }
@@ -189,14 +189,14 @@ where
 /// Pure static blueprint input item for a map behavior entity.
 /// Strictly contains ONLY static geometric/class flags — never `behavior.state()`.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct StaticBehaviorInput {
-    pub(crate) x: i64,
-    pub(crate) y: i64,
-    pub(crate) z: i64,
-    pub(crate) is_door: bool,
-    pub(crate) is_breaker: bool,
-    pub(crate) is_wall: bool,
-    pub(crate) stair_offset: i32,
+pub struct StaticBehaviorInput {
+    pub x: i64,
+    pub y: i64,
+    pub z: i64,
+    pub is_door: bool,
+    pub is_breaker: bool,
+    pub is_wall: bool,
+    pub stair_offset: i32,
 }
 
 pub(crate) fn format_stair_dest_label(stair_offset: i32, dest_tmx_floor: i32) -> String {
@@ -206,7 +206,7 @@ pub(crate) fn format_stair_dest_label(stair_offset: i32, dest_tmx_floor: i32) ->
 
 /// Pure static blueprint extractor from static map topology, collision field, rooms, van entry,
 /// and static behavior flags.
-pub(crate) fn build_static_blueprint_floors(
+pub fn build_static_blueprint_floors(
     bt: &BoardTopology,
     bcf: &BoardCollisionField,
     room_topology: &RoomTopology,
@@ -642,7 +642,7 @@ fn draw_line(
 
 /// Renders one floor's static architectural blueprint into an RGBA8 byte buffer.
 /// Pure function with zero Bevy world dependencies for fast, deterministic unit tests.
-pub(crate) fn render_floor_blueprint_image(floor: &StaticBlueprintFloor) -> (u32, u32, Vec<u8>) {
+pub fn render_floor_blueprint_image(floor: &StaticBlueprintFloor) -> (u32, u32, Vec<u8>) {
     let w = floor.tex_w.max(1);
     let h = floor.tex_h.max(1);
     let tp = floor.tile_px.max(4) as i32;
