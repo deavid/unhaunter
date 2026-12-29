@@ -428,9 +428,7 @@ pub(crate) fn animate_miasma_sprites(
 
             let scale = miasma_sprite.base_scale
                 * (1.0
-                    + 0.05
-                        * miasma_sprite.agitation
-                        * (elapsed * 9.0 + miasma_sprite.phase).sin());
+                    + 0.05 * miasma_sprite.agitation * (elapsed * 9.0 + miasma_sprite.phase).sin());
             transform.scale = Vec3::new(scale, scale, 1.0);
         }
         let vel = if quality_factor > 0.4 {
@@ -1086,11 +1084,7 @@ pub(crate) fn update_miasma(
 
     if let Some(cleared) = haunting_cleared.as_deref().filter(|h| h.cleared) {
         let dim = miasma.velocity_field.dim();
-        let fallback = [[
-            dim.0 as f32 * 0.5,
-            dim.1 as f32 * 0.5,
-            player_bpos.z as f32,
-        ]];
+        let fallback = [[dim.0 as f32 * 0.5, dim.1 as f32 * 0.5, player_bpos.z as f32]];
         let origins = if cleared.exhale_origins.is_empty() {
             &fallback[..]
         } else {

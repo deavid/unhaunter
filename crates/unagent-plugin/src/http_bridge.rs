@@ -128,7 +128,11 @@ async fn health_handler() -> impl IntoResponse {
 
 async fn perception_handler(State(state): State<BridgeState>) -> Response {
     let (reply_tx, reply_rx) = oneshot::channel();
-    if state.tx.send(AgentCommand::GetPerception(reply_tx)).is_err() {
+    if state
+        .tx
+        .send(AgentCommand::GetPerception(reply_tx))
+        .is_err()
+    {
         return error_response(StatusCode::INTERNAL_SERVER_ERROR, "agent bridge closed");
     }
 
@@ -144,11 +148,7 @@ async fn act_handler(
     Json(action): Json<PlayerAction>,
 ) -> Response {
     let (reply_tx, reply_rx) = oneshot::channel();
-    if state
-        .tx
-        .send(AgentCommand::Act(action, reply_tx))
-        .is_err()
-    {
+    if state.tx.send(AgentCommand::Act(action, reply_tx)).is_err() {
         return error_response(StatusCode::INTERNAL_SERVER_ERROR, "agent bridge closed");
     }
 
@@ -202,8 +202,10 @@ async fn audio_snap_handler(
         )
     };
 
-    match tokio::task::spawn_blocking(move || export_pcm_snap(&samples, sample_rate, channels, &req))
-        .await
+    match tokio::task::spawn_blocking(move || {
+        export_pcm_snap(&samples, sample_rate, channels, &req)
+    })
+    .await
     {
         Ok(Ok(resp)) => (StatusCode::OK, Json(resp)).into_response(),
         Ok(Err(err)) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &err),
@@ -242,7 +244,10 @@ async fn time_handler(
     match tokio::time::timeout(Duration::from_secs_f64(timeout_secs), reply_rx).await {
         Ok(Ok(resp)) => (StatusCode::OK, Json(resp)).into_response(),
         Ok(Err(_)) => error_response(StatusCode::INTERNAL_SERVER_ERROR, "reply channel dropped"),
-        Err(_) => error_response(StatusCode::GATEWAY_TIMEOUT, "time control request timed out"),
+        Err(_) => error_response(
+            StatusCode::GATEWAY_TIMEOUT,
+            "time control request timed out",
+        ),
     }
 }
 
@@ -255,7 +260,10 @@ async fn get_autopilot_handler(State(state): State<BridgeState>) -> Response {
     match tokio::time::timeout(Duration::from_secs(15), reply_rx).await {
         Ok(Ok(status)) => (StatusCode::OK, Json(status)).into_response(),
         Ok(Err(_)) => error_response(StatusCode::INTERNAL_SERVER_ERROR, "reply channel dropped"),
-        Err(_) => error_response(StatusCode::GATEWAY_TIMEOUT, "autopilot status request timed out"),
+        Err(_) => error_response(
+            StatusCode::GATEWAY_TIMEOUT,
+            "autopilot status request timed out",
+        ),
     }
 }
 
@@ -275,7 +283,10 @@ async fn set_autopilot_handler(
     match tokio::time::timeout(Duration::from_secs(15), reply_rx).await {
         Ok(Ok(status)) => (StatusCode::OK, Json(status)).into_response(),
         Ok(Err(_)) => error_response(StatusCode::INTERNAL_SERVER_ERROR, "reply channel dropped"),
-        Err(_) => error_response(StatusCode::GATEWAY_TIMEOUT, "set autopilot request timed out"),
+        Err(_) => error_response(
+            StatusCode::GATEWAY_TIMEOUT,
+            "set autopilot request timed out",
+        ),
     }
 }
 
@@ -309,7 +320,11 @@ async fn get_timeline_handler(
 
 async fn debug_ghost_handler(State(state): State<BridgeState>) -> Response {
     let (reply_tx, reply_rx) = oneshot::channel();
-    if state.tx.send(AgentCommand::GetDebugGhost(reply_tx)).is_err() {
+    if state
+        .tx
+        .send(AgentCommand::GetDebugGhost(reply_tx))
+        .is_err()
+    {
         return error_response(StatusCode::INTERNAL_SERVER_ERROR, "agent bridge closed");
     }
 
@@ -362,8 +377,10 @@ mod tests {
 
         // Huge finite Advance (1e30) clamps to MAX_ADVANCE_SECS without panicking Duration::from_secs_f64.
         let responder = std::thread::spawn(move || {
-            if let Ok(AgentCommand::TimeControl(TimeControlRequest::Advance { seconds, .. }, reply)) =
-                rx.recv()
+            if let Ok(AgentCommand::TimeControl(
+                TimeControlRequest::Advance { seconds, .. },
+                reply,
+            )) = rx.recv()
             {
                 assert_eq!(seconds, crate::time_control::MAX_ADVANCE_SECS);
                 let _ = reply.send(TimeControlResponse {

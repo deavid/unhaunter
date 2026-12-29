@@ -76,11 +76,7 @@ async fn wait_for_enabled_button(
     }
 }
 
-async fn click_enabled_button(
-    client: &AgentClient,
-    substr: &str,
-    timeout: Duration,
-) -> Result<()> {
+async fn click_enabled_button(client: &AgentClient, substr: &str, timeout: Duration) -> Result<()> {
     let bits = wait_for_enabled_button(client, substr, timeout).await?;
     let resp = client
         .act(&PlayerAction::ClickButton {
@@ -98,9 +94,7 @@ async fn click_enabled_button(
     Ok(())
 }
 
-async fn start_solo_mission(
-    cfg: &WinMissionConfig,
-) -> Result<(ClusterHandle, AgentClient)> {
+async fn start_solo_mission(cfg: &WinMissionConfig) -> Result<(ClusterHandle, AgentClient)> {
     let log_path = cfg.artifacts_dir.join("solo_game.log");
     let repo_root = std::env::current_dir().context("failed to determine cwd")?;
     let asset_root = repo_root.to_string_lossy().into_owned();
@@ -133,11 +127,15 @@ async fn start_solo_mission(
 
     let client = AgentClient::new(cfg.agent_port);
     client.wait_health(Duration::from_secs(45)).await?;
-    client.wait_ui_context("MainMenu", Duration::from_secs(45)).await?;
+    client
+        .wait_ui_context("MainMenu", Duration::from_secs(45))
+        .await?;
 
     if let Some(ref diff) = cfg.difficulty {
         click_enabled_button(&client, "Custom Mission", Duration::from_secs(15)).await?;
-        client.wait_ui_context("MapHub", Duration::from_secs(15)).await?;
+        client
+            .wait_ui_context("MapHub", Duration::from_secs(15))
+            .await?;
         tokio::time::sleep(Duration::from_millis(300)).await;
         click_enabled_button(&client, diff, Duration::from_secs(15)).await?;
     } else {
@@ -160,9 +158,7 @@ async fn start_solo_mission(
     ))
 }
 
-async fn start_dedicated_mission(
-    cfg: &WinMissionConfig,
-) -> Result<(ClusterHandle, AgentClient)> {
+async fn start_dedicated_mission(cfg: &WinMissionConfig) -> Result<(ClusterHandle, AgentClient)> {
     let mut cluster =
         MatchCluster::start_dedicated(&cfg.server_bin, cfg.server_port, &cfg.artifacts_dir).await?;
     let idx = cluster
@@ -172,7 +168,9 @@ async fn start_dedicated_mission(
 
     if let Some(ref diff) = cfg.difficulty {
         click_enabled_button(&client, "Multiplayer Lobby", Duration::from_secs(15)).await?;
-        client.wait_ui_context("Lobby", Duration::from_secs(30)).await?;
+        client
+            .wait_ui_context("Lobby", Duration::from_secs(30))
+            .await?;
         tokio::time::sleep(Duration::from_millis(300)).await;
 
         click_enabled_button(&client, "Select Difficulty", Duration::from_secs(15)).await?;
@@ -183,9 +181,7 @@ async fn start_dedicated_mission(
         cluster.select_map_and_start_mission(Some(&cfg.map)).await?;
         client.wait_in_game_ready(Duration::from_secs(60)).await?;
     } else {
-        cluster
-            .start_single_client_mission(Some(&cfg.map))
-            .await?;
+        cluster.start_single_client_mission(Some(&cfg.map)).await?;
     }
 
     Ok((ClusterHandle::Dedicated(cluster), client))

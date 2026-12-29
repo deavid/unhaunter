@@ -117,7 +117,10 @@ fn compact_status_fallback(status_text: Option<&StatusText>) -> String {
     let mut lines = trimmed.lines().map(str::trim).filter(|l| !l.is_empty());
     let first = lines.next().unwrap_or("");
     if let Some(rest) = lines.next() {
-        let joined = std::iter::once(rest).chain(lines).collect::<Vec<_>>().join(" ");
+        let joined = std::iter::once(rest)
+            .chain(lines)
+            .collect::<Vec<_>>()
+            .join(" ");
         if !joined.is_empty() {
             return joined;
         }
@@ -266,8 +269,10 @@ fn resolve_active_bodycam_entity(
 ) -> Option<Entity> {
     if !q_tabs.is_empty() {
         let feed_tab_selected = q_tabs.iter().any(|t| {
-            matches!(t.contents, TabContents::CameraFeed | TabContents::LocationMap)
-                && t.state == TabState::Selected
+            matches!(
+                t.contents,
+                TabContents::CameraFeed | TabContents::LocationMap
+            ) && t.state == TabState::Selected
         });
         if !feed_tab_selected {
             return None;
@@ -340,16 +345,13 @@ fn format_belt_item_reading(
     status_accent: Option<&StatusAccentColor>,
 ) -> (String, Color) {
     if toggleable.is_some_and(|t| !t.is_on) {
-        return ("OFF".to_string(), colors::TRUCKUI_TEXT_COLOR.with_alpha(0.55));
+        return (
+            "OFF".to_string(),
+            colors::TRUCKUI_TEXT_COLOR.with_alpha(0.55),
+        );
     }
-    let (reading, default_accent) = format_sensor_reading(
-        thermometer,
-        emf,
-        geiger,
-        recorder,
-        electronic,
-        status_text,
-    );
+    let (reading, default_accent) =
+        format_sensor_reading(thermometer, emf, geiger, recorder, electronic, status_text);
     let accent = if default_accent != colors::TRUCKUI_TEXT_COLOR {
         default_accent
     } else {
@@ -482,16 +484,13 @@ fn update_sensors_ui(
         With<DeployedGear>,
     >,
 ) {
-    let bodycam_target = resolve_active_bodycam_entity(
-        active_vp.as_deref(),
-        feed.as_deref(),
-        &q_tabs,
-    )
-    .filter(|entity| q_players.contains(*entity))
-    .map(|entity| {
-        let short_name = resolve_bodycam_name(entity, feed.as_deref(), &q_players);
-        (entity, short_name)
-    });
+    let bodycam_target =
+        resolve_active_bodycam_entity(active_vp.as_deref(), feed.as_deref(), &q_tabs)
+            .filter(|entity| q_players.contains(*entity))
+            .map(|entity| {
+                let short_name = resolve_bodycam_name(entity, feed.as_deref(), &q_players);
+                (entity, short_name)
+            });
 
     if throttle.last_bodycam_target != bodycam_target {
         throttle.force_refresh = true;
@@ -950,7 +949,10 @@ mod tests {
         (app, container)
     }
 
-    fn collect_sensor_panel_snapshot(world: &World, container: Entity) -> (Vec<String>, Vec<Entity>) {
+    fn collect_sensor_panel_snapshot(
+        world: &World,
+        container: Entity,
+    ) -> (Vec<String>, Vec<Entity>) {
         let mut texts = Vec::new();
         let mut row_entities = Vec::new();
         let Some(children) = world.get::<Children>(container) else {
@@ -974,7 +976,11 @@ mod tests {
         (texts, row_entities)
     }
 
-    fn make_bodycam_entry(entity: Entity, short_name: &str, sort_id: u64) -> crate::feed_selector::CameraFeedEntry {
+    fn make_bodycam_entry(
+        entity: Entity,
+        short_name: &str,
+        sort_id: u64,
+    ) -> crate::feed_selector::CameraFeedEntry {
         crate::feed_selector::CameraFeedEntry {
             entity,
             kind: RemoteFeedKind::Bodycam,
@@ -1128,7 +1134,11 @@ mod tests {
         assert_eq!(texts[9], "FLOOR SENSORS");
         assert_eq!(texts[10], "Geiger Counter — Exterior");
         assert_eq!(texts[11], "520 CPM");
-        assert!(!texts.iter().any(|t| t.contains("EVP") || t.contains("Spirit Box")));
+        assert!(
+            !texts
+                .iter()
+                .any(|t| t.contains("EVP") || t.contains("Spirit Box"))
+        );
     }
 
     #[test]
@@ -1227,7 +1237,11 @@ mod tests {
         app.update();
         let (texts, row_entities) = collect_sensor_panel_snapshot(app.world(), container);
         assert_eq!(row_entities, vec![floor_sensor]);
-        assert!(!texts.iter().any(|t| t.contains("BODYCAM") || t.contains("FLOOR SENSORS")));
+        assert!(
+            !texts
+                .iter()
+                .any(|t| t.contains("BODYCAM") || t.contains("FLOOR SENSORS"))
+        );
 
         // 2. Switch to Bodycam while Camera Feed tab is active -> belt appears immediately.
         app.world_mut()
@@ -1281,7 +1295,11 @@ mod tests {
         app.update();
         let (texts, row_entities) = collect_sensor_panel_snapshot(app.world(), container);
         assert_eq!(row_entities, vec![floor_sensor]);
-        assert!(!texts.iter().any(|t| t.contains("BODYCAM") || t.contains("FLOOR SENSORS")));
+        assert!(
+            !texts
+                .iter()
+                .any(|t| t.contains("BODYCAM") || t.contains("FLOOR SENSORS"))
+        );
     }
 
     #[test]
@@ -1336,7 +1354,8 @@ mod tests {
 
         {
             let mut feed = app.world_mut().resource_mut::<SelectedCameraFeed>();
-            feed.sources.push(make_bodycam_entry(teammate_a, "Alice", 1));
+            feed.sources
+                .push(make_bodycam_entry(teammate_a, "Alice", 1));
             feed.sources.push(make_bodycam_entry(teammate_b, "Bob", 2));
             feed.selected_entity = Some(teammate_a);
         }
@@ -1501,7 +1520,8 @@ mod tests {
         // sensors.rs excludes both from bodycam_target.
         {
             let mut feed = app.world_mut().resource_mut::<SelectedCameraFeed>();
-            feed.sources.push(make_bodycam_entry(spectating_player, "Spec", 1));
+            feed.sources
+                .push(make_bodycam_entry(spectating_player, "Spec", 1));
             feed.selected_entity = Some(spectating_player);
         }
         // Directly verify resolve_active_bodycam_entity doesn't fall through when feed.sources is empty.

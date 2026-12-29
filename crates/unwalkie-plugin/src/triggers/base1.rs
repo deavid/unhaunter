@@ -20,7 +20,11 @@ fn player_forgot_equipment(
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     qp: Query<
         (&Position, &PlayerGear),
-        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+        (
+            With<MainPlayer>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
     >,
     difficulty: Res<CurrentDifficulty>,
     room_topology: Res<RoomTopology>,
@@ -83,7 +87,11 @@ fn ghost_near_hunt(
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     qp: Query<
         (&Position, &PlayerGear),
-        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+        (
+            With<MainPlayer>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
     >,
     room_topology: Res<RoomTopology>,
     difficulty: Res<CurrentDifficulty>,
@@ -106,10 +114,7 @@ fn ghost_near_hunt(
             }
         };
 
-        let has_repellent = player_gear
-            .all_gear_entities()
-            .into_iter()
-            .any(check_gear);
+        let has_repellent = player_gear.all_gear_entities().into_iter().any(check_gear);
 
         if has_repellent {
             return;

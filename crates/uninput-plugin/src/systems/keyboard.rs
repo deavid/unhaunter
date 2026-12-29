@@ -63,9 +63,7 @@ pub fn keyboard_input_system(
         player_input.use_right_hand |= keyboard_input
             .just_pressed(input_mapping.controls.right_hand_trigger)
             || (!backpack_open && mouse_input.just_pressed(MouseButton::Right));
-        if input_mapping.controls.cycle != KeyCode::NonConvert
-            && !channel_active
-            && !backpack_open
+        if input_mapping.controls.cycle != KeyCode::NonConvert && !channel_active && !backpack_open
         {
             player_input.inventory_cycle |=
                 keyboard_input.just_pressed(input_mapping.controls.cycle);

@@ -303,10 +303,7 @@ fn close_squad_radio_strip(
 
 #[allow(clippy::type_complexity)]
 fn hide_squad_radio_ui(
-    mut q_root: Query<
-        &mut Visibility,
-        (With<SquadRadioUiRoot>, Without<SquadRadioStripPanel>),
-    >,
+    mut q_root: Query<&mut Visibility, (With<SquadRadioUiRoot>, Without<SquadRadioStripPanel>)>,
     mut q_strip: Query<
         (&mut Visibility, &mut Node),
         (With<SquadRadioStripPanel>, Without<SquadRadioUiRoot>),
@@ -506,7 +503,11 @@ fn receive_squad_radio_broadcasts(
         received_any = true;
     }
     if received_any {
-        FlatAudio::play_ui(&mut commands, SQUAD_RADIO_SOUND_PATH, SQUAD_RADIO_SOUND_VOLUME);
+        FlatAudio::play_ui(
+            &mut commands,
+            SQUAD_RADIO_SOUND_PATH,
+            SQUAD_RADIO_SOUND_VOLUME,
+        );
     }
 }
 
@@ -592,11 +593,7 @@ fn update_squad_radio_strip_ui(
         } else {
             Visibility::Hidden
         };
-        node.display = if show {
-            Display::Flex
-        } else {
-            Display::None
-        };
+        node.display = if show { Display::Flex } else { Display::None };
     }
 
     if !show {
@@ -617,7 +614,10 @@ pub(crate) fn app_setup(app: &mut App) {
         .init_resource::<SquadRadioUiState>()
         .add_systems(OnEnter(UIContextState::InGame), setup_squad_radio_ui)
         .add_systems(OnExit(UIContextState::InGame), cleanup_squad_radio_ui)
-        .add_systems(OnEnter(InGameUiState::Running), enter_running_squad_radio_ui)
+        .add_systems(
+            OnEnter(InGameUiState::Running),
+            enter_running_squad_radio_ui,
+        )
         .add_systems(OnExit(InGameUiState::Running), close_squad_radio_strip)
         .add_systems(OnEnter(InGameUiState::Truck), enter_truck_squad_radio_ui)
         .add_systems(OnEnter(InGameUiState::Pause), hide_squad_radio_ui)
@@ -676,10 +676,7 @@ mod tests {
             resolve_player_room(Some(&outside_pos), false, Some(&topology)),
             "outside"
         );
-        assert_eq!(
-            resolve_player_room(None, false, Some(&topology)),
-            "outside"
-        );
+        assert_eq!(resolve_player_room(None, false, Some(&topology)), "outside");
     }
 
     #[test]
@@ -727,10 +724,7 @@ mod tests {
 
         assert!(app.world().resource::<SquadRadioUiState>().menu_open);
         assert_eq!(
-            app.world()
-                .get::<PlayerInput>(player_ent)
-                .unwrap()
-                .belt_tap,
+            app.world().get::<PlayerInput>(player_ent).unwrap().belt_tap,
             [false; 4]
         );
 
@@ -748,8 +742,17 @@ mod tests {
         app.update();
 
         assert!(!app.world().resource::<SquadRadioUiState>().menu_open);
-        assert!(app.world().resource::<SquadRadioUiState>().suppressed_belt_hold[0]);
-        assert!(!app.world().get::<PlayerInput>(player_ent).unwrap().belt_hold[0]);
+        assert!(
+            app.world()
+                .resource::<SquadRadioUiState>()
+                .suppressed_belt_hold[0]
+        );
+        assert!(
+            !app.world()
+                .get::<PlayerInput>(player_ent)
+                .unwrap()
+                .belt_hold[0]
+        );
 
         let messages = app
             .world()
@@ -768,8 +771,17 @@ mod tests {
             .unwrap()
             .belt_hold[0] = true;
         app.update();
-        assert!(app.world().resource::<SquadRadioUiState>().suppressed_belt_hold[0]);
-        assert!(!app.world().get::<PlayerInput>(player_ent).unwrap().belt_hold[0]);
+        assert!(
+            app.world()
+                .resource::<SquadRadioUiState>()
+                .suppressed_belt_hold[0]
+        );
+        assert!(
+            !app.world()
+                .get::<PlayerInput>(player_ent)
+                .unwrap()
+                .belt_hold[0]
+        );
 
         // Once [1] is released, the latch clears so future holds work normally.
         app.world_mut()
@@ -780,7 +792,11 @@ mod tests {
             .unwrap()
             .belt_hold[0] = false;
         app.update();
-        assert!(!app.world().resource::<SquadRadioUiState>().suppressed_belt_hold[0]);
+        assert!(
+            !app.world()
+                .resource::<SquadRadioUiState>()
+                .suppressed_belt_hold[0]
+        );
 
         // Subsequent hold of [1] passes through unsuppressed.
         app.world_mut()
@@ -788,7 +804,12 @@ mod tests {
             .unwrap()
             .belt_hold[0] = true;
         app.update();
-        assert!(app.world().get::<PlayerInput>(player_ent).unwrap().belt_hold[0]);
+        assert!(
+            app.world()
+                .get::<PlayerInput>(player_ent)
+                .unwrap()
+                .belt_hold[0]
+        );
     }
 
     #[test]

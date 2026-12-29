@@ -293,12 +293,15 @@ pub(crate) fn refresh_camera_feed_sources(
     mut feed: ResMut<SelectedCameraFeed>,
     room_topology: Option<Res<RoomTopology>>,
     board_topology: Option<Res<BoardTopology>>,
-    q_cams: Query<
-        (Entity, &GearKind, &Position, Option<&Toggleable>),
-        With<DeployedGear>,
-    >,
+    q_cams: Query<(Entity, &GearKind, &Position, Option<&Toggleable>), With<DeployedGear>>,
     q_players: Query<
-        (Entity, &PlayerSprite, &Position, Has<MainPlayer>, Has<InTruck>),
+        (
+            Entity,
+            &PlayerSprite,
+            &Position,
+            Has<MainPlayer>,
+            Has<InTruck>,
+        ),
         (Without<PlayerSpectating>, Without<PlayerDisconnected>),
     >,
 ) {
@@ -344,7 +347,13 @@ pub(crate) fn refresh_camera_feed_sources(
         let room_name = room_topology
             .as_deref()
             .and_then(|rt| rt.room_tiles.get(&bpos).cloned())
-            .unwrap_or_else(|| if is_in_truck { "Van".to_string() } else { "Exterior".to_string() });
+            .unwrap_or_else(|| {
+                if is_in_truck {
+                    "Van".to_string()
+                } else {
+                    "Exterior".to_string()
+                }
+            });
         let full_name = generate_deterministic_name(ps.id);
         entries.push(CameraFeedEntry {
             entity,
@@ -371,7 +380,12 @@ fn handle_feed_switcher_interactions(
     mut tab_switch: ResMut<PendingTruckTabSwitch>,
     mut local_audio: MessageWriter<LocalSoundEvent>,
     mut q_btns: Query<
-        (&Interaction, &FeedSwitcherButton, &mut BackgroundColor, &mut BorderColor),
+        (
+            &Interaction,
+            &FeedSwitcherButton,
+            &mut BackgroundColor,
+            &mut BorderColor,
+        ),
         Changed<Interaction>,
     >,
 ) {
@@ -463,7 +477,13 @@ mod tests {
         }
     }
 
-    fn mk_body(bits: u64, net_id: u64, name: &str, tmx_floor: i32, in_truck: bool) -> CameraFeedEntry {
+    fn mk_body(
+        bits: u64,
+        net_id: u64,
+        name: &str,
+        tmx_floor: i32,
+        in_truck: bool,
+    ) -> CameraFeedEntry {
         CameraFeedEntry {
             entity: Entity::from_bits(bits),
             kind: RemoteFeedKind::Bodycam,

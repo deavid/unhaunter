@@ -37,7 +37,14 @@ fn check_player_stuck_at_start(
     app_state: Res<State<UIContextState>>,
     game_state: Option<Res<State<InGameUiState>>>,
     room_topology: Res<RoomTopology>,
-    player_query: Query<&Position, (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>)>,
+    player_query: Query<
+        &Position,
+        (
+            With<MainPlayer>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
+    >,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     mut stuck_timer: Local<Stopwatch>,
@@ -115,7 +122,11 @@ fn check_erratic_movement_early(
     room_topology: Res<RoomTopology>,
     player_query: Query<
         (&Position, &PlayerLocomotionState),
-        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+        (
+            With<MainPlayer>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
     >,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
@@ -193,7 +204,11 @@ fn check_door_interaction_hesitation(
     room_topology: Res<RoomTopology>,
     player_query: Query<
         (&Position, &PlayerSprite),
-        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+        (
+            With<MainPlayer>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
     >,
     door_query: Query<(&Position, &Behavior), With<Door>>,
     mut walkie_play: ResMut<WalkiePlay>,
@@ -264,7 +279,11 @@ fn trigger_struggling_with_grab_drop(
     keyboard_input: Res<ButtonInput<KeyCode>>,
     player_query: Query<
         (&PlayerGear, &PlayerInputMapping),
-        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+        (
+            With<MainPlayer>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
     >,
     mut full_and_failed_grab_timer: Local<Option<Stopwatch>>,
 ) {
@@ -577,7 +596,8 @@ mod tests {
     }
 
     #[test]
-    fn hunt_near_hiding_spot_ignores_non_players_spectators_and_in_truck_but_fires_for_living_main_player() {
+    fn hunt_near_hiding_spot_ignores_non_players_spectators_and_in_truck_but_fires_for_living_main_player()
+     {
         let mut app = setup_hunt_hide_test_app();
         let spot_pos = Position::new_i64(5, 5, 0);
         app.world_mut().spawn((spot_pos, HidingSpot));

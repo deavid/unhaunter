@@ -146,7 +146,12 @@ pub(crate) fn ghost_movement(
         ),
     >,
     qp: Query<
-        (&Position, &PlayerVitals, Option<&Hiding>, Option<&PlayerGear>),
+        (
+            &Position,
+            &PlayerVitals,
+            Option<&Hiding>,
+            Option<&PlayerGear>,
+        ),
         (
             With<PlayerTag>,
             Without<PlayerSpectating>,
@@ -719,7 +724,12 @@ fn find_brightest_red_target(
 fn calculate_player_curiosity_score(
     potential_destination: Position,
     player_query: &Query<
-        (&Position, &PlayerVitals, Option<&Hiding>, Option<&PlayerGear>),
+        (
+            &Position,
+            &PlayerVitals,
+            Option<&Hiding>,
+            Option<&PlayerGear>,
+        ),
         (
             With<PlayerTag>,
             Without<PlayerSpectating>,
@@ -828,8 +838,8 @@ pub(crate) fn effective_floor_change_penalty(
     let cur = cur_business.max(0.0);
     let dest = dest_business.max(0.0);
     let advantage = ((dest - cur) / (dest + cur + 1.0)).clamp(0.0, 1.0);
-    let mut floor_change_penalty =
-        FLOOR_CHANGE_PENALTY_BASE + advantage * (FLOOR_CHANGE_PENALTY_MIN - FLOOR_CHANGE_PENALTY_BASE);
+    let mut floor_change_penalty = FLOOR_CHANGE_PENALTY_BASE
+        + advantage * (FLOOR_CHANGE_PENALTY_MIN - FLOOR_CHANGE_PENALTY_BASE);
     if floor_stay_timer < 8.0 && !hunt_target {
         floor_change_penalty *= 20.0;
     }
@@ -973,39 +983,26 @@ mod tests {
 
         let on_box = app
             .world_mut()
-            .spawn((
-                GearKind::SpiritBox,
-                Toggleable { is_on: true },
-            ))
+            .spawn((GearKind::SpiritBox, Toggleable { is_on: true }))
             .id();
         let off_emf = app
             .world_mut()
-            .spawn((
-                GearKind::EMFMeter,
-                Toggleable { is_on: false },
-            ))
+            .spawn((GearKind::EMFMeter, Toggleable { is_on: false }))
             .id();
         let on_sage = app
             .world_mut()
-            .spawn((
-                GearKind::SageBundle,
-                Toggleable { is_on: true },
-            ))
+            .spawn((GearKind::SageBundle, Toggleable { is_on: true }))
             .id();
         let on_light = app
             .world_mut()
-            .spawn((
-                GearKind::Flashlight,
-                Toggleable { is_on: true },
-            ))
+            .spawn((GearKind::Flashlight, Toggleable { is_on: true }))
             .id();
         let mut gear = PlayerGear::default();
         gear.belt[0] = Some(on_box);
         gear.belt[1] = Some(off_emf);
         gear.belt[2] = Some(on_sage);
-        gear.active_slot = Some(
-            ungear_core::components::playergear::ActiveHandSlot::Overflow(on_light),
-        );
+        gear.active_slot =
+            Some(ungear_core::components::playergear::ActiveHandSlot::Overflow(on_light));
         app.world_mut().spawn(gear);
         app.update();
 
@@ -1034,11 +1031,8 @@ mod tests {
             z: 0.0,
             visual_priority: 0.0,
         };
-        let anchors = collect_anchor_candidates(
-            breach,
-            [(obj1, 5.0), (zero_charge, 0.0)],
-            (50, 50, 2),
-        );
+        let anchors =
+            collect_anchor_candidates(breach, [(obj1, 5.0), (zero_charge, 0.0)], (50, 50, 2));
         assert_eq!(anchors.len(), 2);
         assert_eq!(anchors[0].z, 1.0);
         assert_eq!(anchors[1].x, 41.0);

@@ -456,12 +456,7 @@ fn build_debug_ghost_snapshot(p: &DebugGhostParams) -> DebugGhostSnapshot {
         let (active_gear, active_gear_on) = gear
             .and_then(|g| g.resolved_active_hand())
             .and_then(|e| p.q_gear.get(e).ok())
-            .map(|(gk, toggle, _)| {
-                (
-                    gk.map(|k| format!("{:?}", k)),
-                    toggle.map(|t| t.is_on),
-                )
-            })
+            .map(|(gk, toggle, _)| (gk.map(|k| format!("{:?}", k)), toggle.map(|t| t.is_on)))
             .unwrap_or((None, None));
 
         let belt_gear = gear
@@ -502,7 +497,9 @@ fn build_debug_ghost_snapshot(p: &DebugGhostParams) -> DebugGhostSnapshot {
     for (pos, gk, toggle, st) in p.q_deployed_gear.iter() {
         let (board_pos, room) = room_of(pos);
         deployed_gear.push(DebugDeployedGear {
-            kind: gk.map(|k| format!("{:?}", k)).unwrap_or_else(|| "Unknown".to_string()),
+            kind: gk
+                .map(|k| format!("{:?}", k))
+                .unwrap_or_else(|| "Unknown".to_string()),
             is_on: toggle.map(|t| t.is_on),
             position: [pos.x, pos.y, pos.z],
             board_pos,
@@ -552,7 +549,10 @@ fn compute_agitation_fallback(ghost: &GhostSprite) -> f32 {
     if ghost.hunt_target {
         1.0
     } else if ghost.hunt_warning_active {
-        ghost.hunt_warning_intensity.max(rage_tension).clamp(0.5, 1.0)
+        ghost
+            .hunt_warning_intensity
+            .max(rage_tension)
+            .clamp(0.5, 1.0)
     } else if ghost.pre_warning_timer > 0.0 {
         rage_tension.max(0.75)
     } else {
@@ -681,10 +681,9 @@ mod tests {
             .add_systems(Update, handle_debug_ghost_requests);
 
         let mut room_topology = RoomTopology::default();
-        room_topology.room_tiles.insert(
-            BoardPosition { x: 10, y: 20, z: 0 },
-            "Kitchen".to_string(),
-        );
+        room_topology
+            .room_tiles
+            .insert(BoardPosition { x: 10, y: 20, z: 0 }, "Kitchen".to_string());
         app.insert_resource(room_topology);
 
         let breach_entity = app

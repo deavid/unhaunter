@@ -34,7 +34,8 @@ pub(crate) fn compute_spark_charge(pressure: f32, agitation: f32) -> f32 {
 }
 
 pub(crate) fn should_spawn_sparks(pressure: f32, agitation: f32) -> bool {
-    agitation >= SPARK_MIN_AGITATION && compute_spark_charge(pressure, agitation) >= SPARK_MIN_CHARGE
+    agitation >= SPARK_MIN_AGITATION
+        && compute_spark_charge(pressure, agitation) >= SPARK_MIN_CHARGE
 }
 
 #[derive(Component, Debug, Clone, Copy, Reflect)]
@@ -404,7 +405,9 @@ pub(crate) fn spawn_static_sparks(
             let charge = compute_spark_charge(pressure, effective_agitation);
             let spawn_prob = (1.0 - (-dt * 6.0).exp()).clamp(0.0, 1.0);
 
-            if should_spawn_sparks(pressure, effective_agitation) && rng.random::<f32>() < spawn_prob {
+            if should_spawn_sparks(pressure, effective_agitation)
+                && rng.random::<f32>() < spawn_prob
+            {
                 let arc_count = if charge >= 0.45 {
                     rng.random_range(1..=3)
                 } else {
@@ -460,7 +463,8 @@ pub(crate) fn spawn_static_sparks(
                             && (charge >= 0.35 || rng.random_bool(0.35))
                         {
                             forked = true;
-                            let fork_angle = dir_angle - kink_sign * rng.random_range(0.55_f32..=1.05);
+                            let fork_angle =
+                                dir_angle - kink_sign * rng.random_range(0.55_f32..=1.05);
                             let fork_len = rng.random_range(0.22_f32..=0.45);
                             let fork_end = Position {
                                 x: next.x + fork_angle.cos() * fork_len,

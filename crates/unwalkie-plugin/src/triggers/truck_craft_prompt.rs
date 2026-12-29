@@ -40,10 +40,11 @@ fn compatible_journal_ghosts(
 }
 
 fn player_has_repellent(player_gear: &PlayerGear, q_gear: &Query<&GearKind>) -> bool {
-    player_gear
-        .all_gear_entities()
-        .into_iter()
-        .any(|entity| q_gear.get(entity).is_ok_and(|kind| *kind == GearKind::RepellentFlask))
+    player_gear.all_gear_entities().into_iter().any(|entity| {
+        q_gear
+            .get(entity)
+            .is_ok_and(|kind| *kind == GearKind::RepellentFlask)
+    })
 }
 
 fn trigger_almost_ready_to_craft_repellent_system(
@@ -153,13 +154,7 @@ mod tests {
         // TutorialChapter1 has 2 ghosts; pick an evidence unique to one of them.
         let ghosts = Difficulty::TutorialChapter1.ghost_set().as_vec();
         let unique_ev = Evidence::all()
-            .find(|ev| {
-                ghosts
-                    .iter()
-                    .filter(|g| g.evidences().contains(ev))
-                    .count()
-                    == 1
-            })
+            .find(|ev| ghosts.iter().filter(|g| g.evidences().contains(ev)).count() == 1)
             .expect("expected a distinguishing evidence in TutorialChapter1");
 
         // Mark unique evidence and advance 10s (under 15s delay).
@@ -213,7 +208,10 @@ mod tests {
             .expect("expected evidence unique to second ghost");
         let mut gg_missing = GhostGuess::default();
         gg_missing.evidences_missing.insert(only_other_ev);
-        assert_eq!(compatible_journal_ghosts(&ghosts, &gg_missing), vec![target]);
+        assert_eq!(
+            compatible_journal_ghosts(&ghosts, &gg_missing),
+            vec![target]
+        );
     }
 
     #[test]

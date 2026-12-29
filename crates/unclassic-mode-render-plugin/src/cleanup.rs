@@ -6,7 +6,13 @@ use uncommon_states_core::UIContextState;
 
 fn cleanup_game(
     mut commands: Commands,
-    qc: Query<Entity, (Or<(With<GCameraArena>, With<GCameraArenaUi>)>, Without<Remote>)>,
+    qc: Query<
+        Entity,
+        (
+            Or<(With<GCameraArena>, With<GCameraArenaUi>)>,
+            Without<Remote>,
+        ),
+    >,
 ) {
     // Despawn old cameras if they exist
     for cam in qc.iter() {

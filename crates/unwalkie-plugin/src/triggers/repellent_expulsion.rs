@@ -739,12 +739,13 @@ mod tests {
         // Subsequent updates with the same empty flask must NOT re-arm or fire again
         app.update();
         app.update();
-        assert!(app
-            .world_mut()
-            .resource_mut::<Messages<ProposeWalkieEvent>>()
-            .drain()
-            .next()
-            .is_none());
+        assert!(
+            app.world_mut()
+                .resource_mut::<Messages<ProposeWalkieEvent>>()
+                .drain()
+                .next()
+                .is_none()
+        );
         assert_eq!(app.world().resource::<WalkiePlay>().event, None);
     }
 

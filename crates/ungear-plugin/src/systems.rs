@@ -4,7 +4,9 @@ use unboard_core::entity::GameSprite;
 use uncommon_app_core::platform::plt::UI_SCALE;
 use uncommon_states_core::UIContextState;
 use ungear_core::assets::GearAssets;
-use ungear_core::components::core::{GearSprite, StatusAccentColor, StatusText, StatusTextRefreshTimer};
+use ungear_core::components::core::{
+    GearSprite, StatusAccentColor, StatusText, StatusTextRefreshTimer,
+};
 use ungear_core::components::deployedgear::DeployedGear;
 use ungear_core::components::playergear::{DEFAULT_BACKPACK_CAPACITY, PlayerGear};
 use ungear_core::resources::backpack::{
@@ -158,16 +160,29 @@ fn update_gear_ui(
             Hand::Right => active_ent,
         };
         if let Some(atlas) = &mut image.texture_atlas {
-            atlas.index =
-                sprite_idx_for_entity(entity, &q_gearkind, &q_sprite, &gear_registry, &sprite_registry);
+            atlas.index = sprite_idx_for_entity(
+                entity,
+                &q_gearkind,
+                &q_sprite,
+                &gear_registry,
+                &sprite_registry,
+            );
         }
     }
 
     for (inv_next, mut image) in qin.iter_mut() {
-        let entity = inv_next.idx.and_then(|idx| player_gear.inventory.get(idx)).copied();
+        let entity = inv_next
+            .idx
+            .and_then(|idx| player_gear.inventory.get(idx))
+            .copied();
         if let Some(atlas) = &mut image.texture_atlas {
-            atlas.index =
-                sprite_idx_for_entity(entity, &q_gearkind, &q_sprite, &gear_registry, &sprite_registry);
+            atlas.index = sprite_idx_for_entity(
+                entity,
+                &q_gearkind,
+                &q_sprite,
+                &gear_registry,
+                &sprite_registry,
+            );
         }
     }
 
@@ -439,7 +454,11 @@ fn update_belt_ui(
         let base_dot = Color::srgba(0.30, 0.95, 0.45, 0.95);
         bg.0 = match anim {
             Some(a) if matches!(a.kind, BeltSlotAnimKind::PowerPulse { is_on: true }) => {
-                lerp_srgba(base_dot, Color::srgba(0.65, 1.0, 0.75, 1.0), 1.0 - a.progress())
+                lerp_srgba(
+                    base_dot,
+                    Color::srgba(0.65, 1.0, 0.75, 1.0),
+                    1.0 - a.progress(),
+                )
             }
             _ => base_dot,
         };
@@ -496,8 +515,14 @@ fn update_belt_ui(
 fn update_backpack_overlay_ui(
     q_gear: Query<&PlayerGear, With<MainPlayer>>,
     mut q_bag_root: Query<&mut Node, (With<BackpackOverlayRoot>, Without<BackpackSlotProgress>)>,
-    mut q_bag_count: Query<&mut Text, (With<BackpackCountText>, Without<BackpackChannelStatusText>)>,
-    mut q_bag_status: Query<&mut Text, (With<BackpackChannelStatusText>, Without<BackpackCountText>)>,
+    mut q_bag_count: Query<
+        &mut Text,
+        (With<BackpackCountText>, Without<BackpackChannelStatusText>),
+    >,
+    mut q_bag_status: Query<
+        &mut Text,
+        (With<BackpackChannelStatusText>, Without<BackpackCountText>),
+    >,
     mut q_bag_ui: Query<(&BackpackSlotUi, &mut BorderColor)>,
     mut q_bag_icon: Query<(&BackpackSlotIcon, &mut ImageNode)>,
     mut q_bag_prog: Query<(&BackpackSlotProgress, &mut Node), Without<BackpackOverlayRoot>>,
@@ -648,7 +673,10 @@ mod tests {
         assert!(app.world().resource::<BeltUiFeedbackState>().slot_anims[0].is_none());
 
         // Simulate background exclusion turning slot 0 OFF without manual input pulse.
-        app.world_mut().get_mut::<Toggleable>(flashlight).unwrap().is_on = false;
+        app.world_mut()
+            .get_mut::<Toggleable>(flashlight)
+            .unwrap()
+            .is_on = false;
         app.world_mut()
             .get_mut::<Flashlight>(flashlight)
             .unwrap()

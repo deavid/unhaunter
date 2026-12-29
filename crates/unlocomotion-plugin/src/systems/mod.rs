@@ -437,8 +437,24 @@ mod tests {
         let entity_a = Entity::from_bits(10);
         let entity_b = Entity::from_bits(20);
         let candidates = vec![
-            (entity_a, Position { x: 5.2, y: 5.0, z: 0.0, visual_priority: 0.0 }), // closer (0.2)
-            (entity_b, Position { x: 6.1, y: 5.0, z: 0.0, visual_priority: 0.0 }), // farther (1.1), still in range
+            (
+                entity_a,
+                Position {
+                    x: 5.2,
+                    y: 5.0,
+                    z: 0.0,
+                    visual_priority: 0.0,
+                },
+            ), // closer (0.2)
+            (
+                entity_b,
+                Position {
+                    x: 6.1,
+                    y: 5.0,
+                    z: 0.0,
+                    visual_priority: 0.0,
+                },
+            ), // farther (1.1), still in range
         ];
 
         // Bare [E] (None) keeps closest-entity behavior -> A.
@@ -455,7 +471,15 @@ mod tests {
         let far_c = Entity::from_bits(30);
         let with_far = vec![
             candidates[0],
-            (far_c, Position { x: 9.0, y: 5.0, z: 0.0, visual_priority: 0.0 }),
+            (
+                far_c,
+                Position {
+                    x: 9.0,
+                    y: 5.0,
+                    z: 0.0,
+                    visual_priority: 0.0,
+                },
+            ),
         ];
         assert_eq!(
             select_interaction_target(&player, Some(far_c), &with_far, 1.5),

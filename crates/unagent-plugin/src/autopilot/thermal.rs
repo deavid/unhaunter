@@ -181,9 +181,8 @@ pub(crate) fn score_candidate_door(
     }
 
     if let Some(grad_dir) = ctx.cold_gradient_dir {
-        let to_door =
-            Vec2::new(door_pos.x - ctx.player_pos.x, door_pos.y - ctx.player_pos.y)
-                .normalize_or_zero();
+        let to_door = Vec2::new(door_pos.x - ctx.player_pos.x, door_pos.y - ctx.player_pos.y)
+            .normalize_or_zero();
         score += to_door.dot(grad_dir) * 18.0;
     }
 
@@ -302,31 +301,56 @@ mod tests {
         let doors = [
             DoorEdge {
                 id: 0,
-                pos: Position { x: 1.5, y: 0.0, z: 0.0, visual_priority: 0.0 },
+                pos: Position {
+                    x: 1.5,
+                    y: 0.0,
+                    z: 0.0,
+                    visual_priority: 0.0,
+                },
                 a: "Entry",
                 b: "WarmWing1",
             },
             DoorEdge {
                 id: 1,
-                pos: Position { x: 4.5, y: 0.0, z: 0.0, visual_priority: 0.0 },
+                pos: Position {
+                    x: 4.5,
+                    y: 0.0,
+                    z: 0.0,
+                    visual_priority: 0.0,
+                },
                 a: "WarmWing1",
                 b: "WarmWing2",
             },
             DoorEdge {
                 id: 2,
-                pos: Position { x: 7.5, y: 0.0, z: 0.0, visual_priority: 0.0 },
+                pos: Position {
+                    x: 7.5,
+                    y: 0.0,
+                    z: 0.0,
+                    visual_priority: 0.0,
+                },
                 a: "WarmWing2",
                 b: "WarmWing3",
             },
             DoorEdge {
                 id: 3,
-                pos: Position { x: 0.0, y: 4.0, z: 0.0, visual_priority: 0.0 },
+                pos: Position {
+                    x: 0.0,
+                    y: 4.0,
+                    z: 0.0,
+                    visual_priority: 0.0,
+                },
                 a: "Entry",
                 b: "ColdHall",
             },
             DoorEdge {
                 id: 4,
-                pos: Position { x: 0.0, y: 8.0, z: 0.0, visual_priority: 0.0 },
+                pos: Position {
+                    x: 0.0,
+                    y: 8.0,
+                    z: 0.0,
+                    visual_priority: 0.0,
+                },
                 a: "ColdHall",
                 b: "ColdCore",
             },
@@ -375,10 +399,13 @@ mod tests {
                         .iter()
                         .max_by(|a, b| {
                             let adj_min = |d: &DoorEdge| -> Option<f32> {
-                                [visited_rooms.get(d.a).copied(), visited_rooms.get(d.b).copied()]
-                                    .into_iter()
-                                    .flatten()
-                                    .min_by(f32::total_cmp)
+                                [
+                                    visited_rooms.get(d.a).copied(),
+                                    visited_rooms.get(d.b).copied(),
+                                ]
+                                .into_iter()
+                                .flatten()
+                                .min_by(f32::total_cmp)
                             };
                             let sa = score_candidate_door(a.pos, adj_min(a), &ctx);
                             let sb = score_candidate_door(b.pos, adj_min(b), &ctx);
@@ -397,7 +424,9 @@ mod tests {
                 };
 
                 visited_doors.insert(chosen.id);
-                cur_room = if visited_rooms.contains_key(chosen.a) && !visited_rooms.contains_key(chosen.b) {
+                cur_room = if visited_rooms.contains_key(chosen.a)
+                    && !visited_rooms.contains_key(chosen.b)
+                {
                     chosen.b
                 } else {
                     chosen.a
@@ -419,8 +448,14 @@ mod tests {
         let gradient_steps = run_search(true);
         let bfs_steps = run_search(false);
 
-        assert_eq!(gradient_steps, 2, "gradient search should take ColdHall -> ColdCore directly");
-        assert_eq!(bfs_steps, 5, "blind distance BFS detours through WarmWing1..3 first");
+        assert_eq!(
+            gradient_steps, 2,
+            "gradient search should take ColdHall -> ColdCore directly"
+        );
+        assert_eq!(
+            bfs_steps, 5,
+            "blind distance BFS detours through WarmWing1..3 first"
+        );
         assert!(gradient_steps < bfs_steps);
     }
 }

@@ -45,10 +45,7 @@ pub(crate) fn app_setup(app: &mut App) {
             .run_if(in_state(UIContextState::InGame))
             .run_if(resource_exists::<LocalPlayerRole>),
     );
-    app.add_systems(
-        OnExit(UIContextState::InGame),
-        cleanup_exhale_light_visuals,
-    );
+    app.add_systems(OnExit(UIContextState::InGame), cleanup_exhale_light_visuals);
     app.add_systems(
         OnEnter(SimulationState::TearingDown),
         cleanup_exhale_light_visuals,

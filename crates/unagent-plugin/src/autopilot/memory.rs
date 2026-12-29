@@ -343,11 +343,7 @@ impl InvestigatorMemory {
     }
 
     /// Update `breaker_likely_off` from observed breakers and pending switch verification deadlines.
-    pub(crate) fn update_breaker_status(
-        &mut self,
-        now_secs: f64,
-        light_grid: Option<&LightGrid>,
-    ) {
+    pub(crate) fn update_breaker_status(&mut self, now_secs: f64, light_grid: Option<&LightGrid>) {
         if self.known_breakers.values().any(|b| b.is_on == Some(true)) {
             self.breaker_likely_off = false;
         } else if self.known_breakers.values().any(|b| b.is_on == Some(false)) {
@@ -415,7 +411,9 @@ impl InvestigatorMemory {
     ) {
         let cur_z = player_pos.z.round() as i32;
         let breach_name = self.breach_room.as_deref();
-        let breach_anchor = breach_name.and_then(|br| self.visited_rooms.get(br)).map(|r| r.anchor_pos);
+        let breach_anchor = breach_name
+            .and_then(|br| self.visited_rooms.get(br))
+            .map(|r| r.anchor_pos);
 
         self.bookmarked_escape_spot = self
             .known_hiding_spots
@@ -470,8 +468,8 @@ impl InvestigatorMemory {
                 let is_lit = lit_rooms.contains(r.name.as_str());
                 let is_hub =
                     crate::autopilot::survival::is_preferred_hub_room(&r.name, None) || is_lit;
-                let within_14 = breach_anchor
-                    .is_none_or(|ba| r.anchor_pos.distance_zf(&ba, 6.0) <= 14.0);
+                let within_14 =
+                    breach_anchor.is_none_or(|ba| r.anchor_pos.distance_zf(&ba, 6.0) <= 14.0);
                 if !has_hiding && !(is_hub && within_14) {
                     return None;
                 }
@@ -510,7 +508,16 @@ impl InvestigatorMemory {
         entered_new: bool,
     ) {
         self.record_room_sample_checked(
-            room_name, pos, dt, temp_c, emf, glitching, entered_new, true, true, false,
+            room_name,
+            pos,
+            dt,
+            temp_c,
+            emf,
+            glitching,
+            entered_new,
+            true,
+            true,
+            false,
         );
     }
 
@@ -532,10 +539,11 @@ impl InvestigatorMemory {
     ) {
         let snapped_anchor =
             clean_flat_floor_anchor(pos, &self.known_stairs).filter(|_| pos_walkable);
-        let existing_needs_clean_anchor = self.visited_rooms.get(room_name).is_some_and(|existing| {
-            !existing_anchor_walkable
-                || clean_flat_floor_anchor(existing.anchor_pos, &self.known_stairs).is_none()
-        });
+        let existing_needs_clean_anchor =
+            self.visited_rooms.get(room_name).is_some_and(|existing| {
+                !existing_anchor_walkable
+                    || clean_flat_floor_anchor(existing.anchor_pos, &self.known_stairs).is_none()
+            });
         let entry = match self.visited_rooms.get_mut(room_name) {
             Some(existing) => {
                 if let Some(snapped) = snapped_anchor
@@ -588,7 +596,11 @@ impl InvestigatorMemory {
                 && !self.written_out_evidences.contains(&Evidence::FreezingTemp)
             {
                 entry.non_orb_evidence_seen = true;
-                if !self.confirmed_evidence.iter().any(|e| e == "Freezing Temps") {
+                if !self
+                    .confirmed_evidence
+                    .iter()
+                    .any(|e| e == "Freezing Temps")
+                {
                     self.confirmed_evidence.push("Freezing Temps".to_string());
                 }
             }
@@ -596,7 +608,10 @@ impl InvestigatorMemory {
 
         if let Some(e) = emf.filter(|e| e.is_finite()) {
             let is_stronger = entry.max_emf.is_none_or(|cur| e > cur);
-            if is_stronger && e >= 2.0 && let Some(snapped) = snapped_anchor {
+            if is_stronger
+                && e >= 2.0
+                && let Some(snapped) = snapped_anchor
+            {
                 entry.anchor_pos = snapped;
             }
             entry.max_emf = Some(entry.max_emf.map_or(e, |cur| cur.max(e)));
@@ -682,9 +697,7 @@ impl InvestigatorMemory {
             known_doors_count: self.known_doors.len(),
             known_switches_count: self.known_switches.len(),
             known_hiding_spots_count: self.known_hiding_spots.len(),
-            known_van_entry: self
-                .known_van_entry
-                .map(|(_, p)| [p.x, p.y, p.z]),
+            known_van_entry: self.known_van_entry.map(|(_, p)| [p.x, p.y, p.z]),
             explored_tiles_count: self.explored_tiles.len(),
             confirmed_evidence: self.confirmed_evidence.clone(),
             recent_danger_events: self.recent_danger_events.clone(),
@@ -758,7 +771,10 @@ pub(crate) fn parse_emf_level(status_text: &str) -> Option<f32> {
     while let Some(rel) = lower[scan_from..].find("emf") {
         let after_idx = scan_from + rel + 3;
         let rest = lower[after_idx..].trim_start_matches([':', ' ', '\t']);
-        let rest = rest.strip_prefix("level").map(|s| s.trim_start()).unwrap_or(rest);
+        let rest = rest
+            .strip_prefix("level")
+            .map(|s| s.trim_start())
+            .unwrap_or(rest);
         let digits: String = rest
             .chars()
             .take_while(|c| c.is_ascii_digit() || *c == '.')
@@ -1036,10 +1052,7 @@ pub(crate) fn update_investigator_memory(
             .chain(gear.right_hand)
             .chain(gear.inventory.iter().copied())
             .any(|ent| {
-                q_gear
-                    .get(ent)
-                    .ok()
-                    .and_then(|(_, _, gk, _)| gk.copied())
+                q_gear.get(ent).ok().and_then(|(_, _, gk, _)| gk.copied())
                     == Some(GearKind::RepellentFlask)
             })
     {
@@ -1071,10 +1084,13 @@ pub(crate) fn update_investigator_memory(
 
     if let Some(gear) = gear {
         let active = gear.resolved_active_hand();
-        for slot in active
-            .into_iter()
-            .chain(gear.belt.iter().copied().flatten().filter(|&e| Some(e) != active))
-        {
+        for slot in active.into_iter().chain(
+            gear.belt
+                .iter()
+                .copied()
+                .flatten()
+                .filter(|&e| Some(e) != active),
+        ) {
             if let Ok((status_text, electronic, gear_kind, toggle)) = q_gear.get(slot) {
                 let is_on = toggle.is_none_or(|t| t.is_on);
                 let item_glitching =
@@ -1165,12 +1181,9 @@ pub(crate) fn update_investigator_memory(
         && let Some(t) = temp_c.filter(|t| t.is_finite())
     {
         let elapsed_secs = autopilot.elapsed_secs;
-        autopilot.memory.record_thermal_sample(
-            *player_pos,
-            t,
-            elapsed_secs,
-            current_room.clone(),
-        );
+        autopilot
+            .memory
+            .record_thermal_sample(*player_pos, t, elapsed_secs, current_room.clone());
     }
     if let Some(ref room_name) = current_room {
         let entered_new = autopilot.last_room.as_deref() != Some(room_name.as_str());
@@ -1246,7 +1259,11 @@ pub(crate) fn update_investigator_memory(
             classify_behavior_kind(behavior)
         };
         let stair_offset = if is_stairs {
-            Some(stairs.map(|s| s.z).unwrap_or(behavior.p.movement.stair_offset))
+            Some(
+                stairs
+                    .map(|s| s.z)
+                    .unwrap_or(behavior.p.movement.stair_offset),
+            )
         } else {
             None
         };
@@ -1256,11 +1273,13 @@ pub(crate) fn update_investigator_memory(
             None
         };
 
-        let is_on = toggleable.map(|t| t.is_on).or_else(|| match behavior.state() {
-            TileState::On => Some(true),
-            TileState::Off => Some(false),
-            _ => None,
-        });
+        let is_on = toggleable
+            .map(|t| t.is_on)
+            .or_else(|| match behavior.state() {
+                TileState::On => Some(true),
+                TileState::Off => Some(false),
+                _ => None,
+            });
         let is_open = if behavior.p.is_door {
             Some(matches!(behavior.state(), TileState::Open))
         } else {
@@ -1330,8 +1349,8 @@ pub(crate) fn update_investigator_memory(
         .filter_map(|breach_pos| {
             let breach_bpos = breach_pos.to_board_position();
             let same_floor = (breach_pos.z.round() as i32) == player_floor_z;
-            let xy_dist = Vec2::new(breach_pos.x - player_pos.x, breach_pos.y - player_pos.y)
-                .length();
+            let xy_dist =
+                Vec2::new(breach_pos.x - player_pos.x, breach_pos.y - player_pos.y).length();
             let vis = breach_bpos
                 .ndidx_checked(board.map_size)
                 .and_then(|idx| vis_data.visibility_field.get(idx).copied())
@@ -1431,7 +1450,10 @@ mod tests {
         assert_eq!(room.max_temp_c, Some(12.4));
         assert_eq!(room.max_emf, Some(5.0));
         assert!(room.glitch_seen);
-        assert!(mem.confirmed_evidence.contains(&"Freezing Temps".to_string()));
+        assert!(
+            mem.confirmed_evidence
+                .contains(&"Freezing Temps".to_string())
+        );
         assert!(mem.confirmed_evidence.contains(&"EMF Level 5".to_string()));
     }
 
@@ -1463,13 +1485,19 @@ mod tests {
 
     #[test]
     fn detect_spirit_box_evp_rejects_glitches() {
-        assert!(detect_spirit_box_evp("Spirit Box: ON\n> EVP Detected! < [DARK: READY]"));
-        assert!(detect_spirit_box_evp("Spirit Box: ON\n  EVP Detected!   [DARK: READY]"));
+        assert!(detect_spirit_box_evp(
+            "Spirit Box: ON\n> EVP Detected! < [DARK: READY]"
+        ));
+        assert!(detect_spirit_box_evp(
+            "Spirit Box: ON\n  EVP Detected!   [DARK: READY]"
+        ));
         assert!(detect_spirit_box_evp(
             "Spirit Box: ON\n> Response Detected! < [DARK: READY]"
         ));
         assert!(detect_spirit_box_evp("Spirit Box: ON\nResponse Detected!"));
-        assert!(!detect_spirit_box_evp("Spirit Box: ON\nScanning.. [DARK: READY]"));
+        assert!(!detect_spirit_box_evp(
+            "Spirit Box: ON\nScanning.. [DARK: READY]"
+        ));
         assert!(!detect_spirit_box_evp("Spirit Box: ON\nSignal: --LOST--"));
         assert!(!detect_spirit_box_evp("Spirit Box: ON\n....?--?---"));
         assert!(!detect_spirit_box_evp("Spirit Box: ON\nMESSAG? IMPOSSI-"));
@@ -1533,10 +1561,18 @@ mod tests {
 
     #[test]
     fn detect_recorder_evp_never_false_matches_glitched_evp() {
-        assert!(detect_recorder_evp("Recorder: ON\n- EVP RECORDED !!! - [CAPTURED x1]"));
-        assert!(detect_recorder_evp("Recorder: ON\n- EVP RECORDED - [CAPTURED x2]"));
-        assert!(detect_recorder_evp("Recorder: ON\nVolume:  -42dB [CAPTURED x1]"));
-        assert!(!detect_recorder_evp("Recorder: ON\nVolume:  -60dB [ARMED - REC]"));
+        assert!(detect_recorder_evp(
+            "Recorder: ON\n- EVP RECORDED !!! - [CAPTURED x1]"
+        ));
+        assert!(detect_recorder_evp(
+            "Recorder: ON\n- EVP RECORDED - [CAPTURED x2]"
+        ));
+        assert!(detect_recorder_evp(
+            "Recorder: ON\nVolume:  -42dB [CAPTURED x1]"
+        ));
+        assert!(!detect_recorder_evp(
+            "Recorder: ON\nVolume:  -60dB [ARMED - REC]"
+        ));
         assert!(!detect_recorder_evp("Recorder: ON\n--EVP D??E*T?D--"));
         assert!(!detect_recorder_evp("Recorder: ON\nVol: ****ERROR****"));
         assert!(!detect_recorder_evp("Recorder: ON\nINTERFERENCE DETE---"));
@@ -1640,7 +1676,10 @@ mod tests {
         );
         assert_eq!(imported, 1);
         assert!(mem.confirmed_evidences.contains(&Evidence::EVPRecording));
-        assert!(!mem.self_confirmed_evidences.contains(&Evidence::EVPRecording));
+        assert!(
+            !mem.self_confirmed_evidences
+                .contains(&Evidence::EVPRecording)
+        );
         assert!(mem.pending_journal_writeouts(&shared_found).is_empty());
 
         // 2. Teammate later unmarks EVPRecording -> removed from confirmed_evidences, pending stays empty.
@@ -1652,7 +1691,10 @@ mod tests {
             &all_ghosts,
         );
         assert!(!mem.confirmed_evidences.contains(&Evidence::EVPRecording));
-        assert!(!mem.confirmed_evidence.contains(&"EVP Recording".to_string()));
+        assert!(
+            !mem.confirmed_evidence
+                .contains(&"EVP Recording".to_string())
+        );
         assert!(mem.pending_journal_writeouts(&shared_found).is_empty());
 
         // 3. Bot self-confirms EMFLevel5 -> pending writeout -> written out -> teammate unmarks/rules out.
@@ -1724,7 +1766,10 @@ mod tests {
             visual_priority: 0.0,
         };
         mem.record_room_sample("Hallway", mid_colder, 1.0, Some(2.0), None, false, false);
-        let room = mem.visited_rooms.get("Hallway").expect("hallway still present");
+        let room = mem
+            .visited_rooms
+            .get("Hallway")
+            .expect("hallway still present");
         assert_eq!(room.min_temp_c, Some(2.0));
         assert_eq!(room.anchor_pos.z, 1.0);
         assert_eq!(room.anchor_pos.x, 11.0);
@@ -1794,7 +1839,10 @@ mod tests {
 
         // Colder sample on the stair lip updates min_temp_c without moving anchor_pos onto stair.
         mem.record_room_sample("Living Room", stair_lip, 1.0, Some(1.5), None, false, false);
-        let room = mem.visited_rooms.get("Living Room").expect("room still present");
+        let room = mem
+            .visited_rooms
+            .get("Living Room")
+            .expect("room still present");
         assert_eq!(room.min_temp_c, Some(1.5));
         assert_eq!(room.anchor_pos.x, 14.0);
         assert_eq!(room.anchor_pos.z, 1.0);
@@ -1850,7 +1898,10 @@ mod tests {
             true,
             false,
         );
-        let room = mem.visited_rooms.get("Hallway").expect("room still present");
+        let room = mem
+            .visited_rooms
+            .get("Hallway")
+            .expect("room still present");
         assert_eq!(room.min_temp_c, Some(2.0));
         assert_eq!(room.anchor_pos.x, 16.0);
     }

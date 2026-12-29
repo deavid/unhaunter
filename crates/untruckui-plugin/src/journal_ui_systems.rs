@@ -90,7 +90,11 @@ pub(crate) fn formula_certainty_display(remaining: usize, total: usize) -> (f32,
         } else {
             Color::srgb(0.65, 0.90, 0.30)
         };
-        (pct, format!("{pct:.0}% — {remaining} Candidates Open"), color)
+        (
+            pct,
+            format!("{pct:.0}% — {remaining} Candidates Open"),
+            color,
+        )
     }
 }
 

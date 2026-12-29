@@ -66,7 +66,12 @@ pub(crate) fn ghost_dying_logic_system(
 /// Updates the ghost warning field based on the intensity of nearby ghosts.
 pub(crate) fn update_ghost_warning_field(
     mut haunt_state: ResMut<HauntState>,
-    q_ghost: Query<(&GhostSprite, &Position, &GhostBehaviorDynamics, Has<GhostDeathSignal>)>,
+    q_ghost: Query<(
+        &GhostSprite,
+        &Position,
+        &GhostBehaviorDynamics,
+        Has<GhostDeathSignal>,
+    )>,
     time: Res<Time>,
 ) {
     haunt_state.ghost_warning_intensity = 0.0;
@@ -221,10 +226,7 @@ pub(crate) fn app_setup(app: &mut App) {
         OnEnter(SimulationState::TearingDown),
         reset_haunting_cleared_state,
     );
-    app.add_systems(
-        OnExit(UIContextState::InGame),
-        reset_haunting_cleared_state,
-    );
+    app.add_systems(OnExit(UIContextState::InGame), reset_haunting_cleared_state);
 
     app.add_systems(
         Update,

@@ -727,18 +727,24 @@ mod tests {
                 GearKind::Thermometer => assert!(ded_world.get::<Thermometer>(entity).is_none()),
                 GearKind::EMFMeter => assert!(ded_world.get::<EMFMeter>(entity).is_none()),
                 GearKind::Recorder => assert!(ded_world.get::<Recorder>(entity).is_none()),
-                GearKind::GeigerCounter => assert!(ded_world.get::<GeigerCounter>(entity).is_none()),
+                GearKind::GeigerCounter => {
+                    assert!(ded_world.get::<GeigerCounter>(entity).is_none())
+                }
                 GearKind::UVTorch => assert!(ded_world.get::<UVTorchSkin>(entity).is_none()),
                 GearKind::IonMeter => assert!(ded_world.get::<IonMeter>(entity).is_none()),
                 GearKind::SpiritBox => assert!(ded_world.get::<SpiritBox>(entity).is_none()),
-                GearKind::ThermalImager => assert!(ded_world.get::<ThermalImager>(entity).is_none()),
+                GearKind::ThermalImager => {
+                    assert!(ded_world.get::<ThermalImager>(entity).is_none())
+                }
                 GearKind::RedTorch => assert!(ded_world.get::<RedTorchSkin>(entity).is_none()),
                 GearKind::Photocam => assert!(ded_world.get::<Photocam>(entity).is_none()),
                 GearKind::Compass => assert!(ded_world.get::<Compass>(entity).is_none()),
                 GearKind::EStaticMeter => assert!(ded_world.get::<EStaticMeter>(entity).is_none()),
                 GearKind::Videocam => assert!(ded_world.get::<Videocam>(entity).is_none()),
                 GearKind::MotionSensor => assert!(ded_world.get::<MotionSensor>(entity).is_none()),
-                GearKind::QuartzStone => assert!(ded_world.get::<QuartzStoneSkin>(entity).is_none()),
+                GearKind::QuartzStone => {
+                    assert!(ded_world.get::<QuartzStoneSkin>(entity).is_none())
+                }
                 GearKind::SageBundle => assert!(ded_world.get::<SageBundleSkin>(entity).is_none()),
                 _ => unreachable!(),
             }
@@ -752,18 +758,24 @@ mod tests {
                 GearKind::Thermometer => assert!(cli_world.get::<Thermometer>(entity).is_some()),
                 GearKind::EMFMeter => assert!(cli_world.get::<EMFMeter>(entity).is_some()),
                 GearKind::Recorder => assert!(cli_world.get::<Recorder>(entity).is_some()),
-                GearKind::GeigerCounter => assert!(cli_world.get::<GeigerCounter>(entity).is_some()),
+                GearKind::GeigerCounter => {
+                    assert!(cli_world.get::<GeigerCounter>(entity).is_some())
+                }
                 GearKind::UVTorch => assert!(cli_world.get::<UVTorchSkin>(entity).is_some()),
                 GearKind::IonMeter => assert!(cli_world.get::<IonMeter>(entity).is_some()),
                 GearKind::SpiritBox => assert!(cli_world.get::<SpiritBox>(entity).is_some()),
-                GearKind::ThermalImager => assert!(cli_world.get::<ThermalImager>(entity).is_some()),
+                GearKind::ThermalImager => {
+                    assert!(cli_world.get::<ThermalImager>(entity).is_some())
+                }
                 GearKind::RedTorch => assert!(cli_world.get::<RedTorchSkin>(entity).is_some()),
                 GearKind::Photocam => assert!(cli_world.get::<Photocam>(entity).is_some()),
                 GearKind::Compass => assert!(cli_world.get::<Compass>(entity).is_some()),
                 GearKind::EStaticMeter => assert!(cli_world.get::<EStaticMeter>(entity).is_some()),
                 GearKind::Videocam => assert!(cli_world.get::<Videocam>(entity).is_some()),
                 GearKind::MotionSensor => assert!(cli_world.get::<MotionSensor>(entity).is_some()),
-                GearKind::QuartzStone => assert!(cli_world.get::<QuartzStoneSkin>(entity).is_some()),
+                GearKind::QuartzStone => {
+                    assert!(cli_world.get::<QuartzStoneSkin>(entity).is_some())
+                }
                 GearKind::SageBundle => assert!(cli_world.get::<SageBundleSkin>(entity).is_some()),
                 _ => unreachable!(),
             }

@@ -13,8 +13,7 @@ pub(crate) fn handle_quit_mission(
     session_origin: Option<Res<SessionOrigin>>,
 ) {
     for _ in ev.read() {
-        let is_mp_lobby =
-            session_origin.as_deref() == Some(&SessionOrigin::MultiplayerLobby);
+        let is_mp_lobby = session_origin.as_deref() == Some(&SessionOrigin::MultiplayerLobby);
         next_sim_state.set(SimulationState::TearingDown);
         if is_mp_lobby {
             // Multiplayer Lobby: leave locally without aborting the match for others.

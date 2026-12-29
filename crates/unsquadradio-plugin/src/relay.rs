@@ -105,11 +105,8 @@ fn relay_client_radio_messages(
             .map(sanitize_radio_text)
             .filter(|s| !s.is_empty());
 
-        let text = resolve_radio_broadcast_text(
-            msg.message.callout,
-            room.as_deref(),
-            &msg.message.text,
-        );
+        let text =
+            resolve_radio_broadcast_text(msg.message.callout, room.as_deref(), &msg.message.text);
         if text.is_empty() {
             continue;
         }

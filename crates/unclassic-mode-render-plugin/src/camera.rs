@@ -30,7 +30,14 @@ pub(crate) struct GCameraArenaClear;
 
 fn setup(
     mut commands: Commands,
-    qc: Query<Entity, Or<(With<GCameraArena>, With<GCameraArenaUi>, With<GCameraArenaClear>)>>,
+    qc: Query<
+        Entity,
+        Or<(
+            With<GCameraArena>,
+            With<GCameraArenaUi>,
+            With<GCameraArenaClear>,
+        )>,
+    >,
 ) {
     // Despawn old cameras if they exist
     for cam in qc.iter() {
@@ -137,7 +144,10 @@ fn camera_follow_system(
     active_vp: Option<Res<ActiveViewpoint>>,
     mut camera: Query<(&mut Transform, &mut Direction), With<GCameraArena>>,
     pc: Query<(&PlayerLocomotionState, &Transform), (Without<GCameraArena>, With<MainPlayer>)>,
-    q_remote: Query<(&Transform, Option<&PlayerLocomotionState>), (Without<GCameraArena>, Without<MainPlayer>)>,
+    q_remote: Query<
+        (&Transform, Option<&PlayerLocomotionState>),
+        (Without<GCameraArena>, Without<MainPlayer>),
+    >,
     time: Res<Time>,
     game_settings: Res<Persistent<GameplaySettings>>,
     control_settings: Res<Persistent<ControlKeys>>,
@@ -371,7 +381,12 @@ mod tests {
         assert_eq!(cam_dir, Direction::zero());
 
         // Moving target advances smoothly and remains finite.
-        step_camera_follow(&mut translation, &mut cam_dir, Vec3::new(540.0, 50.0, 0.0), 1.0);
+        step_camera_follow(
+            &mut translation,
+            &mut cam_dir,
+            Vec3::new(540.0, 50.0, 0.0),
+            1.0,
+        );
         assert!(translation.is_finite());
         assert!(cam_dir.to_vec3().is_finite());
         assert!(translation.x > 516.2);

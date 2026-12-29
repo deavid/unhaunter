@@ -27,7 +27,11 @@ fn very_low_sanity_no_truck_return(
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     qp: Query<
         (&PlayerVitals, &Position),
-        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+        (
+            With<MainPlayer>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
     >,
     room_topology: Res<RoomTopology>,
     app_state: Res<State<UIContextState>>,
@@ -71,7 +75,11 @@ fn low_health_general_warning(
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     qp: Query<
         (&PlayerVitals, &Position),
-        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+        (
+            With<MainPlayer>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
     >,
     room_topology: Res<RoomTopology>,
     app_state: Res<State<UIContextState>>,
@@ -116,7 +124,11 @@ fn trigger_sanity_dropped_due_to_ghost_system(
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     player_query: Query<
         (&PlayerVitals, &Position, Option<&Hiding>),
-        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+        (
+            With<MainPlayer>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
     >,
     ghost_query: Query<(Entity, &GhostSprite, &Position)>, // Query Entity to track specific ghost
     room_topology: Res<RoomTopology>,
@@ -293,12 +305,13 @@ mod tests {
 
         app.update(); // +16s
         app.update(); // +32s
-        assert!(app
-            .world_mut()
-            .resource_mut::<Messages<ProposeWalkieEvent>>()
-            .drain()
-            .next()
-            .is_none());
+        assert!(
+            app.world_mut()
+                .resource_mut::<Messages<ProposeWalkieEvent>>()
+                .drain()
+                .next()
+                .is_none()
+        );
         assert_eq!(app.world().resource::<WalkiePlay>().event, None);
 
         // Living field MainPlayer with critical sanity and health

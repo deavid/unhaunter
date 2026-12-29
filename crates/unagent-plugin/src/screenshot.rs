@@ -18,11 +18,7 @@ pub(crate) fn handle_screenshot_requests(
         commands.spawn(Screenshot::primary_window()).observe(
             move |captured: On<ScreenshotCaptured>| {
                 let result = save_screenshot_image(&captured.image, &path_str);
-                if let Some(tx) = reply_slot
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .take()
-                {
+                if let Some(tx) = reply_slot.lock().unwrap_or_else(|p| p.into_inner()).take() {
                     let _ = tx.send(result);
                 }
             },

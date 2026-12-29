@@ -27,10 +27,6 @@ use undifficulty_core::current_difficulty::CurrentDifficulty;
 use undifficulty_core::difficulty_settings::DifficultySettings;
 use unmaphub_core::states::MapHubState;
 use unmenu_core::assets::MenuAssets;
-use unreplicon_core::messages::{
-    RequestSelectDifficulty, RequestSelectMap, RequestStartMission,
-};
-use unreplicon_core::resources::{MissionAutoJoinArmed, SessionOrigin};
 use unmenu_core::colors as foundation_colors;
 use unmenu_core::colors;
 use unmenu_core::components::MenuMouseTracker;
@@ -43,6 +39,8 @@ use unmenu_core::{
     events::{MenuEscapeEvent, MenuItemClicked},
     scrollbar, templates,
 };
+use unreplicon_core::messages::{RequestSelectDifficulty, RequestSelectMap, RequestStartMission};
+use unreplicon_core::resources::{MissionAutoJoinArmed, SessionOrigin};
 use untmxmap_core::resources::maps::Maps;
 
 /// Marker component for the unified Mission Select UI root node

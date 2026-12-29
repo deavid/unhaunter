@@ -275,13 +275,13 @@ pub(crate) fn tick_autopilot(
     autopilot.truck_exit_cooldown_secs = (autopilot.truck_exit_cooldown_secs - dt).max(0.0);
     autopilot.walkie_reaction_cooldown_secs =
         (autopilot.walkie_reaction_cooldown_secs - dt).max(0.0);
-    autopilot.backpack_swap_cooldown_secs =
-        (autopilot.backpack_swap_cooldown_secs - dt).max(0.0);
-    autopilot.stair_sweep_cooldown_secs =
-        (autopilot.stair_sweep_cooldown_secs - dt).max(0.0);
-    if ctx.backpack_ui.as_ref().is_some_and(|b| {
-        matches!(b.active_channel, Some(InventoryChannel::RummageSwap { .. }))
-    }) {
+    autopilot.backpack_swap_cooldown_secs = (autopilot.backpack_swap_cooldown_secs - dt).max(0.0);
+    autopilot.stair_sweep_cooldown_secs = (autopilot.stair_sweep_cooldown_secs - dt).max(0.0);
+    if ctx
+        .backpack_ui
+        .as_ref()
+        .is_some_and(|b| matches!(b.active_channel, Some(InventoryChannel::RummageSwap { .. })))
+    {
         autopilot.backpack_swap_cooldown_secs = 0.6;
     } else if autopilot.backpack_swap_cooldown_secs <= 0.0 {
         autopilot.backpack_swap_target = None;
@@ -377,11 +377,9 @@ pub(crate) fn tick_autopilot(
         .map(|s| (s.current / s.max) * 100.0)
         .unwrap_or(100.0);
 
-    autopilot.memory.update_escape_bookmarks(
-        *player_pos,
-        ctx.room_topology.as_deref(),
-        now_secs,
-    );
+    autopilot
+        .memory
+        .update_escape_bookmarks(*player_pos, ctx.room_topology.as_deref(), now_secs);
 
     // 1c. Drain Walkie-Talkie Lady events and apply bounded fair-play reactions.
     let mut walkie_hunt_warning = ctx.audio_log.entries.iter().any(|e| {
@@ -452,8 +450,7 @@ pub(crate) fn tick_autopilot(
                     && matches!(autopilot.phase.as_str(), "find_breach" | "gather_evidence")
                     && autopilot.memory.deduced_ghost.is_some()
                 {
-                    let ambient =
-                        thermal::estimate_ambient_temp(&autopilot.memory.thermal_samples);
+                    let ambient = thermal::estimate_ambient_temp(&autopilot.memory.thermal_samples);
                     transition_on_deduced_ghost(
                         &mut commands,
                         &q_existing_waypoints,
@@ -558,12 +555,10 @@ pub(crate) fn tick_autopilot(
     let recent_walkie_20s = walkie_hunt_warning
         || now_secs < autopilot.walkie_retreat_until_secs
         || ctx.audio_log.entries.iter().any(|e| {
-            e.source == "walkie"
-                && now_secs - e.timestamp_secs <= 20.0
-                && {
-                    let d = e.detail.to_ascii_lowercase();
-                    d.contains("hunt") || d.contains("sanity") || d.contains("lowhealth")
-                }
+            e.source == "walkie" && now_secs - e.timestamp_secs <= 20.0 && {
+                let d = e.detail.to_ascii_lowercase();
+                d.contains("hunt") || d.contains("sanity") || d.contains("lowhealth")
+            }
         });
     let near_breach = autopilot.memory.breach_room.as_deref().is_some_and(|br| {
         autopilot.last_room.as_deref() == Some(br)
@@ -677,9 +672,7 @@ pub(crate) fn tick_autopilot(
             } else if recovering_from_asphyxia {
                 autopilot.last_note = format!(
                     "recovering from asphyxia in truck (imm={:.1}, acute={:.1}, {:.1}/30.0s)",
-                    asphyxia_immediate,
-                    asphyxia_acute,
-                    autopilot.in_truck_recovery_secs
+                    asphyxia_immediate, asphyxia_acute, autopilot.in_truck_recovery_secs
                 );
             } else {
                 autopilot.last_note = format!(
@@ -761,10 +754,7 @@ pub(crate) fn tick_autopilot(
         );
         autopilot.last_note = format!(
             "staying hidden ({:.1}/{:.1}s quiet, {:.1}/{:.1}s total)",
-            quiet_secs,
-            HIDE_QUIET_CLEAR_SECS,
-            autopilot.hide_elapsed_secs,
-            HIDE_MAX_DURATION_SECS
+            quiet_secs, HIDE_QUIET_CLEAR_SECS, autopilot.hide_elapsed_secs, HIDE_MAX_DURATION_SECS
         );
         apply_purposeful_aim(
             *player_pos,
@@ -836,9 +826,7 @@ pub(crate) fn tick_autopilot(
     if !suppress_survival
         && let Some((reason, directive)) = evaluate_survival(&surv_ctx, &mut autopilot.memory)
     {
-        if autopilot.reflex_active.is_none()
-            && !autopilot.phase.starts_with("survival_")
-        {
+        if autopilot.reflex_active.is_none() && !autopilot.phase.starts_with("survival_") {
             autopilot.return_phase = Some(autopilot.phase.clone());
         }
         autopilot.reflex_active = Some(reason.clone());
@@ -875,8 +863,10 @@ pub(crate) fn tick_autopilot(
                             "sweep_rooms".to_string()
                         }
                     });
-                    autopilot.last_note =
-                        format!("hide cap reached ({:.1}s); exiting hiding", autopilot.hide_elapsed_secs);
+                    autopilot.last_note = format!(
+                        "hide cap reached ({:.1}s); exiting hiding",
+                        autopilot.hide_elapsed_secs
+                    );
                 } else {
                     autopilot.last_note = format!("staying hidden ({})", reason);
                 }
@@ -1357,10 +1347,8 @@ pub(crate) fn tick_autopilot(
                     } else {
                         autopilot.completed = true;
                         autopilot.phase = "completed".to_string();
-                        autopilot.last_note = format!(
-                            "swept {}/{} rooms; completed",
-                            swept_rooms_count, room_goal
-                        );
+                        autopilot.last_note =
+                            format!("swept {}/{} rooms; completed", swept_rooms_count, room_goal);
                     }
                     apply_purposeful_aim(
                         *player_pos,
@@ -1703,12 +1691,8 @@ pub(crate) fn tick_autopilot(
                 autopilot.phase.as_str(),
                 "find_breach" | "gather_evidence" | "sweep_rooms" | "investigate_room"
             );
-        player_input.run = steering::should_sprint_tactical(
-            is_tense,
-            stamina_pct,
-            dist_to_goal,
-            indoor_scanning,
-        );
+        player_input.run =
+            steering::should_sprint_tactical(is_tense, stamina_pct, dist_to_goal, indoor_scanning);
         if !waypoint_queue.is_empty() {
             refine_autopilot_steering(
                 &mut commands,
@@ -1765,10 +1749,7 @@ fn enforce_human_pace(
     );
 }
 
-fn is_gear_item_on(
-    toggle: Option<&Toggleable>,
-    flashlight: Option<&Flashlight>,
-) -> Option<bool> {
+fn is_gear_item_on(toggle: Option<&Toggleable>, flashlight: Option<&Flashlight>) -> Option<bool> {
     if let Some(fl) = flashlight {
         Some(fl.status != FlashlightStatus::Off)
     } else {
@@ -1794,12 +1775,7 @@ fn inspect_hands(
     };
 
     let carried_light = gear.and_then(|g| {
-        let carried = g
-            .belt
-            .iter()
-            .copied()
-            .flatten()
-            .chain(g.overflow_entity());
+        let carried = g.belt.iter().copied().flatten().chain(g.overflow_entity());
         let mut first_fl = None;
         let mut first_light = None;
         for e in carried {
@@ -1919,7 +1895,9 @@ fn run_prepare_gear(
                 if let Some((exit_ent, _)) = truck_ui.q_ui_buttons.iter().find(|(_, btn)| {
                     matches!(btn.class, TruckButtonType::ExitTruck) && !btn.disabled
                 }) {
-                    action_state.pending_button_presses.push((exit_ent, None, false));
+                    action_state
+                        .pending_button_presses
+                        .push((exit_ent, None, false));
                 } else {
                     action_state.pending_key_presses.push(KeyCode::Escape);
                 }
@@ -2249,8 +2227,7 @@ fn run_approach_and_enter(
             if autopilot.entered_exterior_door_secs.is_none() {
                 autopilot.entered_exterior_door_secs = Some(autopilot.elapsed_secs);
             }
-            if waypoint_queue.is_empty()
-                || autopilot.active_target_entity != Some(door.entity_bits)
+            if waypoint_queue.is_empty() || autopilot.active_target_entity != Some(door.entity_bits)
             {
                 let through = step_past_door(player_pos, door.pos, vis_data, pathfinder);
                 navigate_to_pos(
@@ -2409,9 +2386,9 @@ fn run_sweep_rooms(
     let required_dwell = if !is_find_breach {
         MIN_ROOM_SWEEP_DWELL_SECS
     } else {
-        current_room_mem.map(room_req_dwell).unwrap_or_else(|| {
-            thermal::required_room_dwell_secs(None, ambient, temp_trend, false)
-        })
+        current_room_mem
+            .map(room_req_dwell)
+            .unwrap_or_else(|| thermal::required_room_dwell_secs(None, ambient, temp_trend, false))
     };
 
     // Ensure held right-hand sensor stays turned ON.
@@ -2508,7 +2485,9 @@ fn run_sweep_rooms(
         && autopilot.active_target_entity.is_none()
         && let Some(tp) = autopilot.active_target_pos
         && room_topology.is_some_and(|rt| {
-            rt.room_tiles.get(&tp.to_board_position()).map(String::as_str)
+            rt.room_tiles
+                .get(&tp.to_board_position())
+                .map(String::as_str)
                 == Some(room_name.as_str())
         })
     {
@@ -2876,9 +2855,11 @@ fn run_sweep_rooms(
         d.pos.z.round() as i32 == cur_z
             && !autopilot.visited_doors.contains(&d.entity_bits)
             && !autopilot.memory.is_blacklisted(d.entity_bits, now_secs)
-    }) || autopilot.memory.visited_rooms.values().any(|r| {
-        r.anchor_pos.z.round() as i32 == cur_z && r.dwell_secs < room_req_dwell(r)
-    });
+    }) || autopilot
+        .memory
+        .visited_rooms
+        .values()
+        .any(|r| r.anchor_pos.z.round() as i32 == cur_z && r.dwell_secs < room_req_dwell(r));
     let cur_visited_rooms_count = autopilot
         .memory
         .visited_rooms
@@ -2909,12 +2890,10 @@ fn run_sweep_rooms(
                 }
                 let dest_z = cur_z + off;
                 let dest_swept = autopilot.memory.visited_rooms.values().any(|r| {
-                    r.anchor_pos.z.round() as i32 == dest_z
-                        && r.dwell_secs >= room_req_dwell(r)
+                    r.anchor_pos.z.round() as i32 == dest_z && r.dwell_secs >= room_req_dwell(r)
                 });
                 let dest_has_unswept_rooms = autopilot.memory.visited_rooms.values().any(|r| {
-                    r.anchor_pos.z.round() as i32 == dest_z
-                        && r.dwell_secs < room_req_dwell(r)
+                    r.anchor_pos.z.round() as i32 == dest_z && r.dwell_secs < room_req_dwell(r)
                 });
                 let dest_has_unvisited_doors = autopilot.memory.known_doors.values().any(|d| {
                     d.pos.z.round() as i32 == dest_z
@@ -3076,9 +3055,11 @@ fn run_sweep_rooms(
         .min_by(|a, b| {
             let a_closed = a.is_open != Some(false);
             let b_closed = b.is_open != Some(false);
-            a_closed
-                .cmp(&b_closed)
-                .then_with(|| player_pos.distance(&a.pos).total_cmp(&player_pos.distance(&b.pos)))
+            a_closed.cmp(&b_closed).then_with(|| {
+                player_pos
+                    .distance(&a.pos)
+                    .total_cmp(&player_pos.distance(&b.pos))
+            })
         })
         .cloned()
     {
@@ -3172,7 +3153,10 @@ fn run_sweep_rooms(
                     false,
                     autopilot.failed_breach_rooms.contains(&r.name),
                     autopilot.stair_sweep_cooldown_secs,
-                    autopilot.cross_floor_revisit_cooldowns.get(&r.name).copied(),
+                    autopilot
+                        .cross_floor_revisit_cooldowns
+                        .get(&r.name)
+                        .copied(),
                     now_secs,
                 )
         })
@@ -3205,7 +3189,9 @@ fn run_sweep_rooms(
         .visited_rooms
         .values()
         .filter(|r| r.anchor_pos.z.round() as i32 == cur_z)
-        .all(|r| r.dwell_secs >= room_req_dwell(r) || autopilot.failed_breach_rooms.contains(&r.name));
+        .all(|r| {
+            r.dwell_secs >= room_req_dwell(r) || autopilot.failed_breach_rooms.contains(&r.name)
+        });
     if !(is_find_breach && all_cur_z_swept_or_failed && autopilot.find_breach_secs >= 10.0)
         && let Some(room) = autopilot
             .memory
@@ -3245,7 +3231,10 @@ fn run_sweep_rooms(
                     r.dwell_secs >= room_req_dwell(r),
                     autopilot.failed_breach_rooms.contains(&r.name),
                     autopilot.stair_sweep_cooldown_secs,
-                    autopilot.cross_floor_revisit_cooldowns.get(&r.name).copied(),
+                    autopilot
+                        .cross_floor_revisit_cooldowns
+                        .get(&r.name)
+                        .copied(),
                     now_secs,
                 )
         })
@@ -3272,8 +3261,10 @@ fn run_sweep_rooms(
             now_secs,
         )
     {
-        autopilot.last_note =
-            format!("{}; revisiting '{}' (cross-floor)", progress_prefix, room.name);
+        autopilot.last_note = format!(
+            "{}; revisiting '{}' (cross-floor)",
+            progress_prefix, room.name
+        );
         return false;
     }
 
@@ -3440,17 +3431,13 @@ fn run_return_to_truck_step(
             .pace_limiter
             .can_act(ActionCategory::WorldInteract, ActionUrgency::Normal)
         && player_pos.z.fract().abs() <= 0.01
-        && let Some(near_door) = autopilot
-            .memory
-            .known_doors
-            .values()
-            .find(|d| {
-                let dist = player_pos.distance_zf(&d.pos, 6.0);
-                d.pos.z.round() as i32 == cur_z
-                    && d.is_open == Some(false)
-                    && dist <= 1.4
-                    && !breaker_blocks_interact(player_pos, dist, autopilot)
-            })
+        && let Some(near_door) = autopilot.memory.known_doors.values().find(|d| {
+            let dist = player_pos.distance_zf(&d.pos, 6.0);
+            d.pos.z.round() as i32 == cur_z
+                && d.is_open == Some(false)
+                && dist <= 1.4
+                && !breaker_blocks_interact(player_pos, dist, autopilot)
+        })
     {
         clear_waypoints(commands, q_existing_waypoints, waypoint_queue);
         player_input.interact = true;
@@ -3548,10 +3535,8 @@ fn run_return_to_truck_step(
     // If pathfinding failed while standing on/near a stair, first step along the stair's
     // open entry/exit axis to clear the foot instead of pushing sideways into a railing.
     if on_or_near_stair
-        && let Some((sx, sy)) = nearest_matching_stair(
-            player_pos,
-            &autopilot.memory.known_stairs,
-            |s| {
+        && let Some((sx, sy)) =
+            nearest_matching_stair(player_pos, &autopilot.memory.known_stairs, |s| {
                 steering::stair_open_axis_step_off(
                     (player_pos.x, player_pos.y),
                     (s.pos.x, s.pos.y, s.pos.z),
@@ -3559,8 +3544,7 @@ fn run_return_to_truck_step(
                     s.stair_offset.unwrap_or(0),
                     s.orientation,
                 )
-            },
-        )
+            })
     {
         let step_off_pos = Position {
             x: sx,
@@ -3607,7 +3591,11 @@ fn run_return_to_truck_step(
                 && !autopilot.memory.is_blacklisted(d.entity_bits, now_secs)
                 && d.pos.distance(&van_pos) + 0.5 < van_dist
         })
-        .min_by(|a, b| a.pos.distance(&van_pos).total_cmp(&b.pos.distance(&van_pos)))
+        .min_by(|a, b| {
+            a.pos
+                .distance(&van_pos)
+                .total_cmp(&b.pos.distance(&van_pos))
+        })
         .cloned()
         .or_else(|| {
             if !on_or_near_stair {
@@ -3907,10 +3895,7 @@ fn navigate_to_pos(
     let start_ok = start_bp
         .ndidx_checked(pf.board_topology.map_size)
         .is_some_and(|idx| {
-            pf.board_collision
-                .0
-                .get(idx)
-                .is_some_and(|c| c.player_free)
+            pf.board_collision.0.get(idx).is_some_and(|c| c.player_free)
                 && vis.visibility_field.get(idx).copied().unwrap_or(0.0) > 0.0
         });
 
@@ -3923,11 +3908,7 @@ fn navigate_to_pos(
             let Some(idx) = bp.ndidx_checked(pf.board_topology.map_size) else {
                 return false;
             };
-            let walkable = pf
-                .board_collision
-                .0
-                .get(idx)
-                .is_some_and(|c| c.player_free);
+            let walkable = pf.board_collision.0.get(idx).is_some_and(|c| c.player_free);
             let visible = vis.visibility_field.get(idx).copied().unwrap_or(0.0) > 0.0;
             walkable && visible
         };
@@ -3975,9 +3956,7 @@ fn navigate_to_pos(
         steering::NAV_TILE_COOLDOWN_SECS,
     );
 
-    if start_ok
-        && let Some(step_pos) =
-            pick_approach_tile_toward(start, goal, Some(vis), Some(pf))
+    if start_ok && let Some(step_pos) = pick_approach_tile_toward(start, goal, Some(vis), Some(pf))
     {
         let path = pf.find_path(start, step_pos, vis);
         if path.len() > 1 {
@@ -4021,10 +4000,7 @@ fn safe_find_path_to_interactive(
     let start_ok = start_bp
         .ndidx_checked(pf.board_topology.map_size)
         .is_some_and(|idx| {
-            pf.board_collision
-                .0
-                .get(idx)
-                .is_some_and(|c| c.player_free)
+            pf.board_collision.0.get(idx).is_some_and(|c| c.player_free)
                 && vis.visibility_field.get(idx).copied().unwrap_or(0.0) > 0.0
         });
     let goal_vis = goal_bp
@@ -4248,20 +4224,14 @@ fn step_past_door(
             let Some(idx) = bp.ndidx_checked(pf.board_topology.map_size) else {
                 return false;
             };
-            let walkable = pf
-                .board_collision
-                .0
-                .get(idx)
-                .is_some_and(|c| c.player_free);
+            let walkable = pf.board_collision.0.get(idx).is_some_and(|c| c.player_free);
             if !walkable {
                 return false;
             }
             if !require_visible {
                 return true;
             }
-            vis_data.is_some_and(|vis| {
-                vis.visibility_field.get(idx).copied().unwrap_or(0.0) > 0.0
-            })
+            vis_data.is_some_and(|vis| vis.visibility_field.get(idx).copied().unwrap_or(0.0) > 0.0)
         };
 
         let step_offsets = [
@@ -4318,10 +4288,7 @@ fn navigate_next_to_pos(
         let start_ok = start_bp
             .ndidx_checked(pf.board_topology.map_size)
             .is_some_and(|idx| {
-                pf.board_collision
-                    .0
-                    .get(idx)
-                    .is_some_and(|c| c.player_free)
+                pf.board_collision.0.get(idx).is_some_and(|c| c.player_free)
                     && vis.visibility_field.get(idx).copied().unwrap_or(0.0) > 0.0
             });
         let target_bp = target.to_board_position();
@@ -4345,11 +4312,7 @@ fn navigate_next_to_pos(
                 continue;
             };
             let visible = vis.visibility_field.get(idx).copied().unwrap_or(0.0) > 0.0;
-            let walkable = pf
-                .board_collision
-                .0
-                .get(idx)
-                .is_some_and(|c| c.player_free);
+            let walkable = pf.board_collision.0.get(idx).is_some_and(|c| c.player_free);
             if visible && walkable {
                 let pos = cand.to_position();
                 candidates.push((start.distance(&pos), pos));
@@ -4414,10 +4377,7 @@ fn pick_unexplored_pos_in_room(
     if !bpos
         .ndidx_checked(pf.board_topology.map_size)
         .is_some_and(|idx| {
-            pf.board_collision
-                .0
-                .get(idx)
-                .is_some_and(|c| c.player_free)
+            pf.board_collision.0.get(idx).is_some_and(|c| c.player_free)
                 && vis.visibility_field.get(idx).copied().unwrap_or(0.0) > 0.0
         })
     {
@@ -4451,18 +4411,15 @@ fn pick_unexplored_pos_in_room(
                 continue;
             };
             let visible = vis.visibility_field.get(idx).copied().unwrap_or(0.0) > 0.0;
-            let walkable = pf
-                .board_collision
-                .0
-                .get(idx)
-                .is_some_and(|c| c.player_free);
+            let walkable = pf.board_collision.0.get(idx).is_some_and(|c| c.player_free);
             if visible && walkable {
                 let d2 = dx * dx + dy * dy;
-                let interior_rank = if steering::is_interior_room_tile(&rt.room_tiles, &cand, room_name) {
-                    0
-                } else {
-                    1
-                };
+                let interior_rank =
+                    if steering::is_interior_room_tile(&rt.room_tiles, &cand, room_name) {
+                        0
+                    } else {
+                        1
+                    };
                 let priority = if d2 >= 4 { 0 } else { 1 };
                 candidates.push(((interior_rank, priority, d2), cand_pos));
             }
@@ -4510,11 +4467,7 @@ fn pick_patrol_pos_in_room(
                 continue;
             };
             let visible = vis.visibility_field.get(idx).copied().unwrap_or(0.0) > 0.0;
-            let walkable = pf
-                .board_collision
-                .0
-                .get(idx)
-                .is_some_and(|c| c.player_free);
+            let walkable = pf.board_collision.0.get(idx).is_some_and(|c| c.player_free);
             if visible && walkable && pf.find_path(player_pos, cand_pos, vis).len() > 1 {
                 if steering::is_interior_room_tile(&rt.room_tiles, &cand, room_name) {
                     interior.push(cand_pos);
@@ -4561,12 +4514,7 @@ fn pick_breach_interior_pos(
             let Some(idx) = cand.ndidx_checked(pf.board_topology.map_size) else {
                 continue;
             };
-            if !pf
-                .board_collision
-                .0
-                .get(idx)
-                .is_some_and(|c| c.player_free)
-            {
+            if !pf.board_collision.0.get(idx).is_some_and(|c| c.player_free) {
                 continue;
             }
         }
@@ -4615,10 +4563,7 @@ fn pick_approach_tile_toward(
     if !bpos
         .ndidx_checked(pf.board_topology.map_size)
         .is_some_and(|idx| {
-            pf.board_collision
-                .0
-                .get(idx)
-                .is_some_and(|c| c.player_free)
+            pf.board_collision.0.get(idx).is_some_and(|c| c.player_free)
                 && vis.visibility_field.get(idx).copied().unwrap_or(0.0) > 0.0
         })
     {
@@ -4640,11 +4585,7 @@ fn pick_approach_tile_toward(
                 continue;
             };
             let visible = vis.visibility_field.get(idx).copied().unwrap_or(0.0) > 0.0;
-            let walkable = pf
-                .board_collision
-                .0
-                .get(idx)
-                .is_some_and(|c| c.player_free);
+            let walkable = pf.board_collision.0.get(idx).is_some_and(|c| c.player_free);
             if visible && walkable {
                 let cand_pos = cand.to_position();
                 let new_dist = cand_pos.distance(&target);
@@ -4678,10 +4619,7 @@ fn pick_unexplored_pos(
     if !bpos
         .ndidx_checked(pf.board_topology.map_size)
         .is_some_and(|idx| {
-            pf.board_collision
-                .0
-                .get(idx)
-                .is_some_and(|c| c.player_free)
+            pf.board_collision.0.get(idx).is_some_and(|c| c.player_free)
                 && vis.visibility_field.get(idx).copied().unwrap_or(0.0) > 0.0
         })
     {
@@ -4728,11 +4666,7 @@ fn pick_unexplored_pos(
                 continue;
             };
             let visible = vis.visibility_field.get(idx).copied().unwrap_or(0.0) > 0.0;
-            let walkable = pf
-                .board_collision
-                .0
-                .get(idx)
-                .is_some_and(|c| c.player_free);
+            let walkable = pf.board_collision.0.get(idx).is_some_and(|c| c.player_free);
             if visible && walkable {
                 let d2 = dx * dx + dy * dy;
                 // Prefer tiles at least 2 steps away when available to avoid micro-stepping.
@@ -4872,11 +4806,7 @@ fn route_via_stair(
         autopilot.active_target_entity = Some(stair.entity_bits);
         autopilot.active_target_pos = Some(exit);
         autopilot.traversing_stair = Some(stair.entity_bits);
-        autopilot.last_note = format!(
-            "traversing stair z={} -> z={}",
-            cur_z,
-            cur_z + stair_offset
-        );
+        autopilot.last_note = format!("traversing stair z={} -> z={}", cur_z, cur_z + stair_offset);
         return true;
     }
 
@@ -5259,7 +5189,11 @@ fn find_nearest_visible_teammate(
                 > 0.0
         })
         .map(|(e, p, _)| (e, *p))
-        .min_by(|a, b| player_pos.distance(&a.1).total_cmp(&player_pos.distance(&b.1)))
+        .min_by(|a, b| {
+            player_pos
+                .distance(&a.1)
+                .total_cmp(&player_pos.distance(&b.1))
+        })
 }
 
 fn stop_and_clear_waypoints(
@@ -5303,12 +5237,8 @@ fn refine_autopilot_steering(
         .settled_target
         .filter(|st| st.z.round() == player_pos.z.round())
         .map(|st| Vec2::new(st.x, st.y));
-    let decision = steering::compute_waypoint_steering(
-        player_xy,
-        &wps,
-        player_input.run,
-        settled_goal,
-    );
+    let decision =
+        steering::compute_waypoint_steering(player_xy, &wps, player_input.run, settled_goal);
 
     for _ in 0..decision.pop_count {
         if let Some(ent) = waypoint_queue.advance() {
@@ -5356,13 +5286,10 @@ fn apply_purposeful_aim(
             .flatten()
             .chain(g.overflow_entity())
             .any(|e| {
-                q_gear
-                    .get(e)
-                    .ok()
-                    .is_some_and(|(tog, _, gk, _, _, _, fl)| {
-                        is_gear_item_on(tog, fl) == Some(true)
-                            && gk.is_some_and(GearKind::is_light_emitter)
-                    })
+                q_gear.get(e).ok().is_some_and(|(tog, _, gk, _, _, _, fl)| {
+                    is_gear_item_on(tog, fl) == Some(true)
+                        && gk.is_some_and(GearKind::is_light_emitter)
+                })
             })
     });
     let holding_directional_tool = active_is_dir || carried_lit_dir;
@@ -5505,13 +5432,10 @@ fn has_usable_repellent_flask(gear: Option<&PlayerGear>, q_gear: &GearItemQuery)
 fn find_ready_sage(gear: Option<&PlayerGear>, q_gear: &GearItemQuery) -> Option<GearLocation> {
     let gear = gear?;
     let is_ready_sage = |ent: Entity| -> bool {
-        q_gear
-            .get(ent)
-            .ok()
-            .is_some_and(|(_, _, gk, _, st, _, _)| {
-                gk.copied() == Some(GearKind::SageBundle)
-                    && !st.is_some_and(|s| s.0.contains("Consumed") || s.0.contains("Burning"))
-            })
+        q_gear.get(ent).ok().is_some_and(|(_, _, gk, _, st, _, _)| {
+            gk.copied() == Some(GearKind::SageBundle)
+                && !st.is_some_and(|s| s.0.contains("Consumed") || s.0.contains("Burning"))
+        })
     };
     if gear.resolved_active_hand().is_some_and(is_ready_sage) {
         return Some(GearLocation::RightHand);
@@ -5538,8 +5462,7 @@ fn has_burning_sage(gear: Option<&PlayerGear>, q_gear: &GearItemQuery) -> bool {
     };
     gear.all_gear_entities().into_iter().any(|ent| {
         q_gear.get(ent).ok().is_some_and(|(_, _, gk, _, st, _, _)| {
-            gk.copied() == Some(GearKind::SageBundle)
-                && st.is_some_and(|s| s.0.contains("Burning"))
+            gk.copied() == Some(GearKind::SageBundle) && st.is_some_and(|s| s.0.contains("Burning"))
         })
     })
 }
@@ -5607,10 +5530,7 @@ fn find_gear_location(
             .and_then(|(_, _, gk, _, _, _, _)| gk.copied())
             == Some(target)
     };
-    if gear
-        .resolved_active_hand()
-        .is_some_and(is_target)
-    {
+    if gear.resolved_active_hand().is_some_and(is_target) {
         return Some(if target.is_light_emitter() {
             GearLocation::LeftHand
         } else {
@@ -5831,7 +5751,12 @@ fn equip_kind_into_hand(
         return false;
     }
 
-    if let Some((slot, _)) = gear.belt.iter().enumerate().find(|(_, s)| s.is_some_and(matches_kind)) {
+    if let Some((slot, _)) = gear
+        .belt
+        .iter()
+        .enumerate()
+        .find(|(_, s)| s.is_some_and(matches_kind))
+    {
         autopilot.backpack_swap_target = None;
         if ctx.backpack_ui.as_ref().is_some_and(|b| b.is_open) {
             player_input.cancel_backpack = true;
@@ -5913,7 +5838,10 @@ fn equip_kind_into_hand(
             .write(RequestRummageAudio { active: true });
         autopilot.backpack_swap_target = Some((bag_slot as u8, belt_slot));
         autopilot.backpack_swap_cooldown_secs = 0.6;
-        autopilot.last_note = format!("swapping {:?} from bag[{}] -> belt[{}]", kind, bag_slot, belt_slot);
+        autopilot.last_note = format!(
+            "swapping {:?} from bag[{}] -> belt[{}]",
+            kind, bag_slot, belt_slot
+        );
     }
 
     false
@@ -6018,8 +5946,7 @@ fn navigate_to_room_pos(
                     d.pos.z.round() as i32 == cur_z
                         && !autopilot.memory.is_blacklisted(d.entity_bits, now_secs)
                         && pathfinder.zip(vis_data).is_none_or(|(pf, vis)| {
-                            !safe_find_path_to_interactive(pf, vis, player_pos, d.pos)
-                                .is_empty()
+                            !safe_find_path_to_interactive(pf, vis, player_pos, d.pos).is_empty()
                         })
                 })
                 .cloned()
@@ -6342,13 +6269,10 @@ fn run_win_pack_full_kit(
 
     let carried = carried_gear_kinds(gear, q_gear);
     let has_free_slot = gear.is_some_and(|g| !g.is_belt_full() || !g.is_backpack_full());
-    let next_kind = WIN_MISSION_KIT.iter().copied().find(|k| {
-        !carried.contains(k)
-            && truck_ui
-                .q_van_buttons
-                .iter()
-                .any(|(_, vb)| vb.0 == *k)
-    });
+    let next_kind = WIN_MISSION_KIT
+        .iter()
+        .copied()
+        .find(|k| !carried.contains(k) && truck_ui.q_van_buttons.iter().any(|(_, vb)| vb.0 == *k));
 
     if autopilot.pack_done
         || next_kind.is_none()
@@ -6392,10 +6316,7 @@ fn run_win_pack_full_kit(
     }
 
     if let Some(kind) = next_kind
-        && let Some((btn_ent, _)) = truck_ui
-            .q_van_buttons
-            .iter()
-            .find(|(_, vb)| vb.0 == kind)
+        && let Some((btn_ent, _)) = truck_ui.q_van_buttons.iter().find(|(_, vb)| vb.0 == kind)
         && autopilot
             .pace_limiter
             .can_act(ActionCategory::UiClick, ActionUrgency::Normal)
@@ -6496,9 +6417,8 @@ fn try_escape_room_pair_oscillation(
             s.pos.z.round() as i32 == cur_z
                 && !autopilot.memory.is_blacklisted(s.entity_bits, now_secs)
                 && s.orientation.is_some()
-                && s.stair_offset.is_some_and(|off| {
-                    off != 0 && !(off < 0 && visited_rooms_empty)
-                })
+                && s.stair_offset
+                    .is_some_and(|off| off != 0 && !(off < 0 && visited_rooms_empty))
         })
         .min_by(|a, b| {
             player_pos
@@ -6613,31 +6533,27 @@ fn transition_on_deduced_ghost(
     autopilot.active_target_entity = None;
     autopilot.active_target_pos = None;
     if autopilot.memory.breach_room.is_none() {
-        let fallback_breach = autopilot
-            .memory
-            .sighted_breach_room
-            .clone()
-            .or_else(|| {
-                autopilot
-                    .memory
-                    .visited_rooms
-                    .values()
-                    .max_by(|a, b| {
-                        score_breach_room(
-                            a,
-                            ambient,
-                            autopilot.memory.sighted_breach_room.as_deref(),
-                            autopilot.radio_reported_breach_room.as_deref(),
-                        )
-                        .total_cmp(&score_breach_room(
-                            b,
-                            ambient,
-                            autopilot.memory.sighted_breach_room.as_deref(),
-                            autopilot.radio_reported_breach_room.as_deref(),
-                        ))
-                    })
-                    .map(|r| r.name.clone())
-            });
+        let fallback_breach = autopilot.memory.sighted_breach_room.clone().or_else(|| {
+            autopilot
+                .memory
+                .visited_rooms
+                .values()
+                .max_by(|a, b| {
+                    score_breach_room(
+                        a,
+                        ambient,
+                        autopilot.memory.sighted_breach_room.as_deref(),
+                        autopilot.radio_reported_breach_room.as_deref(),
+                    )
+                    .total_cmp(&score_breach_room(
+                        b,
+                        ambient,
+                        autopilot.memory.sighted_breach_room.as_deref(),
+                        autopilot.radio_reported_breach_room.as_deref(),
+                    ))
+                })
+                .map(|r| r.name.clone())
+        });
         autopilot.memory.breach_room = fallback_breach;
     }
     let has_usable_flask = has_usable_repellent_flask(gear, q_gear);
@@ -6947,8 +6863,7 @@ fn run_win_find_breach(
         .visited_rooms
         .values()
         .filter(|r| {
-            !autopilot.failed_breach_rooms.contains(&r.name)
-                && r.dwell_secs >= room_req_dwell(r)
+            !autopilot.failed_breach_rooms.contains(&r.name) && r.dwell_secs >= room_req_dwell(r)
         })
         .count();
     let swept_rooms_count = autopilot
@@ -7442,10 +7357,9 @@ fn run_win_gather_evidence(
         .get(&breach_room)
         .map(|r| r.anchor_pos)
         .or_else(|| {
-            autopilot
-                .memory
-                .sighted_breach_pos
-                .filter(|_| autopilot.memory.sighted_breach_room.as_deref() == Some(breach_room.as_str()))
+            autopilot.memory.sighted_breach_pos.filter(|_| {
+                autopilot.memory.sighted_breach_room.as_deref() == Some(breach_room.as_str())
+            })
         });
     let dist_to_van = autopilot
         .memory
@@ -7868,8 +7782,7 @@ fn run_win_gather_evidence(
 
         // Ensure Flashlight is OFF so stowed belt flashlight does not pollute light level.
         if need_dark {
-            let (fl_loc, fl_is_on) = match find_gear_location(gear, q_gear, GearKind::Flashlight)
-            {
+            let (fl_loc, fl_is_on) = match find_gear_location(gear, q_gear, GearKind::Flashlight) {
                 Some(GearLocation::LeftHand) => {
                     let is_on = gear
                         .and_then(|g| g.resolved_active_hand())
@@ -8062,15 +7975,7 @@ fn run_win_gather_evidence(
     let right_ready = match target_right_ev {
         Some(ev) => {
             let kind = evidence_to_gear_kind(ev);
-            if !equip_kind_into_hand(
-                kind,
-                gear,
-                q_gear,
-                &protected,
-                ctx,
-                player_input,
-                autopilot,
-            ) {
+            if !equip_kind_into_hand(kind, gear, q_gear, &protected, ctx, player_input, autopilot) {
                 false
             } else if right_on == Some(false) {
                 if autopilot.interact_cooldown_secs <= 0.0
@@ -8146,9 +8051,8 @@ fn run_win_gather_evidence(
                 .and_then(|e| q_gear.get(e).ok())
                 .and_then(|(t, _, _, _, _, _, fl)| is_gear_item_on(t, fl));
             if right_ready
-                && flashlight_is_on.is_some_and(|is_on| {
-                    steering::flashlight_toggle_step_needed(true, is_on, 1)
-                })
+                && flashlight_is_on
+                    .is_some_and(|is_on| steering::flashlight_toggle_step_needed(true, is_on, 1))
                 && autopilot.interact_cooldown_secs <= 0.0
                 && autopilot
                     .pace_limiter
@@ -8537,7 +8441,8 @@ fn run_win_craft_repellent(
             autopilot.expel_room_wait_secs = 0.0;
             autopilot.expel_visited_stairs.clear();
             autopilot.last_expel_floor_z = None;
-            autopilot.last_note = "repellent ready; heading to breach room to expel ghost".to_string();
+            autopilot.last_note =
+                "repellent ready; heading to breach room to expel ghost".to_string();
             return;
         }
         if !can_craft {
@@ -8802,11 +8707,12 @@ fn run_win_expel_ghost(
             {
                 expelled_now = true;
             } else if ev.source == "walkie"
-                && ev.detail.contains("RepellentExhaustedGhostPresentCorrectType")
+                && ev
+                    .detail
+                    .contains("RepellentExhaustedGhostPresentCorrectType")
             {
                 need_refill = true;
-            } else if ev.volume.is_some_and(|v| v >= 1.5)
-                && ev.detail.contains("ghost-roar-4.ogg")
+            } else if ev.volume.is_some_and(|v| v >= 1.5) && ev.detail.contains("ghost-roar-4.ogg")
             {
                 expelled_now = true;
             } else if ev.volume.is_some_and(|v| v >= 1.5)
@@ -8853,7 +8759,8 @@ fn run_win_expel_ghost(
             autopilot.craft_tracker_before_click = None;
             if can_craft {
                 autopilot.phase = "craft_repellent".to_string();
-                autopilot.last_note = "repellent exhausted; returning to truck to refill".to_string();
+                autopilot.last_note =
+                    "repellent exhausted; returning to truck to refill".to_string();
             } else {
                 autopilot.phase = "end_mission".to_string();
                 autopilot.last_note =
@@ -8875,7 +8782,8 @@ fn run_win_expel_ghost(
         autopilot.craft_tracker_before_click = None;
         if can_craft {
             autopilot.phase = "craft_repellent".to_string();
-            autopilot.last_note = "no usable repellent flask; returning to truck to craft".to_string();
+            autopilot.last_note =
+                "no usable repellent flask; returning to truck to craft".to_string();
         } else {
             autopilot.phase = "end_mission".to_string();
             autopilot.last_note =
@@ -8904,31 +8812,27 @@ fn run_win_expel_ghost(
             autopilot.phase = "find_breach".to_string();
             return;
         }
-        let seeded = autopilot
-            .memory
-            .sighted_breach_room
-            .clone()
-            .or_else(|| {
-                autopilot
-                    .memory
-                    .visited_rooms
-                    .values()
-                    .max_by(|a, b| {
-                        score_breach_room(
-                            a,
-                            ambient,
-                            autopilot.memory.sighted_breach_room.as_deref(),
-                            autopilot.radio_reported_breach_room.as_deref(),
-                        )
-                        .total_cmp(&score_breach_room(
-                            b,
-                            ambient,
-                            autopilot.memory.sighted_breach_room.as_deref(),
-                            autopilot.radio_reported_breach_room.as_deref(),
-                        ))
-                    })
-                    .map(|r| r.name.clone())
-            });
+        let seeded = autopilot.memory.sighted_breach_room.clone().or_else(|| {
+            autopilot
+                .memory
+                .visited_rooms
+                .values()
+                .max_by(|a, b| {
+                    score_breach_room(
+                        a,
+                        ambient,
+                        autopilot.memory.sighted_breach_room.as_deref(),
+                        autopilot.radio_reported_breach_room.as_deref(),
+                    )
+                    .total_cmp(&score_breach_room(
+                        b,
+                        ambient,
+                        autopilot.memory.sighted_breach_room.as_deref(),
+                        autopilot.radio_reported_breach_room.as_deref(),
+                    ))
+                })
+                .map(|r| r.name.clone())
+        });
         autopilot.memory.breach_room = seeded;
     }
     let breach_room = autopilot.memory.breach_room.clone();
@@ -8962,10 +8866,13 @@ fn run_win_expel_ghost(
     let mut any_glitching = false;
     if let Some(gear) = gear {
         let active = gear.resolved_active_hand();
-        for slot in active
-            .into_iter()
-            .chain(gear.belt.iter().copied().flatten().filter(|&e| Some(e) != active))
-        {
+        for slot in active.into_iter().chain(
+            gear.belt
+                .iter()
+                .copied()
+                .flatten()
+                .filter(|&e| Some(e) != active),
+        ) {
             if let Ok((toggle, elec, gk, _, st, _, fl)) = q_gear.get(slot) {
                 if elec.is_some_and(|e| e.glitch_timer > 0.0 || e.glitch_intensity > 0.1) {
                     any_glitching = true;
@@ -9005,10 +8912,9 @@ fn run_win_expel_ghost(
             .get(br)
             .map(|r| r.anchor_pos)
             .or_else(|| {
-                autopilot
-                    .memory
-                    .sighted_breach_pos
-                    .filter(|_| autopilot.memory.sighted_breach_room.as_deref() == Some(br.as_str()))
+                autopilot.memory.sighted_breach_pos.filter(|_| {
+                    autopilot.memory.sighted_breach_room.as_deref() == Some(br.as_str())
+                })
             })
         {
             navigate_to_room_pos(

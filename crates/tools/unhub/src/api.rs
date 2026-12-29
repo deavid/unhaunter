@@ -819,7 +819,9 @@ mod tests {
 
         // Disabled state: default returns [], include_private returns 404.
         let state_off = HubState::with_debug_rooms(test_config(), false, None);
-        state_off.rooms.insert("PRIV1".to_string(), mk_room("PRIV1"));
+        state_off
+            .rooms
+            .insert("PRIV1".to_string(), mk_room("PRIV1"));
         let res_default = list_rooms(
             State(state_off.clone()),
             Query(ListRoomsQuery {
@@ -858,7 +860,11 @@ mod tests {
         .await
         .expect("default GET /v1/rooms must succeed");
         assert_eq!(
-            default_on.0.iter().map(|r| r.code.as_str()).collect::<Vec<_>>(),
+            default_on
+                .0
+                .iter()
+                .map(|r| r.code.as_str())
+                .collect::<Vec<_>>(),
             vec!["PUB01"]
         );
 
@@ -896,7 +902,11 @@ mod tests {
         .await
         .expect("valid debug key must return private + public rooms");
         assert_eq!(
-            all_rooms.0.iter().map(|r| r.code.as_str()).collect::<Vec<_>>(),
+            all_rooms
+                .0
+                .iter()
+                .map(|r| r.code.as_str())
+                .collect::<Vec<_>>(),
             vec!["PRIV1", "PUB01"]
         );
     }
@@ -941,9 +951,7 @@ mod tests {
         );
 
         // 1. Stale player_to_room pointing to a dead room must be auto-healed on join.
-        state
-            .player_to_room
-            .insert(player_id, "DEAD0".to_string());
+        state.player_to_room.insert(player_id, "DEAD0".to_string());
         let res = join_room(
             State(state.clone()),
             Path("REAL1".to_string()),
@@ -957,9 +965,7 @@ mod tests {
         assert!(!state.player_to_room.contains_key(&player_id));
 
         // 2. Same-room rejoin must issue a fresh ticket rather than 409 already_in_room.
-        state
-            .player_to_room
-            .insert(player_id, "REAL1".to_string());
+        state.player_to_room.insert(player_id, "REAL1".to_string());
         let res2 = join_room(
             State(state.clone()),
             Path("REAL1".to_string()),

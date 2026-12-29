@@ -42,7 +42,13 @@ impl AgentClient {
         let deadline = Instant::now() + timeout;
         loop {
             let url = format!("{}/health", self.base_url);
-            let last_err = match self.http.get(&url).timeout(Duration::from_secs(2)).send().await {
+            let last_err = match self
+                .http
+                .get(&url)
+                .timeout(Duration::from_secs(2))
+                .send()
+                .await
+            {
                 Ok(resp) if resp.status().is_success() => return Ok(()),
                 Ok(resp) => format!("HTTP {}", resp.status()),
                 Err(err) => err.to_string(),
@@ -223,7 +229,11 @@ impl AgentClient {
     }
 
     /// Poll perception until `ui_context == target` or `timeout` expires.
-    pub async fn wait_ui_context(&self, target: &str, timeout: Duration) -> Result<PlayerPerception> {
+    pub async fn wait_ui_context(
+        &self,
+        target: &str,
+        timeout: Duration,
+    ) -> Result<PlayerPerception> {
         let deadline = Instant::now() + timeout;
         loop {
             let last_ctx = match self.perception().await {

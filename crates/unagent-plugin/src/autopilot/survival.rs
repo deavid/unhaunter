@@ -69,14 +69,7 @@ pub(crate) fn is_preferred_hub_room(room_name: &str, safe_room: Option<&str>) ->
     }
     let lower = room_name.to_ascii_lowercase();
     [
-        "foyer",
-        "hall",
-        "corridor",
-        "entry",
-        "lobby",
-        "landing",
-        "living",
-        "stair",
+        "foyer", "hall", "corridor", "entry", "lobby", "landing", "living", "stair",
     ]
     .iter()
     .any(|kw| lower.contains(kw))
@@ -113,11 +106,7 @@ pub(crate) fn needs_escape_scout_before_deep_dwell(
 }
 
 /// Return `true` when `breach_xy` lies directly between `player_xy` and `van_xy`.
-pub(crate) fn path_crosses_breach(
-    player_xy: Vec2,
-    van_xy: Vec2,
-    breach_xy: Option<Vec2>,
-) -> bool {
+pub(crate) fn path_crosses_breach(player_xy: Vec2, van_xy: Vec2, breach_xy: Option<Vec2>) -> bool {
     let Some(b) = breach_xy else {
         return false;
     };
@@ -158,7 +147,10 @@ pub(crate) fn is_van_recovery_complete(
     }
 }
 
-fn compute_escape_target(ctx: &SurvivalContext<'_>, memory: &InvestigatorMemory) -> Option<Position> {
+fn compute_escape_target(
+    ctx: &SurvivalContext<'_>,
+    memory: &InvestigatorMemory,
+) -> Option<Position> {
     let player_xy = Vec2::new(ctx.player_pos.x, ctx.player_pos.y);
     let breach_xy = ctx.breach_pos.map(|p| Vec2::new(p.x, p.y));
 
@@ -218,9 +210,8 @@ fn pick_best_hiding_spot<'a>(
                         .get(&s.entity_bits)
                         .map(String::as_str)
                         == ctx.breach_room;
-                let too_close_to_breach = ctx
-                    .breach_pos
-                    .is_some_and(|bp| s.pos.distance(&bp) < 3.0);
+                let too_close_to_breach =
+                    ctx.breach_pos.is_some_and(|bp| s.pos.distance(&bp) < 3.0);
                 let diff_floor = s.pos.z.round() as i32 != cur_z;
                 let dist = ctx.player_pos.distance_zf(&s.pos, 6.0);
                 (in_breach, too_close_to_breach, diff_floor, dist)
@@ -414,7 +405,9 @@ mod tests {
             asphyxia_chronic: 4.5,
             ..Default::default()
         };
-        assert!(evaluate_survival(&base_ctx(Some(&moderate_vitals), &spot_rooms), &mut mem).is_none());
+        assert!(
+            evaluate_survival(&base_ctx(Some(&moderate_vitals), &spot_rooms), &mut mem).is_none()
+        );
 
         // High immediate (12.5), acute (11.5), or chronic (9.0) DO trigger high_asphyxia FleeToVan.
         for (imm, acute, chronic) in [(12.5, 0.0, 0.0), (0.0, 11.5, 0.0), (0.0, 0.0, 9.0)] {
@@ -671,7 +664,9 @@ mod tests {
         ctx.has_ready_or_burning_sage = false;
         match evaluate_survival(&ctx, &mut mem) {
             Some((_, SurvivalDirective::EvadeWithoutHiding(_))) => {}
-            other => panic!("expected EvadeWithoutHiding on hunt damage without Sage, got {other:?}"),
+            other => {
+                panic!("expected EvadeWithoutHiding on hunt damage without Sage, got {other:?}")
+            }
         }
     }
 

@@ -294,7 +294,8 @@ mod tests {
 
         // Floor 0 Foyer surrounding stair foot at (2..=3, 2)
         for (x, y) in [(1, 2), (4, 2), (2, 1), (3, 1)] {
-            rt.room_tiles.insert(BoardPosition { x, y, z: 0 }, "Foyer".into());
+            rt.room_tiles
+                .insert(BoardPosition { x, y, z: 0 }, "Foyer".into());
         }
         // Floor 1 Hallway landing at (2, 2, 1)
         rt.room_tiles
@@ -307,11 +308,15 @@ mod tests {
         let count = assign_indoor_stair_room_tiles(size, &bcf, &mut rt);
         assert_eq!(count, 2);
         assert_eq!(
-            rt.room_tiles.get(&BoardPosition { x: 2, y: 2, z: 0 }).map(String::as_str),
+            rt.room_tiles
+                .get(&BoardPosition { x: 2, y: 2, z: 0 })
+                .map(String::as_str),
             Some("Foyer")
         );
         assert_eq!(
-            rt.room_tiles.get(&BoardPosition { x: 3, y: 2, z: 0 }).map(String::as_str),
+            rt.room_tiles
+                .get(&BoardPosition { x: 3, y: 2, z: 0 })
+                .map(String::as_str),
             Some("Foyer")
         );
     }
@@ -331,8 +336,14 @@ mod tests {
 
         let count = assign_indoor_stair_room_tiles(size, &bcf, &mut rt);
         assert_eq!(count, 0);
-        assert!(!rt.room_tiles.contains_key(&BoardPosition { x: 2, y: 3, z: 0 }));
-        assert!(!rt.room_tiles.contains_key(&BoardPosition { x: 3, y: 3, z: 0 }));
+        assert!(
+            !rt.room_tiles
+                .contains_key(&BoardPosition { x: 2, y: 3, z: 0 })
+        );
+        assert!(
+            !rt.room_tiles
+                .contains_key(&BoardPosition { x: 3, y: 3, z: 0 })
+        );
     }
 
     #[test]
@@ -352,7 +363,9 @@ mod tests {
         let count = assign_indoor_stair_room_tiles(size, &bcf, &mut rt);
         assert_eq!(count, 0);
         assert_eq!(
-            rt.room_tiles.get(&BoardPosition { x: 2, y: 2, z: 0 }).map(String::as_str),
+            rt.room_tiles
+                .get(&BoardPosition { x: 2, y: 2, z: 0 })
+                .map(String::as_str),
             Some("Stairwell")
         );
     }

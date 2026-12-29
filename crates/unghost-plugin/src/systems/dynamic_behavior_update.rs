@@ -372,8 +372,7 @@ mod tests {
 
         // Pre-warning: even if rage resets to 0.0 on hunt initiation, agitation stays >= 0.75.
         let pre_warn_reset = compute_ghost_agitation(0.0, rage_limit, false, false, 0.0, 3.0);
-        let pre_warn_high_rage =
-            compute_ghost_agitation(95.0, rage_limit, false, false, 0.0, 1.5);
+        let pre_warn_high_rage = compute_ghost_agitation(95.0, rage_limit, false, false, 0.0, 1.5);
         assert!(pre_warn_reset >= 0.75);
         assert!(pre_warn_reset >= calm_high);
         assert!(pre_warn_high_rage >= pre_warn_reset);

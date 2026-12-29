@@ -85,7 +85,10 @@ fn trigger_player_leaves_truck_without_changing_loadout_system(
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     difficulty: Res<undifficulty_core::current_difficulty::CurrentDifficulty>,
-    player_gear_q: Query<(&PlayerSprite, &PlayerGear), (With<MainPlayer>, Without<PlayerSpectating>)>,
+    player_gear_q: Query<
+        (&PlayerSprite, &PlayerGear),
+        (With<MainPlayer>, Without<PlayerSpectating>),
+    >,
     mut state: Local<TruckLoadoutLeaveState>,
     q_gear: Query<&GearKind>,
 ) {

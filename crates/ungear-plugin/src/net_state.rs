@@ -660,12 +660,9 @@ fn spawn_replicated_gear_for_player(
     let entity = gear_registry.spawn(commands, kind);
     let rng_val = random_seed::heavy_rng_seed();
     let net_id = NetworkId(rng_val.max(1000));
-    commands.entity(entity).insert((
-        Replicated,
-        Owner(owner),
-        net_id,
-        SimulationAuthorized,
-    ));
+    commands
+        .entity(entity)
+        .insert((Replicated, Owner(owner), net_id, SimulationAuthorized));
     entity
 }
 
@@ -704,12 +701,8 @@ fn handle_truck_loadout_message(
                     );
                     continue;
                 }
-                let entity = spawn_replicated_gear_for_player(
-                    &mut commands,
-                    &gear_registry,
-                    owner_id,
-                    kind,
-                );
+                let entity =
+                    spawn_replicated_gear_for_player(&mut commands, &gear_registry, owner_id, kind);
                 let placed_on_belt = !p_gear.is_belt_full();
                 p_gear.add_gear_auto(entity);
                 if !placed_on_belt {
@@ -721,12 +714,8 @@ fn handle_truck_loadout_message(
                 if slot_idx >= ungear_core::components::playergear::BELT_SLOT_COUNT {
                     continue;
                 }
-                let entity = spawn_replicated_gear_for_player(
-                    &mut commands,
-                    &gear_registry,
-                    owner_id,
-                    kind,
-                );
+                let entity =
+                    spawn_replicated_gear_for_player(&mut commands, &gear_registry, owner_id, kind);
                 if let Some(old) = p_gear.set_belt_slot(slot_idx, Some(entity)) {
                     commands.entity(old).despawn();
                 }
@@ -742,12 +731,8 @@ fn handle_truck_loadout_message(
                 if slot_idx >= p_gear.backpack.len() {
                     continue;
                 }
-                let entity = spawn_replicated_gear_for_player(
-                    &mut commands,
-                    &gear_registry,
-                    owner_id,
-                    kind,
-                );
+                let entity =
+                    spawn_replicated_gear_for_player(&mut commands, &gear_registry, owner_id, kind);
                 if let Some(old) = p_gear.set_backpack_slot(slot_idx, Some(entity)) {
                     commands.entity(old).despawn();
                 }
@@ -951,7 +936,14 @@ pub(crate) fn despawn_gear_on_teardown(
 fn propagate_gear_ownership(
     mut commands: Commands,
     player_q: Query<&PlayerGear, (With<LocallyOwned>, Changed<PlayerGear>)>,
-    gear_q: Query<Entity, (With<GearMarker>, Without<LocallyOwned>, Without<DeployedGear>)>,
+    gear_q: Query<
+        Entity,
+        (
+            With<GearMarker>,
+            Without<LocallyOwned>,
+            Without<DeployedGear>,
+        ),
+    >,
 ) {
     for player_gear in player_q.iter() {
         for gear_entity in player_gear.all_gear_entities() {
@@ -1113,8 +1105,16 @@ const REMOTE_CAM_COOLDOWN_SECS: f64 = 0.12;
 
 fn handle_request_remote_cam_control(
     mut reader: MessageReader<FromClient<RequestRemoteCamControl>>,
-    mut q_cams: Query<(&GearKind, &mut DeployedGear, Option<&mut Toggleable>, Option<&Battery>)>,
-    q_players: Query<(&Owner, Has<unplayer_core::components::PlayerSpectating>), With<PlayerSprite>>,
+    mut q_cams: Query<(
+        &GearKind,
+        &mut DeployedGear,
+        Option<&mut Toggleable>,
+        Option<&Battery>,
+    )>,
+    q_players: Query<
+        (&Owner, Has<unplayer_core::components::PlayerSpectating>),
+        With<PlayerSprite>,
+    >,
     time: Res<Time>,
     mut last_req: Local<bevy::platform::collections::HashMap<(ClientId, bool), f64>>,
 ) {
@@ -1445,11 +1445,20 @@ mod tests {
         app.add_message::<ToClients<PlayerGearAudioMessage>>();
 
         let client_ent = Entity::from_bits(7);
-        let b0 = app.world_mut().spawn((GearMarker, GearKind::Flashlight)).id();
+        let b0 = app
+            .world_mut()
+            .spawn((GearMarker, GearKind::Flashlight))
+            .id();
         let b1 = app.world_mut().spawn((GearMarker, GearKind::EMFMeter)).id();
-        let b2 = app.world_mut().spawn((GearMarker, GearKind::Thermometer)).id();
+        let b2 = app
+            .world_mut()
+            .spawn((GearMarker, GearKind::Thermometer))
+            .id();
         let b3 = app.world_mut().spawn((GearMarker, GearKind::UVTorch)).id();
-        let ovf = app.world_mut().spawn((GearMarker, GearKind::SpiritBox)).id();
+        let ovf = app
+            .world_mut()
+            .spawn((GearMarker, GearKind::SpiritBox))
+            .id();
 
         let mut pg = PlayerGear {
             belt: [Some(b0), Some(b1), Some(b2), Some(b3)],

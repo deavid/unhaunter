@@ -23,7 +23,11 @@ fn quartz_cracked_feedback(
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     qp: Query<
         (&PlayerSprite, &Position, &PlayerGear),
-        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+        (
+            With<MainPlayer>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
     >,
     q_quartz: Query<&QuartzStoneData>,
     room_topology: Res<RoomTopology>,
@@ -72,7 +76,11 @@ fn quartz_shattered_feedback(
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     qp: Query<
         (&PlayerSprite, &Position, &PlayerGear),
-        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+        (
+            With<MainPlayer>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
     >,
     q_quartz: Query<&QuartzStoneData>,
     room_topology: Res<RoomTopology>,
@@ -659,16 +667,20 @@ mod tests {
         // Baseline frame + multiple steady frames: must NOT fire from stone1 vs stone2 difference
         app.update();
         app.update();
-        assert!(app
-            .world_mut()
-            .resource_mut::<Messages<ProposeWalkieEvent>>()
-            .drain()
-            .next()
-            .is_none());
+        assert!(
+            app.world_mut()
+                .resource_mut::<Messages<ProposeWalkieEvent>>()
+                .drain()
+                .next()
+                .is_none()
+        );
         assert_eq!(app.world().resource::<WalkiePlay>().event, None);
 
         // Stone 1 cracks from 0 -> 1 -> fires QuartzCrackedFeedback locally without proposing
-        app.world_mut().get_mut::<QuartzStoneData>(q1).unwrap().cracks = 1;
+        app.world_mut()
+            .get_mut::<QuartzStoneData>(q1)
+            .unwrap()
+            .cracks = 1;
         app.update();
         let cracked_proposals = app
             .world_mut()
@@ -689,7 +701,10 @@ mod tests {
         }
 
         // Stone 2 shatters (>=4) -> fires QuartzShatteredFeedback once locally, even after stepping out and back in
-        app.world_mut().get_mut::<QuartzStoneData>(q2).unwrap().cracks = 4;
+        app.world_mut()
+            .get_mut::<QuartzStoneData>(q2)
+            .unwrap()
+            .cracks = 4;
         app.update();
         let shattered_proposals = app
             .world_mut()
@@ -712,12 +727,13 @@ mod tests {
             .entity_mut(player)
             .insert(Position::new_i64(1, 1, 0));
         app.update();
-        assert!(app
-            .world_mut()
-            .resource_mut::<Messages<ProposeWalkieEvent>>()
-            .drain()
-            .next()
-            .is_none());
+        assert!(
+            app.world_mut()
+                .resource_mut::<Messages<ProposeWalkieEvent>>()
+                .drain()
+                .next()
+                .is_none()
+        );
         assert_eq!(app.world().resource::<WalkiePlay>().event, None);
     }
 
@@ -862,9 +878,7 @@ mod tests {
         app.update();
 
         // Frame 2: Miasma clears mid-burn; had_local_miasma must remain latched
-        app.world_mut()
-            .resource_mut::<MiasmaGrid>()
-            .pressure_field[(0, 0, 0)] = 0.0;
+        app.world_mut().resource_mut::<MiasmaGrid>().pressure_field[(0, 0, 0)] = 0.0;
         app.update();
 
         // Frame 3: Burn finishes with 0.0 total calm increase -> must NOT warn

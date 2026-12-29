@@ -240,8 +240,7 @@ pub fn pick_haunted_drop_spot(
             };
             let cand_xy = Vec2::new(cand.x as f32, cand.y as f32);
             let breach_dist = cand_xy.distance(breach_xy);
-            if !(HAUNTED_DROP_MIN_BREACH_DIST..=HAUNTED_DROP_MAX_BREACH_DIST)
-                .contains(&breach_dist)
+            if !(HAUNTED_DROP_MIN_BREACH_DIST..=HAUNTED_DROP_MAX_BREACH_DIST).contains(&breach_dist)
             {
                 continue;
             }
@@ -317,14 +316,9 @@ mod tests {
 
         // Stages all 4 passive sensors in order, each marked drop_after=true, never Thermometer/Videocam.
         let mut planned = Vec::new();
-        while let Some(plan) = plan_next_stage_tool(
-            &stages,
-            &[],
-            &carried,
-            &deployed,
-            &confirmed,
-            &ruled_out,
-        ) {
+        while let Some(plan) =
+            plan_next_stage_tool(&stages, &[], &carried, &deployed, &confirmed, &ruled_out)
+        {
             assert!(plan.drop_after);
             assert_eq!(plan.requires_dark_room, plan.tool == GearKind::SpiritBox);
             planned.push(plan.tool);
@@ -495,7 +489,10 @@ mod tests {
             BoardPosition { x: 18, y: 10, z: 0 },
             BoardPosition { x: 22, y: 10, z: 0 }, // exactly 12.0 -> rejected
         ];
-        assert_eq!(pick_repulsive_eviction_spot(breach.clone(), &too_close), None);
+        assert_eq!(
+            pick_repulsive_eviction_spot(breach.clone(), &too_close),
+            None
+        );
 
         let mixed = vec![
             BoardPosition { x: 15, y: 10, z: 0 },

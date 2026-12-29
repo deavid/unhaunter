@@ -398,7 +398,11 @@ mod tests {
             client_app.update();
         }
         assert_eq!(
-            client_app.world().get::<RepellentFlask>(cli_flask).unwrap().qty,
+            client_app
+                .world()
+                .get::<RepellentFlask>(cli_flask)
+                .unwrap()
+                .qty,
             6
         );
     }

@@ -634,7 +634,9 @@ fn classify_acoustic_surface(descriptor: &str) -> AcousticSurface {
         AcousticSurface::Metal
     } else if contains_any(
         descriptor,
-        &["wood", "plank", "parquet", "oak", "pine", "hardwood", "board"],
+        &[
+            "wood", "plank", "parquet", "oak", "pine", "hardwood", "board",
+        ],
     ) {
         AcousticSurface::Wood
     } else {

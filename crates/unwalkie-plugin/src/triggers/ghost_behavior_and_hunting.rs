@@ -62,10 +62,7 @@ fn trigger_hunt_warning_no_player_evasion_system(
             }
         };
 
-        let has_repellent = player_gear
-            .all_gear_entities()
-            .into_iter()
-            .any(check_gear);
+        let has_repellent = player_gear.all_gear_entities().into_iter().any(check_gear);
 
         if has_repellent {
             if warning_timer.is_some() {

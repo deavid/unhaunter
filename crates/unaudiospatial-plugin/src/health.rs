@@ -379,9 +379,7 @@ fn splice_health_tap<G: HealthGraphEditor>(
         .edges()
         .into_iter()
         .any(|(src, dst, _, _)| src == main_bus && dst == health_node);
-    if !has_tap_edge
-        && let Err(err) = graph.connect(main_bus, health_node, &[(0, 0), (1, 1)])
-    {
+    if !has_tap_edge && let Err(err) = graph.connect(main_bus, health_node, &[(0, 0), (1, 1)]) {
         warn!("Failed to connect MainBus -> AudioHealthNode: {err}");
         rollback_health_splice(graph, main_bus, health_node, &downstream_groups);
         return false;

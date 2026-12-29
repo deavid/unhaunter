@@ -383,11 +383,8 @@ pub(crate) fn handle_scrollbar_interactions(
     mouse_button_input: Res<ButtonInput<MouseButton>>,
 ) {
     let latest_cursor_event = cursor_moved_events.read().last().map(|e| e.position);
-    let current_cursor_pos = latest_cursor_event.or_else(|| {
-        windows
-            .iter()
-            .find_map(|w| w.cursor_position())
-    });
+    let current_cursor_pos =
+        latest_cursor_event.or_else(|| windows.iter().find_map(|w| w.cursor_position()));
 
     if let Ok(interaction) = up_arrow_query.single()
         && *interaction == Interaction::Pressed
@@ -520,7 +517,11 @@ mod tests {
 
         let _track = app
             .world_mut()
-            .spawn((Node::default(), make_computed(32.0, track_height), ScrollbarTrack))
+            .spawn((
+                Node::default(),
+                make_computed(32.0, track_height),
+                ScrollbarTrack,
+            ))
             .id();
 
         let thumb = app
@@ -564,7 +565,8 @@ mod tests {
     fn mousewheel_over_child_item_scrolls_container_and_clamps() {
         let mut app = build_test_app();
         // 12 items * (40 + 2 gap) = 504px content in 200px container -> max_scroll = 304px
-        let (container, items, _track, _thumb) = spawn_scroll_scene(&mut app, 12, 40.0, 200.0, 200.0, 48.0);
+        let (container, items, _track, _thumb) =
+            spawn_scroll_scene(&mut app, 12, 40.0, 200.0, 200.0, 48.0);
 
         // Hover over a *child* item (not the container itself), which is the real runtime case.
         let mut hover_map = app.world_mut().resource_mut::<HoverMap>();
@@ -592,7 +594,10 @@ mod tests {
         });
         app.update();
         let y = app.world().get::<ScrollPosition>(container).unwrap().y;
-        assert!((y - 304.0).abs() < 1e-3, "expected clamped max_scroll=304, got {y}");
+        assert!(
+            (y - 304.0).abs() < 1e-3,
+            "expected clamped max_scroll=304, got {y}"
+        );
 
         // Scroll far past top -> clamps to 0.0.
         app.world_mut().write_message(MouseWheel {
@@ -637,7 +642,10 @@ mod tests {
         app.update(); // let update_scrollbar reflect new scroll position onto thumb.top
 
         let scroll_y = app.world().get::<ScrollPosition>(container).unwrap().y;
-        assert!((scroll_y - 152.0).abs() < 1e-2, "expected scroll_y=152, got {scroll_y}");
+        assert!(
+            (scroll_y - 152.0).abs() < 1e-2,
+            "expected scroll_y=152, got {scroll_y}"
+        );
         let thumb_top = app.world().get::<Node>(thumb).unwrap().top;
         assert_eq!(thumb_top, Val::Px(76.0));
 
@@ -679,10 +687,10 @@ mod tests {
             });
 
         let mut hover_map = app.world_mut().resource_mut::<HoverMap>();
-        hover_map
-            .entry(PointerId::Mouse)
-            .or_default()
-            .insert(sibling_track, HitData::new(Entity::PLACEHOLDER, 0.0, None, None));
+        hover_map.entry(PointerId::Mouse).or_default().insert(
+            sibling_track,
+            HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
+        );
 
         app.world_mut().write_message(MouseWheel {
             unit: MouseScrollUnit::Pixel,
@@ -692,7 +700,10 @@ mod tests {
         });
         app.update();
         let y = app.world().get::<ScrollPosition>(container).unwrap().y;
-        assert!((y - 80.0).abs() < 1e-3, "expected scroll y=80 over scrollbar track, got {y}");
+        assert!(
+            (y - 80.0).abs() < 1e-3,
+            "expected scroll y=80 over scrollbar track, got {y}"
+        );
     }
 
     #[test]
@@ -710,7 +721,10 @@ mod tests {
                 ScrollPosition::default(),
             ))
             .with_children(|parent| {
-                parent.spawn((Node::default(), make_computed_scaled(400.0, 500.0, 500.0, 2.0)));
+                parent.spawn((
+                    Node::default(),
+                    make_computed_scaled(400.0, 500.0, 500.0, 2.0),
+                ));
             })
             .id();
 
@@ -738,10 +752,10 @@ mod tests {
 
         // Scroll past bottom -> must clamp to logical max_scroll (300.0), not physical (600.0).
         let mut hover_map = app.world_mut().resource_mut::<HoverMap>();
-        hover_map
-            .entry(PointerId::Mouse)
-            .or_default()
-            .insert(container, HitData::new(Entity::PLACEHOLDER, 0.0, None, None));
+        hover_map.entry(PointerId::Mouse).or_default().insert(
+            container,
+            HitData::new(Entity::PLACEHOLDER, 0.0, None, None),
+        );
         app.world_mut().write_message(MouseWheel {
             unit: MouseScrollUnit::Pixel,
             x: 0.0,
@@ -964,6 +978,9 @@ mod tests {
         }
         app.update();
         let y_up = app.world().get::<ScrollPosition>(container).unwrap().y;
-        assert_eq!(y_up, 0.0, "expected ArrowUp presses back to item 0 to clamp to 0");
+        assert_eq!(
+            y_up, 0.0,
+            "expected ArrowUp presses back to item 0 to clamp to 0"
+        );
     }
 }

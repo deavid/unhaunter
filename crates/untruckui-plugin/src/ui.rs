@@ -1,4 +1,6 @@
-use super::{activity, camera_feed, feed_selector, journalui, loadoutui, location_map, sanity, sensors};
+use super::{
+    activity, camera_feed, feed_selector, journalui, loadoutui, location_map, sanity, sensors,
+};
 use crate::assets::TruckUiAssets;
 use crate::colors;
 use bevy::prelude::*;
@@ -252,11 +254,8 @@ fn setup_ui(
             TabContents::LocationMap,
         ))
         .with_children(|p| location_map::setup_location_map_ui(p, &truck_ui_assets));
-        p.spawn((
-            base_node(&TabContents::CameraFeed),
-            TabContents::CameraFeed,
-        ))
-        .with_children(|p| camera_feed::setup_camera_feed_ui(p, &truck_ui_assets));
+        p.spawn((base_node(&TabContents::CameraFeed), TabContents::CameraFeed))
+            .with_children(|p| camera_feed::setup_camera_feed_ui(p, &truck_ui_assets));
         p.spawn((base_node(&TabContents::Journal), TabContents::Journal))
             .with_children(|p| journalui::setup_journal_ui(p, &truck_ui_assets, &difficulty));
     };

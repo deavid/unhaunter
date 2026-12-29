@@ -174,7 +174,8 @@ async fn enter_truck(client: &AgentClient) -> Result<()> {
             let dy = pl.position[1] - van_entry.position[1];
             (dx * dx + dy * dy).sqrt()
         });
-        if dist_to_van.is_some_and(|d| d <= 1.6) && last_interact.elapsed() >= Duration::from_secs(1)
+        if dist_to_van.is_some_and(|d| d <= 1.6)
+            && last_interact.elapsed() >= Duration::from_secs(1)
         {
             let _ = client
                 .act(&PlayerAction::Interact { entity_bits: None })
@@ -275,9 +276,7 @@ async fn equip_emf_and_thermometer_in_truck(client: &AgentClient) -> Result<()> 
     loop {
         let p = client.perception().await?;
         let has_emf = p.player.as_ref().is_some_and(|pl| {
-            pl.right_hand
-                .as_ref()
-                .is_some_and(|g| g.kind == "EMFMeter")
+            pl.right_hand.as_ref().is_some_and(|g| g.kind == "EMFMeter")
                 || pl.left_hand.as_ref().is_some_and(|g| g.kind == "EMFMeter")
                 || pl.inventory.iter().any(|g| g.kind == "EMFMeter")
         });
@@ -297,7 +296,9 @@ async fn equip_emf_and_thermometer_in_truck(client: &AgentClient) -> Result<()> 
         if Instant::now() >= deadline {
             bail!(
                 "timed out waiting for EMFMeter & Thermometer replication after loadout clicks; player={:?}",
-                p.player.as_ref().map(|pl| (&pl.left_hand, &pl.right_hand, &pl.inventory))
+                p.player
+                    .as_ref()
+                    .map(|pl| (&pl.left_hand, &pl.right_hand, &pl.inventory))
             );
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -307,7 +308,10 @@ async fn equip_emf_and_thermometer_in_truck(client: &AgentClient) -> Result<()> 
     Ok(())
 }
 
-async fn move_kind_to_right_hand(client: &AgentClient, target_kind: &str) -> Result<GearPerception> {
+async fn move_kind_to_right_hand(
+    client: &AgentClient,
+    target_kind: &str,
+) -> Result<GearPerception> {
     for _ in 0..8 {
         let p = client.perception().await?;
         if let Some(rh) = find_right_hand(&p)
@@ -374,8 +378,7 @@ pub async fn run_verify_spec01(cfg: VerifySpec01Config) -> Result<()> {
     })?;
 
     let mut cluster =
-        MatchCluster::start_dedicated(&cfg.server_bin, cfg.server_port, &cfg.artifacts_dir)
-            .await?;
+        MatchCluster::start_dedicated(&cfg.server_bin, cfg.server_port, &cfg.artifacts_dir).await?;
     let client_idx = cluster
         .spawn_client(&cfg.game_bin, "client_a", cfg.agent_port, true)
         .await?;

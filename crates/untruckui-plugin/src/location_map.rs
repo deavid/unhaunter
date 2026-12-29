@@ -45,9 +45,7 @@ use crate::feed_selector::{
     MapSensorHoverHighlight, PendingTruckTabSwitch, SelectedCameraFeed, format_tmx_floor_short,
     spawn_feed_switcher_controls,
 };
-use crate::sensors::{
-    COLOR_EMF5, COLOR_EVP_CAPTURED, COLOR_FREEZING, COLOR_GEIGER_HIGH,
-};
+use crate::sensors::{COLOR_EMF5, COLOR_EVP_CAPTURED, COLOR_FREEZING, COLOR_GEIGER_HIGH};
 
 pub(crate) const TILE_PX: u32 = 14;
 const MAX_TEX_DIM_PX: u32 = 1400;
@@ -240,7 +238,10 @@ pub(crate) fn build_static_blueprint_floors(
 
     for sb in static_behaviors {
         if sb.is_door {
-            door_coords_by_z.entry(sb.z).or_default().insert((sb.x, sb.y));
+            door_coords_by_z
+                .entry(sb.z)
+                .or_default()
+                .insert((sb.x, sb.y));
         }
         if sb.is_breaker {
             breaker_coords_by_z
@@ -331,7 +332,9 @@ pub(crate) fn build_static_blueprint_floors(
             .iter()
             .find(|&&(_, _, vz)| {
                 let van_tmx = crate::activity::tmx_floor_for_z(&bt.floor_z_map, vz);
-                vz == z || (tmx_floor == 0 && van_tmx == 0) || (tmx_floor == 0 && (vz - z).abs() <= 1)
+                vz == z
+                    || (tmx_floor == 0 && van_tmx == 0)
+                    || (tmx_floor == 0 && (vz - z).abs() <= 1)
             })
             .map(|&(vx, vy, _)| (vx, vy));
 
@@ -371,15 +374,15 @@ pub(crate) fn build_static_blueprint_floors(
         let mut doors = Vec::new();
         if let Some(dset) = doors_set {
             for &(dx, dy) in dset {
-                let touches_room = (-1..=1).any(|ox| {
-                    (-1..=1).any(|oy| room_tiles.contains(&(dx + ox, dy + oy)))
-                });
+                let touches_room =
+                    (-1..=1).any(|ox| (-1..=1).any(|oy| room_tiles.contains(&(dx + ox, dy + oy))));
                 if !touches_room && !room_tiles.is_empty() {
                     continue;
                 }
                 let wall_ns = is_non_room_wall(dx, dy - 1) || is_non_room_wall(dx, dy + 1);
                 let wall_ew = is_non_room_wall(dx - 1, dy) || is_non_room_wall(dx + 1, dy);
-                let room_ew = room_tiles.contains(&(dx - 1, dy)) || room_tiles.contains(&(dx + 1, dy));
+                let room_ew =
+                    room_tiles.contains(&(dx - 1, dy)) || room_tiles.contains(&(dx + 1, dy));
                 let vertical_wall = if wall_ns && !wall_ew {
                     true
                 } else if wall_ew && !wall_ns {
@@ -409,9 +412,8 @@ pub(crate) fn build_static_blueprint_floors(
         if let Some(smap) = stair_map {
             let mut floor_stairs: BTreeMap<(i64, i64), i32> = BTreeMap::new();
             for (&(sx, sy), &offset) in smap {
-                let touches_room = (-1..=1).any(|ox| {
-                    (-1..=1).any(|oy| room_tiles.contains(&(sx + ox, sy + oy)))
-                });
+                let touches_room =
+                    (-1..=1).any(|ox| (-1..=1).any(|oy| room_tiles.contains(&(sx + ox, sy + oy))));
                 if touches_room || room_tiles.is_empty() {
                     floor_stairs.insert((sx, sy), offset);
                 }
@@ -596,9 +598,27 @@ fn stroke_rect(
         return;
     }
     fill_rect(buf, tex_w, tex_h, x0, y0, w, thickness, rgba);
-    fill_rect(buf, tex_w, tex_h, x0, y0 + h - thickness, w, thickness, rgba);
+    fill_rect(
+        buf,
+        tex_w,
+        tex_h,
+        x0,
+        y0 + h - thickness,
+        w,
+        thickness,
+        rgba,
+    );
     fill_rect(buf, tex_w, tex_h, x0, y0, thickness, h, rgba);
-    fill_rect(buf, tex_w, tex_h, x0 + w - thickness, y0, thickness, h, rgba);
+    fill_rect(
+        buf,
+        tex_w,
+        tex_h,
+        x0 + w - thickness,
+        y0,
+        thickness,
+        h,
+        rgba,
+    );
 }
 
 fn draw_line(
@@ -784,7 +804,16 @@ pub(crate) fn render_floor_blueprint_image(floor: &StaticBlueprintFloor) -> (u32
         let (ox, oy) = tile_origin(d.x, d.y);
         if d.vertical_wall {
             // Passage runs left-right; jambs sit on top and bottom borders.
-            fill_rect(&mut buf, w, h, ox + tp / 2 - 1, oy, 2, jamb_len, RGBA_DOOR_JAMB);
+            fill_rect(
+                &mut buf,
+                w,
+                h,
+                ox + tp / 2 - 1,
+                oy,
+                2,
+                jamb_len,
+                RGBA_DOOR_JAMB,
+            );
             fill_rect(
                 &mut buf,
                 w,
@@ -797,7 +826,16 @@ pub(crate) fn render_floor_blueprint_image(floor: &StaticBlueprintFloor) -> (u32
             );
         } else {
             // Passage runs up-down; jambs sit on left and right borders.
-            fill_rect(&mut buf, w, h, ox, oy + tp / 2 - 1, jamb_len, 2, RGBA_DOOR_JAMB);
+            fill_rect(
+                &mut buf,
+                w,
+                h,
+                ox,
+                oy + tp / 2 - 1,
+                jamb_len,
+                2,
+                RGBA_DOOR_JAMB,
+            );
             fill_rect(
                 &mut buf,
                 w,
@@ -1488,12 +1526,7 @@ fn update_floor_selection_and_bar(
         ));
 
         for (floor, players, gear, is_active) in key {
-            let label = format!(
-                "{}  {}P {}G",
-                format_tmx_floor_short(floor),
-                players,
-                gear
-            );
+            let label = format!("{}  {}P {}G", format_tmx_floor_short(floor), players, gear);
             bar.spawn((
                 Button,
                 LocationMapFloorButton(floor),
@@ -1616,10 +1649,7 @@ fn gear_threshold_accent(
     if let Some(r) = recorder
         && r.evp_recorded_count > 0
     {
-        return Some((
-            COLOR_EVP_CAPTURED,
-            format!("EVP x{}", r.evp_recorded_count),
-        ));
+        return Some((COLOR_EVP_CAPTURED, format!("EVP x{}", r.evp_recorded_count)));
     }
     None
 }
@@ -1766,7 +1796,10 @@ fn update_map_canvas_and_overlays(
                     "[ VAN / STREET ]",
                     11.0,
                     Color::srgb(0.92, 0.72, 0.36),
-                    cx.clamp(fit.left_px + 54.0, (fit.left_px + fit.width_px - 54.0).max(fit.left_px + 54.0)),
+                    cx.clamp(
+                        fit.left_px + 54.0,
+                        (fit.left_px + fit.width_px - 54.0).max(fit.left_px + 54.0),
+                    ),
                     (cy + 22.0).clamp(min_y_px, max_y_px),
                     Some(Color::srgba(0.08, 0.10, 0.13, 0.92)),
                 );
@@ -1791,19 +1824,8 @@ fn update_map_canvas_and_overlays(
     };
 
     let mut gear_inputs = Vec::new();
-    for (
-        entity,
-        kind,
-        pos,
-        deployed,
-        tog,
-        item_name,
-        electronic,
-        therm,
-        emf,
-        geiger,
-        rec,
-    ) in &q_gear
+    for (entity, kind, pos, deployed, tog, item_name, electronic, therm, emf, geiger, rec) in
+        &q_gear
     {
         let Some(dep) = deployed else {
             continue;
@@ -1812,7 +1834,8 @@ fn update_map_canvas_and_overlays(
             continue;
         }
         let is_on = tog.is_some_and(|t| t.is_on);
-        let elec_unstable = electronic.is_some_and(|e| is_emi_unstable(e.glitch_intensity, e.glitch_timer));
+        let elec_unstable =
+            electronic.is_some_and(|e| is_emi_unstable(e.glitch_intensity, e.glitch_timer));
         let unstable = elec_unstable || (electronic.is_some() && warning_intensity > 0.55);
         let (jx, jy) = if unstable {
             compute_emi_jank_offset(entity.to_bits(), elapsed)
@@ -1951,7 +1974,8 @@ fn update_map_canvas_and_overlays(
             let (cx, cy) = world_to_canvas(&fit, floor, g.x, g.y);
             let is_sel = selected_entity == Some(g.entity);
             let base_angle = f32::atan2(-g.dir.dy, g.dir.dx);
-            let cone_len = (fit.scale_px_per_tile * if is_sel { 3.2 } else { 2.3 }).clamp(18.0, 56.0);
+            let cone_len =
+                (fit.scale_px_per_tile * if is_sel { 3.2 } else { 2.3 }).clamp(18.0, 56.0);
             let cone_alpha = if is_sel { 0.34 } else { 0.16 };
             let cone_color = if g.is_on {
                 Color::srgba(0.25, 0.95, 0.65, cone_alpha)
@@ -2233,17 +2257,13 @@ fn update_map_canvas_and_overlays(
                     } else {
                         p.short_name.clone()
                     };
-                    let approx_tag_w =
-                        (tag.len() as f32 * 10.0 * 0.56).max(20.0) + 6.0 * UI_SCALE;
+                    let approx_tag_w = (tag.len() as f32 * 10.0 * 0.56).max(20.0) + 6.0 * UI_SCALE;
                     pin.spawn((
                         Node {
                             position_type: PositionType::Absolute,
                             bottom: Val::Px(24.0),
                             left: Val::Px(8.0 - approx_tag_w * 0.5),
-                            padding: UiRect::axes(
-                                Val::Px(3.0 * UI_SCALE),
-                                Val::Px(1.0 * UI_SCALE),
-                            ),
+                            padding: UiRect::axes(Val::Px(3.0 * UI_SCALE), Val::Px(1.0 * UI_SCALE)),
                             border_radius: BorderRadius::all(Val::Px(2.0 * UI_SCALE)),
                             ..default()
                         },
@@ -2317,8 +2337,17 @@ fn handle_map_pin_interactions(
             Without<LocationMapClusterPin>,
         ),
     >,
-    mut q_tooltips: Query<&mut Node, (With<LocationMapClusterTooltip>, Without<LocationMapClusterPin>)>,
-    mut q_reticles: Query<&mut BorderColor, (With<LocationMapReticle>, Without<LocationMapClusterPin>)>,
+    mut q_tooltips: Query<
+        &mut Node,
+        (
+            With<LocationMapClusterTooltip>,
+            Without<LocationMapClusterPin>,
+        ),
+    >,
+    mut q_reticles: Query<
+        &mut BorderColor,
+        (With<LocationMapReticle>, Without<LocationMapClusterPin>),
+    >,
 ) {
     let now = time.elapsed_secs_f64();
 
@@ -2520,13 +2549,7 @@ mod tests {
             }
         }
 
-        let floors = build_static_blueprint_floors(
-            &bt,
-            &bcf,
-            &rt,
-            &[(8.0, 2.0, 1)],
-            &behaviors,
-        );
+        let floors = build_static_blueprint_floors(&bt, &bcf, &rt, &[(8.0, 2.0, 1)], &behaviors);
         let f0 = floors.get(&0).expect("ground floor F0 should exist");
         assert_eq!(f0.doors.len(), 1);
         assert_eq!(f0.breakers.len(), 1);
@@ -2656,15 +2679,17 @@ mod tests {
         let ent = 0xDEAD_BEEF_1234_5678_u64;
         let p0 = compute_emi_jank_offset(ent, 0.10);
         let p1 = compute_emi_jank_offset(ent, 0.55);
-        assert_eq!(p0, p1, "offset must hold steady within a ~0.667s stutter tick");
+        assert_eq!(
+            p0, p1,
+            "offset must hold steady within a ~0.667s stutter tick"
+        );
 
         let mut changed = false;
         for step in 0..10 {
             let t = step as f32 * 0.70;
             let (dx, dy) = compute_emi_jank_offset(ent, t);
             assert!(
-                dx.abs() <= EMI_MAX_JITTER_TILES + 1e-6
-                    && dy.abs() <= EMI_MAX_JITTER_TILES + 1e-6,
+                dx.abs() <= EMI_MAX_JITTER_TILES + 1e-6 && dy.abs() <= EMI_MAX_JITTER_TILES + 1e-6,
                 "jitter ({dx}, {dy}) exceeded +/-{EMI_MAX_JITTER_TILES}"
             );
             if (dx, dy) != p0 {
@@ -2916,7 +2941,10 @@ mod tests {
 
         app.update();
 
-        let children = app.world().get::<Children>(overlay).expect("overlay children");
+        let children = app
+            .world()
+            .get::<Children>(overlay)
+            .expect("overlay children");
         let pin = children
             .iter()
             .find(|&c| app.world().get::<LocationMapClusterPin>(c).is_some())

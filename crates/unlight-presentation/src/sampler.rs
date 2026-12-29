@@ -554,7 +554,8 @@ mod tests {
         let pulses = [pulse];
 
         let base_sampler = LightingSampler::new(&[], &bf, &lg, &vf, &diff);
-        let pulse_sampler = LightingSampler::new(&[], &bf, &lg, &vf, &diff).with_exhale(0.0, &pulses);
+        let pulse_sampler =
+            LightingSampler::new(&[], &bf, &lg, &vf, &diff).with_exhale(0.0, &pulses);
 
         let ((base_near, _, _), _, _) = base_sampler
             .fpos_gamma_color(Position::new_i64(11, 10, 0), false)

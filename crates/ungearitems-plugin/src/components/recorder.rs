@@ -239,7 +239,10 @@ pub(crate) fn update_recorder(
                     if recorder.evp_recorded_count == 0 {
                         format!("Volume: {:4.0}dB [ARMED - REC]", vol)
                     } else {
-                        format!("Volume: {:4.0}dB [CAPTURED x{}]", vol, recorder.evp_recorded_count)
+                        format!(
+                            "Volume: {:4.0}dB [CAPTURED x{}]",
+                            vol, recorder.evp_recorded_count
+                        )
                     }
                 }
             } else {

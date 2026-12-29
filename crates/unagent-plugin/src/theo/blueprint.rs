@@ -281,11 +281,9 @@ impl ArchitecturalBlueprint {
             .map(|spec| build_stair_edge(spec, room_topology))
             .collect();
 
-        let open_passages = build_open_passages_with_check(
-            room_topology,
-            &rooms,
-            &|p| collision.is_none_or(|bc| is_static_passable(bc, p)),
-        );
+        let open_passages = build_open_passages_with_check(room_topology, &rooms, &|p| {
+            collision.is_none_or(|bc| is_static_passable(bc, p))
+        });
 
         let exterior_passages = if let Some(bc) = collision {
             build_exterior_passages_with_check(
@@ -490,10 +488,12 @@ impl ArchitecturalBlueprint {
         let mut by_floor: BTreeMap<i32, Vec<(String, usize, usize, f32)>> = BTreeMap::new();
         for (name, node) in &self.rooms {
             let cent = self.transit_centrality.get(name).copied().unwrap_or(0.0);
-            by_floor
-                .entry(node.floor_z)
-                .or_default()
-                .push((name.clone(), self.room_degree(name), node.area, cent));
+            by_floor.entry(node.floor_z).or_default().push((
+                name.clone(),
+                self.room_degree(name),
+                node.area,
+                cent,
+            ));
         }
 
         let mut spine = Vec::new();
@@ -841,8 +841,10 @@ impl ArchitecturalBlueprint {
 
         let mut points: Vec<BoardPosition> = Vec::new();
         if let Some(center) = candidates.iter().min_by(|a, b| {
-            let da = (a.x as f32 - node.centroid.x).powi(2) + (a.y as f32 - node.centroid.y).powi(2);
-            let db = (b.x as f32 - node.centroid.x).powi(2) + (b.y as f32 - node.centroid.y).powi(2);
+            let da =
+                (a.x as f32 - node.centroid.x).powi(2) + (a.y as f32 - node.centroid.y).powi(2);
+            let db =
+                (b.x as f32 - node.centroid.x).powi(2) + (b.y as f32 - node.centroid.y).powi(2);
             da.total_cmp(&db)
         }) {
             points.push(center.clone());
@@ -855,9 +857,8 @@ impl ArchitecturalBlueprint {
                     let min_d = points
                         .iter()
                         .map(|p| {
-                            ((c.x as f32 - p.x as f32).powi(2)
-                                + (c.y as f32 - p.y as f32).powi(2))
-                            .sqrt()
+                            ((c.x as f32 - p.x as f32).powi(2) + (c.y as f32 - p.y as f32).powi(2))
+                                .sqrt()
                         })
                         .fold(f32::INFINITY, f32::min);
                     (min_d >= MIN_SWEEP_SPACING).then_some((c, min_d))
@@ -924,7 +925,8 @@ impl ArchitecturalBlueprint {
             }
             neighbors.sort();
             for n in neighbors {
-                if (self.room_degree(&n) == 1 || !spine_set.contains(&n)) && seen.insert(n.clone()) {
+                if (self.room_degree(&n) == 1 || !spine_set.contains(&n)) && seen.insert(n.clone())
+                {
                     leaves.push(n);
                 }
             }
@@ -1242,7 +1244,10 @@ impl ArchitecturalBlueprint {
                     y: cur.y + dy,
                     z: cur.z,
                 };
-                if !next.is_valid(self.map_size) || visited.contains(&next) || !walkable_fn(next.clone()) {
+                if !next.is_valid(self.map_size)
+                    || visited.contains(&next)
+                    || !walkable_fn(next.clone())
+                {
                     continue;
                 }
                 visited.insert(next.clone());
@@ -1305,8 +1310,11 @@ impl ArchitecturalBlueprint {
 
         // 2. All-pairs room -> room Brandes betweenness centrality (splits credit equally
         // across tied shortest paths so alphabetical order never biases side rooms over hubs).
-        let mut adj: BTreeMap<String, BTreeSet<String>> =
-            self.rooms.keys().map(|k| (k.clone(), BTreeSet::new())).collect();
+        let mut adj: BTreeMap<String, BTreeSet<String>> = self
+            .rooms
+            .keys()
+            .map(|k| (k.clone(), BTreeSet::new()))
+            .collect();
         for d in &self.doors {
             if let (Some(a), Some(b)) = (d.room_a.as_ref(), d.room_b.as_ref())
                 && a != b
@@ -1322,8 +1330,12 @@ impl ArchitecturalBlueprint {
                 && self.rooms.contains_key(&op.room_a)
                 && self.rooms.contains_key(&op.room_b)
             {
-                adj.entry(op.room_a.clone()).or_default().insert(op.room_b.clone());
-                adj.entry(op.room_b.clone()).or_default().insert(op.room_a.clone());
+                adj.entry(op.room_a.clone())
+                    .or_default()
+                    .insert(op.room_b.clone());
+                adj.entry(op.room_b.clone())
+                    .or_default()
+                    .insert(op.room_a.clone());
             }
         }
         for s in &self.stairs {
@@ -1515,14 +1527,12 @@ impl ArchitecturalBlueprint {
                     dest_floor: floor_b,
                     cost,
                 });
-            adj.entry(node_b)
-                .or_default()
-                .push(GraphEdge::Door {
-                    door: door.clone(),
-                    neighbor: node_a,
-                    dest_floor: floor_a,
-                    cost,
-                });
+            adj.entry(node_b).or_default().push(GraphEdge::Door {
+                door: door.clone(),
+                neighbor: node_a,
+                dest_floor: floor_a,
+                cost,
+            });
         }
 
         for passage in &self.open_passages {
@@ -1543,14 +1553,12 @@ impl ArchitecturalBlueprint {
                     dest_floor: passage.floor_z,
                     cost,
                 });
-            adj.entry(node_b)
-                .or_default()
-                .push(GraphEdge::OpenPassage {
-                    pos: passage.pos_a.clone(),
-                    neighbor: node_a,
-                    dest_floor: passage.floor_z,
-                    cost,
-                });
+            adj.entry(node_b).or_default().push(GraphEdge::OpenPassage {
+                pos: passage.pos_a.clone(),
+                neighbor: node_a,
+                dest_floor: passage.floor_z,
+                cost,
+            });
         }
 
         for ep in &self.exterior_passages {
@@ -1586,14 +1594,12 @@ impl ArchitecturalBlueprint {
                     dest_floor: stair.to_z,
                     cost,
                 });
-            adj.entry(node_b)
-                .or_default()
-                .push(GraphEdge::Stair {
-                    stair: stair.clone(),
-                    neighbor: node_a,
-                    dest_floor: stair.from_z,
-                    cost,
-                });
+            adj.entry(node_b).or_default().push(GraphEdge::Stair {
+                stair: stair.clone(),
+                neighbor: node_a,
+                dest_floor: stair.from_z,
+                cost,
+            });
         }
 
         adj
@@ -1904,10 +1910,7 @@ fn build_open_passages_with_check(
             let score = match (rooms.get(&ra_name), rooms.get(&rb_name)) {
                 (Some(ra), Some(rb)) => {
                     let mid = (ra.centroid + rb.centroid) * 0.5;
-                    let cross = Vec2::new(
-                        (pa.x + pb.x) as f32 * 0.5,
-                        (pa.y + pb.y) as f32 * 0.5,
-                    );
+                    let cross = Vec2::new((pa.x + pb.x) as f32 * 0.5, (pa.y + pb.y) as f32 * 0.5);
                     cross.distance_squared(mid)
                 }
                 _ => 0.0,
@@ -2167,7 +2170,10 @@ mod tests {
             RoomPathStep::WalkThroughDoor { dest_room: Some(r), dest_floor: 1, .. } if r == "Bedroom"
         ));
 
-        assert_eq!(bp.room_graph_distance(Some("Bedroom"), "Bedroom"), Some(0.0));
+        assert_eq!(
+            bp.room_graph_distance(Some("Bedroom"), "Bedroom"),
+            Some(0.0)
+        );
         assert!(bp.shortest_room_path(None, "Nonexistent").is_none());
     }
 
@@ -2278,10 +2284,7 @@ mod tests {
             bp.nearest_interior_tile("Closet", Vec2::new(10.0, 5.1)),
             Some(BoardPosition { x: 10, y: 5, z: 0 })
         );
-        assert_eq!(
-            bp.nearest_interior_tile("Missing", Vec2::ZERO),
-            None
-        );
+        assert_eq!(bp.nearest_interior_tile("Missing", Vec2::ZERO), None);
     }
 
     #[test]
@@ -2512,16 +2515,10 @@ mod tests {
         assert!(bp.exterior_passages.is_empty());
 
         // Allow only the open east archway at (31, 28, 0) <-> (32, 28, 0).
-        bp.exterior_passages = build_exterior_passages_with_check(
-            &topo,
-            &bp.rooms,
-            &bp.doors,
-            Some(&van_pos),
-            &|p| {
-                p.z == 0
-                    && ((p.x == 31 && p.y == 28) || (p.x == 32 && p.y == 28))
-            },
-        );
+        bp.exterior_passages =
+            build_exterior_passages_with_check(&topo, &bp.rooms, &bp.doors, Some(&van_pos), &|p| {
+                p.z == 0 && ((p.x == 31 && p.y == 28) || (p.x == 32 && p.y == 28))
+            });
         assert_eq!(bp.exterior_passages.len(), 1);
         let ep = &bp.exterior_passages[0];
         assert_eq!(ep.room_pos, BoardPosition { x: 31, y: 28, z: 0 });
@@ -2555,8 +2552,16 @@ mod tests {
                 RoomNode {
                     name: name.to_string(),
                     floor_z: z,
-                    tiles: vec![BoardPosition { x, y, z: i64::from(z) }],
-                    interior_tiles: vec![BoardPosition { x, y, z: i64::from(z) }],
+                    tiles: vec![BoardPosition {
+                        x,
+                        y,
+                        z: i64::from(z),
+                    }],
+                    interior_tiles: vec![BoardPosition {
+                        x,
+                        y,
+                        z: i64::from(z),
+                    }],
                     centroid: Vec2::new(x as f32, y as f32),
                     area,
                     has_exterior_access: name == "Foyer",
@@ -2595,9 +2600,18 @@ mod tests {
         let spine = bp.spine_rooms();
         assert!(spine.contains(&"Hallway".to_string()));
         assert!(spine.contains(&"Foyer".to_string()));
-        assert!(!spine.contains(&"Bath".to_string()), "degree-1 Bath must be excluded from spine");
-        assert!(!spine.contains(&"Closet".to_string()), "degree-1 Closet must be excluded from spine");
-        assert!(spine.contains(&"TinyShed".to_string()), "isolated floor must fall back to largest room");
+        assert!(
+            !spine.contains(&"Bath".to_string()),
+            "degree-1 Bath must be excluded from spine"
+        );
+        assert!(
+            !spine.contains(&"Closet".to_string()),
+            "degree-1 Closet must be excluded from spine"
+        );
+        assert!(
+            spine.contains(&"TinyShed".to_string()),
+            "isolated floor must fall back to largest room"
+        );
 
         let leaves = bp.adjacent_leaf_rooms(&["Hallway".to_string()]);
         assert_eq!(leaves, vec!["Bath", "Closet"]);
@@ -2726,7 +2740,11 @@ mod tests {
         });
 
         let waypoints = bp.room_doorway_waypoints("GrandHall");
-        assert_eq!(waypoints.len(), 2, "expected 2 doorway-adjacent waypoints for GrandHall");
+        assert_eq!(
+            waypoints.len(),
+            2,
+            "expected 2 doorway-adjacent waypoints for GrandHall"
+        );
         let dist = Vec2::new(waypoints[0].x as f32, waypoints[0].y as f32)
             .distance(Vec2::new(waypoints[1].x as f32, waypoints[1].y as f32));
         assert!(dist >= 3.0);
@@ -2830,7 +2848,12 @@ mod tests {
         add_door(Some("A9"), "Servant Bedroom", 20, 86);
 
         for (name, ys) in &east_sides {
-            add_door(Some("Teen Bedroom"), name, 82, (*ys.start() + *ys.end()) / 2);
+            add_door(
+                Some("Teen Bedroom"),
+                name,
+                82,
+                (*ys.start() + *ys.end()) / 2,
+            );
         }
         // Interconnect east pairs + corner shortcut B8 <-> B9 <-> Mechanical Room.
         add_door(Some("B2"), "B3", 87, 22);
@@ -2887,7 +2910,11 @@ mod tests {
                 )
             })
             .collect();
-        ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| b.2.cmp(&a.2)).then_with(|| a.0.cmp(&b.0)));
+        ranked.sort_by(|a, b| {
+            b.1.total_cmp(&a.1)
+                .then_with(|| b.2.cmp(&a.2))
+                .then_with(|| a.0.cmp(&b.0))
+        });
         eprintln!("UNIV spine={spine:?}");
         eprintln!("UNIV top15={:?}", &ranked[..ranked.len().min(15)]);
 
@@ -2960,7 +2987,10 @@ mod tests {
         let north_entry = BoardPosition { x: 20, y: 88, z: 0 };
         let wps_south = bp.room_doorway_waypoints_from("Hallway", Some(south_entry.clone()));
         let wps_north = bp.room_doorway_waypoints_from("Hallway", Some(north_entry.clone()));
-        assert!(wps_south.len() >= 4, "Hallway should have multiple doorway waypoints");
+        assert!(
+            wps_south.len() >= 4,
+            "Hallway should have multiple doorway waypoints"
+        );
         let rev_south = count_reversals(&wps_south, true);
         let rev_north = count_reversals(&wps_north, true);
         assert_eq!(rev_south, 0, "Hallway south sweep reversed: {wps_south:?}");

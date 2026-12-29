@@ -5,10 +5,10 @@ use std::net::{SocketAddr, ToSocketAddrs};
 use crate::resources::{PendingMemoryClientSocket, PendingMemoryServerSocket, TransportConfig};
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use bevy::prelude::*;
-use bevy_renet2::netcode::{ClientAuthentication, NetcodeClientTransport};
-use bevy_renet2::netcode::{NetcodeServerTransport, ServerAuthentication, ServerSetupConfig};
 #[cfg(not(target_arch = "wasm32"))]
 use bevy_renet2::netcode::NativeSocket;
+use bevy_renet2::netcode::{ClientAuthentication, NetcodeClientTransport};
+use bevy_renet2::netcode::{NetcodeServerTransport, ServerAuthentication, ServerSetupConfig};
 use bevy_renet2::prelude::{RenetClient, RenetServer};
 use bevy_replicon::prelude::{ClientTriggerExt, ProtocolHash, RepliconChannels};
 use bevy_replicon_renet2::RenetChannelsExt;
@@ -352,13 +352,14 @@ fn startup_transport_system(
                 user_data,
                 socket_id,
             };
-            let transport = match NetcodeClientTransport::new(current_time, authentication, mem_socket) {
-                Ok(t) => t,
-                Err(e) => {
-                    error!("Failed to create in-memory netcode client transport: {e}");
-                    return;
-                }
-            };
+            let transport =
+                match NetcodeClientTransport::new(current_time, authentication, mem_socket) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        error!("Failed to create in-memory netcode client transport: {e}");
+                        return;
+                    }
+                };
             // Watchpoint #2: new_memory_sockets(vec![1], encrypted=true, reliable=false)
             // MUST be paired with has_reliable_socket=false.
             commands.insert_resource(RenetClient::new(connection_config, false));
@@ -410,7 +411,8 @@ fn startup_transport_system(
                     }
                 }
 
-                let mut socket_addresses = vec![native_public_addrs, wt_public_addrs, ws_public_addrs];
+                let mut socket_addresses =
+                    vec![native_public_addrs, wt_public_addrs, ws_public_addrs];
                 let maybe_mem_socket = pending_mem_server.as_ref().and_then(|p| p.take());
                 if maybe_mem_socket.is_some() {
                     socket_addresses.push(vec![renet2_netcode::in_memory_server_addr()]);

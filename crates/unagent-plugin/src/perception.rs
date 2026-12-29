@@ -15,8 +15,8 @@ use unbehavior_core::state::TileState;
 use unboard_core::resources::{
     board_topology::BoardTopology, roomdb::RoomTopology, visibility_data::VisibilityData,
 };
-use unfog_core::components::VisibleMiasmaHazard;
 use uncommon_states_core::{BootState, UIContextState};
+use unfog_core::components::VisibleMiasmaHazard;
 use ungear_core::components::{
     core::{Battery, Electronic, ItemName, StatusText},
     playergear::PlayerGear,
@@ -239,12 +239,8 @@ pub(crate) struct PerceptionParams<'w, 's> {
             Without<PlayerSprite>,
         ),
     >,
-    q_remote_players: Query<
-        'w,
-        's,
-        (Entity, &'static Position, &'static PlayerSprite),
-        Without<MainPlayer>,
-    >,
+    q_remote_players:
+        Query<'w, 's, (Entity, &'static Position, &'static PlayerSprite), Without<MainPlayer>>,
     q_hazard_orbs: Query<'w, 's, (Entity, &'static Position), With<VisibleMiasmaHazard>>,
 }
 
@@ -431,9 +427,7 @@ fn build_perception(p: &PerceptionParams) -> PlayerPerception {
             let kind = gk
                 .map(|k| format!("{:?}", k))
                 .unwrap_or_else(|| "None".to_string());
-            let item_name = name
-                .map(|n| n.0.clone())
-                .unwrap_or_else(|| kind.clone());
+            let item_name = name.map(|n| n.0.clone()).unwrap_or_else(|| kind.clone());
             let status_text = st.and_then(|s| {
                 if s.0.is_empty() {
                     None
@@ -441,8 +435,7 @@ fn build_perception(p: &PerceptionParams) -> PlayerPerception {
                     Some(s.0.clone())
                 }
             });
-            let glitching =
-                elec.is_some_and(|e| e.glitch_timer > 0.0 || e.glitch_intensity > 0.0);
+            let glitching = elec.is_some_and(|e| e.glitch_timer > 0.0 || e.glitch_intensity > 0.0);
 
             Some(GearPerception {
                 kind,
@@ -549,11 +542,13 @@ fn build_perception(p: &PerceptionParams) -> PlayerPerception {
                     } else {
                         behavior.key_cvo().to_key_string()
                     };
-                    let is_on = toggleable.map(|t| t.is_on).or_else(|| match behavior.state() {
-                        TileState::On => Some(true),
-                        TileState::Off => Some(false),
-                        _ => None,
-                    });
+                    let is_on = toggleable
+                        .map(|t| t.is_on)
+                        .or_else(|| match behavior.state() {
+                            TileState::On => Some(true),
+                            TileState::Off => Some(false),
+                            _ => None,
+                        });
                     let is_open = if behavior.p.is_door {
                         Some(matches!(behavior.state(), TileState::Open))
                     } else {
@@ -632,10 +627,11 @@ fn build_perception(p: &PerceptionParams) -> PlayerPerception {
         }
     }
 
-    let walkie_active = p
-        .walkie_play
-        .as_ref()
-        .and_then(|w| w.current_voice_line.as_ref().map(|v| v.subtitle_text.clone()));
+    let walkie_active = p.walkie_play.as_ref().and_then(|w| {
+        w.current_voice_line
+            .as_ref()
+            .map(|v| v.subtitle_text.clone())
+    });
 
     let summary = if *p.ui_context.get() == UIContextState::Summary {
         let mut raw_lines = Vec::new();
@@ -731,8 +727,7 @@ pub(crate) fn compute_spectral_glow(
     let has_charge = spectral.charge_value.abs() > 0.1;
     let has_att =
         has_charge && matches!(spectral.influence_type, SpectralInfluenceType::Attractive);
-    let has_rep =
-        has_charge && matches!(spectral.influence_type, SpectralInfluenceType::Repulsive);
+    let has_rep = has_charge && matches!(spectral.influence_type, SpectralInfluenceType::Repulsive);
 
     if uv > 0.02 && has_att {
         Some("uv_attractive".to_string())

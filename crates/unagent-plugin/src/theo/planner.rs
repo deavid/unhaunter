@@ -147,13 +147,8 @@ pub enum SkillRequest {
 /// Non-blocking P2/P3 intent that may be satisfied in passing during P1 travel.
 #[derive(Debug, Clone, PartialEq)]
 pub enum OpportunisticIntent {
-    TurnBreakerOn {
-        max_detour_tiles: f32,
-    },
-    TurnHubLightOn {
-        room: String,
-        max_detour_tiles: f32,
-    },
+    TurnBreakerOn { max_detour_tiles: f32 },
+    TurnHubLightOn { room: String, max_detour_tiles: f32 },
     BookmarkHidingSpot,
 }
 
@@ -366,7 +361,8 @@ fn choose_van_recovery_reason(snap: &PlannerSnapshot) -> Option<VanRecoveryReaso
         && (snap.health_recovery_pending || snap.health < LOW_HEALTH_RETREAT)
     {
         Some(VanRecoveryReason::LowHealth)
-    } else if (!stand_ground_bait && snap.sanity_recovery_pending) || snap.sanity < sanity_threshold {
+    } else if (!stand_ground_bait && snap.sanity_recovery_pending) || snap.sanity < sanity_threshold
+    {
         Some(VanRecoveryReason::LowSanity)
     } else if snap.post_hunt_recovery_pending && !stand_ground_bait {
         Some(VanRecoveryReason::HuntSurvived)
@@ -494,10 +490,9 @@ pub fn decide_next_plan(snap: &PlannerSnapshot) -> PlanDecision {
                 "Post-hunt recovery pending in Van",
                 "Survived the hunt — regrouping at Van.",
             ),
-            VanRecoveryReason::TeammateRegroup => (
-                "Teammate requested Van regroup",
-                "Regrouping at Van.",
-            ),
+            VanRecoveryReason::TeammateRegroup => {
+                ("Teammate requested Van regroup", "Regrouping at Van.")
+            }
         };
         return PlanDecision {
             priority: Priority::P0Survival,
@@ -615,9 +610,7 @@ fn decide_p1_mission(snap: &PlannerSnapshot) -> PlanDecision {
                 reason: format!(
                     "Starting contrast refinement roam #{roam_idx} over top anomalous rooms"
                 ),
-                radio_announcement: Some(format!(
-                    "Refining anomalous zones (sweep #{roam_idx})."
-                )),
+                radio_announcement: Some(format!("Refining anomalous zones (sweep #{roam_idx}).")),
                 opportunistic,
             };
         }
@@ -811,7 +804,10 @@ mod tests {
             breach_room: Some("Attic".to_string()),
             ..Default::default()
         });
-        assert!(!matches!(dec_stint.skill, SkillRequest::RecoverInVan { .. }));
+        assert!(!matches!(
+            dec_stint.skill,
+            SkillRequest::RecoverInVan { .. }
+        ));
 
         let dec_fatal = decide_next_plan(&PlannerSnapshot {
             equipped: true,
@@ -881,7 +877,10 @@ mod tests {
                 triage: HuntTriage::FleeToVan
             }
         );
-        assert_eq!(dec_a.radio_announcement.as_deref(), Some("Hunt! Taking cover."));
+        assert_eq!(
+            dec_a.radio_announcement.as_deref(),
+            Some("Hunt! Taking cover.")
+        );
 
         // Case C: taking_hunt_damage overrides close exit -> PopSageAndDribble.
         let case_c = PlannerSnapshot {
@@ -957,7 +956,10 @@ mod tests {
                 triage: HuntTriage::PopSageAndDribble
             }
         );
-        assert_eq!(dec_fs.radio_announcement.as_deref(), Some("Hunt! Taking cover."));
+        assert_eq!(
+            dec_fs.radio_announcement.as_deref(),
+            Some("Hunt! Taking cover.")
+        );
 
         let fallback_flee = PlannerSnapshot {
             hunt_active_or_warning: true,

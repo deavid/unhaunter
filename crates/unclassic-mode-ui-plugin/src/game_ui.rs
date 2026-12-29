@@ -666,7 +666,8 @@ struct NearCharReadoutParams<'w, 's> {
 #[derive(SystemParam)]
 #[allow(clippy::type_complexity)]
 struct NearCharReadoutUi<'w, 's> {
-    q_root: Query<'w, 's, &'static mut Node, (With<NearCharReadoutRoot>, Without<NearCharReadoutText>)>,
+    q_root:
+        Query<'w, 's, &'static mut Node, (With<NearCharReadoutRoot>, Without<NearCharReadoutText>)>,
     q_text: Query<
         'w,
         's,
@@ -786,7 +787,15 @@ fn update_near_char_readout(p: NearCharReadoutParams, mut ui: NearCharReadoutUi)
 #[allow(clippy::type_complexity)]
 struct NameplateGearIconParams<'w, 's> {
     q_camera: Query<'w, 's, (&'static Camera, &'static Transform), With<GCameraArena>>,
-    q_players: Query<'w, 's, (&'static PlayerGear, &'static Transform, Has<PlayerSpectating>)>,
+    q_players: Query<
+        'w,
+        's,
+        (
+            &'static PlayerGear,
+            &'static Transform,
+            Has<PlayerSpectating>,
+        ),
+    >,
     q_name_labels: Query<
         'w,
         's,
@@ -882,9 +891,10 @@ fn update_nameplate_gear_icons(
                 (player_tf.scale.y * label_tf.scale.y).abs(),
             );
             let (text_w, text_h) = match layout_info {
-                Some(info) if info.size.x > 0.0 && info.size.y > 0.0 => {
-                    (info.size.x * label_scale_xy.x, info.size.y * label_scale_xy.y)
-                }
+                Some(info) if info.size.x > 0.0 && info.size.y > 0.0 => (
+                    info.size.x * label_scale_xy.x,
+                    info.size.y * label_scale_xy.y,
+                ),
                 _ => {
                     let chars = text2d.map_or(8, |t| t.0.chars().count().max(1)) as f32;
                     (chars * 10.5 * label_scale_xy.x, 21.0 * label_scale_xy.y)
@@ -976,7 +986,10 @@ pub(crate) fn app_setup(app: &mut App) {
     app.add_systems(OnEnter(UIContextState::InGame), setup_ui)
         .add_systems(OnExit(UIContextState::InGame), cleanup)
         .add_systems(OnEnter(InGameUiState::Running), resume)
-        .add_systems(OnExit(InGameUiState::Running), (pause, hide_near_char_readout))
+        .add_systems(
+            OnExit(InGameUiState::Running),
+            (pause, hide_near_char_readout),
+        )
         .add_systems(
             Update,
             (

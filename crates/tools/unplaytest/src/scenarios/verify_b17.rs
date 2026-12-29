@@ -178,8 +178,8 @@ async fn equip_flask_in_right_hand(client: &AgentClient) -> Result<FlaskSnapshot
         tokio::time::sleep(Duration::from_millis(300)).await;
     }
     let p = client.perception().await?;
-    let flask = find_repellent_flask(&p)
-        .context("RepellentFlask missing after cycling hands/inventory")?;
+    let flask =
+        find_repellent_flask(&p).context("RepellentFlask missing after cycling hands/inventory")?;
     ensure!(
         flask.slot == "right_hand",
         "failed to move RepellentFlask to right_hand (stuck in {})",
@@ -233,8 +233,7 @@ pub async fn run_verify_b17(
     let flask_before_disconnect = find_repellent_flask(&p_before)
         .context("crafted RepellentFlask not found in Client A perception")?;
     ensure!(
-        !flask_before_disconnect.is_emptying
-            && flask_before_disconnect.units_left == Some(200),
+        !flask_before_disconnect.is_emptying && flask_before_disconnect.units_left == Some(200),
         "expected freshly crafted closed full RepellentFlask before disconnect, got {:?}",
         flask_before_disconnect
     );
@@ -353,9 +352,7 @@ pub async fn run_verify_b17(
 
     let p_after_spray_rejoin = cluster.clients[client_idx].client.perception().await?;
     let flask_after_spray_rejoin = find_repellent_flask(&p_after_spray_rejoin);
-    let units_after_spray_rejoin = flask_after_spray_rejoin
-        .as_ref()
-        .and_then(|f| f.units_left);
+    let units_after_spray_rejoin = flask_after_spray_rejoin.as_ref().and_then(|f| f.units_left);
 
     let shot_after_partial = cluster.clients[client_idx]
         .client

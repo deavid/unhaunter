@@ -5,8 +5,8 @@ use ungear_core::resources::backpack::BackpackUiState;
 use uninput_core::states::InGameUiState;
 use unmission_core::events::QuitMissionEvent;
 use unrender_std::custom_material2::UIPanelMaterial;
-use unsquadradio_core::SquadRadioUiState;
 use unreplicon_core::resources::{ClientConnectionMode, HostGone};
+use unsquadradio_core::SquadRadioUiState;
 
 use crate::assets::PauseAssets;
 

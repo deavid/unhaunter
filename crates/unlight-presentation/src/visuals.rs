@@ -376,13 +376,22 @@ mod tests {
         );
 
         let srgba = color.to_srgba();
-        assert!(srgba.red <= 0.05, "expected ink-black red, got {}", srgba.red);
-        assert!(srgba.green <= 0.05, "expected ink-black green, got {}", srgba.green);
-        assert!(srgba.blue <= 0.05, "expected ink-black blue, got {}", srgba.blue);
         assert!(
-            (0.88..=0.96).contains(&opacity),
-            "got opacity={opacity}"
+            srgba.red <= 0.05,
+            "expected ink-black red, got {}",
+            srgba.red
         );
+        assert!(
+            srgba.green <= 0.05,
+            "expected ink-black green, got {}",
+            srgba.green
+        );
+        assert!(
+            srgba.blue <= 0.05,
+            "expected ink-black blue, got {}",
+            srgba.blue
+        );
+        assert!((0.88..=0.96).contains(&opacity), "got opacity={opacity}");
     }
 
     #[test]

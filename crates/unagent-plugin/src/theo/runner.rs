@@ -48,14 +48,14 @@ use unmission_core::resources::MissionEndRequested;
 use unmission_core::types::SimulationState;
 use unplayer_core::components::{Hiding, MainPlayer, PlayerSpectating, PlayerSprite};
 use unreplicon_core::components::MissionGoalEntity;
-use unsquadradio_core::{
-    ClientRadioMessage, RadioCallout, ServerRadioBroadcast, sanitize_radio_text,
-};
 use unreplicon_core::repellent_tracker::RepellentCraftTracker;
 use unreplicon_core::resources::LocalPlayer;
 use unspatial_core::{
     boardposition::BoardPosition, direction::Direction, orientation::Orientation,
     position::Position,
+};
+use unsquadradio_core::{
+    ClientRadioMessage, RadioCallout, ServerRadioBroadcast, sanitize_radio_text,
 };
 use untruck_core::components::{
     in_truck::InTruck, truck_tab::TruckTab, truck_ui_button::TruckUIButton,
@@ -289,9 +289,10 @@ pub(crate) fn handle_scan_timeout(
             .rooms
             .keys()
             .all(|r| state.failed_breach_rooms.contains(r));
-    let has_unsampled_rooms = blueprint.rooms.keys().any(|r| {
-        !belief.rooms.contains_key(r) && !state.failed_breach_rooms.contains(r)
-    });
+    let has_unsampled_rooms = blueprint
+        .rooms
+        .keys()
+        .any(|r| !belief.rooms.contains_key(r) && !state.failed_breach_rooms.contains(r));
     if all_rooms_failed {
         state.failed_breach_rooms.clear();
         state.force_roam_before_recommit = true;
@@ -359,8 +360,9 @@ pub(crate) fn update_post_empty_flask_van_wait(
     if !state.post_empty_flask_van_wait_pending {
         state.post_empty_flask_van_wait_pending = true;
         state.post_empty_flask_van_wait_secs = 0.0;
-        state.repellent_recraft_cooldown_secs =
-            state.repellent_recraft_cooldown_secs.max(REPELLENT_RECRAFT_COOLDOWN_SECS);
+        state.repellent_recraft_cooldown_secs = state
+            .repellent_recraft_cooldown_secs
+            .max(REPELLENT_RECRAFT_COOLDOWN_SECS);
     }
     if in_truck_now {
         state.post_empty_flask_van_wait_secs += dt;
@@ -460,9 +462,12 @@ pub(crate) fn record_blocked_cold_spot(
         .coldest_unhandled_cold_spot()
         .is_some_and(|(r, _, _)| r == blocked_room);
     if matches_active || matches_unhandled {
-        state.blocked_cold_spot_rooms.insert(blocked_room.to_string());
+        state
+            .blocked_cold_spot_rooms
+            .insert(blocked_room.to_string());
         belief.mark_cold_spot_checked(blocked_room);
-        if state.active_cold_spot_room.as_deref() == Some(blocked_room) && !is_cold_spot_parent_hub {
+        if state.active_cold_spot_room.as_deref() == Some(blocked_room) && !is_cold_spot_parent_hub
+        {
             state.active_cold_spot_room = None;
         }
     }
@@ -593,9 +598,7 @@ pub(crate) fn should_pop_sage_while_fleeing(
     taking_damage: bool,
     dist_to_threat: Option<f32>,
 ) -> bool {
-    has_sage_ready
-        && !sage_burning
-        && (taking_damage || dist_to_threat.is_some_and(|d| d <= 4.0))
+    has_sage_ready && !sage_burning && (taking_damage || dist_to_threat.is_some_and(|d| d <= 4.0))
 }
 
 /// Returns `true` only on authentic game-expulsion signals — never on empty `q_ghosts`
@@ -1008,7 +1011,10 @@ type BeliefWorldObjects<'w, 's> = Query<
         Option<&'static Toggleable>,
         Option<&'static Stairs>,
     ),
-    (Or<(With<Interactive>, With<Door>, With<Light>, With<Stairs>)>, Without<PlayerSprite>),
+    (
+        Or<(With<Interactive>, With<Door>, With<Light>, With<Stairs>)>,
+        Without<PlayerSprite>,
+    ),
 >;
 
 #[derive(SystemParam)]
@@ -1025,11 +1031,26 @@ pub(crate) struct BeliefWorldParams<'w, 's> {
         ),
         (With<PlayerSprite>, With<MainPlayer>),
     >,
-    q_gear: Query<'w, 's, (Option<&'static StatusText>, Option<&'static Electronic>, Option<&'static GearKind>, Option<&'static Toggleable>)>,
+    q_gear: Query<
+        'w,
+        's,
+        (
+            Option<&'static StatusText>,
+            Option<&'static Electronic>,
+            Option<&'static GearKind>,
+            Option<&'static Toggleable>,
+        ),
+    >,
     q_deployed_gear: Query<
         'w,
         's,
-        (&'static Position, Option<&'static StatusText>, Option<&'static Electronic>, Option<&'static GearKind>, Option<&'static Toggleable>),
+        (
+            &'static Position,
+            Option<&'static StatusText>,
+            Option<&'static Electronic>,
+            Option<&'static GearKind>,
+            Option<&'static Toggleable>,
+        ),
         With<DeployedGear>,
     >,
     q_world_objects: BeliefWorldObjects<'w, 's>,
@@ -1037,7 +1058,11 @@ pub(crate) struct BeliefWorldParams<'w, 's> {
     q_ghosts: Query<
         'w,
         's,
-        (&'static Position, &'static GhostSprite, Option<&'static GhostBehaviorDynamics>),
+        (
+            &'static Position,
+            &'static GhostSprite,
+            Option<&'static GhostBehaviorDynamics>,
+        ),
         With<GhostSprite>,
     >,
     q_van_entry_pts: Query<'w, 's, &'static Position, With<VanEntryPoint>>,
@@ -1077,8 +1102,16 @@ pub(crate) fn build_static_stair_spec(
             };
             Some(StaticStairSpec {
                 id,
-                entry_pos: BoardPosition { x: bp.x, y: entry_y, z: bp.z },
-                landing_pos: BoardPosition { x: bp.x, y: land_y, z: to_z },
+                entry_pos: BoardPosition {
+                    x: bp.x,
+                    y: entry_y,
+                    z: bp.z,
+                },
+                landing_pos: BoardPosition {
+                    x: bp.x,
+                    y: land_y,
+                    z: to_z,
+                },
                 axis_dir,
             })
         }
@@ -1090,8 +1123,16 @@ pub(crate) fn build_static_stair_spec(
             };
             Some(StaticStairSpec {
                 id,
-                entry_pos: BoardPosition { x: entry_x, y: bp.y, z: bp.z },
-                landing_pos: BoardPosition { x: land_x, y: bp.y, z: to_z },
+                entry_pos: BoardPosition {
+                    x: entry_x,
+                    y: bp.y,
+                    z: bp.z,
+                },
+                landing_pos: BoardPosition {
+                    x: land_x,
+                    y: bp.y,
+                    z: to_z,
+                },
                 axis_dir,
             })
         }
@@ -1126,7 +1167,9 @@ fn build_blueprint_if_ready(
         }
         let is_stairs = stairs.is_some() || behavior.p.movement.stair_offset != 0;
         if is_stairs {
-            let offset = stairs.map(|s| s.z).unwrap_or(behavior.p.movement.stair_offset);
+            let offset = stairs
+                .map(|s| s.z)
+                .unwrap_or(behavior.p.movement.stair_offset);
             if let Some(spec) =
                 build_static_stair_spec(entity.to_bits(), *obj_pos, offset, behavior.orientation())
             {
@@ -1134,7 +1177,9 @@ fn build_blueprint_if_ready(
             }
         }
         if behavior.p.is_van_entry && van_pos.is_none() {
-            let delta = interactive.map(|i| i.control_point_delta(behavior)).unwrap_or(Vec3::ZERO);
+            let delta = interactive
+                .map(|i| i.control_point_delta(behavior))
+                .unwrap_or(Vec3::ZERO);
             let p = Position {
                 x: obj_pos.x + delta.x,
                 y: obj_pos.y + delta.y,
@@ -1146,7 +1191,11 @@ fn build_blueprint_if_ready(
         }
     }
     if van_pos.is_none() {
-        van_pos = world.q_van_entry_pts.iter().next().map(|p| p.to_board_position());
+        van_pos = world
+            .q_van_entry_pts
+            .iter()
+            .next()
+            .map(|p| p.to_board_position());
     }
 
     // Rebuild when doors/stairs finish replicating on headless clients (without resetting journal).
@@ -1227,7 +1276,10 @@ pub(crate) fn update_theo_v3_belief(
         .map(|rt| rt.elapsed_secs_f64())
         .unwrap_or_else(|| env.time.elapsed_secs_f64());
 
-    state.walkie_active = env.walkie_play.as_ref().is_some_and(|w| w.current_voice_line.is_some());
+    state.walkie_active = env
+        .walkie_play
+        .as_ref()
+        .is_some_and(|w| w.current_voice_line.is_some());
 
     let my_player = env.local_player.as_deref();
     for msg in world.ev_radio.read() {
@@ -1245,7 +1297,10 @@ pub(crate) fn update_theo_v3_belief(
             }
             Some(RadioCallout::LightsOffHere) => {
                 if let Some(r) = room {
-                    belief.radio.lights_off_rooms.insert(r.to_string(), now_secs + 60.0);
+                    belief
+                        .radio
+                        .lights_off_rooms
+                        .insert(r.to_string(), now_secs + 60.0);
                 }
             }
             Some(RadioCallout::HuntTakeCover) => {
@@ -1271,7 +1326,8 @@ pub(crate) fn update_theo_v3_belief(
         }
     }
 
-    let Some((player_pos, player_dir, gear, vis_data, in_truck)) = world.q_player.iter().next() else {
+    let Some((player_pos, player_dir, gear, vis_data, in_truck)) = world.q_player.iter().next()
+    else {
         return;
     };
     let current_room = if in_truck.is_some() {
@@ -1284,14 +1340,33 @@ pub(crate) fn update_theo_v3_belief(
     state.last_room = current_room.clone();
 
     sample_instruments_and_evidence(
-        &env, &world, &mut state, &mut belief, *player_pos, current_room.as_deref(), gear,
-        vis_data, now_secs,
+        &env,
+        &world,
+        &mut state,
+        &mut belief,
+        *player_pos,
+        current_room.as_deref(),
+        gear,
+        vis_data,
+        now_secs,
     );
     observe_visible_world(
-        &env, &world, &mut state, &mut belief, *player_pos, player_dir, vis_data, dt, now_secs,
+        &env,
+        &world,
+        &mut state,
+        &mut belief,
+        *player_pos,
+        player_dir,
+        vis_data,
+        dt,
+        now_secs,
     );
     sync_shared_journal(
-        &world.q_ghost_guess, &mut world.writer_journal, &mut state, &mut belief, now_secs,
+        &world.q_ghost_guess,
+        &mut world.writer_journal,
+        &mut state,
+        &mut belief,
+        now_secs,
     );
 }
 
@@ -1316,7 +1391,11 @@ fn confirm_fair_evidence(
         // Boost anomaly score for this room, but do NOT clear failed_breach_rooms or
         // cancel a forced drill-down roam — a roaming ghost (e.g. EMF 5 / UV in a spine
         // hallway) is NOT a visually sighted breach.
-        belief.rooms.entry(r.to_string()).or_default().non_orb_evidence_seen = true;
+        belief
+            .rooms
+            .entry(r.to_string())
+            .or_default()
+            .non_orb_evidence_seen = true;
     }
 }
 
@@ -1338,7 +1417,11 @@ fn process_instrument_reading(
     if electronic.is_some_and(|e| e.glitch_timer > 0.0 || e.glitch_intensity > 0.1) {
         state.last_glitch_secs = now_secs;
         if let Some(r) = room {
-            belief.rooms.entry(r.to_string()).or_default().glitch_seen_secs = Some(now_secs);
+            belief
+                .rooms
+                .entry(r.to_string())
+                .or_default()
+                .glitch_seen_secs = Some(now_secs);
         }
         return;
     }
@@ -1410,14 +1493,24 @@ fn sample_instruments_and_evidence(
 ) {
     if let Some(gear) = gear {
         let active = gear.resolved_active_hand();
-        for slot in active
-            .into_iter()
-            .chain(gear.all_gear_entities().into_iter().filter(|&e| Some(e) != active))
-        {
+        for slot in active.into_iter().chain(
+            gear.all_gear_entities()
+                .into_iter()
+                .filter(|&e| Some(e) != active),
+        ) {
             if let Ok((st, elec, gk, tog)) = world.q_gear.get(slot) {
                 process_instrument_reading(
-                    env, state, belief, current_room, player_pos, st, elec, gk, tog,
-                    Some(slot) == active, now_secs,
+                    env,
+                    state,
+                    belief,
+                    current_room,
+                    player_pos,
+                    st,
+                    elec,
+                    gk,
+                    tog,
+                    Some(slot) == active,
+                    now_secs,
                 );
             }
         }
@@ -1432,7 +1525,10 @@ fn sample_instruments_and_evidence(
             let bp = gpos.to_board_position();
             let room = rt.room_tiles.get(&bp).map(String::as_str);
             let vis = vis_data
-                .and_then(|v| bp.ndidx_checked(bt.map_size).and_then(|i| v.visibility_field.get(i)))
+                .and_then(|v| {
+                    bp.ndidx_checked(bt.map_size)
+                        .and_then(|i| v.visibility_field.get(i))
+                })
                 .copied()
                 .unwrap_or(0.0);
             if vis > 0.0 {
@@ -1475,7 +1571,8 @@ fn observe_visible_world(
     };
     let rt = env.room_topology.as_deref();
 
-    for (entity, obj_pos, behavior, interactive, toggleable, stairs) in world.q_world_objects.iter() {
+    for (entity, obj_pos, behavior, interactive, toggleable, stairs) in world.q_world_objects.iter()
+    {
         if stairs.is_some() || behavior.p.movement.stair_offset != 0 {
             continue;
         }
@@ -1487,7 +1584,9 @@ fn observe_visible_world(
         if vis <= 0.0 {
             continue;
         }
-        let delta = interactive.map(|i| i.control_point_delta(behavior)).unwrap_or(Vec3::ZERO);
+        let delta = interactive
+            .map(|i| i.control_point_delta(behavior))
+            .unwrap_or(Vec3::ZERO);
         let interact_pos = Position {
             x: obj_pos.x + delta.x,
             y: obj_pos.y + delta.y,
@@ -1495,12 +1594,17 @@ fn observe_visible_world(
             visual_priority: obj_pos.visual_priority,
         };
         let kind = classify_behavior_kind(behavior);
-        let is_on = toggleable.map(|t| t.is_on).or_else(|| match behavior.state() {
-            TileState::On => Some(true),
-            TileState::Off => Some(false),
-            _ => None,
-        });
-        let is_open = behavior.p.is_door.then_some(matches!(behavior.state(), TileState::Open));
+        let is_on = toggleable
+            .map(|t| t.is_on)
+            .or_else(|| match behavior.state() {
+                TileState::On => Some(true),
+                TileState::Off => Some(false),
+                _ => None,
+            });
+        let is_open = behavior
+            .p
+            .is_door
+            .then_some(matches!(behavior.state(), TileState::Open));
         let bits = entity.to_bits();
         let known = KnownObject {
             entity_bits: bits,
@@ -1517,20 +1621,30 @@ fn observe_visible_world(
             "door" => {
                 belief.doors.insert(
                     bits,
-                    crate::theo::belief::DoorBelief { entity_bits: bits, is_open, last_seen_secs: now_secs },
+                    crate::theo::belief::DoorBelief {
+                        entity_bits: bits,
+                        is_open,
+                        last_seen_secs: now_secs,
+                    },
                 );
             }
             "switch" => {
                 state.known_switches.insert(bits, known);
-                if let Some(room) = rt.and_then(|r| r.room_tiles.get(&interact_pos.to_board_position())) {
+                if let Some(room) =
+                    rt.and_then(|r| r.room_tiles.get(&interact_pos.to_board_position()))
+                {
                     let rb = belief.rooms.entry(room.clone()).or_default();
                     let pv3 = Vec3::new(interact_pos.x, interact_pos.y, interact_pos.z);
-                    if let Some(slot) = rb.switch_positions.iter_mut().find(|(b, _, _)| *b == bits) {
+                    if let Some(slot) = rb.switch_positions.iter_mut().find(|(b, _, _)| *b == bits)
+                    {
                         slot.2 = is_on;
                     } else {
                         rb.switch_positions.push((bits, pv3, is_on));
                     }
-                    if is_on == Some(true) && !state.breaker_likely_off && state.lit_hub_rooms.len() < 3 {
+                    if is_on == Some(true)
+                        && !state.breaker_likely_off
+                        && state.lit_hub_rooms.len() < 3
+                    {
                         state.lit_hub_rooms.insert(room.clone());
                     }
                 }
@@ -1545,7 +1659,9 @@ fn observe_visible_world(
             }
             "hiding_spot" => {
                 state.known_hiding_spots.insert(bits, known);
-                if let Some(room) = rt.and_then(|r| r.room_tiles.get(&interact_pos.to_board_position())) {
+                if let Some(room) =
+                    rt.and_then(|r| r.room_tiles.get(&interact_pos.to_board_position()))
+                {
                     let pv3 = Vec3::new(interact_pos.x, interact_pos.y, interact_pos.z);
                     let spots = &mut belief.rooms.entry(room.clone()).or_default().hiding_spots;
                     if !spots.iter().any(|s| s.distance(pv3) < 0.2) {
@@ -1568,7 +1684,9 @@ fn observe_visible_world(
             && let Some(sw) = state.known_switches.get(&bits)
             && sw.is_on == Some(true)
             && let (Some(cur), Some(base)) = (
-                env.light_grid.as_deref().and_then(|lg| sample_local_lux(lg, sw.pos)),
+                env.light_grid
+                    .as_deref()
+                    .and_then(|lg| sample_local_lux(lg, sw.pos)),
                 baseline,
             )
         {
@@ -1730,7 +1848,9 @@ fn sync_shared_journal(
             effective_found.insert(ev);
         }
     }
-    belief.journal.sync_from_shared_journal(&effective_found, &shared_missing);
+    belief
+        .journal
+        .sync_from_shared_journal(&effective_found, &shared_missing);
     state.last_shared_found = shared_found.clone();
 
     let mut to_write: Vec<Evidence> = belief
@@ -1747,7 +1867,11 @@ fn sync_shared_journal(
     to_write.sort_by_key(|e| e.name());
 
     for ev in to_write {
-        if !state.journal_writeout_cooldowns.get(&ev).is_some_and(|&u| now_secs < u) {
+        if !state
+            .journal_writeout_cooldowns
+            .get(&ev)
+            .is_some_and(|&u| now_secs < u)
+        {
             writer_journal.write(RequestJournalEvidenceToggle {
                 evidence: ev,
                 discard: false,
@@ -1897,7 +2021,15 @@ pub(crate) fn tick_theo_v3_director(
     }
 
     let Some((
-        player_pos, mut dir, mut player_input, _vis, gear, vitals, stamina, in_truck, hiding,
+        player_pos,
+        mut dir,
+        mut player_input,
+        _vis,
+        gear,
+        vitals,
+        stamina,
+        in_truck,
+        hiding,
         spectating,
     )) = q_player.iter_mut().next()
     else {
@@ -1922,16 +2054,14 @@ pub(crate) fn tick_theo_v3_director(
     state.elapsed_secs += dt;
     state.pace_limiter.tick(dt);
     state.truck_exit_cooldown_secs = (state.truck_exit_cooldown_secs - dt).max(0.0);
-    state.asphyxia_recovery_cooldown_secs =
-        (state.asphyxia_recovery_cooldown_secs - dt).max(0.0);
+    state.asphyxia_recovery_cooldown_secs = (state.asphyxia_recovery_cooldown_secs - dt).max(0.0);
     if in_truck.is_none() {
         state.sanity_retreat_cooldown_secs = (state.sanity_retreat_cooldown_secs - dt).max(0.0);
         state.health_retreat_cooldown_secs = (state.health_retreat_cooldown_secs - dt).max(0.0);
     }
     state.roam_backoff_secs = (state.roam_backoff_secs - dt).max(0.0);
     state.interact_cooldown_secs = (state.interact_cooldown_secs - dt).max(0.0);
-    state.repellent_recraft_cooldown_secs =
-        (state.repellent_recraft_cooldown_secs - dt).max(0.0);
+    state.repellent_recraft_cooldown_secs = (state.repellent_recraft_cooldown_secs - dt).max(0.0);
     state.douse_cooldown_secs = (state.douse_cooldown_secs - dt).max(0.0);
     state.backpack_swap_cooldown_secs = (state.backpack_swap_cooldown_secs - dt).max(0.0);
     let pre_button_len = action_state.pending_button_presses.len();
@@ -1953,7 +2083,10 @@ pub(crate) fn tick_theo_v3_director(
     }
 
     let in_truck_now = in_truck.is_some()
-        || env.in_game_ui.as_ref().is_some_and(|s| ***s == InGameUiState::Truck);
+        || env
+            .in_game_ui
+            .as_ref()
+            .is_some_and(|s| ***s == InGameUiState::Truck);
 
     let mut walkie_hunt = false;
     let mut walkie_expelled = false;
@@ -1983,13 +2116,18 @@ pub(crate) fn tick_theo_v3_director(
     }
 
     let any_glitching = gear.is_some_and(|g| {
-        g.belt.iter().copied().flatten().chain(g.overflow_entity()).any(|e| {
-            q_gear
-                .get(e)
-                .ok()
-                .and_then(|(_, el, _, _, _, _)| el)
-                .is_some_and(|el| el.glitch_timer > 0.0 || el.glitch_intensity > 0.1)
-        })
+        g.belt
+            .iter()
+            .copied()
+            .flatten()
+            .chain(g.overflow_entity())
+            .any(|e| {
+                q_gear
+                    .get(e)
+                    .ok()
+                    .and_then(|(_, el, _, _, _, _)| el)
+                    .is_some_and(|el| el.glitch_timer > 0.0 || el.glitch_intensity > 0.1)
+            })
     });
     let taking_damage_now = now_secs < state.taking_damage_until_secs;
     let raw_hunt_active = walkie_hunt
@@ -2010,7 +2148,8 @@ pub(crate) fn tick_theo_v3_director(
     } else {
         state.truck_hunt_hold_secs = 0.0;
     }
-    let quiet_since_danger = (now_secs - state.last_danger_secs.max(state.last_glitch_secs)).max(0.0);
+    let quiet_since_danger =
+        (now_secs - state.last_danger_secs.max(state.last_glitch_secs)).max(0.0);
     let (hunt_active_or_warning, reset_truck_hunt) = resolve_truck_hunt_state(
         latched_hunt_active,
         in_truck_now,
@@ -2061,9 +2200,13 @@ pub(crate) fn tick_theo_v3_director(
             ctx.state.completed = true;
             ctx.state.current_phase = "completed".to_string();
         }
-        ctx.state.pace_limiter.enforce_discrete_inputs(ctx.player_input, ActionUrgency::Normal);
+        ctx.state
+            .pace_limiter
+            .enforce_discrete_inputs(ctx.player_input, ActionUrgency::Normal);
         ctx.state.pace_limiter.enforce_ui_presses(
-            &mut ctx.action_state.pending_button_presses, pre_button_len, ActionUrgency::Normal,
+            &mut ctx.action_state.pending_button_presses,
+            pre_button_len,
+            ActionUrgency::Normal,
         );
         mirror_to_autopilot(ctx.state, ctx.belief, ctx.blueprint, &mut autopilot);
         return;
@@ -2095,7 +2238,10 @@ pub(crate) fn tick_theo_v3_director(
     // `herding.carrying_entity` or falsely marking an item relocated.
     if !snap.has_held_item {
         ctx.state.p0_drop_stuck_secs = 0.0;
-        if !matches!(decision.skill, SkillRequest::LocateAndMoveHauntedObjects { .. }) {
+        if !matches!(
+            decision.skill,
+            SkillRequest::LocateAndMoveHauntedObjects { .. }
+        ) {
             ctx.state.herding.carrying_entity = None;
             ctx.state.herding.drop_target = None;
             ctx.state.herding.pending_drop_entity = None;
@@ -2117,7 +2263,10 @@ pub(crate) fn tick_theo_v3_director(
         !snap.has_usable_repellent,
         ctx.state.post_empty_flask_van_wait_pending,
     );
-    if ctx.in_truck_now && should_exit_truck_for_skill(&decision.skill) && !holding_in_van_post_spray {
+    if ctx.in_truck_now
+        && should_exit_truck_for_skill(&decision.skill)
+        && !holding_in_van_post_spray
+    {
         ctx.player_input.movement = Vec2::ZERO;
         ctx.player_input.run = false;
         ctx.state.current_note = "exiting truck before resuming field skill".to_string();
@@ -2139,23 +2288,42 @@ pub(crate) fn tick_theo_v3_director(
             ctx.state.current_phase = "pack_kit".to_string();
             exec_pack_kit(&mut ctx);
         }
-        SkillRequest::ExecuteRoam { roam_idx, target_rooms, purpose } => {
+        SkillRequest::ExecuteRoam {
+            roam_idx,
+            target_rooms,
+            purpose,
+        } => {
             ctx.state.current_phase = format!("roam_{roam_idx}");
             exec_execute_roam(&mut ctx, roam_idx, target_rooms, purpose);
         }
-        SkillRequest::StageTool { tool, room, requires_dark } => {
+        SkillRequest::StageTool {
+            tool,
+            room,
+            requires_dark,
+        } => {
             ctx.state.current_phase = format!("stage_{tool:?}");
             exec_stage_tool(&mut ctx, tool, &room, requires_dark);
         }
         SkillRequest::ObserveBreach { room, .. } => {
             ctx.state.current_phase = "observe_breach".to_string();
-            let _ = step_navigator_to(&mut ctx, NavTarget::Room { name: room, tile: None }, true, false);
+            let _ = step_navigator_to(
+                &mut ctx,
+                NavTarget::Room {
+                    name: room,
+                    tile: None,
+                },
+                true,
+                false,
+            );
         }
         SkillRequest::LocateAndMoveHauntedObjects { breach_room } => {
             ctx.state.current_phase = "haunted_herding".to_string();
             exec_locate_and_move_haunted_objects(&mut ctx, &breach_room);
         }
-        SkillRequest::ScanGhostEvidence { room, target_evidences } => {
+        SkillRequest::ScanGhostEvidence {
+            room,
+            target_evidences,
+        } => {
             ctx.state.current_phase = "scan_evidence".to_string();
             exec_scan_evidence(&mut ctx, &room, &target_evidences);
         }
@@ -2232,11 +2400,7 @@ pub(crate) fn tick_theo_v3_director(
             })
     {
         if let Some(gp) = ctx.state.visible_ghost_pos {
-            crate::theo::herding::record_directional_clue(
-                &mut ctx.state.herding,
-                gp,
-                &breach_bp,
-            );
+            crate::theo::herding::record_directional_clue(&mut ctx.state.herding, gp, &breach_bp);
         }
         let heard_roar = ctx
             .env
@@ -2286,14 +2450,13 @@ pub(crate) fn tick_theo_v3_director(
     if !in_truck_now && !hiding_now {
         exec_opportunistic(&mut ctx, &decision.opportunistic);
     }
-    if !in_truck_now
-        && !hiding_now
-        && ctx.state.nav_telemetry.should_sample(now_secs)
-    {
+    if !in_truck_now && !hiding_now && ctx.state.nav_telemetry.should_sample(now_secs) {
         let (nav_target, path_idx, next_tile, retry_count, blacklist_len) =
             ctx.state.nav.telemetry_snapshot();
-        let _ = ctx.state.nav_telemetry.record(
-            crate::theo::nav_telemetry::NavTelemetrySample {
+        let _ = ctx
+            .state
+            .nav_telemetry
+            .record(crate::theo::nav_telemetry::NavTelemetrySample {
                 t_secs: now_secs,
                 pos: Vec3::new(ctx.player_pos.x, ctx.player_pos.y, ctx.player_pos.z),
                 move_intent: ctx.player_input.movement,
@@ -2306,18 +2469,25 @@ pub(crate) fn tick_theo_v3_director(
                 interact_door: ctx.state.last_interact_door,
                 retry_count,
                 blacklist_len,
-            },
-        );
+            });
     }
     if let Some(text) = decision.radio_announcement {
         emit_radio_if_ready(
-            &mut ctx.env.writer_radio, ctx.state, &text, decision.priority, now_secs,
+            &mut ctx.env.writer_radio,
+            ctx.state,
+            &text,
+            decision.priority,
+            now_secs,
         );
     }
 
-    ctx.state.pace_limiter.enforce_discrete_inputs(ctx.player_input, urgency);
+    ctx.state
+        .pace_limiter
+        .enforce_discrete_inputs(ctx.player_input, urgency);
     ctx.state.pace_limiter.enforce_ui_presses(
-        &mut ctx.action_state.pending_button_presses, pre_button_len, urgency,
+        &mut ctx.action_state.pending_button_presses,
+        pre_button_len,
+        urgency,
     );
     mirror_to_autopilot(ctx.state, ctx.belief, ctx.blueprint, &mut autopilot);
 }
@@ -2341,13 +2511,15 @@ pub(crate) fn pick_committed_breach_room(
             // signals (EMF 4+, non-orb evidence) wait until the Pass 1 spine circuit finishes.
             rb.min_temp_seen_c.is_some_and(|t| t < 9.0)
                 || (roams_completed >= 1
-                    && (rb.non_orb_evidence_seen
-                        || rb.max_emf_seen.is_some_and(|e| e >= 4.0)))
+                    && (rb.non_orb_evidence_seen || rb.max_emf_seen.is_some_and(|e| e >= 4.0)))
         })
     };
     let commit_ready = roams_completed >= 2
         || (total_rooms > 0 && total_rooms <= 4 && roams_completed >= 1)
-        || belief.rooms.keys().any(|n| !failed_rooms.contains(n) && has_strong_anomaly(n));
+        || belief
+            .rooms
+            .keys()
+            .any(|n| !failed_rooms.contains(n) && has_strong_anomaly(n));
     if !commit_ready {
         return None;
     }
@@ -2411,7 +2583,12 @@ fn build_planner_snapshot(ctx: &ExecCtx, hunt_active_or_warning: bool) -> Planne
     let mut remaining_discriminating_evidences: Vec<Evidence> = remaining_evs.into_iter().collect();
     remaining_discriminating_evidences.sort_by_key(|e| e.name());
 
-    let can_craft_repellent = ctx.env.q_craft_tracker.iter().next().is_none_or(|c| c.can_craft());
+    let can_craft_repellent = ctx
+        .env
+        .q_craft_tracker
+        .iter()
+        .next()
+        .is_none_or(|c| c.can_craft());
     let has_usable_repellent = has_usable_flask(ctx.gear, ctx.q_gear);
     let cur_z = ctx.player_pos.z.round() as i32;
     let rt = ctx.env.room_topology.as_deref();
@@ -2424,7 +2601,11 @@ fn build_planner_snapshot(ctx: &ExecCtx, hunt_active_or_warning: bool) -> Planne
             let room = rt.and_then(|r| r.room_tiles.get(&s.pos.to_board_position()))?;
             (Some(room.as_str()) != breach_room.as_deref()).then_some((s.pos, room.clone()))
         })
-        .min_by(|a, b| ctx.player_pos.distance(&a.0).total_cmp(&ctx.player_pos.distance(&b.0)))
+        .min_by(|a, b| {
+            ctx.player_pos
+                .distance(&a.0)
+                .total_cmp(&ctx.player_pos.distance(&b.0))
+        })
         .map(|(_, r)| r);
 
     let suppressed_light_rooms = ctx
@@ -2559,8 +2740,7 @@ fn build_planner_snapshot(ctx: &ExecCtx, hunt_active_or_warning: bool) -> Planne
         available_tools: ctx.belief.journal.available_tools.clone(),
         hunt_near_ghost_or_expelling: ctx.state.current_phase == "bait_and_expel"
             || ctx.state.visible_ghost_pos.is_some_and(|gp| {
-                (gp.z.round() as i32) == cur_z
-                    && player_xy.distance(Vec2::new(gp.x, gp.y)) <= 10.0
+                (gp.z.round() as i32) == cur_z && player_xy.distance(Vec2::new(gp.x, gp.y)) <= 10.0
             }),
         asphyxia_cooldown_active: ctx.state.asphyxia_recovery_cooldown_secs > 0.0,
         sanity_retreat_cooldown_active: ctx.state.sanity_retreat_cooldown_secs > 0.0,
@@ -2574,8 +2754,21 @@ fn build_planner_snapshot(ctx: &ExecCtx, hunt_active_or_warning: bool) -> Planne
 
 fn find_clear_drop_nudge_dir(env: &DirectorEnvParams, player_pos: Position) -> Option<Vec2> {
     let base = player_pos.to_board_position();
-    for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)] {
-        let cand = BoardPosition { x: base.x + dx, y: base.y + dy, z: base.z };
+    for (dx, dy) in [
+        (1, 0),
+        (-1, 0),
+        (0, 1),
+        (0, -1),
+        (1, 1),
+        (-1, 1),
+        (1, -1),
+        (-1, -1),
+    ] {
+        let cand = BoardPosition {
+            x: base.x + dx,
+            y: base.y + dy,
+            z: base.z,
+        };
         if is_tile_non_stair_walkable(env, &cand) {
             return Some(Vec2::new(dx as f32, dy as f32).normalize());
         }
@@ -2708,14 +2901,25 @@ fn step_navigator_to(
 
 fn exec_pack_kit(ctx: &mut ExecCtx) {
     let carried = carried_kinds(ctx.gear, ctx.q_gear);
-    let has_slot = ctx.gear.is_some_and(|g| !g.is_belt_full() || !g.is_backpack_full());
-    let allowed = ctx.env.difficulty.as_ref().map(|d| d.0.truck_gear()).unwrap_or_default();
+    let has_slot = ctx
+        .gear
+        .is_some_and(|g| !g.is_belt_full() || !g.is_backpack_full());
+    let allowed = ctx
+        .env
+        .difficulty
+        .as_ref()
+        .map(|d| d.0.truck_gear())
+        .unwrap_or_default();
 
     if !ctx.in_truck_now {
-        let missing_truck_tool = KIT_PRIORITY.iter().any(|k| {
-            (allowed.is_empty() || allowed.contains(k)) && !carried.contains(k)
-        });
-        if missing_truck_tool && has_slot && !ctx.state.pack_attempted_in_truck && ctx.state.pack_cursor < 25.0 {
+        let missing_truck_tool = KIT_PRIORITY
+            .iter()
+            .any(|k| (allowed.is_empty() || allowed.contains(k)) && !carried.contains(k));
+        if missing_truck_tool
+            && has_slot
+            && !ctx.state.pack_attempted_in_truck
+            && ctx.state.pack_cursor < 25.0
+        {
             ctx.state.pack_cursor += ctx.dt;
             let status = step_navigator_to(ctx, NavTarget::ExteriorVan, false, false);
             if (matches!(status, NavStatus::Arrived)
@@ -2751,18 +2955,26 @@ fn exec_pack_kit(ctx: &mut ExecCtx) {
         ctx.state.equipped = true;
         return;
     }
-    if let Some((tab_ent, tab)) = ctx.ui.q_tabs.iter().find(|(_, t)| t.contents == TabContents::Loadout)
+    if let Some((tab_ent, tab)) = ctx
+        .ui
+        .q_tabs
+        .iter()
+        .find(|(_, t)| t.contents == TabContents::Loadout)
         && !matches!(tab.state, TabState::Selected)
     {
         if !matches!(tab.state, TabState::Disabled) {
-            ctx.action_state.pending_button_presses.push((tab_ent, None, true));
+            ctx.action_state
+                .pending_button_presses
+                .push((tab_ent, None, true));
         }
         return;
     }
     if let Some(kind) = next_kind
         && let Some((btn_ent, _)) = ctx.ui.q_van_buttons.iter().find(|(_, vb)| vb.0 == kind)
     {
-        ctx.action_state.pending_button_presses.push((btn_ent, None, false));
+        ctx.action_state
+            .pending_button_presses
+            .push((btn_ent, None, false));
     }
 }
 
@@ -2772,13 +2984,18 @@ fn exec_execute_roam(
     target_rooms: Vec<String>,
     purpose: RoamPurpose,
 ) {
-    let cur_room = ctx
-        .env
-        .room_topology
-        .as_ref()
-        .and_then(|rt| rt.room_tiles.get(&ctx.player_pos.to_board_position()).cloned());
+    let cur_room = ctx.env.room_topology.as_ref().and_then(|rt| {
+        rt.room_tiles
+            .get(&ctx.player_pos.to_board_position())
+            .cloned()
+    });
 
-    if ctx.state.current_roam.as_ref().is_none_or(|r| r.roam_idx != roam_idx) {
+    if ctx
+        .state
+        .current_roam
+        .as_ref()
+        .is_none_or(|r| r.roam_idx != roam_idx)
+    {
         let mut expanded_targets = target_rooms;
         if purpose == RoamPurpose::ContrastRefinement {
             let hot_spine: Vec<String> = expanded_targets
@@ -2792,7 +3009,11 @@ fn exec_execute_roam(
             } else {
                 let cur_z = ctx.player_pos.z.round() as i32;
                 for (rname, node) in &ctx.blueprint.rooms {
-                    let unsampled = ctx.belief.rooms.get(rname).is_none_or(|rb| rb.roams_sampled == 0);
+                    let unsampled = ctx
+                        .belief
+                        .rooms
+                        .get(rname)
+                        .is_none_or(|rb| rb.roams_sampled == 0);
                     if (unsampled || node.floor_z != cur_z)
                         && !ctx.state.failed_breach_rooms.contains(rname)
                         && !expanded_targets.contains(rname)
@@ -2805,7 +3026,10 @@ fn exec_execute_roam(
             let unvisited: Vec<String> = expanded_targets
                 .iter()
                 .filter(|rname| {
-                    ctx.belief.rooms.get(*rname).is_none_or(|rb| rb.roams_sampled == 0)
+                    ctx.belief
+                        .rooms
+                        .get(*rname)
+                        .is_none_or(|rb| rb.roams_sampled == 0)
                         && !ctx.state.failed_breach_rooms.contains(*rname)
                 })
                 .cloned()
@@ -2835,7 +3059,11 @@ fn exec_execute_roam(
                 .collect();
             for (rname, node) in &ctx.blueprint.rooms {
                 let on_hot_floor = hot_floors.contains(&node.floor_z);
-                let unsampled = ctx.belief.rooms.get(rname).is_none_or(|rb| rb.roams_sampled == 0);
+                let unsampled = ctx
+                    .belief
+                    .rooms
+                    .get(rname)
+                    .is_none_or(|rb| rb.roams_sampled == 0);
                 if on_hot_floor
                     && unsampled
                     && !ctx.state.failed_breach_rooms.contains(rname)
@@ -2853,7 +3081,11 @@ fn exec_execute_roam(
                     .filter(|(rname, node)| {
                         node.floor_z == cur_z
                             && !ctx.state.failed_breach_rooms.contains(*rname)
-                            && ctx.belief.rooms.get(*rname).is_none_or(|rb| rb.roams_sampled == 0)
+                            && ctx
+                                .belief
+                                .rooms
+                                .get(*rname)
+                                .is_none_or(|rb| rb.roams_sampled == 0)
                     })
                     .map(|(rname, _)| rname.clone())
                     .collect();
@@ -2919,12 +3151,20 @@ fn exec_execute_roam(
         ctx.gear.is_some_and(|g| {
             let on_belt = g.belt.iter().any(|s| {
                 s.is_some_and(|e| {
-                    ctx.q_gear.get(e).ok().and_then(|(_, _, gk, _, _, _)| gk.copied()) == Some(kind)
+                    ctx.q_gear
+                        .get(e)
+                        .ok()
+                        .and_then(|(_, _, gk, _, _, _)| gk.copied())
+                        == Some(kind)
                 })
             });
             let in_bag = g.backpack.iter().any(|s| {
                 s.is_some_and(|e| {
-                    ctx.q_gear.get(e).ok().and_then(|(_, _, gk, _, _, _)| gk.copied()) == Some(kind)
+                    ctx.q_gear
+                        .get(e)
+                        .ok()
+                        .and_then(|(_, _, gk, _, _, _)| gk.copied())
+                        == Some(kind)
                 })
             });
             !on_belt && in_bag
@@ -2993,7 +3233,11 @@ fn exec_execute_roam(
                 .filter(|r| {
                     !ctx.state.failed_breach_rooms.contains(r)
                         && !ctx.state.blocked_cold_spot_rooms.contains(r)
-                        && ctx.belief.rooms.get(r).is_none_or(|rb| rb.roams_sampled == 0)
+                        && ctx
+                            .belief
+                            .rooms
+                            .get(r)
+                            .is_none_or(|rb| rb.roams_sampled == 0)
                 })
                 .collect()
         } else if !ctx.state.failed_breach_rooms.contains(&cold_room)
@@ -3047,7 +3291,10 @@ fn exec_execute_roam(
                 r.waypoints = r
                     .tour
                     .get(r.cursor)
-                    .map(|name| ctx.blueprint.room_roam_waypoints_from(name, Some(player_bp)))
+                    .map(|name| {
+                        ctx.blueprint
+                            .room_roam_waypoints_from(name, Some(player_bp))
+                    })
                     .unwrap_or_default();
                 ctx.state.roam_dwell_secs = 0.0;
             }
@@ -3253,14 +3500,15 @@ fn exec_locate_and_move_haunted_objects(ctx: &mut ExecCtx, breach_room: &str) {
     // Choose a spaced 3-8 tile drop spot (biased toward 8.0 with LoS to breach) when carrying.
     if ctx.state.herding.carrying_entity.is_some() && ctx.state.herding.drop_target.is_none() {
         let walkable = |bp: BoardPosition| is_tile_walkable(ctx.env, bp);
-        let los_passable = |bp: BoardPosition| {
-            match (ctx.env.board_topology.as_ref(), ctx.env.board_collision.as_ref()) {
-                (Some(bt), Some(bc)) => bp
-                    .ndidx_checked(bt.map_size)
-                    .and_then(|idx| bc.0.get(idx))
-                    .is_some_and(|c| c.player_free || c.see_through),
-                _ => false,
-            }
+        let los_passable = |bp: BoardPosition| match (
+            ctx.env.board_topology.as_ref(),
+            ctx.env.board_collision.as_ref(),
+        ) {
+            (Some(bt), Some(bc)) => bp
+                .ndidx_checked(bt.map_size)
+                .and_then(|idx| bc.0.get(idx))
+                .is_some_and(|c| c.player_free || c.see_through),
+            _ => false,
         };
         let has_los = |a: &BoardPosition, b: &BoardPosition| {
             unnavigation_core::pathfinding::has_line_of_sight_with_fn(a, b, &los_passable)
@@ -3364,12 +3612,7 @@ fn exec_locate_and_move_haunted_objects(ctx: &mut ExecCtx, breach_room: &str) {
                     ctx.state.herding.drop_target = None;
                 }
             } else {
-                let status = step_navigator_to(
-                    ctx,
-                    NavTarget::Tile(drop_tile),
-                    false,
-                    false,
-                );
+                let status = step_navigator_to(ctx, NavTarget::Tile(drop_tile), false, false);
                 if !should_sprint {
                     ctx.player_input.run = false;
                 }
@@ -3389,8 +3632,8 @@ fn exec_locate_and_move_haunted_objects(ctx: &mut ExecCtx, breach_room: &str) {
                 .iter()
                 .find(|o| o.entity_bits == entity_bits)
                 .and_then(|o| o.exact_xy);
-            let target_xy = exact_xy
-                .unwrap_or_else(|| Vec2::new(target_tile.x as f32, target_tile.y as f32));
+            let target_xy =
+                exact_xy.unwrap_or_else(|| Vec2::new(target_tile.x as f32, target_tile.y as f32));
             let same_floor = (ctx.player_pos.z - target_tile.z as f32).abs() <= 0.35;
             let dist = player_xy.distance(target_xy);
             if same_floor && dist <= HERD_GRAB_RANGE_TILES {
@@ -3456,12 +3699,7 @@ fn exec_locate_and_move_haunted_objects(ctx: &mut ExecCtx, breach_room: &str) {
                 ctx.dir.dx = dir_vec.x * 200.0;
                 ctx.dir.dy = dir_vec.y * 200.0;
             } else {
-                let status = step_navigator_to(
-                    ctx,
-                    NavTarget::Tile(target_tile),
-                    false,
-                    false,
-                );
+                let status = step_navigator_to(ctx, NavTarget::Tile(target_tile), false, false);
                 if !should_sprint {
                     ctx.player_input.run = false;
                 }
@@ -3657,11 +3895,10 @@ fn exec_stage_tool(ctx: &mut ExecCtx, tool: GearKind, room: &str, requires_dark:
         if let Some(btile) = anchor {
             let env = &*ctx.env;
             let bp_ref = ctx.blueprint;
-            let drop_tile = compute_stage_drop_tile(
-                btile.clone(),
-                &ctx.state.staged_drop_tiles,
-                |bp| is_tile_safe_stage_spot(env, bp_ref, &target_room, &bp),
-            );
+            let drop_tile =
+                compute_stage_drop_tile(btile.clone(), &ctx.state.staged_drop_tiles, |bp| {
+                    is_tile_safe_stage_spot(env, bp_ref, &target_room, &bp)
+                });
             ctx.state.stage_drop_tile = drop_tile.or_else(|| {
                 is_tile_safe_stage_spot(env, bp_ref, &target_room, &btile).then_some(btile)
             });
@@ -3675,7 +3912,8 @@ fn exec_stage_tool(ctx: &mut ExecCtx, tool: GearKind, room: &str, requires_dark:
         .as_ref()
         .and_then(|rt| rt.room_tiles.get(&cur_bpos));
     let on_flat_floor = (ctx.player_pos.z - ctx.player_pos.z.round()).abs() <= 0.05;
-    let in_target_room = cur_room.map(String::as_str) == Some(target_room.as_str()) && on_flat_floor;
+    let in_target_room =
+        cur_room.map(String::as_str) == Some(target_room.as_str()) && on_flat_floor;
     if in_target_room && !ctx.state.stage_entered_target_room {
         ctx.state.stage_entered_target_room = true;
         ctx.state.stage_attempt_elapsed_secs = 0.0;
@@ -3710,7 +3948,13 @@ fn exec_stage_tool(ctx: &mut ExecCtx, tool: GearKind, room: &str, requires_dark:
     }
 
     if requires_dark {
-        douse_all_lights(ctx.gear, ctx.q_gear, ctx.player_input, ctx.state, Some(tool));
+        douse_all_lights(
+            ctx.gear,
+            ctx.q_gear,
+            ctx.player_input,
+            ctx.state,
+            Some(tool),
+        );
         let rt = ctx.env.room_topology.as_deref();
         if ctx.state.interact_cooldown_secs <= 0.0
             && let Some(sw) = ctx
@@ -3790,7 +4034,11 @@ fn exec_stage_tool(ctx: &mut ExecCtx, tool: GearKind, room: &str, requires_dark:
             .is_some_and(|ev| ctx.belief.journal.active_confirmed().contains(&ev));
         ctx.belief.set_tool_stage(
             tool,
-            if pos { ToolStageStatus::CompletedPositive } else { ToolStageStatus::CompletedNegative },
+            if pos {
+                ToolStageStatus::CompletedPositive
+            } else {
+                ToolStageStatus::CompletedNegative
+            },
         );
     }
     ctx.state.active_stage_tool = None;
@@ -3827,7 +4075,12 @@ fn exec_scan_evidence(ctx: &mut ExecCtx, room: &str, target_evidences: &[Evidenc
     let in_target_room = !on_stair && cur_room.map(String::as_str) == Some(room);
     let need_move = !in_target_room
         || breach_tile.as_ref().is_some_and(|bt| {
-            Vec2::new(ctx.player_pos.x - bt.x as f32, ctx.player_pos.y - bt.y as f32).length() > 3.0
+            Vec2::new(
+                ctx.player_pos.x - bt.x as f32,
+                ctx.player_pos.y - bt.y as f32,
+            )
+            .length()
+                > 3.0
         });
 
     let confirmed_count = ctx.belief.journal.active_confirmed().len();
@@ -3841,25 +4094,23 @@ fn exec_scan_evidence(ctx: &mut ExecCtx, room: &str, target_evidences: &[Evidenc
         ctx.state.scan_evidence_elapsed_secs += ctx.dt;
     }
     let carried = carried_kinds(ctx.gear, ctx.q_gear);
-    let candidates = select_scan_tool_candidates(is_confirmed_or_sighted, target_evidences, &carried);
+    let candidates =
+        select_scan_tool_candidates(is_confirmed_or_sighted, target_evidences, &carried);
     let scan_timeout = if is_confirmed_or_sighted { 240.0 } else { 20.0 };
     if ctx.state.scan_evidence_elapsed_secs >= scan_timeout
         && ctx.belief.journal.compatible_ghosts().len() > 1
     {
-        handle_scan_timeout(
-            ctx.state,
-            ctx.belief,
-            ctx.blueprint,
-            room,
-            candidates.len(),
-        );
+        handle_scan_timeout(ctx.state, ctx.belief, ctx.blueprint, room, candidates.len());
         return;
     }
 
     if need_move {
         let _ = step_navigator_to(
             ctx,
-            NavTarget::Room { name: room.to_string(), tile: breach_tile },
+            NavTarget::Room {
+                name: room.to_string(),
+                tile: breach_tile,
+            },
             true,
             false,
         );
@@ -3891,10 +4142,15 @@ fn exec_scan_evidence(ctx: &mut ExecCtx, room: &str, target_evidences: &[Evidenc
     }
 
     if candidates.is_empty() {
-        let allowed = ctx.env.difficulty.as_ref().map(|d| d.0.truck_gear()).unwrap_or_default();
-        let missing_truck_tool = KIT_PRIORITY.iter().any(|k| {
-            (allowed.is_empty() || allowed.contains(k)) && !carried.contains(k)
-        });
+        let allowed = ctx
+            .env
+            .difficulty
+            .as_ref()
+            .map(|d| d.0.truck_gear())
+            .unwrap_or_default();
+        let missing_truck_tool = KIT_PRIORITY
+            .iter()
+            .any(|k| (allowed.is_empty() || allowed.contains(k)) && !carried.contains(k));
         if missing_truck_tool && !ctx.state.pack_attempted_in_truck {
             ctx.state.equipped = false;
             ctx.state.pack_cursor = 0.0;
@@ -3915,7 +4171,13 @@ fn exec_scan_evidence(ctx: &mut ExecCtx, room: &str, target_evidences: &[Evidenc
             GearKind::SpiritBox | GearKind::Videocam | GearKind::UVTorch | GearKind::RedTorch
         );
     if needs_dark {
-        douse_all_lights(ctx.gear, ctx.q_gear, ctx.player_input, ctx.state, Some(tool));
+        douse_all_lights(
+            ctx.gear,
+            ctx.q_gear,
+            ctx.player_input,
+            ctx.state,
+            Some(tool),
+        );
         // Flip off lit room light switches (with 15s cooldown) for dark-requiring tools.
         let rt = ctx.env.room_topology.as_deref();
         if ctx.state.interact_cooldown_secs <= 0.0
@@ -3991,12 +4253,13 @@ fn exec_scan_evidence(ctx: &mut ExecCtx, room: &str, target_evidences: &[Evidenc
         .get(room)
         .and_then(|rb| rb.min_temp_seen_c)
         .is_some_and(|t| t < 8.0);
-    let min_dwell =
-        if tool == GearKind::Thermometer && (ctx.belief.is_temp_falling_fast(room) || room_is_cold) {
-            20.0
-        } else {
-            SCAN_TOOL_DWELL_SECS
-        };
+    let min_dwell = if tool == GearKind::Thermometer
+        && (ctx.belief.is_temp_falling_fast(room) || room_is_cold)
+    {
+        20.0
+    } else {
+        SCAN_TOOL_DWELL_SECS
+    };
     if ctx.state.scan_dwell_secs >= min_dwell {
         ctx.state.scan_dwell_secs = 0.0;
         ctx.state.scan_tool_idx = (idx + 1) % candidates.len();
@@ -4016,7 +4279,10 @@ fn exec_craft_repellent(ctx: &mut ExecCtx, ghost_name: &str) {
     if !ctx.in_truck_now {
         let status = step_navigator_to(ctx, NavTarget::ExteriorVan, false, false);
         if matches!(status, NavStatus::Arrived)
-            || ctx.state.known_van_entry.is_some_and(|(_, vp)| ctx.player_pos.distance_zf(&vp, 6.0) <= 1.45)
+            || ctx
+                .state
+                .known_van_entry
+                .is_some_and(|(_, vp)| ctx.player_pos.distance_zf(&vp, 6.0) <= 1.45)
         {
             ctx.player_input.interact = true;
             ctx.player_input.interact_target = ctx.state.known_van_entry.map(|(e, _)| e);
@@ -4041,10 +4307,16 @@ fn exec_craft_repellent(ctx: &mut ExecCtx, ghost_name: &str) {
         );
         return;
     }
-    if let Some((tab_ent, tab)) = ctx.ui.q_tabs.iter().find(|(_, t)| t.contents == TabContents::Journal)
+    if let Some((tab_ent, tab)) = ctx
+        .ui
+        .q_tabs
+        .iter()
+        .find(|(_, t)| t.contents == TabContents::Journal)
         && !matches!(tab.state, TabState::Selected)
     {
-        ctx.action_state.pending_button_presses.push((tab_ent, None, true));
+        ctx.action_state
+            .pending_button_presses
+            .push((tab_ent, None, true));
         return;
     }
 
@@ -4066,7 +4338,9 @@ fn exec_craft_repellent(ctx: &mut ExecCtx, ghost_name: &str) {
             && !btn.disabled
             && !matches!(btn.status, TruckButtonState::Pressed)
         {
-            ctx.action_state.pending_button_presses.push((btn_ent, None, false));
+            ctx.action_state
+                .pending_button_presses
+                .push((btn_ent, None, false));
             return;
         }
     }
@@ -4080,7 +4354,9 @@ fn exec_craft_repellent(ctx: &mut ExecCtx, ghost_name: &str) {
         && !btn.disabled
         && !matches!(btn.status, TruckButtonState::Pressed)
     {
-        ctx.action_state.pending_button_presses.push((btn_ent, None, false));
+        ctx.action_state
+            .pending_button_presses
+            .push((btn_ent, None, false));
         return;
     }
     if let Some((craft_ent, craft_btn)) = ctx
@@ -4090,10 +4366,17 @@ fn exec_craft_repellent(ctx: &mut ExecCtx, ghost_name: &str) {
         .find(|(_, b)| matches!(b.class, TruckButtonType::CraftRepellent))
         && !craft_btn.disabled
     {
-        let count = ctx.env.q_craft_tracker.iter().next().map_or(0, |c| c.crafted_count);
+        let count = ctx
+            .env
+            .q_craft_tracker
+            .iter()
+            .next()
+            .map_or(0, |c| c.crafted_count);
         ctx.state.craft_tracker_before_click = Some(count);
         ctx.state.craft_hold_wait_secs = 2.0;
-        ctx.action_state.pending_button_presses.push((craft_ent, Some(1.3), false));
+        ctx.action_state
+            .pending_button_presses
+            .push((craft_ent, Some(1.3), false));
     }
 }
 
@@ -4118,8 +4401,10 @@ fn exec_bait_and_expel(ctx: &mut ExecCtx, breach_room: &str) {
             )
         })
         .unwrap_or_default();
-    let flask_draining = active_flask.as_ref().is_some_and(|f| f.active) || rh_status.contains("emptying");
-    let flask_empty = active_flask.as_ref().is_some_and(|f| f.qty <= 0) || rh_status.contains("flask empty");
+    let flask_draining =
+        active_flask.as_ref().is_some_and(|f| f.active) || rh_status.contains("emptying");
+    let flask_empty =
+        active_flask.as_ref().is_some_and(|f| f.qty <= 0) || rh_status.contains("flask empty");
     let flask_partially_used = active_flask
         .as_ref()
         .is_some_and(|f| f.qty < RepellentFlask::MAX_QTY);
@@ -4145,7 +4430,9 @@ fn exec_bait_and_expel(ctx: &mut ExecCtx, breach_room: &str) {
     let mut recent_audio = false;
     let mut loud_death_roar4 = false;
     for e in ctx.env.audio_log.entries.iter().rev() {
-        if e.timestamp_secs <= ctx.state.expel_exhaust_after_secs || ctx.now_secs - e.timestamp_secs > 5.0 {
+        if e.timestamp_secs <= ctx.state.expel_exhaust_after_secs
+            || ctx.now_secs - e.timestamp_secs > 5.0
+        {
             continue;
         }
         if (e.detail.contains("ghost-roar") || e.detail.contains("ghost-effect"))
@@ -4156,7 +4443,8 @@ fn exec_bait_and_expel(ctx: &mut ExecCtx, breach_room: &str) {
         if flask_actually_used && e.volume.is_some_and(|v| v >= 1.5) {
             if e.detail.contains("ghost-roar-4.ogg") {
                 loud_death_roar4 = true;
-            } else if e.detail.contains("ghost-roar-1.ogg") && ctx.state.expel_roar1_secs.is_none() {
+            } else if e.detail.contains("ghost-roar-1.ogg") && ctx.state.expel_roar1_secs.is_none()
+            {
                 ctx.state.expel_roar1_secs = Some(ctx.state.elapsed_secs);
             }
         }
@@ -4165,8 +4453,13 @@ fn exec_bait_and_expel(ctx: &mut ExecCtx, breach_room: &str) {
         .state
         .expel_roar1_secs
         .map(|t1| ctx.state.elapsed_secs - t1);
-    if should_confirm_ghost_expelled(false, false, flask_actually_used, loud_death_roar4, roar1_elapsed)
-    {
+    if should_confirm_ghost_expelled(
+        false,
+        false,
+        flask_actually_used,
+        loud_death_roar4,
+        roar1_elapsed,
+    ) {
         ctx.state.ghost_expelled = true;
     }
 
@@ -4235,15 +4528,20 @@ fn exec_bait_and_expel(ctx: &mut ExecCtx, breach_room: &str) {
     let close_to_breach = match breach_tile.as_ref() {
         Some(bt) => {
             bt.z as i32 == cur_z
-                && Vec2::new(ctx.player_pos.x - bt.x as f32, ctx.player_pos.y - bt.y as f32)
-                    .length()
+                && Vec2::new(
+                    ctx.player_pos.x - bt.x as f32,
+                    ctx.player_pos.y - bt.y as f32,
+                )
+                .length()
                     <= 3.5
         }
         None => cur_room_name == Some(breach_room),
     };
     let target = if let Some(gp) = visible_ghost_same_floor {
         NavTarget::Tile(vec3_to_board_pos(gp))
-    } else if flask_draining || (close_to_breach && !ctx.state.expel_sprayed && ctx.state.expel_wait_secs >= 20.0) {
+    } else if flask_draining
+        || (close_to_breach && !ctx.state.expel_sprayed && ctx.state.expel_wait_secs >= 20.0)
+    {
         // Chase through the breach room and its directly connected neighbor rooms (never random
         // rooms on the opposite side of a huge map).
         let mut sweep = vec![breach_room.to_string()];
@@ -4314,7 +4612,12 @@ fn exec_bait_and_expel(ctx: &mut ExecCtx, breach_room: &str) {
     if let Some(gp) = visible_ghost_same_floor {
         let to_ghost = Vec2::new(gp.x - ctx.player_pos.x, gp.y - ctx.player_pos.y);
         if to_ghost.length_squared() > 1e-4 {
-            let aim = smooth_aim_unit(ctx.state.current_aim_unit, to_ghost.normalize(), ctx.dt, 10.0);
+            let aim = smooth_aim_unit(
+                ctx.state.current_aim_unit,
+                to_ghost.normalize(),
+                ctx.dt,
+                10.0,
+            );
             ctx.state.current_aim_unit = aim;
             ctx.player_input.aim_direction = aim * 200.0;
             ctx.dir.dx = aim.x * 200.0;
@@ -4325,8 +4628,10 @@ fn exec_bait_and_expel(ctx: &mut ExecCtx, breach_room: &str) {
     if flask_draining {
         ctx.state.expel_sprayed = true;
         ctx.state.expel_spray_secs += ctx.dt;
-        ctx.state.repellent_recraft_cooldown_secs =
-            ctx.state.repellent_recraft_cooldown_secs.max(REPELLENT_RECRAFT_COOLDOWN_SECS);
+        ctx.state.repellent_recraft_cooldown_secs = ctx
+            .state
+            .repellent_recraft_cooldown_secs
+            .max(REPELLENT_RECRAFT_COOLDOWN_SECS);
     } else if flask_empty {
         ctx.state.expel_exhaust_after_secs = ctx.now_secs;
     } else if plan.should_spray && ctx.state.interact_cooldown_secs <= 0.0 {
@@ -4462,7 +4767,10 @@ fn exec_survive_hunt(ctx: &mut ExecCtx, triage: HuntTriage) {
             }
             let status = step_navigator_to(ctx, NavTarget::ExteriorVan, true, true);
             if matches!(status, NavStatus::Arrived)
-                || ctx.state.known_van_entry.is_some_and(|(_, vp)| ctx.player_pos.distance_zf(&vp, 6.0) <= 1.45)
+                || ctx
+                    .state
+                    .known_van_entry
+                    .is_some_and(|(_, vp)| ctx.player_pos.distance_zf(&vp, 6.0) <= 1.45)
             {
                 ctx.player_input.interact = true;
             } else if flee_to_van_needs_dribble_fallback(&status, ctx.player_input.movement) {
@@ -4481,7 +4789,9 @@ fn exec_survive_hunt(ctx: &mut ExecCtx, triage: HuntTriage) {
             if ctx.hiding_now {
                 ctx.player_input.movement = Vec2::ZERO;
                 let quiet = (ctx.now_secs - ctx.state.last_danger_secs).max(0.0) as f32;
-                if quiet >= HIDE_QUIET_CLEAR_SECS || ctx.state.hide_elapsed_secs >= HIDE_MAX_DURATION_SECS {
+                if quiet >= HIDE_QUIET_CLEAR_SECS
+                    || ctx.state.hide_elapsed_secs >= HIDE_MAX_DURATION_SECS
+                {
                     ctx.player_input.unhide_requested = true;
                     ctx.state.post_hunt_recovery_pending = true;
                 }
@@ -4502,7 +4812,11 @@ fn exec_survive_hunt(ctx: &mut ExecCtx, triage: HuntTriage) {
                     rt.and_then(|r| r.room_tiles.get(&s.pos.to_board_position()))
                         .is_some_and(|rn| rn == &spot_room)
                 })
-                .min_by(|a, b| ctx.player_pos.distance(&a.pos).total_cmp(&ctx.player_pos.distance(&b.pos)))
+                .min_by(|a, b| {
+                    ctx.player_pos
+                        .distance(&a.pos)
+                        .total_cmp(&ctx.player_pos.distance(&b.pos))
+                })
                 .or_else(|| ctx.state.known_hiding_spots.values().next())
                 .cloned();
             if let Some(spot) = spot {
@@ -4510,7 +4824,12 @@ fn exec_survive_hunt(ctx: &mut ExecCtx, triage: HuntTriage) {
                     ctx.player_input.movement = Vec2::ZERO;
                     ctx.player_input.hide_requested = true;
                 } else {
-                    let _ = step_navigator_to(ctx, NavTarget::Tile(spot.pos.to_board_position()), true, true);
+                    let _ = step_navigator_to(
+                        ctx,
+                        NavTarget::Tile(spot.pos.to_board_position()),
+                        true,
+                        true,
+                    );
                 }
             }
         }
@@ -4571,7 +4890,10 @@ fn exec_recover_in_van(ctx: &mut ExecCtx, reason: VanRecoveryReason) {
             });
         let status = step_navigator_to(ctx, NavTarget::ExteriorVan, true, urgent);
         if matches!(status, NavStatus::Arrived)
-            || ctx.state.known_van_entry.is_some_and(|(_, vp)| ctx.player_pos.distance_zf(&vp, 6.0) <= 1.45)
+            || ctx
+                .state
+                .known_van_entry
+                .is_some_and(|(_, vp)| ctx.player_pos.distance_zf(&vp, 6.0) <= 1.45)
         {
             ctx.player_input.interact = true;
             ctx.player_input.interact_target = ctx.state.known_van_entry.map(|(e, _)| e);
@@ -4630,7 +4952,10 @@ fn exec_return_to_van_and_end(ctx: &mut ExecCtx) {
     if !ctx.in_truck_now {
         let status = step_navigator_to(ctx, NavTarget::ExteriorVan, false, false);
         if matches!(status, NavStatus::Arrived)
-            || ctx.state.known_van_entry.is_some_and(|(_, vp)| ctx.player_pos.distance_zf(&vp, 6.0) <= 1.45)
+            || ctx
+                .state
+                .known_van_entry
+                .is_some_and(|(_, vp)| ctx.player_pos.distance_zf(&vp, 6.0) <= 1.45)
         {
             ctx.player_input.interact = true;
             ctx.player_input.interact_target = ctx.state.known_van_entry.map(|(e, _)| e);
@@ -4647,7 +4972,8 @@ fn exec_return_to_van_and_end(ctx: &mut ExecCtx) {
         return;
     }
     if ctx.state.end_mission_hold_wait_secs > 0.0 {
-        ctx.state.end_mission_hold_wait_secs = (ctx.state.end_mission_hold_wait_secs - ctx.dt).max(0.0);
+        ctx.state.end_mission_hold_wait_secs =
+            (ctx.state.end_mission_hold_wait_secs - ctx.dt).max(0.0);
         return;
     }
     let can_end = ctx.env.mission_end_req.as_ref().is_none_or(|r| r.0);
@@ -4660,7 +4986,9 @@ fn exec_return_to_van_and_end(ctx: &mut ExecCtx) {
         && !btn.disabled
     {
         ctx.state.end_mission_hold_wait_secs = 2.5;
-        ctx.action_state.pending_button_presses.push((ent, Some(1.3), false));
+        ctx.action_state
+            .pending_button_presses
+            .push((ent, Some(1.3), false));
     }
 }
 
@@ -4679,10 +5007,19 @@ fn exec_opportunistic(ctx: &mut ExecCtx, intents: &[OpportunisticIntent]) {
                     .filter(|(b, obj)| {
                         obj.is_on != Some(true)
                             && obj.pos.z.round() as i32 == cur_z
-                            && ctx.player_pos.distance_zf(&obj.pos, 6.0) <= (*max_detour_tiles).min(1.4)
-                            && ctx.state.switch_cooldowns.get(b).is_none_or(|&u| ctx.now_secs >= u)
+                            && ctx.player_pos.distance_zf(&obj.pos, 6.0)
+                                <= (*max_detour_tiles).min(1.4)
+                            && ctx
+                                .state
+                                .switch_cooldowns
+                                .get(b)
+                                .is_none_or(|&u| ctx.now_secs >= u)
                     })
-                    .min_by(|a, b| ctx.player_pos.distance(&a.1.pos).total_cmp(&ctx.player_pos.distance(&b.1.pos)))
+                    .min_by(|a, b| {
+                        ctx.player_pos
+                            .distance(&a.1.pos)
+                            .total_cmp(&ctx.player_pos.distance(&b.1.pos))
+                    })
                     .map(|(b, o)| (*b, o.pos))
                 {
                     ctx.player_input.interact = true;
@@ -4692,11 +5029,18 @@ fn exec_opportunistic(ctx: &mut ExecCtx, intents: &[OpportunisticIntent]) {
                     return;
                 }
             }
-            OpportunisticIntent::TurnHubLightOn { room, max_detour_tiles } => {
+            OpportunisticIntent::TurnHubLightOn {
+                room,
+                max_detour_tiles,
+            } => {
                 if ctx.state.lit_hub_rooms.len() >= 3
                     || ctx.state.breaker_likely_off
                     || ctx.belief.radio.is_lights_off_requested(room, ctx.now_secs)
-                    || ctx.belief.rooms.get(room).is_some_and(|r| r.is_light_suppressed(ctx.now_secs))
+                    || ctx
+                        .belief
+                        .rooms
+                        .get(room)
+                        .is_some_and(|r| r.is_light_suppressed(ctx.now_secs))
                 {
                     continue;
                 }
@@ -4708,19 +5052,32 @@ fn exec_opportunistic(ctx: &mut ExecCtx, intents: &[OpportunisticIntent]) {
                     .filter(|(b, obj)| {
                         obj.is_on == Some(false)
                             && obj.pos.z.round() as i32 == cur_z
-                            && ctx.player_pos.distance_zf(&obj.pos, 6.0) <= (*max_detour_tiles).min(1.4)
-                            && ctx.state.switch_cooldowns.get(b).is_none_or(|&u| ctx.now_secs >= u)
-                            && rt.and_then(|r| r.room_tiles.get(&obj.pos.to_board_position())).is_some_and(|rn| rn == room)
+                            && ctx.player_pos.distance_zf(&obj.pos, 6.0)
+                                <= (*max_detour_tiles).min(1.4)
+                            && ctx
+                                .state
+                                .switch_cooldowns
+                                .get(b)
+                                .is_none_or(|&u| ctx.now_secs >= u)
+                            && rt
+                                .and_then(|r| r.room_tiles.get(&obj.pos.to_board_position()))
+                                .is_some_and(|rn| rn == room)
                     })
                     .map(|(b, o)| (*b, o.pos))
                     .next()
                 {
-                    let base_lux = ctx.env.light_grid.as_deref().and_then(|lg| sample_local_lux(lg, sw_pos));
+                    let base_lux = ctx
+                        .env
+                        .light_grid
+                        .as_deref()
+                        .and_then(|lg| sample_local_lux(lg, sw_pos));
                     ctx.player_input.interact = true;
                     ctx.player_input.interact_target = Some(Entity::from_bits(bits));
                     ctx.state.interact_cooldown_secs = 0.5;
                     ctx.state.switch_cooldowns.insert(bits, ctx.now_secs + 15.0);
-                    ctx.state.pending_switch_checks.insert(bits, (ctx.now_secs + 1.2, base_lux));
+                    ctx.state
+                        .pending_switch_checks
+                        .insert(bits, (ctx.now_secs + 1.2, base_lux));
                     ctx.state.lit_hub_rooms.insert(room.clone());
                     return;
                 }
@@ -4749,9 +5106,13 @@ fn emit_radio_if_ready(
     if now_secs - state.last_radio_sent_secs < cd {
         return;
     }
-    let callout =
-        (priority == Priority::P0Survival && text.contains("Hunt")).then_some(RadioCallout::HuntTakeCover);
-    writer.write(ClientRadioMessage { callout, room: None, text: text.clone() });
+    let callout = (priority == Priority::P0Survival && text.contains("Hunt"))
+        .then_some(RadioCallout::HuntTakeCover);
+    writer.write(ClientRadioMessage {
+        callout,
+        room: None,
+        text: text.clone(),
+    });
     state.last_radio_sent_secs = now_secs;
     state.last_radio_text = Some(text);
 }
@@ -4769,7 +5130,8 @@ fn click_exit_truck(ui: &DirectorUiParams, action_state: &mut AgentActionState) 
 }
 
 fn is_item_on(tog: Option<&Toggleable>, fl: Option<&Flashlight>) -> Option<bool> {
-    fl.map(|f| f.status != FlashlightStatus::Off).or_else(|| tog.map(|t| t.is_on))
+    fl.map(|f| f.status != FlashlightStatus::Off)
+        .or_else(|| tog.map(|t| t.is_on))
 }
 
 fn carried_kinds(gear: Option<&PlayerGear>, q_gear: &DirectorGearQuery) -> HashSet<GearKind> {
@@ -4784,9 +5146,13 @@ fn carried_kinds(gear: Option<&PlayerGear>, q_gear: &DirectorGearQuery) -> HashS
 
 fn has_gear_kind(gear: Option<&PlayerGear>, q_gear: &DirectorGearQuery, kind: GearKind) -> bool {
     gear.is_some_and(|g| {
-        g.all_gear_entities()
-            .into_iter()
-            .any(|e| q_gear.get(e).ok().and_then(|(_, _, gk, _, _, _)| gk.copied()) == Some(kind))
+        g.all_gear_entities().into_iter().any(|e| {
+            q_gear
+                .get(e)
+                .ok()
+                .and_then(|(_, _, gk, _, _, _)| gk.copied())
+                == Some(kind)
+        })
     })
 }
 
@@ -4836,7 +5202,8 @@ fn has_burning_sage(gear: Option<&PlayerGear>, q_gear: &DirectorGearQuery) -> bo
     gear.is_some_and(|g| {
         g.all_gear_entities().into_iter().any(|e| {
             q_gear.get(e).ok().is_some_and(|(_, _, gk, st, _, _)| {
-                gk.copied() == Some(GearKind::SageBundle) && st.is_some_and(|s| s.0.contains("Burning"))
+                gk.copied() == Some(GearKind::SageBundle)
+                    && st.is_some_and(|s| s.0.contains("Burning"))
             })
         })
     })
@@ -4864,16 +5231,22 @@ fn douse_all_lights(
                 el.is_some() && is_item_on(tog, fl) == Some(true),
             )
         });
-    let active_should_douse = active_info
-        .is_some_and(|(gk, on)| douse_should_toggle_active(gk, on, exempt_kind));
-    let other_light_on = g.belt.iter().copied().flatten().chain(g.overflow_entity()).any(|e| {
-        q_gear.get(e).ok().is_some_and(|(tog, el, gk, _, _, fl)| {
-            let k = gk.copied();
-            el.is_some()
-                && k.is_some_and(|kk| kk.is_light_emitter() && Some(kk) != exempt_kind)
-                && is_item_on(tog, fl) == Some(true)
-        })
-    });
+    let active_should_douse =
+        active_info.is_some_and(|(gk, on)| douse_should_toggle_active(gk, on, exempt_kind));
+    let other_light_on = g
+        .belt
+        .iter()
+        .copied()
+        .flatten()
+        .chain(g.overflow_entity())
+        .any(|e| {
+            q_gear.get(e).ok().is_some_and(|(tog, el, gk, _, _, fl)| {
+                let k = gk.copied();
+                el.is_some()
+                    && k.is_some_and(|kk| kk.is_light_emitter() && Some(kk) != exempt_kind)
+                    && is_item_on(tog, fl) == Some(true)
+            })
+        });
     if active_should_douse {
         player_input.use_right_hand = true;
     }
@@ -5026,27 +5399,49 @@ fn equip_tool(ctx: &mut ExecCtx, kind: GearKind) -> bool {
     };
     let matches_kind = |e: Entity| -> bool {
         if kind == GearKind::RepellentFlask {
-            ctx.q_gear.get(e).ok().is_some_and(|(_, _, gk, st, flask, _)| {
-                gk.copied() == Some(GearKind::RepellentFlask)
-                    && flask.is_some_and(|f| f.qty > 0 && f.liquid_content.is_some())
-                    && !st.is_some_and(|s| s.0.to_ascii_lowercase().contains("flask empty"))
-            })
+            ctx.q_gear
+                .get(e)
+                .ok()
+                .is_some_and(|(_, _, gk, st, flask, _)| {
+                    gk.copied() == Some(GearKind::RepellentFlask)
+                        && flask.is_some_and(|f| f.qty > 0 && f.liquid_content.is_some())
+                        && !st.is_some_and(|s| s.0.to_ascii_lowercase().contains("flask empty"))
+                })
         } else {
-            ctx.q_gear.get(e).ok().and_then(|(_, _, gk, _, _, _)| gk.copied()) == Some(kind)
+            ctx.q_gear
+                .get(e)
+                .ok()
+                .and_then(|(_, _, gk, _, _, _)| gk.copied())
+                == Some(kind)
         }
     };
 
     if g.resolved_active_hand().is_some_and(matches_kind) {
-        if ctx.env.backpack_ui.as_ref().is_some_and(|b| b.is_open && b.active_channel.is_none()) {
+        if ctx
+            .env
+            .backpack_ui
+            .as_ref()
+            .is_some_and(|b| b.is_open && b.active_channel.is_none())
+        {
             ctx.player_input.cancel_backpack = true;
         }
         return true;
     }
-    if ctx.env.backpack_ui.as_ref().is_some_and(|b| b.active_channel.is_some()) {
+    if ctx
+        .env
+        .backpack_ui
+        .as_ref()
+        .is_some_and(|b| b.active_channel.is_some())
+    {
         ctx.state.backpack_swap_cooldown_secs = 0.6;
         return false;
     }
-    if let Some((slot, _)) = g.belt.iter().enumerate().find(|(_, s)| s.is_some_and(matches_kind)) {
+    if let Some((slot, _)) = g
+        .belt
+        .iter()
+        .enumerate()
+        .find(|(_, s)| s.is_some_and(matches_kind))
+    {
         if ctx.env.backpack_ui.as_ref().is_some_and(|b| b.is_open) {
             ctx.player_input.cancel_backpack = true;
             return false;
@@ -5057,7 +5452,12 @@ fn equip_tool(ctx: &mut ExecCtx, kind: GearKind) -> bool {
         }
         return false;
     }
-    if let Some((bag_slot, _)) = g.backpack.iter().enumerate().find(|(_, s)| s.is_some_and(matches_kind)) {
+    if let Some((bag_slot, _)) = g
+        .backpack
+        .iter()
+        .enumerate()
+        .find(|(_, s)| s.is_some_and(matches_kind))
+    {
         if ctx.state.backpack_swap_cooldown_secs > 0.0 {
             return false;
         }
@@ -5084,7 +5484,9 @@ fn equip_tool(ctx: &mut ExecCtx, kind: GearKind) -> bool {
             elapsed: 0.0,
             duration: RUMMAGE_CHANNEL_SECS,
         });
-        ctx.env.writer_rummage_audio.write(RequestRummageAudio { active: true });
+        ctx.env
+            .writer_rummage_audio
+            .write(RequestRummageAudio { active: true });
         ctx.state.backpack_swap_cooldown_secs = 0.6;
     }
     false
@@ -5111,7 +5513,13 @@ pub(crate) fn mirror_to_autopilot(
         let anchor = blueprint
             .rooms
             .get(name)
-            .map(|rn| Position::new_i64(rn.centroid.x.round() as i64, rn.centroid.y.round() as i64, i64::from(rn.floor_z)))
+            .map(|rn| {
+                Position::new_i64(
+                    rn.centroid.x.round() as i64,
+                    rn.centroid.y.round() as i64,
+                    i64::from(rn.floor_z),
+                )
+            })
             .unwrap_or_else(|| Position::new_i64(0, 0, 0));
         autopilot.memory.visited_rooms.insert(
             name.clone(),
@@ -5150,8 +5558,12 @@ pub(crate) fn mirror_to_autopilot(
     autopilot.memory.known_hiding_spots = state.known_hiding_spots.clone();
     autopilot.memory.known_van_entry = state.known_van_entry;
     autopilot.memory.confirmed_evidences = belief.journal.active_confirmed();
-    autopilot.memory.confirmed_evidence =
-        autopilot.memory.confirmed_evidences.iter().map(|e| e.name().to_string()).collect();
+    autopilot.memory.confirmed_evidence = autopilot
+        .memory
+        .confirmed_evidences
+        .iter()
+        .map(|e| e.name().to_string())
+        .collect();
     autopilot.memory.confirmed_evidence.sort();
     let compatible = belief.journal.compatible_ghosts();
     autopilot.memory.possible_ghosts_count = compatible.len();
@@ -5368,16 +5780,44 @@ mod tests {
     #[test]
     fn ghost_expelled_never_triggers_with_zero_repellent_or_normal_hunt_roar() {
         // Without repellent actually activated/consumed, even loud death roars must NOT mark expelled.
-        assert!(!should_confirm_ghost_expelled(false, false, false, true, None));
-        assert!(!should_confirm_ghost_expelled(false, false, false, false, Some(5.0)));
+        assert!(!should_confirm_ghost_expelled(
+            false, false, false, true, None
+        ));
+        assert!(!should_confirm_ghost_expelled(
+            false,
+            false,
+            false,
+            false,
+            Some(5.0)
+        ));
         // With repellent used, a normal hunt roar (loud_death_roar4=false) or short roar1 still must not confirm.
-        assert!(!should_confirm_ghost_expelled(false, false, true, false, Some(2.0)));
-        assert!(!should_confirm_ghost_expelled(false, false, true, false, None));
+        assert!(!should_confirm_ghost_expelled(
+            false,
+            false,
+            true,
+            false,
+            Some(2.0)
+        ));
+        assert!(!should_confirm_ghost_expelled(
+            false, false, true, false, None
+        ));
         // Authentic signals DO confirm expulsion.
-        assert!(should_confirm_ghost_expelled(true, false, false, false, None));
-        assert!(should_confirm_ghost_expelled(false, true, false, false, None));
-        assert!(should_confirm_ghost_expelled(false, false, true, true, None));
-        assert!(should_confirm_ghost_expelled(false, false, true, false, Some(4.5)));
+        assert!(should_confirm_ghost_expelled(
+            true, false, false, false, None
+        ));
+        assert!(should_confirm_ghost_expelled(
+            false, true, false, false, None
+        ));
+        assert!(should_confirm_ghost_expelled(
+            false, false, true, true, None
+        ));
+        assert!(should_confirm_ghost_expelled(
+            false,
+            false,
+            true,
+            false,
+            Some(4.5)
+        ));
     }
 
     #[test]
@@ -5463,11 +5903,26 @@ mod tests {
         assert!(should_toggle_active_tool_on(Some(false), 0.0));
 
         // Left-hand flashlight shortcut must back off when UVTorch/RedTorch is active or another light is on.
-        assert!(!safe_want_flashlight_via_left_hand(Some(GearKind::UVTorch), false));
-        assert!(!safe_want_flashlight_via_left_hand(Some(GearKind::RedTorch), false));
-        assert!(!safe_want_flashlight_via_left_hand(Some(GearKind::Thermometer), true));
-        assert!(safe_want_flashlight_via_left_hand(Some(GearKind::Thermometer), false));
-        assert!(safe_want_flashlight_via_left_hand(Some(GearKind::Flashlight), false));
+        assert!(!safe_want_flashlight_via_left_hand(
+            Some(GearKind::UVTorch),
+            false
+        ));
+        assert!(!safe_want_flashlight_via_left_hand(
+            Some(GearKind::RedTorch),
+            false
+        ));
+        assert!(!safe_want_flashlight_via_left_hand(
+            Some(GearKind::Thermometer),
+            true
+        ));
+        assert!(safe_want_flashlight_via_left_hand(
+            Some(GearKind::Thermometer),
+            false
+        ));
+        assert!(safe_want_flashlight_via_left_hand(
+            Some(GearKind::Flashlight),
+            false
+        ));
     }
 
     #[test]
@@ -5506,12 +5961,13 @@ mod tests {
     #[test]
     fn exterior_entry_cycles_archways_and_doors_without_freezing() {
         let mut bp = ArchitecturalBlueprint::default();
-        bp.exterior_passages.push(crate::theo::blueprint::ExteriorPassageEdge {
-            exterior_pos: BoardPosition { x: 32, y: 28, z: 0 },
-            room_pos: BoardPosition { x: 31, y: 28, z: 0 },
-            room: "Foyer".to_string(),
-            floor_z: 0,
-        });
+        bp.exterior_passages
+            .push(crate::theo::blueprint::ExteriorPassageEdge {
+                exterior_pos: BoardPosition { x: 32, y: 28, z: 0 },
+                room_pos: BoardPosition { x: 31, y: 28, z: 0 },
+                room: "Foyer".to_string(),
+                floor_z: 0,
+            });
         bp.doors.push(crate::theo::blueprint::DoorEdge {
             id: 7,
             pos: BoardPosition { x: 24, y: 37, z: 0 },
@@ -5539,9 +5995,19 @@ mod tests {
         );
         assert!(should_pop_sage_while_fleeing(true, false, true, None));
         assert!(should_pop_sage_while_fleeing(true, false, false, Some(4.0)));
-        assert!(!should_pop_sage_while_fleeing(true, false, false, Some(4.5)));
+        assert!(!should_pop_sage_while_fleeing(
+            true,
+            false,
+            false,
+            Some(4.5)
+        ));
         assert!(!should_pop_sage_while_fleeing(true, true, true, Some(1.0)));
-        assert!(!should_pop_sage_while_fleeing(false, false, true, Some(1.0)));
+        assert!(!should_pop_sage_while_fleeing(
+            false,
+            false,
+            true,
+            Some(1.0)
+        ));
     }
 
     #[test]
@@ -5556,7 +6022,8 @@ mod tests {
             area: 4,
             has_exterior_access: false,
         };
-        bp.rooms.insert("ReadingRoom".to_string(), mk_room("ReadingRoom"));
+        bp.rooms
+            .insert("ReadingRoom".to_string(), mk_room("ReadingRoom"));
         bp.rooms.insert("Hallway".to_string(), mk_room("Hallway"));
 
         // 1. Visually sighted breach: scan timeout resets dwell/idx and NEVER blacklists or clears lock.
@@ -5577,7 +6044,8 @@ mod tests {
         assert_eq!(state.scan_evidence_elapsed_secs, 0.0);
         assert_eq!(state.scan_tool_idx, 1);
         assert_eq!(
-            pick_committed_breach_room(&belief, &state.failed_breach_rooms, 0, bp.rooms.len()).as_deref(),
+            pick_committed_breach_room(&belief, &state.failed_breach_rooms, 0, bp.rooms.len())
+                .as_deref(),
             Some("ReadingRoom")
         );
 
@@ -5599,7 +6067,11 @@ mod tests {
         // 3. Roaming-ghost non-orb evidence (e.g. EMF 5 in a hallway without visual breach LoS)
         // does NOT lock the room forever — timeout demotes it so Theo finds the real breach room.
         let mut ev_belief = WorldBelief::default();
-        ev_belief.rooms.entry("ReadingRoom".to_string()).or_default().non_orb_evidence_seen = true;
+        ev_belief
+            .rooms
+            .entry("ReadingRoom".to_string())
+            .or_default()
+            .non_orb_evidence_seen = true;
         let mut ev_state = TheoV3State {
             scan_evidence_elapsed_secs: 45.0,
             ..Default::default()
@@ -5767,7 +6239,10 @@ mod tests {
             select_roam_hand_tool(false, true, false),
             Some(GearKind::Thermometer)
         );
-        assert_eq!(select_roam_hand_tool(true, false, true), Some(GearKind::UVTorch));
+        assert_eq!(
+            select_roam_hand_tool(true, false, true),
+            Some(GearKind::UVTorch)
+        );
         assert_eq!(select_roam_hand_tool(false, false, false), None);
     }
 
@@ -5858,30 +6333,60 @@ mod tests {
         let mut clear_elapsed = 0.0;
 
         // Idle initially.
-        assert!(!update_hunt_clear_latch(&mut latched, &mut clear_elapsed, false, 0.5));
+        assert!(!update_hunt_clear_latch(
+            &mut latched,
+            &mut clear_elapsed,
+            false,
+            0.5
+        ));
         assert!(!latched);
 
         // Raw danger latches immediately.
-        assert!(update_hunt_clear_latch(&mut latched, &mut clear_elapsed, true, 0.1));
+        assert!(update_hunt_clear_latch(
+            &mut latched,
+            &mut clear_elapsed,
+            true,
+            0.1
+        ));
         assert!(latched);
         assert_eq!(clear_elapsed, 0.0);
 
         // Brief dip (< 4.0s) stays latched true so Theo commits to fleeing.
-        assert!(update_hunt_clear_latch(&mut latched, &mut clear_elapsed, false, 2.5));
+        assert!(update_hunt_clear_latch(
+            &mut latched,
+            &mut clear_elapsed,
+            false,
+            2.5
+        ));
         assert!(latched);
         assert!((clear_elapsed - 2.5).abs() < 1e-5);
 
         // Fresh danger resets the clear timer back to 0.
-        assert!(update_hunt_clear_latch(&mut latched, &mut clear_elapsed, true, 0.1));
+        assert!(update_hunt_clear_latch(
+            &mut latched,
+            &mut clear_elapsed,
+            true,
+            0.1
+        ));
         assert!(latched);
         assert_eq!(clear_elapsed, 0.0);
 
         // Another 3.5s clear still holds latch.
-        assert!(update_hunt_clear_latch(&mut latched, &mut clear_elapsed, false, 3.5));
+        assert!(update_hunt_clear_latch(
+            &mut latched,
+            &mut clear_elapsed,
+            false,
+            3.5
+        ));
         assert!(latched);
 
         // Reaching >= 4.0s continuous clear releases the latch cleanly.
-        assert!(!update_hunt_clear_latch(&mut latched, &mut clear_elapsed, false, 0.6));
+        assert!(!update_hunt_clear_latch(
+            &mut latched,
+            &mut clear_elapsed,
+            false,
+            0.6
+        ));
         assert!(!latched);
         assert_eq!(clear_elapsed, 0.0);
     }
@@ -5889,38 +6394,72 @@ mod tests {
     #[test]
     fn van_recovery_stay_enforces_min_stay_target_and_safety_cap() {
         // Sanity 55.1 after 0.5s must NOT exit the van!
-        assert!(!should_exit_van_recovery(false, true, false, true, 55.1, 100.0, 0.5));
+        assert!(!should_exit_van_recovery(
+            false, true, false, true, 55.1, 100.0, 0.5
+        ));
         // Still below 8.0s min stay even if sanity already reached 85.
-        assert!(!should_exit_van_recovery(false, true, false, true, 88.0, 100.0, 5.0));
+        assert!(!should_exit_van_recovery(
+            false, true, false, true, 88.0, 100.0, 5.0
+        ));
         // Past 8.0s min stay but sanity still below 85.0 -> keep resting.
-        assert!(!should_exit_van_recovery(false, true, false, true, 75.0, 100.0, 12.0));
+        assert!(!should_exit_van_recovery(
+            false, true, false, true, 75.0, 100.0, 12.0
+        ));
         // Sanity >= 85.0 after >= 8.0s -> clean exit.
-        assert!(should_exit_van_recovery(false, true, false, true, 85.0, 100.0, 8.0));
+        assert!(should_exit_van_recovery(
+            false, true, false, true, 85.0, 100.0, 8.0
+        ));
         // Health target works identically.
-        assert!(!should_exit_van_recovery(false, false, true, true, 100.0, 80.0, 10.0));
-        assert!(should_exit_van_recovery(false, false, true, true, 100.0, 85.0, 10.0));
+        assert!(!should_exit_van_recovery(
+            false, false, true, true, 100.0, 80.0, 10.0
+        ));
+        assert!(should_exit_van_recovery(
+            false, false, true, true, 100.0, 85.0, 10.0
+        ));
         // Safety cap (45.0s) exits cleanly if regen stalls.
-        assert!(should_exit_van_recovery(false, true, false, false, 60.0, 100.0, 45.0));
+        assert!(should_exit_van_recovery(
+            false, true, false, false, 60.0, 100.0, 45.0
+        ));
     }
 
     #[test]
     fn ghost_and_breach_visibility_gate_pitch_dark_and_behind_player() {
         // Roaming ghost in pitch darkness -> hidden even in LoS and facing cone.
-        assert!(!is_ghost_fairly_visible(true, 1.0, 3.0, 0.0, false, false, 0.0, 0.0, 1.0, 0.0, 0.0, true));
+        assert!(!is_ghost_fairly_visible(
+            true, 1.0, 3.0, 0.0, false, false, 0.0, 0.0, 1.0, 0.0, 0.0, true
+        ));
         // Roaming ghost behind Theo -> hidden even when room is brightly lit.
-        assert!(!is_ghost_fairly_visible(true, 1.0, 3.0, 0.0, false, false, 0.0, 0.0, 1.0, 0.8, 0.0, false));
+        assert!(!is_ghost_fairly_visible(
+            true, 1.0, 3.0, 0.0, false, false, 0.0, 0.0, 1.0, 0.8, 0.0, false
+        ));
         // Roaming ghost with low visual alpha -> hidden.
-        assert!(!is_ghost_fairly_visible(true, 1.0, 3.0, 0.0, false, false, 0.0, 0.0, 0.05, 0.8, 0.0, true));
+        assert!(!is_ghost_fairly_visible(
+            true, 1.0, 3.0, 0.0, false, false, 0.0, 0.0, 0.05, 0.8, 0.0, true
+        ));
         // Illuminated roaming ghost in facing cone & LoS -> visible.
-        assert!(is_ghost_fairly_visible(true, 1.0, 3.0, 0.0, false, false, 0.0, 0.0, 1.0, 0.25, 0.0, true));
+        assert!(is_ghost_fairly_visible(
+            true, 1.0, 3.0, 0.0, false, false, 0.0, 0.0, 1.0, 0.25, 0.0, true
+        ));
         // Hunting / warning / target / repellent flash bypass darkness & cone when in LoS.
-        assert!(is_ghost_fairly_visible(true, 0.5, 6.0, 1.0, false, false, 0.0, 0.0, 0.0, 0.0, 0.0, false));
-        assert!(is_ghost_fairly_visible(true, 0.5, 6.0, 0.0, true, false, 0.0, 0.0, 0.0, 0.0, 0.0, false));
-        assert!(is_ghost_fairly_visible(true, 0.5, 6.0, 0.0, false, true, 0.0, 0.0, 0.0, 0.0, 0.0, false));
-        assert!(is_ghost_fairly_visible(true, 0.5, 6.0, 0.0, false, false, 0.2, 0.0, 0.0, 0.0, 0.0, false));
-        assert!(is_ghost_fairly_visible(true, 0.5, 6.0, 0.0, false, false, 0.0, 0.2, 0.0, 0.0, 0.0, false));
+        assert!(is_ghost_fairly_visible(
+            true, 0.5, 6.0, 1.0, false, false, 0.0, 0.0, 0.0, 0.0, 0.0, false
+        ));
+        assert!(is_ghost_fairly_visible(
+            true, 0.5, 6.0, 0.0, true, false, 0.0, 0.0, 0.0, 0.0, 0.0, false
+        ));
+        assert!(is_ghost_fairly_visible(
+            true, 0.5, 6.0, 0.0, false, true, 0.0, 0.0, 0.0, 0.0, 0.0, false
+        ));
+        assert!(is_ghost_fairly_visible(
+            true, 0.5, 6.0, 0.0, false, false, 0.2, 0.0, 0.0, 0.0, 0.0, false
+        ));
+        assert!(is_ghost_fairly_visible(
+            true, 0.5, 6.0, 0.0, false, false, 0.0, 0.2, 0.0, 0.0, 0.0, false
+        ));
         // Behind wall (vis == 0.0) -> still hidden even during hunt.
-        assert!(!is_ghost_fairly_visible(true, 0.0, 3.0, 1.0, true, true, 0.0, 0.0, 1.0, 1.0, 1.0, true));
+        assert!(!is_ghost_fairly_visible(
+            true, 0.0, 3.0, 1.0, true, true, 0.0, 0.0, 1.0, 1.0, 1.0, true
+        ));
 
         // Breach in pitch darkness 8 tiles away -> NOT sighted.
         assert!(!is_breach_fairly_visible(true, 1.0, 8.0, 0.0, 0.0));

@@ -221,7 +221,10 @@ pub async fn run_verify_soundscape(
         ])
         .status()
         .context("failed to run ffmpeg showspectrumpic")?;
-    ensure!(ff_status.success(), "ffmpeg showspectrumpic failed: {ff_status}");
+    ensure!(
+        ff_status.success(),
+        "ffmpeg showspectrumpic failed: {ff_status}"
+    );
     println!(
         "[verify-soundscape] Rendered spectrogram {}",
         cadence_png.display()

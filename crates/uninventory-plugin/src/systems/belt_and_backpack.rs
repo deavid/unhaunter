@@ -152,108 +152,110 @@ pub(crate) fn belt_and_backpack_system(
     }
 
     // Helper closure for a crisp belt slot tap (selects slot if unselected, or toggles power if already selected).
-    let fire_belt_tap = |slot: usize,
-                             commands: &mut Commands,
-                             q_gear_item: &mut Query<(
-                                 &GearKind,
-                                 Option<&mut Toggleable>,
-                                 Option<&Flashlight>,
-                                 Option<&Battery>,
-                                 Option<&Electronic>,
-                             )>,
-                             writer_belt: &mut MessageWriter<RequestBeltAction>,
-                             backpack_ui: &mut BackpackUiState,
-                             feedback: Option<&mut BeltUiFeedbackState>,
-                             writer_audio: &mut MessageWriter<RequestRummageAudio>| {
-        if backpack_ui.is_open {
-            let target_bag = backpack_ui
-                .hovered_bag_slot
-                .or(backpack_ui.selected_bag_slot);
-            if let Some(bag_slot) = target_bag {
-                let bag_occupied = player_gear
-                    .backpack
-                    .get(bag_slot as usize)
-                    .copied()
-                    .flatten()
-                    .is_some();
-                let belt_occupied = player_gear.belt[slot].is_some();
-                if bag_occupied || belt_occupied {
-                    backpack_ui.active_channel = Some(InventoryChannel::RummageSwap {
-                        bag_slot,
-                        target: BackpackSwapTarget::BeltSlot(slot as u8),
-                        elapsed: 0.0,
-                        duration: RUMMAGE_CHANNEL_SECS,
-                    });
-                    writer_audio.write(RequestRummageAudio { active: true });
+    let fire_belt_tap =
+        |slot: usize,
+         commands: &mut Commands,
+         q_gear_item: &mut Query<(
+            &GearKind,
+            Option<&mut Toggleable>,
+            Option<&Flashlight>,
+            Option<&Battery>,
+            Option<&Electronic>,
+        )>,
+         writer_belt: &mut MessageWriter<RequestBeltAction>,
+         backpack_ui: &mut BackpackUiState,
+         feedback: Option<&mut BeltUiFeedbackState>,
+         writer_audio: &mut MessageWriter<RequestRummageAudio>| {
+            if backpack_ui.is_open {
+                let target_bag = backpack_ui
+                    .hovered_bag_slot
+                    .or(backpack_ui.selected_bag_slot);
+                if let Some(bag_slot) = target_bag {
+                    let bag_occupied = player_gear
+                        .backpack
+                        .get(bag_slot as usize)
+                        .copied()
+                        .flatten()
+                        .is_some();
+                    let belt_occupied = player_gear.belt[slot].is_some();
+                    if bag_occupied || belt_occupied {
+                        backpack_ui.active_channel = Some(InventoryChannel::RummageSwap {
+                            bag_slot,
+                            target: BackpackSwapTarget::BeltSlot(slot as u8),
+                            elapsed: 0.0,
+                            duration: RUMMAGE_CHANNEL_SECS,
+                        });
+                        writer_audio.write(RequestRummageAudio { active: true });
+                    }
+                    backpack_ui.selected_bag_slot = None;
+                    backpack_ui.selected_belt_slot = None;
                 }
-                backpack_ui.selected_bag_slot = None;
-                backpack_ui.selected_belt_slot = None;
-            }
-            return;
-        }
-
-        let Some(entity) = player_gear.belt[slot] else {
-            if let Some(fb) = feedback {
-                fb.trigger_empty(slot);
-            }
-            FlatAudio::play_ui(commands, "sounds/effects-chirp-click.ogg", 0.22);
-            return;
-        };
-
-        if player_gear.active_belt_index() == Some(slot) {
-            let target_is_on = if let Ok((kind, toggle_opt, flashlight_opt, battery_opt, elec_opt)) =
-                q_gear_item.get_mut(entity)
-            {
-                if *kind == GearKind::Flashlight {
-                    flashlight_opt.map(|fl| {
-                        fl.status.predicted_toggle_is_on(
-                            battery_opt.map_or(1.0, |b| b.level),
-                            elec_opt.map_or(0.0, |e| e.glitch_timer),
-                        )
-                    })
-                } else if let Some(mut toggle) = toggle_opt {
-                    toggle.is_on = !toggle.is_on;
-                    Some(toggle.is_on)
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-            commands.entity(entity).insert(Triggered);
-            if let Some(is_on) = target_is_on {
-                if let Some(fb) = feedback {
-                    fb.trigger_power(slot, is_on, true);
-                }
-                let sound = if is_on {
-                    "sounds/switch-on-1.ogg"
-                } else {
-                    "sounds/switch-off-1.ogg"
-                };
-                FlatAudio::play_ui(commands, sound, 0.45);
-            }
-        } else {
-            // Selecting a belt slot displaces any unclipped Overflow item back to the floor.
-            // Verify a valid `< 1.0` drop spot exists before stripping LocallyOwned or sending RPC.
-            if player_gear.overflow_entity().is_some()
-                && resolve_drop_spot(player_pos, &board_collision, &pickables).is_none()
-            {
-                FlatAudio::play_ui(commands, "sounds/effects-chirp-click.ogg", 0.22);
                 return;
             }
-            if let Some(ovf_ent) = player_gear.overflow_entity() {
-                commands.entity(ovf_ent).remove::<LocallyOwned>();
+
+            let Some(entity) = player_gear.belt[slot] else {
+                if let Some(fb) = feedback {
+                    fb.trigger_empty(slot);
+                }
+                FlatAudio::play_ui(commands, "sounds/effects-chirp-click.ogg", 0.22);
+                return;
+            };
+
+            if player_gear.active_belt_index() == Some(slot) {
+                let target_is_on =
+                    if let Ok((kind, toggle_opt, flashlight_opt, battery_opt, elec_opt)) =
+                        q_gear_item.get_mut(entity)
+                    {
+                        if *kind == GearKind::Flashlight {
+                            flashlight_opt.map(|fl| {
+                                fl.status.predicted_toggle_is_on(
+                                    battery_opt.map_or(1.0, |b| b.level),
+                                    elec_opt.map_or(0.0, |e| e.glitch_timer),
+                                )
+                            })
+                        } else if let Some(mut toggle) = toggle_opt {
+                            toggle.is_on = !toggle.is_on;
+                            Some(toggle.is_on)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                commands.entity(entity).insert(Triggered);
+                if let Some(is_on) = target_is_on {
+                    if let Some(fb) = feedback {
+                        fb.trigger_power(slot, is_on, true);
+                    }
+                    let sound = if is_on {
+                        "sounds/switch-on-1.ogg"
+                    } else {
+                        "sounds/switch-off-1.ogg"
+                    };
+                    FlatAudio::play_ui(commands, sound, 0.45);
+                }
+            } else {
+                // Selecting a belt slot displaces any unclipped Overflow item back to the floor.
+                // Verify a valid `< 1.0` drop spot exists before stripping LocallyOwned or sending RPC.
+                if player_gear.overflow_entity().is_some()
+                    && resolve_drop_spot(player_pos, &board_collision, &pickables).is_none()
+                {
+                    FlatAudio::play_ui(commands, "sounds/effects-chirp-click.ogg", 0.22);
+                    return;
+                }
+                if let Some(ovf_ent) = player_gear.overflow_entity() {
+                    commands.entity(ovf_ent).remove::<LocallyOwned>();
+                }
+                writer_belt.write(RequestBeltAction {
+                    slot: slot as u8,
+                    action: BeltAction::DrawOrToggle,
+                });
+                if let Some(fb) = feedback {
+                    fb.trigger_select(slot);
+                }
+                FlatAudio::play_ui(commands, "sounds/item-pickup-whoosh.ogg", 0.42);
             }
-            writer_belt.write(RequestBeltAction {
-                slot: slot as u8,
-                action: BeltAction::DrawOrToggle,
-            });
-            if let Some(fb) = feedback {
-                fb.trigger_select(slot);
-            }
-            FlatAudio::play_ui(commands, "sounds/item-pickup-whoosh.ogg", 0.42);
-        }
-    };
+        };
 
     // Process [1]-[4] tap vs hold for deploy/drop.
     for slot in 0..BELT_SLOT_COUNT {
@@ -379,7 +381,8 @@ pub(crate) fn belt_and_backpack_system(
         match channel {
             InventoryChannel::DeployBelt { slot, .. } => {
                 hold_state.deployed_this_hold[slot as usize] = true;
-                if let Some(drop_pos) = resolve_drop_spot(player_pos, &board_collision, &pickables) {
+                if let Some(drop_pos) = resolve_drop_spot(player_pos, &board_collision, &pickables)
+                {
                     if let Some(entity) = player_gear.belt[slot as usize] {
                         commands.entity(entity).remove::<LocallyOwned>();
                         commands.entity(entity).insert((
@@ -392,7 +395,10 @@ pub(crate) fn belt_and_backpack_system(
                             EquipmentPosition::Deployed,
                         ));
                     }
-                    debug!("belt_and_backpack: completing DeployBelt drop for slot {slot} at ({:.2}, {:.2}, {:.2})", drop_pos.x, drop_pos.y, drop_pos.z);
+                    debug!(
+                        "belt_and_backpack: completing DeployBelt drop for slot {slot} at ({:.2}, {:.2}, {:.2})",
+                        drop_pos.x, drop_pos.y, drop_pos.z
+                    );
                     writer_belt.write(RequestBeltAction {
                         slot,
                         action: BeltAction::Drop {
@@ -402,12 +408,16 @@ pub(crate) fn belt_and_backpack_system(
                     });
                 } else {
                     FlatAudio::play_ui(&mut commands, "sounds/effects-chirp-click.ogg", 0.22);
-                    warn!("belt_and_backpack: DeployBelt drop for slot {slot} blocked at ({:.2}, {:.2}, {:.2})", player_pos.x, player_pos.y, player_pos.z);
+                    warn!(
+                        "belt_and_backpack: DeployBelt drop for slot {slot} blocked at ({:.2}, {:.2}, {:.2})",
+                        player_pos.x, player_pos.y, player_pos.z
+                    );
                 }
             }
             InventoryChannel::DeployOverflow { .. } => {
                 hold_state.ovf_deployed_this_hold = true;
-                if let Some(drop_pos) = resolve_drop_spot(player_pos, &board_collision, &pickables) {
+                if let Some(drop_pos) = resolve_drop_spot(player_pos, &board_collision, &pickables)
+                {
                     if let Some(entity) = player_gear.overflow_entity() {
                         commands.entity(entity).remove::<LocallyOwned>();
                         commands.entity(entity).insert((

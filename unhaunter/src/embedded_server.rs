@@ -210,9 +210,7 @@ fn step_embedded_server_system(
 /// - When transitioning to remote Hub/`--join`, drops `EmbeddedServer` cleanly.
 /// - When returning to `SoloMemory` (e.g. `DisconnectRequest`), spins up a fresh
 ///   `EmbeddedServer` + `MemorySocket` pair for `startup_transport_system`.
-fn manage_embedded_server_lifecycle_system(
-    world: &mut World,
-) {
+fn manage_embedded_server_lifecycle_system(world: &mut World) {
     let is_solo = world
         .get_resource::<TransportConfig>()
         .is_some_and(|c| matches!(c, TransportConfig::SoloMemory));

@@ -504,10 +504,7 @@ impl ServerManager {
                 || std::env::var("UNPROCMAN_DEBUG_CHILDREN")
                     .ok()
                     .is_some_and(|v| {
-                        matches!(
-                            v.trim().to_ascii_lowercase().as_str(),
-                            "1" | "true" | "yes"
-                        )
+                        matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes")
                     });
 
             cmd.arg(if debug_children { "-vv" } else { "-v" })

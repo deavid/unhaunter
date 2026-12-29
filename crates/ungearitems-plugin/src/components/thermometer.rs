@@ -150,7 +150,8 @@ pub(crate) fn update_thermometer(
             last_ticks.remove(&entity);
         } else if electronic.glitch_timer <= 0.0 {
             if let Some(&prev) = last_ticks.get(&entity) {
-                if let Some((sound, new_tick)) = thermometer_gradient_click(Some(prev), temp_celsius)
+                if let Some((sound, new_tick)) =
+                    thermometer_gradient_click(Some(prev), temp_celsius)
                 {
                     last_ticks.insert(entity, new_tick);
                     let volume = super::equipment_audio_volume(ep, 0.35, 0.2, 0.15);
@@ -185,8 +186,7 @@ pub(crate) fn update_thermometer(
         let new_status = format!("{}: {}\n{}", name.0, on_s, new_status_msg);
         status.update(entity, &mut commands, !has_timer, new_status);
 
-        let freezing_active =
-            toggle.is_on && electronic.glitch_timer <= 0.0 && temp_celsius < 0.0;
+        let freezing_active = toggle.is_on && electronic.glitch_timer <= 0.0 && temp_celsius < 0.0;
         let accent = if freezing_active {
             Some(Color::srgb(0.45, 0.85, 1.0))
         } else {

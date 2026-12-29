@@ -95,8 +95,10 @@ impl Plugin for PreviewRenderPlugin {
         .add_systems(
             Update,
             (
-                drive_preview_boot.run_if(in_state(BootState::Ready).and(in_state(UIContextState::MainMenu))),
-                drive_preview_capture.run_if(in_state(UIContextState::InGame).and(in_state(SimulationState::Ready))),
+                drive_preview_boot
+                    .run_if(in_state(BootState::Ready).and(in_state(UIContextState::MainMenu))),
+                drive_preview_capture
+                    .run_if(in_state(UIContextState::InGame).and(in_state(SimulationState::Ready))),
             ),
         )
         .add_systems(
@@ -283,19 +285,18 @@ fn turn_on_all_lights_in_world(world: &mut World, force_rebuild: bool) -> bool {
     any_changed
 }
 
-fn force_all_lights_on(
-    world: &mut World,
-    force_rebuild: bool,
-) {
-    let server_changed = if let Some(mut embedded) = world.get_non_send_resource_mut::<EmbeddedServer>()
-    {
-        turn_on_all_lights_in_world(embedded.0.world_mut(), force_rebuild)
-    } else {
-        false
-    };
+fn force_all_lights_on(world: &mut World, force_rebuild: bool) {
+    let server_changed =
+        if let Some(mut embedded) = world.get_non_send_resource_mut::<EmbeddedServer>() {
+            turn_on_all_lights_in_world(embedded.0.world_mut(), force_rebuild)
+        } else {
+            false
+        };
     let client_changed = turn_on_all_lights_in_world(world, force_rebuild);
     if server_changed || client_changed {
-        debug!("Preview renderer: turned on lights/switches/breakers (force_rebuild={force_rebuild})");
+        debug!(
+            "Preview renderer: turned on lights/switches/breakers (force_rebuild={force_rebuild})"
+        );
     }
 }
 
@@ -333,15 +334,12 @@ fn drive_preview_capture(world: &mut World) {
                 let has_tiles = q_tiles.iter(world).next().is_some();
                 let mut q_cam = world.query_filtered::<Entity, With<GCameraArena>>();
                 let has_cam = q_cam.iter(world).next().is_some();
-                let mut q_pending = world.query_filtered::<
-                    Entity,
-                    Or<(
-                        With<HydrationStage<1>>,
-                        With<HydrationStage<2>>,
-                        With<HydrationStage<3>>,
-                        With<HydrationStage<4>>,
-                    )>,
-                >();
+                let mut q_pending = world.query_filtered::<Entity, Or<(
+                    With<HydrationStage<1>>,
+                    With<HydrationStage<2>>,
+                    With<HydrationStage<3>>,
+                    With<HydrationStage<4>>,
+                )>>();
                 let hydration_done = q_pending.iter(world).next().is_none();
                 has_rooms && has_tiles && has_cam && hydration_done
             };
@@ -356,7 +354,9 @@ fn drive_preview_capture(world: &mut World) {
             let loaded = all_tile_textures_loaded(world);
             if loaded || frames >= MAX_ASSET_WAIT_FRAMES {
                 if !loaded {
-                    warn!("Preview renderer: timed out waiting for tile textures after {frames} frames; proceeding");
+                    warn!(
+                        "Preview renderer: timed out waiting for tile textures after {frames} frames; proceeding"
+                    );
                 }
                 *world.resource_mut::<PreviewPhase>() = PreviewPhase::Settling { frames: 0 };
             } else {
@@ -385,7 +385,10 @@ fn drive_preview_capture(world: &mut World) {
 
             let saved_flag = world.resource::<PreviewScreenshotSaved>().0.clone();
             saved_flag.store(false, Ordering::Release);
-            info!("Preview renderer: capturing screenshot to {}", out_path.display());
+            info!(
+                "Preview renderer: capturing screenshot to {}",
+                out_path.display()
+            );
             world.spawn(Screenshot::primary_window()).observe(
                 move |captured: On<ScreenshotCaptured>| {
                     save_supersampled_preview(&captured.image, &out_path);

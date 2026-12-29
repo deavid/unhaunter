@@ -340,10 +340,7 @@ pub(crate) fn app_setup(app: &mut App) {
         OnEnter(SimulationState::TearingDown),
         reset_miasma_hazard_state,
     );
-    app.add_systems(
-        OnExit(UIContextState::InGame),
-        reset_miasma_hazard_state,
-    );
+    app.add_systems(OnExit(UIContextState::InGame), reset_miasma_hazard_state);
 }
 
 #[cfg(test)]

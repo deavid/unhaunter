@@ -170,7 +170,12 @@ pub(crate) fn enforce_single_active_light_on_body(
             .copied()
             .find(|&e| Some(e) != prev && Some(e) == active_hand)
             .or_else(|| active_lights.iter().copied().find(|&e| Some(e) != prev))
-            .or_else(|| active_lights.iter().copied().find(|&e| Some(e) == active_hand))
+            .or_else(|| {
+                active_lights
+                    .iter()
+                    .copied()
+                    .find(|&e| Some(e) == active_hand)
+            })
             .unwrap_or(active_lights[0]);
 
         for other in active_lights {
@@ -401,7 +406,11 @@ mod tests {
             .id();
         let thermo = app
             .world_mut()
-            .spawn((GearKind::Thermometer, Toggleable { is_on: true }, LocallyOwned))
+            .spawn((
+                GearKind::Thermometer,
+                Toggleable { is_on: true },
+                LocallyOwned,
+            ))
             .id();
         let deployed_uv = app
             .world_mut()

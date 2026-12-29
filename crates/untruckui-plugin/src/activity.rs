@@ -157,8 +157,15 @@ pub(crate) fn combine_floor_activity(
     if is_cleared {
         return CLEARED_BASELINE;
     }
-    let clean = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
-    let raw = clean(p90_disturbance) * 0.90 + clean(sensor_ema) * 0.45 + clean(warning_intensity) * 0.70;
+    let clean = |v: f32| {
+        if v.is_finite() {
+            v.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    };
+    let raw =
+        clean(p90_disturbance) * 0.90 + clean(sensor_ema) * 0.45 + clean(warning_intensity) * 0.70;
     raw.clamp(CALM_BASELINE_FLOOR, 1.0)
 }
 
@@ -246,9 +253,9 @@ fn compute_rage_lead_terms(
     // Smoothly fade out the stale 15s valley projection as the 5s trend flattens toward 0.0,
     // avoiding both post-hunt phantom bounces and vertical cliffs at delta_5s == 0.
     let long_gate = delta_5s.map_or(1.0, |d| (d / RAGE_LONG_LEAD_FADE_DELTA).clamp(0.0, 1.0));
-    let raw_lead_45s = prev_15s
-        .filter(|v| v.is_finite())
-        .map_or(0.0, |p| ((clean_curr - p.clamp(0.0, 1.0)) * RAGE_PREDICTOR_GAIN).max(0.0));
+    let raw_lead_45s = prev_15s.filter(|v| v.is_finite()).map_or(0.0, |p| {
+        ((clean_curr - p.clamp(0.0, 1.0)) * RAGE_PREDICTOR_GAIN).max(0.0)
+    });
     let lead_45s = raw_lead_45s * long_gate;
     (clean_curr, lead_15s + lead_45s)
 }
@@ -273,11 +280,7 @@ pub(crate) fn predict_rage_lead_pair(
 }
 
 #[cfg(test)]
-pub(crate) fn predict_rage_lead(
-    current: f32,
-    prev_5s: Option<f32>,
-    prev_15s: Option<f32>,
-) -> f32 {
+pub(crate) fn predict_rage_lead(current: f32, prev_5s: Option<f32>, prev_15s: Option<f32>) -> f32 {
     predict_rage_lead_pair(current, prev_5s, prev_15s).0
 }
 
@@ -420,9 +423,10 @@ impl VanActivityHistory {
         }
         let current_envelope = self.held_rage.clamp(0.0, 1.0);
         let len = self.rage_envelope_history.len();
-        let prev_5s = (len >= RAGE_FIR_TAPS).then(|| self.rage_envelope_history[len - RAGE_FIR_TAPS]);
-        let prev_15s =
-            (len >= RAGE_LONG_LAG_TAPS).then(|| self.rage_envelope_history[len - RAGE_LONG_LAG_TAPS]);
+        let prev_5s =
+            (len >= RAGE_FIR_TAPS).then(|| self.rage_envelope_history[len - RAGE_FIR_TAPS]);
+        let prev_15s = (len >= RAGE_LONG_LAG_TAPS)
+            .then(|| self.rage_envelope_history[len - RAGE_LONG_LAG_TAPS]);
         self.rage_envelope_history.push_back(current_envelope);
         while self.rage_envelope_history.len() > RAGE_LONG_LAG_TAPS {
             self.rage_envelope_history.pop_front();
@@ -702,7 +706,11 @@ fn sample_van_activity(
     accum.accumulate_frame_warning(instant_warning);
 
     let raw_dt = time.delta_secs();
-    let dt = if raw_dt.is_finite() { raw_dt.max(0.0) } else { 0.0 };
+    let dt = if raw_dt.is_finite() {
+        raw_dt.max(0.0)
+    } else {
+        0.0
+    };
     accum.sample_accum += dt;
     accum.tile_scan_accum += dt;
     let first_sample = history.samples.is_empty();
@@ -714,7 +722,8 @@ fn sample_van_activity(
     } else {
         accum.sample_accum.min(SAMPLE_INTERVAL_SECS * 4.0)
     };
-    accum.sample_accum = (accum.sample_accum - SAMPLE_INTERVAL_SECS).clamp(0.0, SAMPLE_INTERVAL_SECS);
+    accum.sample_accum =
+        (accum.sample_accum - SAMPLE_INTERVAL_SECS).clamp(0.0, SAMPLE_INTERVAL_SECS);
 
     let raw_peak_warning = accum.take_bucket_peak_warning();
     let peak_warning = if is_cleared { 0.0 } else { raw_peak_warning };
@@ -737,8 +746,9 @@ fn sample_van_activity(
         history.push_and_filter_rage_pair(raw_rage_ratio, sample_dt);
 
     // Run heavy per-floor indoor tile p90 scans at 1 Hz; reuse cached floor levels on 4 Hz sub-ticks.
-    let should_scan_tiles =
-        first_sample || history.floor_levels.is_empty() || accum.tile_scan_accum >= TILE_SCAN_INTERVAL_SECS;
+    let should_scan_tiles = first_sample
+        || history.floor_levels.is_empty()
+        || accum.tile_scan_accum >= TILE_SCAN_INTERVAL_SECS;
     if should_scan_tiles {
         accum.tile_scan_accum = 0.0;
 
@@ -1238,7 +1248,10 @@ fn update_activity_ui(
 pub(crate) fn app_setup(app: &mut App) {
     app.init_resource::<VanActivityHistory>()
         .add_systems(OnExit(UIContextState::InGame), reset_van_activity)
-        .add_systems(OnEnter(InGameUiState::Truck), mark_activity_dirty_on_truck_enter)
+        .add_systems(
+            OnEnter(InGameUiState::Truck),
+            mark_activity_dirty_on_truck_enter,
+        )
         .add_systems(
             Update,
             sample_van_activity.run_if(in_state(SimulationState::Ready)),
@@ -1369,7 +1382,10 @@ mod tests {
         // Calm arrival: stays well below 25% and reads Calm.
         let calm = combine_composite_activity(false, 0.08, 0.0, 0.20);
         assert!(calm <= 0.25, "calm composite should be <= 0.25, got {calm}");
-        assert_eq!(classify_activity_status(false, calm, 0.0), ActivityStatus::Calm);
+        assert_eq!(
+            classify_activity_status(false, calm, 0.0),
+            ActivityStatus::Calm
+        );
 
         // Rising pre-hunt rage: lifts trace into Agitated before a hunt erupts.
         let pre_hunt = combine_composite_activity(false, 0.10, 0.0, 0.90);
@@ -1428,7 +1444,10 @@ mod tests {
         // height = 0.25 + 0.30 = 0.55, color = 0.25.
         let (h, c) = predict_rage_lead_pair(0.25, Some(0.20), Some(0.20));
         assert!((h - 0.55).abs() < 1e-5, "expected height 0.55, got {h}");
-        assert!((c - 0.25).abs() < 1e-5, "expected 0x-lead color 0.25, got {c}");
+        assert!(
+            (c - 0.25).abs() < 1e-5,
+            "expected 0x-lead color 0.25, got {c}"
+        );
         // Flat or falling -> color matches height cleanly.
         let (hf, cf) = predict_rage_lead_pair(0.35, Some(0.40), Some(0.10));
         assert!((hf - 0.35).abs() < 1e-6 && (cf - 0.35).abs() < 1e-6);
@@ -1551,7 +1570,10 @@ mod tests {
         // Leftmost unpopulated column remains pure background away from horizontal guide lines.
         let bg = [8_u8, 13, 18, 204];
         let y_clear = 5_usize;
-        assert_eq!(&rgba[(y_clear * GRAPH_WIDTH) * 4..(y_clear * GRAPH_WIDTH) * 4 + 4], &bg);
+        assert_eq!(
+            &rgba[(y_clear * GRAPH_WIDTH) * 4..(y_clear * GRAPH_WIDTH) * 4 + 4],
+            &bg
+        );
 
         // Jump column (x = GRAPH_WIDTH - 2: 0.10 -> 0.95) must have zero background holes along the segment.
         let x_jump = GRAPH_WIDTH - 2;
@@ -1569,7 +1591,8 @@ mod tests {
         // Rightmost column shows the orange/amber peak (~0.55) warmer than the calm teal baseline.
         let x_last = GRAPH_WIDTH - 1;
         let y_last = value_to_graph_y(compress_activity_height(0.55)).round() as usize;
-        let px = &rgba[(y_last * GRAPH_WIDTH + x_last) * 4..(y_last * GRAPH_WIDTH + x_last) * 4 + 4];
+        let px =
+            &rgba[(y_last * GRAPH_WIDTH + x_last) * 4..(y_last * GRAPH_WIDTH + x_last) * 4 + 4];
         assert!(
             px[0] > px[2],
             "expected warm orange/yellow stroke at v=0.55, got rgba={px:?}"
@@ -1590,8 +1613,14 @@ mod tests {
         let h_max = compress_activity_height(3.0);
 
         assert!(h_calm <= 0.01, "calm should sit near floor, got {h_calm}");
-        assert!((h_mid - 0.079).abs() < 0.005, "x=0.50 expected ~0.079, got {h_mid}");
-        assert!((h_full - 0.50).abs() < 0.001, "x=1.0 expected 0.50, got {h_full}");
+        assert!(
+            (h_mid - 0.079).abs() < 0.005,
+            "x=0.50 expected ~0.079, got {h_mid}"
+        );
+        assert!(
+            (h_full - 0.50).abs() < 0.001,
+            "x=1.0 expected 0.50, got {h_full}"
+        );
         assert!(h_lead >= 0.81 && h_over >= 0.91 && (0.97..1.0).contains(&h_max));
     }
 
@@ -1646,7 +1675,10 @@ mod tests {
         // High warning overdrives past 1.0 (for dark red / dark purple coloring) with zero jitter.
         let sat_a = combine_composite_activity(false, CALM_BASELINE_FLOOR, 0.85, 0.0);
         let sat_b = combine_composite_activity(false, CALM_BASELINE_FLOOR, 0.85, 0.0);
-        assert!(sat_a > 1.0, "expected overdrive > 1.0 at 0.85 warning, got {sat_a}");
+        assert!(
+            sat_a > 1.0,
+            "expected overdrive > 1.0 at 0.85 warning, got {sat_a}"
+        );
         assert_eq!(sat_a.to_bits(), sat_b.to_bits());
 
         // Overdrive color ramp shifts bright red -> dark red -> dark purple above 1.0.
@@ -1781,7 +1813,8 @@ mod tests {
         app.insert_resource(rt);
 
         let mut sg = SoundGrid::default();
-        sg.sound_field.insert(bp.clone(), vec![Vec2::splat(f32::NAN)]);
+        sg.sound_field
+            .insert(bp.clone(), vec![Vec2::splat(f32::NAN)]);
         app.insert_resource(sg);
 
         app.insert_resource(HauntState {

@@ -64,12 +64,7 @@ impl MissionTimeline {
     }
 
     /// Push a new timeline entry, evicting oldest `Sfx` first, then non-`Walkie`, then `Walkie`.
-    pub(crate) fn push(
-        &mut self,
-        app_secs: f64,
-        category: TimelineCategory,
-        event: TimelineEvent,
-    ) {
+    pub(crate) fn push(&mut self, app_secs: f64, category: TimelineCategory, event: TimelineEvent) {
         let mission_secs = (app_secs - self.mission_start_app_secs).max(0.0) as f32;
         self.last_mission_secs = self.last_mission_secs.max(mission_secs);
 
@@ -99,13 +94,7 @@ impl MissionTimeline {
     }
 
     /// Coalesce repeated sound effects within `SFX_COALESCE_WINDOW_SECS` into a single `SfxBurst`.
-    pub(crate) fn push_sfx(
-        &mut self,
-        app_secs: f64,
-        source: &str,
-        sound_file: &str,
-        volume: f32,
-    ) {
+    pub(crate) fn push_sfx(&mut self, app_secs: f64, source: &str, sound_file: &str, volume: f32) {
         let mission_secs = (app_secs - self.mission_start_app_secs).max(0.0) as f32;
         self.last_mission_secs = self.last_mission_secs.max(mission_secs);
 
@@ -253,7 +242,11 @@ type ChangedWorldQuery<'w, 's> = Query<
         &'static Behavior,
         Option<&'static Toggleable>,
     ),
-    (InteractiveWorldFilter, WorldChangeFilter, Without<PlayerSprite>),
+    (
+        InteractiveWorldFilter,
+        WorldChangeFilter,
+        Without<PlayerSprite>,
+    ),
 >;
 
 #[derive(SystemParam)]
@@ -268,7 +261,8 @@ pub(crate) struct TimelineParams<'w, 's> {
     autopilot: Option<Res<'w, AutopilotState>>,
     q_player: LocalTimelinePlayer<'w, 's>,
     q_gear: TimelineGearQuery<'w, 's>,
-    q_ghost_guess: Query<'w, 's, &'static GhostGuess, (With<MissionGoalEntity>, Changed<GhostGuess>)>,
+    q_ghost_guess:
+        Query<'w, 's, &'static GhostGuess, (With<MissionGoalEntity>, Changed<GhostGuess>)>,
     q_craft_tracker: Query<'w, 's, &'static RepellentCraftTracker, With<MissionGoalEntity>>,
     q_changed_world: ChangedWorldQuery<'w, 's>,
     q_added_behavior: Query<'w, 's, (), Added<Behavior>>,
@@ -298,7 +292,13 @@ pub(crate) fn record_timeline_events(
     timeline.last_mission_secs = timeline.last_mission_secs.max(mission_secs);
 
     // 1. Walkie lifecycle.
-    track_walkie(&p.walkie_play, app_secs, mission_secs, &mut timeline, &mut tracker);
+    track_walkie(
+        &p.walkie_play,
+        app_secs,
+        mission_secs,
+        &mut timeline,
+        &mut tracker,
+    );
 
     // 2. Autopilot phase changes.
     if let Some(ap) = p.autopilot.as_ref()
@@ -449,7 +449,11 @@ pub(crate) fn record_timeline_events(
         };
         let left_name = gear.left_hand.and_then(read_name);
         let right_name = gear.right_hand.and_then(read_name);
-        let inv_names: Vec<String> = gear.inventory.iter().filter_map(|&e| read_name(e)).collect();
+        let inv_names: Vec<String> = gear
+            .inventory
+            .iter()
+            .filter_map(|&e| read_name(e))
+            .collect();
         let inv_snap = (left_name, right_name, inv_names);
 
         if inv_snap != tracker.last_inventory {
@@ -529,7 +533,9 @@ pub(crate) fn record_timeline_events(
                 }
             }
         }
-        tracker.gear_glitch.retain(|b, _| active_gear_bits.contains(b));
+        tracker
+            .gear_glitch
+            .retain(|b, _| active_gear_bits.contains(b));
     }
 
     if !in_truck_now {
@@ -669,11 +675,15 @@ pub(crate) fn record_timeline_events(
                 } else {
                     "closed".to_string()
                 }
-            } else if let Some(on) = toggleable.map(|t| t.is_on).or_else(|| match behavior.state() {
-                TileState::On => Some(true),
-                TileState::Off => Some(false),
-                _ => None,
-            }) {
+            } else if let Some(on) =
+                toggleable
+                    .map(|t| t.is_on)
+                    .or_else(|| match behavior.state() {
+                        TileState::On => Some(true),
+                        TileState::Off => Some(false),
+                        _ => None,
+                    })
+            {
                 if on {
                     "on".to_string()
                 } else {
@@ -921,9 +931,21 @@ mod tests {
     fn since_seq_filters_entries() {
         let mut tl = MissionTimeline::default();
         tl.reset(5.0);
-        tl.push(6.0, TimelineCategory::Navigation, TimelineEvent::TruckEntered);
-        tl.push(7.0, TimelineCategory::Navigation, TimelineEvent::TruckExited);
-        tl.push(8.0, TimelineCategory::Survival, TimelineEvent::HidingEntered);
+        tl.push(
+            6.0,
+            TimelineCategory::Navigation,
+            TimelineEvent::TruckEntered,
+        );
+        tl.push(
+            7.0,
+            TimelineCategory::Navigation,
+            TimelineEvent::TruckExited,
+        );
+        tl.push(
+            8.0,
+            TimelineCategory::Survival,
+            TimelineEvent::HidingEntered,
+        );
 
         let all = tl.since(0);
         assert_eq!(all.entries.len(), 3);
@@ -932,6 +954,9 @@ mod tests {
         let tail = tl.since(2);
         assert_eq!(tail.entries.len(), 1);
         assert_eq!(tail.entries[0].seq, 3);
-        assert!(matches!(tail.entries[0].event, TimelineEvent::HidingEntered));
+        assert!(matches!(
+            tail.entries[0].event,
+            TimelineEvent::HidingEntered
+        ));
     }
 }

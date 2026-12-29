@@ -209,14 +209,12 @@ pub(crate) fn update_geigercounter(
         status.update(entity, &mut commands, !has_timer, new_status);
 
         // Matches blinking_hint_active threshold (>= 499.9 rounds to 500.0cpm display)
-        let accent = if toggle.is_on
-            && electronic.glitch_timer <= 0.0
-            && geiger.sound_display >= 499.9
-        {
-            Some(Color::srgb(1.0, 0.82, 0.20))
-        } else {
-            None
-        };
+        let accent =
+            if toggle.is_on && electronic.glitch_timer <= 0.0 && geiger.sound_display >= 499.9 {
+                Some(Color::srgb(1.0, 0.82, 0.20))
+            } else {
+                None
+            };
         super::update_status_accent_color(&mut commands, entity, accent_opt, accent);
 
         // Update GearSprite

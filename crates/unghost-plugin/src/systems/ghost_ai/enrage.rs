@@ -542,10 +542,9 @@ pub(crate) fn calculate_rage_update(
     avg_angry.push_len(angry, dt);
 
     // Calculate rage limit
-    let rage_limit = 400.0
-        * difficulty.0.ghost_rage_likelihood().sqrt()
-        * ghost.rage_limit_multiplier
-        / (dynamics.rage_tendency_multiplier + 1.01);
+    let rage_limit =
+        400.0 * difficulty.0.ghost_rage_likelihood().sqrt() * ghost.rage_limit_multiplier
+            / (dynamics.rage_tendency_multiplier + 1.01);
     ghost.rage_limit = rage_limit;
 
     // Determine if hunt should be triggered
@@ -844,15 +843,7 @@ mod tests {
 
         let (q_player, res_diff, res_topo) = state.get(&world);
         calculate_rage_update(
-            ghost,
-            &pos,
-            &q_player,
-            dynamics,
-            avg_angry,
-            &res_diff,
-            &res_topo,
-            dt,
-            false,
+            ghost, &pos, &q_player, dynamics, avg_angry, &res_diff, &res_topo, dt, false,
         )
     }
 

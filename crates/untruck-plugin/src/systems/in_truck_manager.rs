@@ -14,9 +14,10 @@ use untruck_core::events::truck::TruckAudioMessage;
 const MAX_VAN_ENTRY_DISTANCE: f32 = 1.5;
 
 fn on_intruck_added(trigger: On<Add, InTruck>, mut commands: Commands) {
-    commands
-        .entity(trigger.entity)
-        .insert((Hiding { hiding_spot: None }, AcousticZone(TRUCK_ACOUSTIC_ZONE)));
+    commands.entity(trigger.entity).insert((
+        Hiding { hiding_spot: None },
+        AcousticZone(TRUCK_ACOUSTIC_ZONE),
+    ));
 }
 
 fn on_intruck_added_authoritative_audio(

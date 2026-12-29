@@ -244,8 +244,7 @@ impl WalkieInterferenceState {
         } else if self.hold_timer > 0.0 {
             self.hold_timer = (self.hold_timer - dt).max(0.0);
         } else {
-            self.held_intensity =
-                (self.held_intensity - dt * WARNING_DECAY_PER_SEC).max(clamped);
+            self.held_intensity = (self.held_intensity - dt * WARNING_DECAY_PER_SEC).max(clamped);
         }
 
         if force_high_agitation_env() {
@@ -373,8 +372,11 @@ fn walkie_talk(
         if matches!(
             p.walkie_play.state,
             Some(WalkieSoundState::Intro | WalkieSoundState::Talking)
-        ) && should_cutoff_walkie_at_peak(interference, &walkie_event, p.walkie_play.urgent_pending)
-        {
+        ) && should_cutoff_walkie_at_peak(
+            interference,
+            &walkie_event,
+            p.walkie_play.urgent_pending,
+        ) {
             for (entity, _sound_state, _, _) in p.q_sound_state.iter() {
                 p.commands.entity(entity).despawn();
             }
@@ -467,8 +469,7 @@ fn walkie_talk(
 
             if let Some(clean_sub) = env.clean_subtitle.as_deref() {
                 let seed = p.walkie_play.current_seed;
-                let display_sub =
-                    format_talking_subtitle(clean_sub, interference, seed, env.phase);
+                let display_sub = format_talking_subtitle(clean_sub, interference, seed, env.phase);
                 if let Some(vl) = p.walkie_play.current_voice_line.as_mut()
                     && vl.subtitle_text != display_sub
                 {
@@ -630,7 +631,10 @@ mod tests {
     #[test]
     fn calm_interference_leaves_subtitle_unchanged() {
         let original = "Check the bedroom with your thermometer and EMF meter.";
-        assert_eq!(apply_walkie_static_redaction(original, 0.0, 42, 0), original);
+        assert_eq!(
+            apply_walkie_static_redaction(original, 0.0, 42, 0),
+            original
+        );
         assert_eq!(
             apply_walkie_static_redaction(original, 0.35, 42, 0),
             original
@@ -797,8 +801,13 @@ mod tests {
             .world_mut()
             .query::<(&WalkieSoundState, &FlatAudio)>()
             .iter(app.world())
-            .any(|(s, f)| *s == WalkieSoundState::Outro && f.sound_file == "sounds/radio-off-zzt.ogg");
-        assert!(has_cutoff_outro, "expected cutoff to spawn radio-off-zzt.ogg Outro");
+            .any(|(s, f)| {
+                *s == WalkieSoundState::Outro && f.sound_file == "sounds/radio-off-zzt.ogg"
+            });
+        assert!(
+            has_cutoff_outro,
+            "expected cutoff to spawn radio-off-zzt.ogg Outro"
+        );
 
         // Now test Urgent event stays in Talking and recovers when stepping into truck.
         let outro_ents: Vec<Entity> = app
@@ -829,7 +838,12 @@ mod tests {
         );
         let (garbled, talking_base_vol) = {
             let wp = app.world().resource::<WalkiePlay>();
-            let sub = wp.current_voice_line.as_ref().unwrap().subtitle_text.clone();
+            let sub = wp
+                .current_voice_line
+                .as_ref()
+                .unwrap()
+                .subtitle_text
+                .clone();
             let vol = app
                 .world_mut()
                 .query::<(&WalkieSoundState, &FlatAudio)>()

@@ -40,7 +40,10 @@ impl RadioCallout {
     }
 
     pub fn format_message(&self, room: Option<&str>) -> String {
-        let r = room.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("here");
+        let r = room
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("here");
         match self {
             Self::BreachHere => format!("Breach / activity in {r}!"),
             Self::LightsOffHere => format!("Lights OFF in {r}!"),

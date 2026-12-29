@@ -50,7 +50,8 @@ fn parse_activity_samples(log_text: &str) -> Vec<ActivitySample> {
                     let clean = tuple.trim().trim_start_matches('(').trim_end_matches(')');
                     let mut parts = clean.split(',');
                     if let (Some(z_s), Some(v_s)) = (parts.next(), parts.next())
-                        && let (Ok(z), Ok(v)) = (z_s.trim().parse::<i64>(), v_s.trim().parse::<f32>())
+                        && let (Ok(z), Ok(v)) =
+                            (z_s.trim().parse::<i64>(), v_s.trim().parse::<f32>())
                     {
                         floors.push((z, v));
                     }
@@ -209,7 +210,10 @@ pub async fn run_verify_antenna_journey(cfg: VerifyAntennaJourneyConfig) -> Resu
 
     let shot = cfg.artifacts_dir.join("antenna_journey_van.png");
     client.screenshot(&shot).await?;
-    println!("[verify-antenna-journey] Saved screenshot {}", shot.display());
+    println!(
+        "[verify-antenna-journey] Saved screenshot {}",
+        shot.display()
+    );
 
     drop(cluster);
     assert_no_panics(&server_log)?;

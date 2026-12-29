@@ -180,7 +180,8 @@ mod tests {
                 .is_err()
             );
             assert!(
-                validate_time_control_request(&TimeControlRequest::SetSpeed { speed: bad }).is_err()
+                validate_time_control_request(&TimeControlRequest::SetSpeed { speed: bad })
+                    .is_err()
             );
         }
 
@@ -241,9 +242,7 @@ mod tests {
         assert!(!receivers[2].try_recv().unwrap().ok);
         let speed_huge = receivers[3].try_recv().unwrap();
         assert!(speed_huge.ok);
-        assert!(
-            app.world().resource::<Time<Virtual>>().relative_speed() <= MAX_RELATIVE_SPEED
-        );
+        assert!(app.world().resource::<Time<Virtual>>().relative_speed() <= MAX_RELATIVE_SPEED);
         assert!(!receivers[4].try_recv().unwrap().ok);
         assert!(!receivers[5].try_recv().unwrap().ok);
         let pending = app

@@ -24,10 +24,12 @@ pub(crate) fn update_sage_skeleton(
                 .remove::<uninteraction_core::interaction::Triggered>();
             if !sage.is_active && !sage.consumed {
                 sage.is_active = true;
-                commands.entity(entity).insert(SageBurnTimer(Timer::from_seconds(
-                    SageBundleData::BURN_DURATION_SECS,
-                    TimerMode::Once,
-                )));
+                commands
+                    .entity(entity)
+                    .insert(SageBurnTimer(Timer::from_seconds(
+                        SageBundleData::BURN_DURATION_SECS,
+                        TimerMode::Once,
+                    )));
                 continue;
             }
         }
@@ -43,10 +45,12 @@ pub(crate) fn update_sage_skeleton(
             } else {
                 // Ensure a transferred or pre-activated bundle still finishes burning
                 // even on a dedicated server where SageBundleSkin is absent.
-                commands.entity(entity).insert(SageBurnTimer(Timer::from_seconds(
-                    SageBundleData::BURN_DURATION_SECS,
-                    TimerMode::Once,
-                )));
+                commands
+                    .entity(entity)
+                    .insert(SageBurnTimer(Timer::from_seconds(
+                        SageBundleData::BURN_DURATION_SECS,
+                        TimerMode::Once,
+                    )));
             }
         }
     }
@@ -186,7 +190,9 @@ mod tests {
         assert!(app.world().get::<SageBurnTimer>(sage_entity).is_some());
 
         // Advance past BURN_DURATION_SECS
-        time.advance_by(Duration::from_secs_f32(SageBundleData::BURN_DURATION_SECS + 0.1));
+        time.advance_by(Duration::from_secs_f32(
+            SageBundleData::BURN_DURATION_SECS + 0.1,
+        ));
         app.insert_resource(time);
         app.update();
 

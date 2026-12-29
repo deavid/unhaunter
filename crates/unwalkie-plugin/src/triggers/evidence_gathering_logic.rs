@@ -222,8 +222,8 @@ fn trigger_clear_evidence_no_action_ckey_system(
         let mut to_remove: Vec<Evidence> = Vec::new();
 
         for evidence_type in all::<Evidence>() {
-            let already_marked = ghost_guess
-                .is_some_and(|gg| gg.evidences_found.contains(&evidence_type));
+            let already_marked =
+                ghost_guess.is_some_and(|gg| gg.evidences_found.contains(&evidence_type));
             if already_marked {
                 if tracked_state
                     .tracked_clear_evidence
@@ -294,7 +294,14 @@ fn trigger_clear_evidence_no_action_truck_system(
     mut ev_walkie_talking: MessageReader<WalkieTalkingEvent>,
     evidence_readings: Res<CurrentEvidenceReadings>,
     q_gg: Query<&GhostGuess, With<MissionGoalEntity>>,
-    q_field_player: Query<(), (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>)>,
+    q_field_player: Query<
+        (),
+        (
+            With<MainPlayer>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
+    >,
     mut tracked_state: ResMut<NoActionTruckTrackedState>,
 ) {
     if ev_walkie_talking
@@ -424,7 +431,8 @@ fn trigger_in_truck_with_evidence_no_journal_system(
             if player_interacted_with_journal_this_frame {
                 // Player interacted with journal while in truck; reset timer so they aren't nagged mid-edit
                 system_state.time_entered_truck_with_unlogged_evidence = None;
-            } else if let Some(time_entered) = system_state.time_entered_truck_with_unlogged_evidence
+            } else if let Some(time_entered) =
+                system_state.time_entered_truck_with_unlogged_evidence
             {
                 if current_time - time_entered >= TIME_IN_TRUCK_NO_JOURNAL_ACTION_SECONDS {
                     // FIXME: Verification needed: Not sure if this trigger actually fires. Don't recall it having fired in testing.
@@ -585,12 +593,13 @@ mod tests {
             .id();
         app.update();
         app.update();
-        assert!(app
-            .world_mut()
-            .resource_mut::<Messages<ProposeWalkieEvent>>()
-            .drain()
-            .next()
-            .is_none());
+        assert!(
+            app.world_mut()
+                .resource_mut::<Messages<ProposeWalkieEvent>>()
+                .drain()
+                .next()
+                .is_none()
+        );
         assert_eq!(app.world().resource::<WalkiePlay>().event, None);
 
         // Living MainPlayer -> EMFNonEMF5Fixation fires locally after >10s
@@ -633,12 +642,13 @@ mod tests {
         for _ in 0..7 {
             app.update();
         }
-        assert!(app
-            .world_mut()
-            .resource_mut::<Messages<ProposeWalkieEvent>>()
-            .drain()
-            .next()
-            .is_none());
+        assert!(
+            app.world_mut()
+                .resource_mut::<Messages<ProposeWalkieEvent>>()
+                .drain()
+                .next()
+                .is_none()
+        );
 
         // Living MainPlayer -> after >60s (7 * 11s = 77s), emits JournalConflictingEvidence proposal
         app.world_mut()
@@ -662,9 +672,7 @@ mod tests {
             .unwrap()
             .evidences_missing
             .clear();
-        app.world_mut()
-            .resource_mut::<CurrentDifficulty>()
-            .0 = Difficulty::StandardChallenge;
+        app.world_mut().resource_mut::<CurrentDifficulty>().0 = Difficulty::StandardChallenge;
         {
             let mut readings = app.world_mut().resource_mut::<CurrentEvidenceReadings>();
             let idx = Evidence::FreezingTemp as usize;

@@ -113,7 +113,12 @@ fn from_owner_id(owner_id: OwnerId) -> ClientId {
 pub(crate) type PlayerSoundOriginQuery<'w, 's> = Query<
     'w,
     's,
-    (&'static PlayerGear, Option<&'static Owner>, &'static Position, Has<InTruck>),
+    (
+        &'static PlayerGear,
+        Option<&'static Owner>,
+        &'static Position,
+        Has<InTruck>,
+    ),
     With<PlayerSprite>,
 >;
 
@@ -161,7 +166,8 @@ fn emit_gear_sound(
             volume,
             position,
             triggerer: gear_owner,
-            zone: is_inside_truck.then_some(untruck_core::components::in_truck::TRUCK_ACOUSTIC_ZONE),
+            zone: is_inside_truck
+                .then_some(untruck_core::components::in_truck::TRUCK_ACOUSTIC_ZONE),
         },
     });
 }
@@ -319,7 +325,12 @@ fn send_export_toggleable(
 fn handle_import_flashlight(
     mut reader: MessageReader<FromClient<ExportClientComponent<Flashlight>>>,
     mut q_gear: Query<
-        (&Owner, &mut Flashlight, Option<&mut Toggleable>, Option<&Position>),
+        (
+            &Owner,
+            &mut Flashlight,
+            Option<&mut Toggleable>,
+            Option<&Position>,
+        ),
         (Without<LocallyOwned>, With<Replicated>),
     >,
     q_players: PlayerSoundOriginQuery,
@@ -363,7 +374,12 @@ fn handle_import_flashlight(
 fn handle_import_uvtorch(
     mut reader: MessageReader<FromClient<ExportClientComponent<UVTorch>>>,
     mut q_gear: Query<
-        (&Owner, &mut UVTorch, Option<&mut Toggleable>, Option<&Position>),
+        (
+            &Owner,
+            &mut UVTorch,
+            Option<&mut Toggleable>,
+            Option<&Position>,
+        ),
         (Without<LocallyOwned>, With<Replicated>),
     >,
     q_players: PlayerSoundOriginQuery,
@@ -400,7 +416,12 @@ fn handle_import_uvtorch(
 fn handle_import_redtorch(
     mut reader: MessageReader<FromClient<ExportClientComponent<RedTorch>>>,
     mut q_gear: Query<
-        (&Owner, &mut RedTorch, Option<&mut Toggleable>, Option<&Position>),
+        (
+            &Owner,
+            &mut RedTorch,
+            Option<&mut Toggleable>,
+            Option<&Position>,
+        ),
         (Without<LocallyOwned>, With<Replicated>),
     >,
     q_players: PlayerSoundOriginQuery,
@@ -661,7 +682,9 @@ mod tests {
         q_players: PlayerSoundOriginQuery,
     ) {
         if let Ok((entity, owner, gear_pos)) = q_gear.single() {
-            res.0 = Some(resolve_gear_sound_origin(entity, owner.0, gear_pos, &q_players));
+            res.0 = Some(resolve_gear_sound_origin(
+                entity, owner.0, gear_pos, &q_players,
+            ));
         }
     }
 
@@ -691,7 +714,10 @@ mod tests {
         };
 
         app.world_mut().spawn((
-            PlayerSprite::new(Default::default(), unreplicon_core::network_id::NetworkId(1)),
+            PlayerSprite::new(
+                Default::default(),
+                unreplicon_core::network_id::NetworkId(1),
+            ),
             pg,
             Owner(owner_id),
             Position {
@@ -735,7 +761,10 @@ mod tests {
             .id();
 
         app.world_mut().spawn((
-            PlayerSprite::new(Default::default(), unreplicon_core::network_id::NetworkId(2)),
+            PlayerSprite::new(
+                Default::default(),
+                unreplicon_core::network_id::NetworkId(2),
+            ),
             PlayerGear {
                 right_hand: Some(flask_entity),
                 ..default()

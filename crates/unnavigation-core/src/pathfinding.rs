@@ -146,8 +146,7 @@ pub fn get_neighbors_opt(
         if let Some(idx) = neighbor.ndidx_checked(board_topology.map_size)
             && let Some(collision_data) = board_collision.0.get(idx)
             && collision_data.player_free
-            && visibility_data
-                .is_none_or(|vis| is_visible(&neighbor, board_topology, vis))
+            && visibility_data.is_none_or(|vis| is_visible(&neighbor, board_topology, vis))
         {
             neighbors.push(neighbor);
         }
@@ -547,11 +546,7 @@ pub fn has_cleared_line_of_sight_with_fn(
                 else {
                     return false;
                 };
-                if !passable_fn(BoardPosition {
-                    x,
-                    y,
-                    z: from.z,
-                }) {
+                if !passable_fn(BoardPosition { x, y, z: from.z }) {
                     return false;
                 }
             }
@@ -684,7 +679,6 @@ pub fn has_line_of_sight_with_fn(
     true
 }
 
-
 /// Helper function to check if a board position is walkable
 fn is_walkable(
     pos: &BoardPosition,
@@ -719,15 +713,27 @@ mod tests {
         let bp = |x, y| BoardPosition { x, y, z: 0 };
 
         // Wide open room: diagonal (2,2) -> (8,6) passes cleanly.
-        assert!(has_cleared_line_of_sight_with_fn(&bp(2, 2), &bp(8, 6), &|_| true));
+        assert!(has_cleared_line_of_sight_with_fn(
+            &bp(2, 2),
+            &bp(8, 6),
+            &|_| true
+        ));
 
         // Obstacle 1 tile from the diagonal path blocks cleared diagonal cut.
         let near_wall = |p: BoardPosition| !(p.x == 5 && p.y == 3);
-        assert!(!has_cleared_line_of_sight_with_fn(&bp(2, 2), &bp(8, 6), &near_wall));
+        assert!(!has_cleared_line_of_sight_with_fn(
+            &bp(2, 2),
+            &bp(8, 6),
+            &near_wall
+        ));
 
         // Obstacle far away (2+ tiles off the line) still allows diagonal shortcut.
         let far_wall = |p: BoardPosition| !(p.x == 5 && p.y == 1);
-        assert!(has_cleared_line_of_sight_with_fn(&bp(2, 2), &bp(8, 6), &far_wall));
+        assert!(has_cleared_line_of_sight_with_fn(
+            &bp(2, 2),
+            &bp(8, 6),
+            &far_wall
+        ));
 
         // Different floors never pass.
         assert!(!has_cleared_line_of_sight_with_fn(
@@ -742,7 +748,11 @@ mod tests {
         let bp = |x, y| BoardPosition { x, y, z: 0 };
 
         // 1-tile diagonal (0,0) -> (1,1) checks the 3x3 clearance halo around (1,1).
-        assert!(has_cleared_line_of_sight_with_fn(&bp(0, 0), &bp(1, 1), &|_| true));
+        assert!(has_cleared_line_of_sight_with_fn(
+            &bp(0, 0),
+            &bp(1, 1),
+            &|_| true
+        ));
         let obstacle_beside_target = |p: BoardPosition| !(p.x == 2 && p.y == 1);
         assert!(!has_cleared_line_of_sight_with_fn(
             &bp(0, 0),

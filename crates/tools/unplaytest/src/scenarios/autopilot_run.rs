@@ -16,8 +16,7 @@ pub async fn run_autopilot_run(
     game_bin: &Path,
     server_bin: &Path,
 ) -> Result<()> {
-    let mut cluster =
-        MatchCluster::start_dedicated(server_bin, server_port, artifacts_dir).await?;
+    let mut cluster = MatchCluster::start_dedicated(server_bin, server_port, artifacts_dir).await?;
     cluster
         .spawn_client(game_bin, "client_a", agent_port, true)
         .await?;
@@ -139,10 +138,7 @@ pub async fn run_autopilot_run(
         final_status.memory.explored_tiles_count
     );
 
-    let returned_to_truck = final_perception
-        .player
-        .as_ref()
-        .is_some_and(|p| p.in_truck)
+    let returned_to_truck = final_perception.player.as_ref().is_some_and(|p| p.in_truck)
         || final_perception.in_game_ui.as_deref() == Some("Truck");
     ensure!(
         returned_to_truck,
@@ -240,18 +236,10 @@ pub(crate) fn format_timeline_line(entry: &TimelineEntry) -> String {
             event,
             duration_secs,
             ..
-        } => format!(
-            "{} walkie_ended: {} ({:.1}s)",
-            ts, event, duration_secs
-        ),
-        TimelineEvent::WalkieInterrupted {
-            event,
-            reason,
-            ..
-        } => format!(
-            "{} walkie_interrupted: {} ({})",
-            ts, event, reason
-        ),
+        } => format!("{} walkie_ended: {} ({:.1}s)", ts, event, duration_secs),
+        TimelineEvent::WalkieInterrupted { event, reason, .. } => {
+            format!("{} walkie_interrupted: {} ({})", ts, event, reason)
+        }
         TimelineEvent::UiClick { label, kind } => {
             format!("{} ui_click: [{}] {}", ts, kind, label)
         }
@@ -291,10 +279,7 @@ pub(crate) fn format_timeline_line(entry: &TimelineEntry) -> String {
         TimelineEvent::RepellentCrafted {
             crafted_count,
             max_crafts,
-        } => format!(
-            "{} repellent_crafted: {}/{}",
-            ts, crafted_count, max_crafts
-        ),
+        } => format!("{} repellent_crafted: {}/{}", ts, crafted_count, max_crafts),
         TimelineEvent::RoomChanged {
             from,
             to,
@@ -372,10 +357,9 @@ pub(crate) fn format_timeline_line(entry: &TimelineEntry) -> String {
             "{} sfx_burst: [{}] {} x{} ({:.1}..{:.1}s vol={:.2})",
             ts, source, sound_file, count, first_mission_secs, last_mission_secs, max_volume
         ),
-        TimelineEvent::AutopilotPhaseChanged { phase, note } => format!(
-            "{} autopilot_phase: {} ({})",
-            ts, phase, note
-        ),
+        TimelineEvent::AutopilotPhaseChanged { phase, note } => {
+            format!("{} autopilot_phase: {} ({})", ts, phase, note)
+        }
     }
 }
 
@@ -384,7 +368,10 @@ fn truncate_line(s: &str, max_chars: usize) -> String {
     if single_line.chars().count() <= max_chars {
         single_line
     } else {
-        let mut out: String = single_line.chars().take(max_chars.saturating_sub(3)).collect();
+        let mut out: String = single_line
+            .chars()
+            .take(max_chars.saturating_sub(3))
+            .collect();
         out.push_str("...");
         out
     }

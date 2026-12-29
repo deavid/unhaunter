@@ -372,7 +372,9 @@ fn update_loadout_buttons(
     };
 
     let click_help = match &elem {
-        Some(LoadoutButton::Belt(slot)) => format!("(Click to return Belt slot [{}] to van)", slot + 1),
+        Some(LoadoutButton::Belt(slot)) => {
+            format!("(Click to return Belt slot [{}] to van)", slot + 1)
+        }
         Some(LoadoutButton::Backpack(_)) => "(Click to return Backpack item to van)".to_string(),
         Some(LoadoutButton::Van(_)) => "(Click to pack into Belt, else Backpack)".to_string(),
         None => String::new(),
@@ -412,7 +414,13 @@ fn update_loadout_buttons(
 
         (
             format!("{}:", gear_name),
-            format!("{}{}{}{}", gear_desc, evidence_text, if click_help.is_empty() { "" } else { "\n" }, click_help),
+            format!(
+                "{}{}{}{}",
+                gear_desc,
+                evidence_text,
+                if click_help.is_empty() { "" } else { "\n" },
+                click_help
+            ),
         )
     };
 
@@ -499,13 +507,7 @@ fn button_clicked(
     match &ev.0 {
         LoadoutButton::Belt(slot) => {
             let slot_idx = *slot as usize;
-            if p_gear
-                .belt
-                .get(slot_idx)
-                .copied()
-                .flatten()
-                .is_none()
-            {
+            if p_gear.belt.get(slot_idx).copied().flatten().is_none() {
                 return;
             }
             info!(
@@ -519,19 +521,10 @@ fn button_clicked(
         }
         LoadoutButton::Backpack(slot) => {
             let slot_idx = *slot as usize;
-            if p_gear
-                .backpack
-                .get(slot_idx)
-                .copied()
-                .flatten()
-                .is_none()
-            {
+            if p_gear.backpack.get(slot_idx).copied().flatten().is_none() {
                 return;
             }
-            info!(
-                "TRUCK_UI_CLIENT: sending ClearBackpackSlot({})",
-                slot
-            );
+            info!("TRUCK_UI_CLIENT: sending ClearBackpackSlot({})", slot);
             p_gear.clear_backpack_slot(slot_idx);
             ev_loadout.write(TruckLoadoutMessage {
                 action: TruckLoadoutAction::ClearBackpackSlot(*slot),

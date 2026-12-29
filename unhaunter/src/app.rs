@@ -52,9 +52,9 @@ use unthermal_plugin::plugin::UnhaunterThermalPlugin;
 // Audio & Spatial
 use unaudiobg_plugin::plugin::UnhaunterAudioBgPlugin;
 use unaudiospatial_plugin::plugin::UnhaunterSpatialAudioPlugin;
-use unworldaudio_plugin::plugin::UnhaunterWorldAudioPlugin;
 use unwalkie_logic::plugin::UnhaunterWalkieLogicPlugin;
 use unwalkie_plugin::plugin::{UnhaunterWalkieCorePlugin, UnhaunterWalkiePlugin};
+use unworldaudio_plugin::plugin::UnhaunterWorldAudioPlugin;
 
 // UI & Menu Systems
 use unlobby_plugin::plugin::UnhaunterLobbyPlugin;
@@ -162,9 +162,7 @@ fn app_build_inner_with_mode(
             // UnhaunterMetricsPlugin below (global DIAGNOSTIC_CHANNEL single consumer).
             let minimal = MinimalPlugins.build().disable::<TaskPoolPlugin>();
             let minimal = match embedded_kind {
-                Some(EmbeddedServerKind::SoloLockstep) => {
-                    minimal.disable::<ScheduleRunnerPlugin>()
-                }
+                Some(EmbeddedServerKind::SoloLockstep) => minimal.disable::<ScheduleRunnerPlugin>(),
                 _ => minimal.set(ScheduleRunnerPlugin::run_loop(Duration::from_micros(
                     1_000_000 / 60,
                 ))),
@@ -205,9 +203,7 @@ fn app_build_inner_with_mode(
                 }
                 #[cfg(not(all(not(target_arch = "wasm32"), feature = "agent")))]
                 {
-                    eprintln!(
-                        "ERROR: --agent-port requires building with --features agent"
-                    );
+                    eprintln!("ERROR: --agent-port requires building with --features agent");
                     std::process::exit(1);
                 }
             }
@@ -688,9 +684,7 @@ impl bevy_seedling::firewheel::backend::AudioBackend for NoopAudioBackend {
 
     fn enumerator() -> Self::Enumerator {}
 
-    fn input_devices_simple(
-        &mut self,
-    ) -> Vec<bevy_seedling::firewheel::backend::DeviceInfoSimple> {
+    fn input_devices_simple(&mut self) -> Vec<bevy_seedling::firewheel::backend::DeviceInfoSimple> {
         vec![]
     }
 
@@ -761,10 +755,8 @@ impl bevy_seedling::firewheel::backend::AudioBackend for NoopAudioBackend {
                     frames: BLOCK_FRAMES,
                     process_timestamp: now,
                     duration_since_stream_start: now.saturating_duration_since(self.start_time),
-                    input_stream_status:
-                        bevy_seedling::firewheel::node::StreamStatus::empty(),
-                    output_stream_status:
-                        bevy_seedling::firewheel::node::StreamStatus::empty(),
+                    input_stream_status: bevy_seedling::firewheel::node::StreamStatus::empty(),
+                    output_stream_status: bevy_seedling::firewheel::node::StreamStatus::empty(),
                     dropped_frames: 0,
                 },
             );
@@ -794,10 +786,7 @@ mod tests {
                 .collect();
 
             for label in labels {
-                let Some(mut schedule) = app
-                    .world_mut()
-                    .resource_mut::<Schedules>()
-                    .remove(label)
+                let Some(mut schedule) = app.world_mut().resource_mut::<Schedules>().remove(label)
                 else {
                     continue;
                 };

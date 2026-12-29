@@ -382,7 +382,10 @@ pub fn spatial_audio_playback(
 pub fn replicated_spatial_audio_playback(
     mut sound_events: MessageReader<ReplicatedSoundEvent>,
     asset_server: Res<AssetServer>,
-    qp: Query<(&Position, &Direction, Option<&Owner>, Option<&AcousticZone>), With<SpatialListener>>,
+    qp: Query<
+        (&Position, &Direction, Option<&Owner>, Option<&AcousticZone>),
+        With<SpatialListener>,
+    >,
     active_vp: Option<Res<unspatial_core::viewpoint::ActiveViewpoint>>,
     mut commands: Commands,
     audio_settings: Res<Persistent<AudioSettings>>,
@@ -517,7 +520,11 @@ pub(crate) fn attach_flat_audio(
     asset_server: Res<AssetServer>,
     audio_settings: Res<Persistent<AudioSettings>>,
     q_flat: Query<
-        (Entity, &FlatAudio, Option<&unaudiospatial_core::components::AudioPlaybackSpeed>),
+        (
+            Entity,
+            &FlatAudio,
+            Option<&unaudiospatial_core::components::AudioPlaybackSpeed>,
+        ),
         Added<FlatAudio>,
     >,
 ) {

@@ -120,16 +120,28 @@ mod tests {
     fn campaign_maps_sort_before_custom_maps() {
         let custom = make_mission("maps/a_custom.tmx", "123 Custom", false, "", None);
         let campaign = make_mission("maps/stage1a.tmx", "Stage 1A", true, "01A", Some(40));
-        assert_eq!(campaign.cmp_display_order(&custom), std::cmp::Ordering::Less);
-        assert_eq!(custom.cmp_display_order(&campaign), std::cmp::Ordering::Greater);
+        assert_eq!(
+            campaign.cmp_display_order(&custom),
+            std::cmp::Ordering::Less
+        );
+        assert_eq!(
+            custom.cmp_display_order(&campaign),
+            std::cmp::Ordering::Greater
+        );
     }
 
     #[test]
     fn missing_order_sorts_after_explicit_order() {
         let ordered = make_mission("maps/stage1a.tmx", "Stage 1A", false, "01A", None);
         let unordered = make_mission("maps/custom.tmx", "000 Unordered", false, "", None);
-        assert_eq!(ordered.cmp_display_order(&unordered), std::cmp::Ordering::Less);
-        assert_eq!(unordered.cmp_display_order(&ordered), std::cmp::Ordering::Greater);
+        assert_eq!(
+            ordered.cmp_display_order(&unordered),
+            std::cmp::Ordering::Less
+        );
+        assert_eq!(
+            unordered.cmp_display_order(&ordered),
+            std::cmp::Ordering::Greater
+        );
     }
 
     #[test]

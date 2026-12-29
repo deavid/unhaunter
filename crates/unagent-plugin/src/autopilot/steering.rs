@@ -1,8 +1,8 @@
 use bevy::platform::collections::HashMap as BevyHashMap;
 use bevy::prelude::Vec2;
 use std::collections::{HashMap, HashSet};
-use unspatial_core::orientation::Orientation;
 use unspatial_core::boardposition::BoardPosition;
+use unspatial_core::orientation::Orientation;
 use unspatial_core::position::Position;
 
 pub(crate) const NAV_TILE_COOLDOWN_SECS: f64 = 30.0;
@@ -44,7 +44,9 @@ pub(crate) fn can_toggle_switch(
     now_secs: f64,
     cooldowns: &HashMap<u64, f64>,
 ) -> bool {
-    cooldowns.get(&entity_bits).is_none_or(|&until| now_secs >= until)
+    cooldowns
+        .get(&entity_bits)
+        .is_none_or(|&until| now_secs >= until)
 }
 
 /// Breakers may only be flipped ON (`is_on != Some(true)`) and obey the same
@@ -234,7 +236,9 @@ pub(crate) fn compute_purposeful_aim(input: PurposefulAimInput<'_>) -> (Vec2, Ve
         let angle = prev.perp_dot(desired_unit).atan2(prev.dot(desired_unit));
         let max_step = AIM_TURN_RATE_RAD_PER_SEC * input.dt.max(0.0);
         let step = angle.clamp(-max_step, max_step);
-        Vec2::from_angle(step).rotate(prev).normalize_or(desired_unit)
+        Vec2::from_angle(step)
+            .rotate(prev)
+            .normalize_or(desired_unit)
     };
 
     (smoothed_unit, smoothed_unit * AIM_BEAM_MAGNITUDE)
@@ -620,21 +624,17 @@ pub(crate) fn is_near_stair_footprint(
     stair_offset: i32,
     orientation: Option<Orientation>,
 ) -> bool {
-    let on_stair_floor = tile_z == stair_z
-        || (stair_offset != 0 && tile_z == stair_z + i64::from(stair_offset));
+    let on_stair_floor =
+        tile_z == stair_z || (stair_offset != 0 && tile_z == stair_z + i64::from(stair_offset));
     if !on_stair_floor {
         return false;
     }
     match orientation {
         Some(Orientation::XAxis) => {
-            tile_x >= stair_x - 1
-                && tile_x <= stair_x + 2
-                && (tile_y - stair_y).abs() <= 2
+            tile_x >= stair_x - 1 && tile_x <= stair_x + 2 && (tile_y - stair_y).abs() <= 2
         }
         Some(Orientation::YAxis) => {
-            (tile_x - stair_x).abs() <= 2
-                && tile_y >= stair_y - 2
-                && tile_y <= stair_y + 1
+            (tile_x - stair_x).abs() <= 2 && tile_y >= stair_y - 2 && tile_y <= stair_y + 1
         }
         _ => (tile_x - stair_x).abs() <= 2 && (tile_y - stair_y).abs() <= 2,
     }
@@ -665,12 +665,14 @@ pub(crate) fn has_unvisited_stair_for_sweep(
     stairs: impl IntoIterator<Item = (u64, Option<i32>, bool, bool)>,
     visited_stairs: &HashSet<u64>,
 ) -> bool {
-    stairs.into_iter().any(|(bits, offset, has_ori, blacklisted)| {
-        !visited_stairs.contains(&bits)
-            && !blacklisted
-            && has_ori
-            && offset.is_some_and(|o| o != 0)
-    })
+    stairs
+        .into_iter()
+        .any(|(bits, offset, has_ori, blacklisted)| {
+            !visited_stairs.contains(&bits)
+                && !blacklisted
+                && has_ori
+                && offset.is_some_and(|o| o != 0)
+        })
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -767,11 +769,7 @@ pub(crate) fn stair_open_axis_step_off(
 ) -> Option<(f32, f32)> {
     let (tx, ty) = raw_stair_step_off_xy(stair_pos, cur_z, stair_offset, orientation)?;
     let dist = Vec2::new(tx - player_xy.0, ty - player_xy.1).length();
-    if dist <= 0.45 {
-        None
-    } else {
-        Some((tx, ty))
-    }
+    if dist <= 0.45 { None } else { Some((tx, ty)) }
 }
 
 /// Ensure missing room data on a stair footprint (or without a path to the van) is never
@@ -897,7 +895,10 @@ mod tests {
                 pos += decision.movement * speed * dt;
             }
 
-            assert!(saw_corner_transition_moving, "never crossed corner at {hz}Hz");
+            assert!(
+                saw_corner_transition_moving,
+                "never crossed corner at {hz}Hz"
+            );
             assert!(arrived_frame.is_some(), "failed to arrive at {hz}Hz");
             assert!(
                 (goal - pos).length() <= FINAL_SETTLE_RADIUS,
@@ -907,7 +908,10 @@ mod tests {
                 (0.35 - 1e-4..0.99).contains(&min_brake_mag),
                 "expected smooth deceleration taper at {hz}Hz, got min_brake_mag={min_brake_mag}"
             );
-            assert_eq!(settled_streak, 60, "expected 60 consecutive settled frames at {hz}Hz");
+            assert_eq!(
+                settled_streak, 60,
+                "expected 60 consecutive settled frames at {hz}Hz"
+            );
 
             // Hysteresis holds steady under minor <0.55 perturbation if target re-issued.
             let perturbed = goal + Vec2::new(0.50, 0.0);
@@ -985,7 +989,10 @@ mod tests {
         let mut max_pairwise_dot_diff = 0.0_f32;
         for &a in &angles {
             for &b in &angles {
-                let d = (a - b).sin().abs().max(if (a - b).cos() < 0.0 { 1.0 } else { 0.0 });
+                let d = (a - b)
+                    .sin()
+                    .abs()
+                    .max(if (a - b).cos() < 0.0 { 1.0 } else { 0.0 });
                 max_pairwise_dot_diff = max_pairwise_dot_diff.max(d);
             }
         }
@@ -1064,15 +1071,33 @@ mod tests {
     #[test]
     fn door_oscillation_detector_blacklists_after_three_rapid_crossings() {
         let mut history = Vec::new();
-        assert!(!record_door_crossing_and_check_oscillation(&mut history, 42, 10.0));
-        assert!(!record_door_crossing_and_check_oscillation(&mut history, 42, 11.0));
-        assert!(record_door_crossing_and_check_oscillation(&mut history, 42, 12.0));
+        assert!(!record_door_crossing_and_check_oscillation(
+            &mut history,
+            42,
+            10.0
+        ));
+        assert!(!record_door_crossing_and_check_oscillation(
+            &mut history,
+            42,
+            11.0
+        ));
+        assert!(record_door_crossing_and_check_oscillation(
+            &mut history,
+            42,
+            12.0
+        ));
 
         // Old crossings (> 12s ago) prune cleanly so a much later crossing does not false-trigger.
         let mut aged = Vec::new();
-        assert!(!record_door_crossing_and_check_oscillation(&mut aged, 99, 1.0));
-        assert!(!record_door_crossing_and_check_oscillation(&mut aged, 99, 2.0));
-        assert!(!record_door_crossing_and_check_oscillation(&mut aged, 99, 15.0));
+        assert!(!record_door_crossing_and_check_oscillation(
+            &mut aged, 99, 1.0
+        ));
+        assert!(!record_door_crossing_and_check_oscillation(
+            &mut aged, 99, 2.0
+        ));
+        assert!(!record_door_crossing_and_check_oscillation(
+            &mut aged, 99, 15.0
+        ));
         assert_eq!(aged.len(), 1);
     }
 
@@ -1149,27 +1174,76 @@ mod tests {
     fn stair_footprint_rejects_lip_and_adjacent_margin_and_accepts_interior_tiles() {
         // XAxis stair at (10, 20, 0) -> z=1 (+1 offset): hitbox x in [10,11], y in [19,21]; +1 margin x in [9,12], y in [18,22].
         assert!(is_near_stair_footprint(
-            10, 20, 0, 10, 20, 0, 1, Some(Orientation::XAxis)
+            10,
+            20,
+            0,
+            10,
+            20,
+            0,
+            1,
+            Some(Orientation::XAxis)
         ));
         assert!(is_near_stair_footprint(
-            12, 22, 1, 10, 20, 0, 1, Some(Orientation::XAxis)
+            12,
+            22,
+            1,
+            10,
+            20,
+            0,
+            1,
+            Some(Orientation::XAxis)
         ));
         assert!(!is_near_stair_footprint(
-            13, 20, 1, 10, 20, 0, 1, Some(Orientation::XAxis)
+            13,
+            20,
+            1,
+            10,
+            20,
+            0,
+            1,
+            Some(Orientation::XAxis)
         ));
         assert!(!is_near_stair_footprint(
-            10, 20, -1, 10, 20, 0, 1, Some(Orientation::XAxis)
+            10,
+            20,
+            -1,
+            10,
+            20,
+            0,
+            1,
+            Some(Orientation::XAxis)
         ));
 
         // YAxis stair at (15, 25, 1) -> z=0 (-1 offset): hitbox x in [14,16], y in [24,25]; +1 margin x in [13,17], y in [23,26].
         assert!(is_near_stair_footprint(
-            15, 25, 1, 15, 25, 1, -1, Some(Orientation::YAxis)
+            15,
+            25,
+            1,
+            15,
+            25,
+            1,
+            -1,
+            Some(Orientation::YAxis)
         ));
         assert!(is_near_stair_footprint(
-            13, 23, 0, 15, 25, 1, -1, Some(Orientation::YAxis)
+            13,
+            23,
+            0,
+            15,
+            25,
+            1,
+            -1,
+            Some(Orientation::YAxis)
         ));
         assert!(!is_near_stair_footprint(
-            15, 27, 1, 15, 25, 1, -1, Some(Orientation::YAxis)
+            15,
+            27,
+            1,
+            15,
+            25,
+            1,
+            -1,
+            Some(Orientation::YAxis)
         ));
     }
 
@@ -1257,10 +1331,9 @@ mod tests {
         assert_eq!(line_snapped, Some((12, 10, 0)));
 
         // Radius 2 diagonal tile closer to goal than any line tile when line is blocked.
-        let radius_snapped =
-            snap_goal_to_walkable_visible((10, 10, 0), (20, 10, 0), |x, y, z| {
-                z == 0 && (x, y) == (20, 12)
-            });
+        let radius_snapped = snap_goal_to_walkable_visible((10, 10, 0), (20, 10, 0), |x, y, z| {
+            z == 0 && (x, y) == (20, 12)
+        });
         assert_eq!(radius_snapped, Some((20, 12, 0)));
 
         // No valid tile anywhere -> None.
@@ -1294,15 +1367,31 @@ mod tests {
     #[test]
     fn has_usable_repellent_flask_rejects_empty_flask() {
         // RepellentFlask keeps liquid_content = Some(ghost) even when qty == 0.
-        assert!(!is_repellent_flask_usable(Some(0), Some(true), Some("Flask Empty")));
+        assert!(!is_repellent_flask_usable(
+            Some(0),
+            Some(true),
+            Some("Flask Empty")
+        ));
         assert!(!is_repellent_flask_usable(Some(0), Some(true), None));
         assert!(!is_repellent_flask_usable(Some(400), Some(false), None));
-        assert!(is_repellent_flask_usable(Some(400), Some(true), Some("Full")));
+        assert!(is_repellent_flask_usable(
+            Some(400),
+            Some(true),
+            Some("Full")
+        ));
         assert!(is_repellent_flask_usable(Some(1), Some(true), None));
 
         // StatusText fallback when component values are absent.
-        assert!(!is_repellent_flask_usable(None, None, Some("Repellent: Flask Empty")));
-        assert!(is_repellent_flask_usable(None, None, Some("Repellent: Ready")));
+        assert!(!is_repellent_flask_usable(
+            None,
+            None,
+            Some("Repellent: Flask Empty")
+        ));
+        assert!(is_repellent_flask_usable(
+            None,
+            None,
+            Some("Repellent: Ready")
+        ));
     }
 
     #[test]

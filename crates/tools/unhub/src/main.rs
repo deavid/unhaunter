@@ -35,7 +35,9 @@ async fn main() -> anyhow::Result<()> {
         && let Some(ref key) = state.debug_rooms_key
     {
         println!("UNHUB_DEBUG_KEY={key}");
-        tracing::info!("UNHUB_EXPOSE_ROOMS=1 enabled; private room introspection requires ?include_private=true and X-Unhub-Debug-Key header");
+        tracing::info!(
+            "UNHUB_EXPOSE_ROOMS=1 enabled; private room introspection requires ?include_private=true and X-Unhub-Debug-Key header"
+        );
     }
 
     // Write a boot line to the stats log immediately.

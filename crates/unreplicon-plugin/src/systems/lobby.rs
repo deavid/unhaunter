@@ -334,9 +334,9 @@ fn reset_lobby_entity_on_reenter(
         // Re-entering Lobby after a mission: reset selection, purge disconnected ghosts, signal state change.
         *game_phase = ServerGamePhase::Lobby;
         lobby.selected_map = None;
-        lobby
-            .players
-            .retain(|p| p.connected && (p.current_socket.is_some() || local_player_uuid == Some(p.player_uuid)));
+        lobby.players.retain(|p| {
+            p.connected && (p.current_socket.is_some() || local_player_uuid == Some(p.player_uuid))
+        });
         if !lobby
             .leader_uuid
             .is_some_and(|leader| lobby.players.iter().any(|p| p.player_uuid == leader))
@@ -686,7 +686,9 @@ fn handle_request_start_mission(
             // Watchpoint #6: if a previous mission is still in TearingDown,
             // force-finalize teardown so fast mission restarts never collide.
             if *sim_state.get() == SimulationState::TearingDown {
-                warn!("RequestStartMission arrived during TearingDown — forcing transition to Unloaded");
+                warn!(
+                    "RequestStartMission arrived during TearingDown — forcing transition to Unloaded"
+                );
                 next_sim_state.set(SimulationState::Unloaded);
             }
             for old_sel in q_old_selected.iter() {

@@ -611,7 +611,9 @@ impl WorldBelief {
             }
             let replace = match &best {
                 None => true,
-                Some((best_name, best_t, _)) => t < *best_t || ((t - *best_t).abs() < 1e-4 && name < best_name),
+                Some((best_name, best_t, _)) => {
+                    t < *best_t || ((t - *best_t).abs() < 1e-4 && name < best_name)
+                }
             };
             if replace {
                 best = Some((name.clone(), t, z));
@@ -724,8 +726,7 @@ impl WorldBelief {
     /// on top of it), and spaced 3–8 tiles apart from other placed haunted objects.
     pub fn should_space_haunted_object(candidate: Vec2, existing: &[Vec2], breach: Vec2) -> bool {
         let breach_dist = candidate.distance(breach);
-        if !(HAUNTED_OBJECT_MIN_BREACH_DIST..=HAUNTED_OBJECT_MAX_BREACH_DIST)
-            .contains(&breach_dist)
+        if !(HAUNTED_OBJECT_MIN_BREACH_DIST..=HAUNTED_OBJECT_MAX_BREACH_DIST).contains(&breach_dist)
         {
             return false;
         }
@@ -809,7 +810,10 @@ mod tests {
         let (p50, sigma, count) = b.cold_spot_baseline_sigma().expect("8 rooms >= 6");
         assert_eq!(count, 8);
         assert!(p50 > 8.4 && p50 < 8.8, "expected median ~8.6, got {p50}");
-        assert!(sigma > 0.7 && sigma < 1.1, "expected sigma ~0.9, got {sigma}");
+        assert!(
+            sigma > 0.7 && sigma < 1.1,
+            "expected sigma ~0.9, got {sigma}"
+        );
 
         let (room, temp, z) = b
             .coldest_unhandled_cold_spot()
@@ -860,9 +864,8 @@ mod tests {
     #[test]
     fn is_ghost_contained_checks_75_percent_threshold() {
         let belief = WorldBelief::default();
-        let floodfill: HashSet<BoardPosition> = (0..5)
-            .map(|x| BoardPosition { x, y: 0, z: 0 })
-            .collect();
+        let floodfill: HashSet<BoardPosition> =
+            (0..5).map(|x| BoardPosition { x, y: 0, z: 0 }).collect();
 
         let clustered = vec![
             BoardPosition { x: 0, y: 0, z: 0 },
@@ -997,11 +1000,18 @@ mod tests {
 
         for i in 0..(MAX_RECENT_ACTIVITY_POSITIONS + 40) {
             belief.record_activity_position(
-                BoardPosition { x: i as i64, y: 0, z: 0 },
+                BoardPosition {
+                    x: i as i64,
+                    y: 0,
+                    z: 0,
+                },
                 70.0 + i as f64 * 0.01,
             );
         }
-        assert_eq!(belief.recent_activity_positions.len(), MAX_RECENT_ACTIVITY_POSITIONS);
+        assert_eq!(
+            belief.recent_activity_positions.len(),
+            MAX_RECENT_ACTIVITY_POSITIONS
+        );
         assert_eq!(
             belief.recent_activity_positions.last().map(|(p, _)| p.x),
             Some((MAX_RECENT_ACTIVITY_POSITIONS + 39) as i64)

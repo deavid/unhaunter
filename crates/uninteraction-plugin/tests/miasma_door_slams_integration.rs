@@ -14,8 +14,8 @@ use unbehavior_core::behavior::{
 use unbehavior_core::state::TileState;
 use unboard_core::events::board_topology_rebuild::BoardTopologyToRebuild;
 use unboard_core::resources::board_topology::BoardCollisionField;
-use unboard_core::types::fielddata::CollisionFieldData;
 use unboard_core::resources::roomdb::{RoomStateMap, RoomTopology};
+use unboard_core::types::fielddata::CollisionFieldData;
 use unfog_core::components::MiasmaSource;
 use uninteraction_core::events::RoomStateSyncEvent;
 use uninteraction_plugin::plugin::UnhaunterInteractionCorePlugin;

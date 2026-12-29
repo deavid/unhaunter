@@ -233,11 +233,12 @@ mod tests {
         // Spawn 55 incorrect particles, then let them decay below 50 to trigger proposal.
         spawn_incorrect_particles(&mut app, GhostType::BeanSidhe, 55);
         app.update();
-        assert!(app
-            .world()
-            .resource::<RepellentHintsGiven>()
-            .ready_to_play
-            .contains(&GhostType::BeanSidhe));
+        assert!(
+            app.world()
+                .resource::<RepellentHintsGiven>()
+                .ready_to_play
+                .contains(&GhostType::BeanSidhe)
+        );
 
         despawn_all_particles(&mut app);
         app.update();
@@ -250,16 +251,18 @@ mod tests {
             .map(|m| m.repellent_type)
             .collect();
         assert_eq!(proposed, vec![GhostType::BeanSidhe]);
-        assert!(!app
-            .world()
-            .resource::<RepellentHintsGiven>()
-            .hints_given
-            .contains(&GhostType::BeanSidhe));
-        assert!(app
-            .world()
-            .resource::<RepellentHintsGiven>()
-            .pending_proposals
-            .contains(&GhostType::BeanSidhe));
+        assert!(
+            !app.world()
+                .resource::<RepellentHintsGiven>()
+                .hints_given
+                .contains(&GhostType::BeanSidhe)
+        );
+        assert!(
+            app.world()
+                .resource::<RepellentHintsGiven>()
+                .pending_proposals
+                .contains(&GhostType::BeanSidhe)
+        );
 
         // Advance >= 5s (ManualDuration step is 6s) without WalkieTalkingEvent: proposal retries cleanly.
         app.update();
@@ -270,11 +273,12 @@ mod tests {
             .map(|m| m.repellent_type)
             .collect();
         assert_eq!(retried, vec![GhostType::BeanSidhe]);
-        assert!(!app
-            .world()
-            .resource::<RepellentHintsGiven>()
-            .hints_given
-            .contains(&GhostType::BeanSidhe));
+        assert!(
+            !app.world()
+                .resource::<RepellentHintsGiven>()
+                .hints_given
+                .contains(&GhostType::BeanSidhe)
+        );
 
         // Simulate authority broadcast accepted -> WalkieTalkingEvent fires on client with a
         // conflicting BeanSidhe evidence (not chosen by client).
@@ -337,10 +341,11 @@ mod tests {
             .drain()
             .count();
         assert_eq!(proposed_count, 0);
-        assert!(!app
-            .world()
-            .resource::<RepellentHintsGiven>()
-            .ready_to_play
-            .contains(&GhostType::BeanSidhe));
+        assert!(
+            !app.world()
+                .resource::<RepellentHintsGiven>()
+                .ready_to_play
+                .contains(&GhostType::BeanSidhe)
+        );
     }
 }

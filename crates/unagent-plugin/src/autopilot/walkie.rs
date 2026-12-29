@@ -33,9 +33,7 @@ pub(crate) fn classify_walkie_event(ev: &WalkieEvent) -> WalkieReaction {
 
         WalkieEvent::VeryLowSanityNoTruckReturn
         | WalkieEvent::LowHealthGeneralWarning
-        | WalkieEvent::SanityDroppedBelowThresholdGhost => {
-            WalkieReaction::RetreatToVanForRecovery
-        }
+        | WalkieEvent::SanityDroppedBelowThresholdGhost => WalkieReaction::RetreatToVanForRecovery,
 
         WalkieEvent::ThermometerNonFreezingFixation
         | WalkieEvent::EMFNonEMF5Fixation

@@ -270,7 +270,10 @@ mod tests {
         assert_eq!(classify_floor_surface("Hallway Rug"), FloorSurface::Carpet);
         assert_eq!(classify_floor_surface("Bathroom"), FloorSurface::Stone);
         assert_eq!(classify_floor_surface("Kitchen Tile"), FloorSurface::Stone);
-        assert_eq!(classify_floor_surface("Garage Concrete"), FloorSurface::Stone);
+        assert_eq!(
+            classify_floor_surface("Garage Concrete"),
+            FloorSurface::Stone
+        );
         assert_eq!(classify_floor_surface("Garden"), FloorSurface::Stone);
     }
 

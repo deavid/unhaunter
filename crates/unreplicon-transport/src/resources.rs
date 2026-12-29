@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 use crossbeam_channel::{Receiver, Sender};
-use std::sync::{Arc, Mutex};
 pub use renet2_netcode::{MemorySocketClient, MemorySocketServer, new_memory_sockets};
+use std::sync::{Arc, Mutex};
 use unhub_client::protocol::{DedicatedToProcMan, ProcManToDedicated};
 pub use unreplicon_core::resources::{ClientConnectionMode, SessionOrigin, SoloEmbeddedMode};
 

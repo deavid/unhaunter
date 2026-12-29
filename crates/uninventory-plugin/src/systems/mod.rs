@@ -244,7 +244,12 @@ pub(crate) fn strip_visuals_from_grabbed_gear(
 }
 
 pub(crate) fn cycle_inventory(
-    mut players: Query<(&mut PlayerGear, &Position, &mut PlayerInput, Option<&MainPlayer>)>,
+    mut players: Query<(
+        &mut PlayerGear,
+        &Position,
+        &mut PlayerInput,
+        Option<&MainPlayer>,
+    )>,
     board_collision: Res<BoardCollisionField>,
     pickables: Query<&Position, (With<FloorItemCollidable>, Without<PlayerSprite>)>,
     mut commands: Commands,
