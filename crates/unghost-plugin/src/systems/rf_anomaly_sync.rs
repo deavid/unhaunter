@@ -2,6 +2,7 @@ use bevy::prelude::*;
 use unboard_core::components::spawning::VanEntryPoint;
 use uncommon_states_core::UIContextState;
 use unfog_core::components::MiasmaSource;
+use unghost_core::components::logic::ghost_breach::GhostBreach;
 use unghost_core::resources::haunt_state::HauntState;
 use unghost_core::resources::rf_anomaly::RfAnomalyField;
 use unmission_core::types::SimulationState;
@@ -15,7 +16,7 @@ pub(crate) fn sync_rf_anomaly_field(
     mut rf_field: ResMut<RfAnomalyField>,
     haunt_state: Option<Res<HauntState>>,
     q_van_entries: Query<&Position, With<VanEntryPoint>>,
-    q_anomalies: Query<&Position, With<MiasmaSource>>,
+    q_anomalies: Query<&Position, Or<(With<MiasmaSource>, With<GhostBreach>)>>,
 ) {
     if rf_field.van_anchor().is_none() {
         let mut sum = Vec3::ZERO;
@@ -115,5 +116,31 @@ mod tests {
         let elec = app.world().entity(sensor).get::<Electronic>().unwrap();
         assert_eq!(elec.glitch_timer, 0.0);
         assert_eq!(elec.glitch_intensity, 0.0);
+    }
+
+    #[test]
+    fn sync_rf_field_includes_ghost_breach_without_miasma_source() {
+        let mut app = App::new();
+        app.init_resource::<RfAnomalyField>()
+            .init_resource::<HauntState>()
+            .add_systems(Update, sync_rf_anomaly_field);
+
+        app.world_mut()
+            .resource_mut::<HauntState>()
+            .ghost_rage_ratio = 0.9;
+        app.world_mut()
+            .spawn((VanEntryPoint, Position::new_i64(10, 0, 0)));
+        // Pure Join Client breach entity may lack MiasmaSource.
+        app.world_mut()
+            .spawn((GhostBreach, Position::new_i64(5, 0, 0)));
+
+        app.update();
+
+        let rf_field = app.world().resource::<RfAnomalyField>();
+        let loss = rf_field.sample_to_van(&Position::new_i64(0, 0, 0));
+        assert!(
+            loss > 0.85,
+            "expected GhostBreach without MiasmaSource to contribute RF loss, got {loss}"
+        );
     }
 }

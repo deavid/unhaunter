@@ -233,9 +233,11 @@ fn handle_salty_trace_spawning_simple(
             // Find valid floor tile
             let ghost_board_position = ghost_position.to_board_position();
             let mut valid_tile = None;
-            for nearby_tile in ghost_board_position.iter_xy_neighbors_nosize(1) {
-                let collision_data = board_collision.0[nearby_tile.ndidx()];
-                if collision_data.player_free {
+            let map_size = board_collision.0.dim();
+            for nearby_tile in ghost_board_position.iter_xy_neighbors(1, map_size) {
+                if let Some(collision_data) = board_collision.0.get(nearby_tile.ndidx())
+                    && collision_data.player_free
+                {
                     valid_tile = Some(nearby_tile);
                     break;
                 }
@@ -374,6 +376,8 @@ pub(crate) fn handle_warning_phases(
     // Pre-warning phase
     if ghost.pre_warning_timer > 0.0 {
         ghost.pre_warning_timer -= dt;
+        let pre_p = 1.0 - (ghost.pre_warning_timer / 3.0).clamp(0.0, 1.0);
+        ghost.hunt_warning_intensity = 0.30 * pre_p * pre_p;
         if DEBUG_HUNTS && should_debug_log && ghost.pre_warning_timer <= 0.0 {
             debug!("[WARNING] Pre-warning phase ended, starting hunt warning");
         }
@@ -382,7 +386,7 @@ pub(crate) fn handle_warning_phases(
             if !ghost.hunt_warning_active {
                 ghost.hunt_warning_active = true;
                 ghost.hunt_warning_timer = 5.0;
-                ghost.hunt_warning_intensity = 0.0;
+                ghost.hunt_warning_intensity = 0.30;
 
                 result.roar_triggered = true;
                 result.roar_type = RoarType::Full;
@@ -393,10 +397,11 @@ pub(crate) fn handle_warning_phases(
     // Warning phase
     if ghost.hunt_warning_active {
         ghost.hunt_warning_timer -= dt;
-        ghost.hunt_warning_intensity = 1.0 - (ghost.hunt_warning_timer / 10.0);
+        let warn_progress = ((5.0 - ghost.hunt_warning_timer) / 4.5).clamp(0.0, 1.0);
+        ghost.hunt_warning_intensity = 0.30 + 0.70 * warn_progress;
 
         // Send stronger mute event when hunt is about to start (anticipatory)
-        if ghost.hunt_warning_timer <= 0.5 && ghost.hunt_warning_timer > 0.5 - dt {
+        if ghost.hunt_warning_timer <= 0.5 {
             // Send stronger/faster mute for actual hunt start
             if let Some(ev_ambient_mute) = o_ev_ambient_mute {
                 ev_ambient_mute.write(AmbientSoundMuteEvent::default());
@@ -405,13 +410,14 @@ pub(crate) fn handle_warning_phases(
             // Trigger hunt after warning period
             ghost.hunt_warning_active = false;
             ghost.hunt_warning_intensity = 1.0; //Max intensity
+            ghost.hunt_warning_timer = 0.0;
             ghost.hunt_target = true;
             ghost.hunt_time_secs = time.elapsed_secs();
             info!("Hunting player for {:.1}s", ghost.hunting);
 
             result.hunt_started = true;
         }
-    } else if ghost.hunting < 0.001 {
+    } else if ghost.hunting < 0.001 && ghost.pre_warning_timer <= 0.0 {
         ghost.hunt_warning_intensity /= 2.2_f32.powf(dt);
     }
 
@@ -443,8 +449,23 @@ pub(crate) fn calculate_rage_update(
     let mut player_in_room = false;
     let mut total_inv_sanity = 0.0;
 
+    const SOUND_RAGE_60HZ_COEFF: f32 = 3000.1 / 60.0;
     for (player_vitals, player_pos, _) in q_player.iter() {
-        let sanity = player_vitals.sanity;
+        let sanity = if player_vitals.sanity.is_finite() {
+            player_vitals.sanity.clamp(1.0, 100.0)
+        } else {
+            100.0
+        };
+        let mean_sound = if player_vitals.mean_sound.is_finite() {
+            player_vitals.mean_sound.max(0.0)
+        } else {
+            0.0
+        };
+        let health_factor = if player_vitals.health.is_finite() {
+            (player_vitals.health / 100.0).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         let inv_sanity = (120.0 - sanity) / 100.0;
 
         let dist2 = ghost_position.weighted_distance_squared(player_pos)
@@ -453,12 +474,10 @@ pub(crate) fn calculate_rage_update(
             + 0.1
             + sanity / 100.0;
 
-        let angry2 = dist2.recip() * 1000000.0 / sanity
-            * player_vitals.mean_sound
-            * (player_vitals.health / 100.0).clamp(0.0, 1.0);
+        let angry2 = dist2.recip() * 1_000_000.0 / sanity * mean_sound * health_factor;
 
         total_angry2 +=
-            angry2 * inv_sanity + player_vitals.mean_sound.sqrt() * inv_sanity * dt * 3000.1;
+            angry2 * inv_sanity + mean_sound.sqrt() * inv_sanity * SOUND_RAGE_60HZ_COEFF;
 
         let player_board_position = player_pos.to_board_position();
         if room_topology
@@ -541,10 +560,17 @@ pub(crate) fn calculate_rage_update(
 
     avg_angry.push_len(angry, dt);
 
-    // Calculate rage limit
-    let rage_limit =
-        400.0 * difficulty.0.ghost_rage_likelihood().sqrt() * ghost.rage_limit_multiplier
-            / (dynamics.rage_tendency_multiplier + 1.01);
+    // Calculate rage limit with smooth, symmetric modulation across [-1, 1]
+    // (0.0 -> 1.0x, +1.0 -> 0.5x, -1.0 -> 2.0x). Non-finite values fall back to 0.0.
+    let tendency = if dynamics.rage_tendency_multiplier.is_finite() {
+        dynamics.rage_tendency_multiplier.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    let rage_limit = 400.0
+        * difficulty.0.ghost_rage_likelihood().sqrt()
+        * ghost.rage_limit_multiplier
+        * 2.0_f32.powf(-tendency);
     ghost.rage_limit = rage_limit;
 
     // Determine if hunt should be triggered
@@ -937,5 +963,248 @@ mod tests {
             "expected 6-hunt escalation indoors to build rage even at 100% sanity, got rage={}",
             escalated_ghost.rage
         );
+    }
+
+    #[test]
+    fn rage_limit_is_smoothly_bounded_and_guards_non_finite_inputs() {
+        let difficulty = undifficulty_core::difficulty::Difficulty::StandardChallenge;
+        let base_limit = 400.0 * difficulty.ghost_rage_likelihood().sqrt();
+
+        let eval_limit = |tendency: f32| {
+            let mut ghost = GhostSprite {
+                rage_limit_multiplier: 1.0,
+                ..Default::default()
+            };
+            let dynamics = GhostBehaviorDynamics {
+                rage_tendency_multiplier: tendency,
+                ..Default::default()
+            };
+            let mut avg_angry = MeanValue::default();
+            let vitals = PlayerVitals {
+                sanity: 100.0,
+                mean_sound: 0.0,
+                health: 100.0,
+                ..Default::default()
+            };
+            run_calculate_rage_step(
+                &mut ghost,
+                &dynamics,
+                &mut avg_angry,
+                difficulty,
+                vitals,
+                0.1,
+            )
+            .rage_limit
+        };
+
+        let at_neg = eval_limit(-1.0);
+        let at_zero = eval_limit(0.0);
+        let at_pos = eval_limit(1.0);
+
+        assert!((at_neg - base_limit * 2.0).abs() < 1e-3);
+        assert!((at_zero - base_limit).abs() < 1e-3);
+        assert!((at_pos - base_limit * 0.5).abs() < 1e-3);
+        assert!(at_neg > at_zero && at_zero > at_pos);
+
+        // Extreme finite values clamp cleanly to [0.5x, 2.0x] with no singularity.
+        assert!((eval_limit(-100.0) - base_limit * 2.0).abs() < 1e-3);
+        assert!((eval_limit(-1.01) - base_limit * 2.0).abs() < 1e-3);
+        assert!((eval_limit(100.0) - base_limit * 0.5).abs() < 1e-3);
+
+        // Non-finite inputs fall back to 0.0 (1.0x base limit).
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let limit = eval_limit(bad);
+            assert!(
+                limit.is_finite(),
+                "expected finite limit for {bad}, got {limit}"
+            );
+            assert!(
+                (limit - base_limit).abs() < 1e-3,
+                "expected fallback to base limit {base_limit} for {bad}, got {limit}"
+            );
+        }
+    }
+
+    #[test]
+    fn calculate_rage_update_guards_zero_and_nan_vitals_and_is_framerate_independent() {
+        let difficulty = undifficulty_core::difficulty::Difficulty::StandardChallenge;
+        let dynamics = GhostBehaviorDynamics::default();
+
+        // 1. Zeroed / NaN client-exported PlayerVitals must never poison ghost.rage with NaN.
+        for bad_vitals in [
+            PlayerVitals {
+                sanity: 0.0,
+                mean_sound: 0.0,
+                health: 100.0,
+                ..Default::default()
+            },
+            PlayerVitals {
+                sanity: f32::NAN,
+                mean_sound: f32::NAN,
+                health: f32::NAN,
+                ..Default::default()
+            },
+        ] {
+            let mut ghost = GhostSprite {
+                rage: 10.0,
+                ..Default::default()
+            };
+            let mut avg_angry = MeanValue::default();
+            run_calculate_rage_step(
+                &mut ghost,
+                &dynamics,
+                &mut avg_angry,
+                difficulty,
+                bad_vitals,
+                1.0 / 60.0,
+            );
+            assert!(
+                ghost.rage.is_finite(),
+                "ghost.rage must stay finite for malformed vitals, got {}",
+                ghost.rage
+            );
+        }
+
+        // 2. Identical rage accumulation over 1.0s at 30 Hz, 60 Hz, and 144 Hz.
+        let simulate_one_sec = |hz: u32| -> f32 {
+            let dt = 1.0 / hz as f32;
+            let mut ghost = GhostSprite {
+                rage: 0.0,
+                calm_time_secs: 0.0,
+                ..Default::default()
+            };
+            let mut avg_angry = MeanValue::default();
+            let vitals = PlayerVitals {
+                sanity: 60.0,
+                mean_sound: 2.5,
+                health: 100.0,
+                ..Default::default()
+            };
+            for _ in 0..hz {
+                run_calculate_rage_step(
+                    &mut ghost,
+                    &dynamics,
+                    &mut avg_angry,
+                    difficulty,
+                    vitals.clone(),
+                    dt,
+                );
+            }
+            ghost.rage
+        };
+
+        let r30 = simulate_one_sec(30);
+        let r60 = simulate_one_sec(60);
+        let r144 = simulate_one_sec(144);
+        assert!(r60 > 1.0, "expected meaningful rage buildup, got {r60}");
+        assert!(
+            ((r30 - r60) / r60).abs() < 0.02,
+            "30 Hz ({r30}) and 60 Hz ({r60}) rage drifted >2%"
+        );
+        assert!(
+            ((r144 - r60) / r60).abs() < 0.02,
+            "144 Hz ({r144}) and 60 Hz ({r60}) rage drifted >2%"
+        );
+    }
+
+    #[test]
+    fn handle_warning_phases_ramps_continuously_and_never_skips_hunt_trigger() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        fn step_warning(world: &mut World, ghost_ent: Entity, dt: f32) -> WarningResult {
+            world
+                .run_system_once(
+                    move |time: Res<Time>, mut q_ghost: Query<&mut GhostSprite>| {
+                        let mut ghost = q_ghost.get_mut(ghost_ent).unwrap();
+                        let mut no_mute = None;
+                        handle_warning_phases(&mut ghost, dt, &time, &mut no_mute, false)
+                    },
+                )
+                .unwrap()
+        }
+
+        let mut world = World::new();
+        world.init_resource::<Time>();
+
+        let ghost_ent = world
+            .spawn(GhostSprite {
+                pre_warning_timer: 3.0,
+                hunt_warning_active: false,
+                hunt_warning_timer: 0.0,
+                hunt_warning_intensity: 0.0,
+                hunting: 10.0,
+                ..Default::default()
+            })
+            .id();
+        let dt = 1.0 / 60.0;
+        let mut prev_intensity = 0.0_f32;
+        let mut roar_count = 0u32;
+        let mut hunt_count = 0u32;
+
+        for _ in 0..600 {
+            let res = step_warning(&mut world, ghost_ent, dt);
+            if res.roar_triggered {
+                roar_count += 1;
+            }
+            if res.hunt_started {
+                hunt_count += 1;
+            }
+            let ghost = world.get::<GhostSprite>(ghost_ent).unwrap();
+            let step_jump = (ghost.hunt_warning_intensity - prev_intensity).abs();
+            assert!(
+                step_jump <= 0.05,
+                "discontinuity > 0.05 detected: {} -> {} (jump={})",
+                prev_intensity,
+                ghost.hunt_warning_intensity,
+                step_jump
+            );
+            assert!(
+                ghost.hunt_warning_intensity >= prev_intensity - 1e-5,
+                "intensity must ramp monotonically: {} -> {}",
+                prev_intensity,
+                ghost.hunt_warning_intensity
+            );
+            prev_intensity = ghost.hunt_warning_intensity;
+            if ghost.hunt_target {
+                break;
+            }
+        }
+        let ghost = world.get::<GhostSprite>(ghost_ent).unwrap();
+        assert_eq!(roar_count, 1);
+        assert_eq!(hunt_count, 1);
+        assert!(ghost.hunt_target);
+        assert!((ghost.hunt_warning_intensity - 1.0).abs() < 1e-5);
+
+        // Edge case 1: dt == 0.0 at timer == 0.5 (Solo pause) followed by resume still triggers hunt.
+        let paused_ent = world
+            .spawn(GhostSprite {
+                hunt_warning_active: true,
+                hunt_warning_timer: 0.5,
+                hunt_warning_intensity: 0.99,
+                hunting: 10.0,
+                ..Default::default()
+            })
+            .id();
+        let res_pause = step_warning(&mut world, paused_ent, 0.0);
+        let paused_ghost = world.get::<GhostSprite>(paused_ent).unwrap();
+        assert!(res_pause.hunt_started);
+        assert!(paused_ghost.hunt_target);
+        assert!(!paused_ghost.hunt_warning_active);
+
+        // Edge case 2: single large dt = 0.8 jumping straight across 0.5 still triggers hunt once.
+        let spike_ent = world
+            .spawn(GhostSprite {
+                hunt_warning_active: true,
+                hunt_warning_timer: 0.9,
+                hunt_warning_intensity: 0.9,
+                hunting: 10.0,
+                ..Default::default()
+            })
+            .id();
+        let res_spike = step_warning(&mut world, spike_ent, 0.8);
+        let spike_ghost = world.get::<GhostSprite>(spike_ent).unwrap();
+        assert!(res_spike.hunt_started);
+        assert!(spike_ghost.hunt_target);
+        assert!(!spike_ghost.hunt_warning_active);
     }
 }

@@ -124,7 +124,10 @@ pub(crate) fn update_emfmeter(
                     };
                     let bpos = pos.to_board_position();
 
-                    let miasma_pressure = miasma.pressure_field[bpos.ndidx()];
+                    let miasma_pressure = bpos
+                        .ndidx_checked(miasma.pressure_field.dim())
+                        .map(|idx| miasma.pressure_field[idx])
+                        .unwrap_or(0.0);
 
                     emf.miasma_pressure = emf.miasma_pressure * F + miasma_pressure * (1.0 - F);
                 }
@@ -138,7 +141,10 @@ pub(crate) fn update_emfmeter(
                 };
                 let bpos = posk.to_board_position();
 
-                let temperature = tg.temperature_field[bpos.ndidx()];
+                let temperature = bpos
+                    .ndidx_checked(tg.temperature_field.dim())
+                    .map(|idx| tg.temperature_field[idx])
+                    .unwrap_or(tg.ambient_temp);
                 let sound = sg.sound_field.get(&bpos).cloned().unwrap_or_default();
                 let sound_reading = sound.iter().sum::<Vec2>().length() * 100.0;
                 let temp_reading = temperature / 10.0 + sound_reading;

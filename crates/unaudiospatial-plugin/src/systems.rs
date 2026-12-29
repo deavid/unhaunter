@@ -63,7 +63,7 @@ pub(crate) fn compute_spatial_params(
         local_y / length,
         local_z / length,
     )
-    .normalize();
+    .normalize_or_zero();
 
     let dist_ratio = (dist / 100.0).clamp(0.0, 1.0);
     let base_muffle_hz = (9.9034f32 - (5.9914f32 * dist_ratio)).exp();
@@ -152,6 +152,13 @@ fn play_sound_event(
     let base_vol = sound_event.volume
         * audio_settings.volume_effects.as_f32()
         * audio_settings.volume_master.as_f32();
+    if !base_vol.is_finite() {
+        warn!(
+            "Skipping sound '{}' with non-finite volume: {}",
+            sound_event.sound_file, base_vol
+        );
+        return;
+    }
 
     let mut dry_vol = base_vol.clamp(0.0, 1.0);
 
@@ -542,6 +549,14 @@ pub(crate) fn attach_flat_audio(
             AudioCategory::VoiceChat => base_vol * audio_settings.volume_voice_chat.as_f32(),
             AudioCategory::Master => base_vol,
         };
+        if !final_vol.is_finite() {
+            warn!(
+                "Skipping flat audio '{}' with non-finite volume: {}",
+                flat.sound_file, final_vol
+            );
+            continue;
+        }
+        let final_vol = final_vol.max(0.0);
 
         let player = SamplePlayer::new(asset_server.load(&flat.sound_file));
         let mut ec = commands.entity(entity);
@@ -553,7 +568,10 @@ pub(crate) fn attach_flat_audio(
             }],
             DefaultPool,
         ));
-        if let Some(speed) = speed_opt {
+        if let Some(speed) = speed_opt
+            && speed.0.is_finite()
+            && speed.0 > 0.0
+        {
             ec.try_insert(PlaybackSettings::default().with_speed(speed.0));
         }
     }

@@ -240,17 +240,30 @@ pub(crate) fn apply_lighting_to_tiles_system(
     };
     let player_bpos = player_pos.to_board_position();
     let (map_width, map_height, map_depth) = bf.map_size;
-    let player_ndidx = player_bpos.ndidx();
+    if map_width == 0 || map_height == 0 || map_depth == 0 {
+        return;
+    }
+    let player_ndidx = (
+        player_bpos.x.clamp(0, map_width as i64 - 1) as usize,
+        player_bpos.y.clamp(0, map_height as i64 - 1) as usize,
+        player_bpos.z.clamp(0, map_depth as i64 - 1) as usize,
+    );
     let (min_x, max_x, min_y, max_y, min_z, max_z) = if is_preview {
         (0, map_width - 1, 0, map_height - 1, 0, map_depth - 1)
     } else {
         (
-            (player_ndidx.0).saturating_sub(update_radius),
-            (player_ndidx.0 + update_radius).min(map_width - 1),
-            (player_ndidx.1).saturating_sub(update_radius),
-            (player_ndidx.1 + update_radius).min(map_height - 1),
+            player_ndidx.0.saturating_sub(update_radius),
+            player_ndidx
+                .0
+                .saturating_add(update_radius)
+                .min(map_width - 1),
+            player_ndidx.1.saturating_sub(update_radius),
+            player_ndidx
+                .1
+                .saturating_add(update_radius)
+                .min(map_height - 1),
             player_ndidx.2.saturating_sub(1),
-            (player_ndidx.2 + 1).min(map_depth - 1),
+            player_ndidx.2.saturating_add(1).min(map_depth - 1),
         )
     };
     let mut entities = Vec::with_capacity(256);

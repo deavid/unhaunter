@@ -18,11 +18,20 @@ pub fn rebuild_collision_data(
     bcf: &mut BoardCollisionField,
     qt: &Query<(Entity, &Position, &Behavior)>,
 ) {
-    assert_eq!(bcf.0.shape(), [bf.map_size.0, bf.map_size.1, bf.map_size.2]);
-    bcf.0.fill(CollisionFieldData::default());
+    if bf.map_size.0 == 0 || bf.map_size.1 == 0 || bf.map_size.2 == 0 {
+        return;
+    }
+    if bcf.0.dim() != bf.map_size {
+        bcf.0 = ndarray::Array3::default(bf.map_size);
+    } else {
+        bcf.0.fill(CollisionFieldData::default());
+    }
 
     for (_entity, pos, behavior) in qt.iter().filter(|(_e, _p, b)| b.p.movement.walkable) {
         let bpos = pos.to_board_position();
+        let Some(idx) = bpos.ndidx_checked(bf.map_size) else {
+            continue;
+        };
         let colfd = CollisionFieldData {
             player_free: true,
             ghost_free: true,
@@ -31,14 +40,16 @@ pub fn rebuild_collision_data(
             is_dynamic: false,
             stair_offset: behavior.p.movement.stair_offset,
         };
-        bcf.0[bpos.ndidx()] = colfd;
+        bcf.0[idx] = colfd;
     }
     for (_entity, pos, behavior) in qt
         .iter()
         .filter(|(_e, _p, b)| b.p.movement.player_collision)
     {
         let bpos = pos.to_board_position();
-        let idx = bpos.ndidx();
+        let Some(idx) = bpos.ndidx_checked(bf.map_size) else {
+            continue;
+        };
 
         bcf.0[idx].player_free = false;
         bcf.0[idx].ghost_free &= !behavior.p.movement.ghost_collision;
@@ -57,6 +68,88 @@ pub fn rebuild_collision_data(
         .filter(|(_e, _p, b)| b.p.movement.stair_offset != 0)
     {
         let bpos = pos.to_board_position();
-        bcf.0[bpos.ndidx()].stair_offset = behavior.p.movement.stair_offset;
+        if let Some(idx) = bpos.ndidx_checked(bf.map_size) {
+            bcf.0[idx].stair_offset = behavior.p.movement.stair_offset;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+
+    #[test]
+    fn rebuild_collision_data_handles_zero_mismatched_and_oob() {
+        let mut world = World::new();
+        let mut walkable =
+            Behavior::from_config(unbehavior_core::behavior::SpriteConfig::from_class_str(
+                None,
+                String::new(),
+                0,
+                Default::default(),
+            ));
+        walkable.p.movement.walkable = true;
+        // Out-of-bounds entity should be skipped cleanly.
+        world.spawn((
+            Position {
+                x: 99.0,
+                y: 99.0,
+                z: 99.0,
+                visual_priority: 0.0,
+            },
+            walkable.clone(),
+        ));
+        // In-bounds walkable entity should populate the resized array.
+        world.spawn((
+            Position {
+                x: 1.0,
+                y: 2.0,
+                z: 0.0,
+                visual_priority: 0.0,
+            },
+            walkable,
+        ));
+
+        fn make_topology(map_size: (usize, usize, usize)) -> BoardTopology {
+            BoardTopology {
+                map_size,
+                origin: (0, 0, 0),
+                ambient_temp: 293.15,
+                floor_z_map: Default::default(),
+                z_floor_map: Default::default(),
+                floor_mapping: crate::types::floor::FloorLevelMapping {
+                    floor_to_z: Default::default(),
+                    z_to_floor: Default::default(),
+                    floor_display_names: Default::default(),
+                    ghost_attracting_objects: Default::default(),
+                    ghost_repelling_objects: Default::default(),
+                },
+                map_path: String::new(),
+                level_ready_time: 0.0,
+                mission_reward_base: 0,
+                required_deposit: 0,
+            }
+        }
+
+        // Zero-size board should return without panicking.
+        let zero_bf = make_topology((0, 0, 0));
+        let mut bcf = BoardCollisionField::default();
+        world
+            .run_system_once(move |q: Query<(Entity, &Position, &Behavior)>| {
+                rebuild_collision_data(&zero_bf, &mut bcf, &q);
+            })
+            .expect("zero-size rebuild should succeed");
+
+        // Mismatched bcf dims should resize to bf.map_size without panicking.
+        let bf = make_topology((4, 4, 2));
+        let mut bcf = BoardCollisionField(ndarray::Array3::default((1, 1, 1)));
+        let resized = world
+            .run_system_once(move |q: Query<(Entity, &Position, &Behavior)>| {
+                rebuild_collision_data(&bf, &mut bcf, &q);
+                (bcf.0.dim(), bcf.0[(1, 2, 0)].player_free)
+            })
+            .expect("mismatched rebuild should succeed");
+        assert_eq!(resized, ((4, 4, 2), true));
     }
 }

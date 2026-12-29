@@ -341,8 +341,13 @@ pub(crate) fn app_setup(app: &mut bevy::prelude::App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_mood_clarity_bias, compute_ghost_agitation, hunt_force_scale};
+    use super::{
+        apply_mood_clarity_bias, calculate_noise_multiplier, compute_ghost_agitation,
+        hunt_force_scale,
+    };
+    use std::collections::HashSet;
     use uninvestigation_core::evidence::Evidence;
+    use unnoise_core::perlin::{LONG_TERM_NOISE_FREQ, PerlinNoise, SHORT_TERM_NOISE_FREQ};
 
     #[test]
     fn hunt_force_scale_ramps_during_warning_and_peaks_on_hunt() {
@@ -460,5 +465,76 @@ mod tests {
                 "{evidence:?} should strictly decrease with agitation: {a0} -> {a_mid} -> {a_high}"
             );
         }
+    }
+
+    #[test]
+    fn calculate_noise_multiplier_varies_across_offsets_and_is_smooth_across_seam() {
+        let noise = PerlinNoise::new_low_mem(42);
+        let offsets = [0.0_f32, 1.5, 4.7, 12.3, 37.9, 64.2, 91.8];
+        let mut multiplier_bits = HashSet::new();
+        let mut long_term_bits = HashSet::new();
+
+        for offset_x in offsets {
+            let offset_y = 17.3;
+            let val = calculate_noise_multiplier(&noise, 12.0, offset_x, offset_y, 1.0, 1.0);
+            assert!(
+                val.is_finite() && (-1.0..=1.0).contains(&val),
+                "out-of-range noise multiplier {val} for offset_x={offset_x}"
+            );
+            multiplier_bits.insert(val.to_bits());
+
+            // Check the negative-X long-term sample directly so we prove it doesn't collapse to x=0.
+            let lt = noise.get(
+                12.0 * LONG_TERM_NOISE_FREQ + offset_x * -1.5,
+                12.0 * LONG_TERM_NOISE_FREQ * 0.1 + offset_y * 3.3,
+            );
+            long_term_bits.insert(lt.to_bits());
+        }
+
+        assert!(
+            multiplier_bits.len() >= offsets.len() - 1,
+            "expected distinct multiplier values across offset_x in [0, 100), got {} unique out of {}",
+            multiplier_bits.len(),
+            offsets.len()
+        );
+        assert!(
+            long_term_bits.len() >= offsets.len() - 1,
+            "expected distinct long-term noise values for negative X offsets, got {} unique out of {}",
+            long_term_bits.len(),
+            offsets.len()
+        );
+
+        // Verify continuity across the table boundary for both short-term and long-term paths.
+        // Use eps=1e-4 on the long-term path so the faster short-term axis moves <1 grid cell
+        // (0.02s * 0.2 = 0.004 < 0.01 resolution) while crossing the exact table boundary.
+        let bound = 512.0_f32 * 0.01; // PerlinNoise::new_low_mem table extent
+        let eps = 1e-3;
+        let t_short_left = (bound - eps) / SHORT_TERM_NOISE_FREQ;
+        let t_short_right = (bound + eps) / SHORT_TERM_NOISE_FREQ;
+        let short_left = calculate_noise_multiplier(&noise, t_short_left, 0.0, 1.25, 1.0, 1.0);
+        let short_right = calculate_noise_multiplier(&noise, t_short_right, 0.0, 1.25, 1.0, 1.0);
+        assert!(
+            (short_left - short_right).abs() < 0.05,
+            "discontinuity across short-term seam: left={short_left}, right={short_right}"
+        );
+
+        let long_eps = 1e-4;
+        let t_long_left = (bound - long_eps) / LONG_TERM_NOISE_FREQ;
+        let t_long_right = (bound + long_eps) / LONG_TERM_NOISE_FREQ;
+        let long_left = calculate_noise_multiplier(&noise, t_long_left, 0.0, 1.25, 1.0, 1.0);
+        let long_right = calculate_noise_multiplier(&noise, t_long_right, 0.0, 1.25, 1.0, 1.0);
+        assert!(
+            (long_left - long_right).abs() < 0.05,
+            "discontinuity across long-term seam: left={long_left}, right={long_right}"
+        );
+
+        // Also check negative-X offset crossing -bound.
+        let neg_left = calculate_noise_multiplier(&noise, 0.0, (bound - eps) / 1.5, 1.25, 1.0, 1.0);
+        let neg_right =
+            calculate_noise_multiplier(&noise, 0.0, (bound + eps) / 1.5, 1.25, 1.0, 1.0);
+        assert!(
+            (neg_left - neg_right).abs() < 0.05,
+            "discontinuity across negative-X long-term seam: left={neg_left}, right={neg_right}"
+        );
     }
 }

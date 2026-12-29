@@ -9621,6 +9621,7 @@ dependencies = [
  "bevy",
  "bevy_replicon",
  "unboard-core",
+ "uncommon-app-core",
  "uncommon-states-core",
  "undifficulty-core",
  "unfog-core",

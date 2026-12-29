@@ -732,4 +732,66 @@ mod tests {
         app.update();
         assert!(clarity_of(&app, Evidence::FloatingOrbs) > 0.0);
     }
+
+    #[test]
+    fn uv_and_rl_blind_truck_blocked_and_active_cctv_passes() {
+        use unspatial_core::viewpoint::{ActiveViewpoint, ViewMode};
+
+        let mut app = build_app();
+        // Player in the truck on floor 0, far from ghost on floor 1.
+        let mut vis = vis_all_visible();
+        vis.visibility_field[(5, 5, 1)] = 0.0;
+        let player = spawn_player(
+            &mut app,
+            Position::new_i64(0, 0, 0),
+            PlayerGear::default(),
+            vis,
+        );
+
+        // Ghost on floor 1 with dropped UV and Red torches right next to it.
+        spawn_uv_rl_ghost(&mut app, Position::new_i64(5, 5, 1));
+        spawn_torch(
+            &mut app,
+            LightType::UltraViolet,
+            Some(Position::new_i64(5, 5, 1)),
+        );
+        spawn_torch(&mut app, LightType::Red, Some(Position::new_i64(5, 5, 1)));
+
+        // (a) Blind truck (different floor + zero visibility) -> blocked.
+        app.update();
+        assert_eq!(clarity_of(&app, Evidence::UVEctoplasm), 0.0);
+        assert_eq!(clarity_of(&app, Evidence::RLPresence), 0.0);
+
+        // (b) Active CCTV on wrong floor (z = 0) -> blocked.
+        let cam_entity = spawn_videocam(&mut app, Some(Position::new_i64(4, 5, 0)));
+        app.insert_resource(ActiveViewpoint {
+            mode: ViewMode::RemoteFeed {
+                entity: cam_entity,
+                kind: RemoteFeedKind::Videocam,
+            },
+            position: Position::new_i64(4, 5, 0),
+            direction: Direction::new_right(),
+            entity: Some(cam_entity),
+            ..default()
+        });
+        app.update();
+        assert_eq!(clarity_of(&app, Evidence::UVEctoplasm), 0.0);
+        assert_eq!(clarity_of(&app, Evidence::RLPresence), 0.0);
+
+        // (c) Active CCTV on ghost's floor (z = 1) with visibility -> passes.
+        app.world_mut().entity_mut(player).insert(vis_all_visible());
+        app.insert_resource(ActiveViewpoint {
+            mode: ViewMode::RemoteFeed {
+                entity: cam_entity,
+                kind: RemoteFeedKind::Videocam,
+            },
+            position: Position::new_i64(4, 5, 1),
+            direction: Direction::new_right(),
+            entity: Some(cam_entity),
+            ..default()
+        });
+        app.update();
+        assert!(clarity_of(&app, Evidence::UVEctoplasm) > 0.0);
+        assert!(clarity_of(&app, Evidence::RLPresence) > 0.0);
+    }
 }

@@ -42,15 +42,20 @@ fn calculate_ambient_sound_volumes(
     // Define a radius around the player
     const RADIUS: usize = 32;
 
-    // Calculate bounds for our slice
-    let player_ndidx = player_bpos.ndidx();
+    // Calculate bounds for our slice (clamp negative/OOB coordinates before converting to usize)
+    let player_x = player_bpos.x.clamp(0, map_width as i64 - 1) as usize;
+    let player_y = player_bpos.y.clamp(0, map_height as i64 - 1) as usize;
+    let z = player_bpos.z.clamp(0, map_depth as i64 - 1) as usize;
 
-    // Ensure we don't cause integer underflow
-    let min_x = player_ndidx.0.saturating_sub(RADIUS);
-    let max_x = (player_ndidx.0 + RADIUS).min(map_width.saturating_sub(1));
-    let min_y = player_ndidx.1.saturating_sub(RADIUS);
-    let max_y = (player_ndidx.1 + RADIUS).min(map_height.saturating_sub(1));
-    let z = player_ndidx.2.clamp(0, map_depth.saturating_sub(1));
+    // Ensure we don't cause integer underflow or overflow
+    let min_x = player_x.saturating_sub(RADIUS);
+    let max_x = player_x
+        .saturating_add(RADIUS)
+        .min(map_width.saturating_sub(1));
+    let min_y = player_y.saturating_sub(RADIUS);
+    let max_y = player_y
+        .saturating_add(RADIUS)
+        .min(map_height.saturating_sub(1));
 
     // Ensure valid bounds before slicing
     if min_x > max_x || min_y > max_y {

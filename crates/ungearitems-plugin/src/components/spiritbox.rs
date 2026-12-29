@@ -122,7 +122,10 @@ pub(crate) fn update_spiritbox(
                 // In Scanning Mode
                 spiritbox.mode_frame = spiritbox.mode_frame.wrapping_add(1);
 
-                let temperature = tg.temperature_field[bpos.ndidx()];
+                let temperature = bpos
+                    .ndidx_checked(tg.temperature_field.dim())
+                    .map(|idx| tg.temperature_field[idx])
+                    .unwrap_or(tg.ambient_temp);
                 let temp_c = kelvin_to_celsius(temperature);
 
                 let mut ghost_near = false;

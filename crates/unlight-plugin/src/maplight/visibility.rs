@@ -31,7 +31,7 @@ pub(crate) fn compute_visibility(
         (1.0, 2.0)
     };
 
-    if map_size.0 == 0 || map_size.1 == 0 || map_size.2 == 0 {
+    if map_size.0 == 0 || map_size.1 == 0 || map_size.2 == 0 || !start.is_valid(map_size) {
         return;
     }
     const Z_FACTOR: f32 = 6.0;
@@ -59,6 +59,8 @@ pub(crate) fn compute_visibility(
             let npref = npos.distance(&pos2) / 2.0;
             let f = if npds < threshold && npos.z == start.z {
                 1.0
+            } else if npref <= f32::EPSILON {
+                0.0
             } else {
                 ((npds - pds) / npref).clamp(0.0, 1.0).powf(1.0)
             };
@@ -161,7 +163,11 @@ pub(crate) fn compute_visibility(
                     y: pos.y,
                     z: pos.z + ncf.stair_offset as i64,
                 };
-                let vf_np = &mut vis_field[n2pos.ndidx()];
+                let vf_np = if let Some(idx) = n2pos.ndidx_checked(map_size) {
+                    &mut vis_field[idx]
+                } else {
+                    continue;
+                };
                 if *vf_np < -0.000001 {
                     *vf_np = dst_f / 10.0;
                     // info!("stair: {:?}", n2pos);
