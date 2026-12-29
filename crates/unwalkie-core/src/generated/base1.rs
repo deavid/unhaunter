@@ -71,7 +71,7 @@ impl Base1Concept {
                     ogg_path: "walkie/generated/base1/allobjectivesmetremindertoendmission_09.ogg".to_string(),
                     subtitle_text: "That's a wrap on this one. Head back to the truck to close out the mission officially.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::MediumLength, WalkieTag::ReminderMedium],
-                    length_seconds: 5,
+                    length_seconds: 6,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/base1/allobjectivesmetremindertoendmission_10.ogg".to_string(),
@@ -91,7 +91,7 @@ impl Base1Concept {
                     ogg_path: "walkie/generated/base1/gearinvan_02.ogg".to_string(),
                     subtitle_text: "Uh... Aren't you forgetting something? The van is full of gear. And your hands are empty.".to_string(),
                     tags: vec![WalkieTag::MediumLength, WalkieTag::ReminderMedium, WalkieTag::SnarkyHumor],
-                    length_seconds: 5,
+                    length_seconds: 6,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/base1/gearinvan_03.ogg".to_string(),
@@ -103,7 +103,7 @@ impl Base1Concept {
                     ogg_path: "walkie/generated/base1/gearinvan_04.ogg".to_string(),
                     subtitle_text: "Wait! Where's your equipment? You need to grab it from the van before going in.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::MediumLength, WalkieTag::ReminderHigh, WalkieTag::SlightlyImpatient],
-                    length_seconds: 5,
+                    length_seconds: 6,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/base1/gearinvan_05.ogg".to_string(),
@@ -153,7 +153,7 @@ impl Base1Concept {
                     ogg_path: "walkie/generated/base1/ghostnearhunt_05.ogg".to_string(),
                     subtitle_text: "Red alert! It's about to kick off in there. Find cover, now!".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::ShortBrevity, WalkieTag::UrgentReminder],
-                    length_seconds: 4,
+                    length_seconds: 5,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/base1/ghostnearhunt_06.ogg".to_string(),
@@ -183,19 +183,19 @@ impl Base1Concept {
                     ogg_path: "walkie/generated/base1/ghostnearhunt_10.ogg".to_string(),
                     subtitle_text: "That... was not a friendly sound. It's gearing up for a hunt. Please be careful.".to_string(),
                     tags: vec![WalkieTag::ConcernedWarning, WalkieTag::MediumLength, WalkieTag::NeutralObservation],
-                    length_seconds: 5,
+                    length_seconds: 6,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/base1/ghostnearhunt_11.ogg".to_string(),
                     subtitle_text: "Hostile energy signature escalating rapidly! I suggest finding a very good hiding spot, or the exit.".to_string(),
                     tags: vec![WalkieTag::FormalishReminder, WalkieTag::LongDetailed, WalkieTag::UrgentReminder],
-                    length_seconds: 7,
+                    length_seconds: 8,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/base1/ghostnearhunt_12.ogg".to_string(),
                     subtitle_text: "It's getting ready to pounce! Don't be its mouse. Hide or run!".to_string(),
                     tags: vec![WalkieTag::ConcernedWarning, WalkieTag::DirectHint, WalkieTag::Humorous, WalkieTag::ShortBrevity],
-                    length_seconds: 4,
+                    length_seconds: 5,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/base1/ghostnearhunt_13.ogg".to_string(),
@@ -231,7 +231,7 @@ impl Base1Concept {
                     ogg_path: "walkie/generated/base1/ghostnearhunt_18.ogg".to_string(),
                     subtitle_text: "I'm picking up intense fluctuations. It's building up to something nasty. Find a hiding spot, and fast!".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::MediumLength, WalkieTag::UrgentReminder],
-                    length_seconds: 7,
+                    length_seconds: 8,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/base1/ghostnearhunt_19.ogg".to_string(),
@@ -243,7 +243,7 @@ impl Base1Concept {
                     ogg_path: "walkie/generated/base1/ghostnearhunt_20.ogg".to_string(),
                     subtitle_text: "This feels like the calm before the storm, except the storm just shouted. Get ready for a hunt.".to_string(),
                     tags: vec![WalkieTag::ConcernedWarning, WalkieTag::Humorous, WalkieTag::MediumLength],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/base1/ghostnearhunt_21.ogg".to_string(),
@@ -303,7 +303,7 @@ impl Base1Concept {
                     ogg_path: "walkie/generated/base1/ghostnearhunt_30.ogg".to_string(),
                     subtitle_text: "The paranormal activity just hit critical mass. It's going to hunt. Secure yourself.".to_string(),
                     tags: vec![WalkieTag::ConcernedWarning, WalkieTag::FormalishReminder, WalkieTag::MediumLength],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/base1/ghostnearhunt_31.ogg".to_string(),
@@ -339,7 +339,7 @@ impl Base1Concept {
                     ogg_path: "walkie/generated/base1/ghostnearhunt_36.ogg".to_string(),
                     subtitle_text: "This is your final warning! A hunt is about to begin. You need to act fast.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::ShortBrevity, WalkieTag::UrgentReminder],
-                    length_seconds: 5,
+                    length_seconds: 6,
                 },
             ],
             Self::PlayerLeavesTruckWithoutChangingLoadout => vec![
@@ -347,7 +347,7 @@ impl Base1Concept {
                     ogg_path: "walkie/generated/base1/playerleavestruckwithoutchangingloadout_01.ogg".to_string(),
                     subtitle_text: "Hold on, did you check your gear setup? You might want to customize your loadout before heading out.".to_string(),
                     tags: vec![WalkieTag::LongDetailed, WalkieTag::Questioning, WalkieTag::ReminderMedium],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/base1/playerleavestruckwithoutchangingloadout_02.ogg".to_string(),
@@ -359,13 +359,13 @@ impl Base1Concept {
                     ogg_path: "walkie/generated/base1/playerleavestruckwithoutchangingloadout_03.ogg".to_string(),
                     subtitle_text: "You might want to double-check your equipment selection. The truck has plenty of options to choose from.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::LongDetailed, WalkieTag::ReminderLow],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/base1/playerleavestruckwithoutchangingloadout_04.ogg".to_string(),
                     subtitle_text: "Did you customize your loadout? Different missions might need different tools, you know.".to_string(),
                     tags: vec![WalkieTag::MediumLength, WalkieTag::Questioning, WalkieTag::ReminderMedium],
-                    length_seconds: 5,
+                    length_seconds: 6,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/base1/playerleavestruckwithoutchangingloadout_05.ogg".to_string(),

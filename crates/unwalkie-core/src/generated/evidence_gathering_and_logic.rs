@@ -39,7 +39,7 @@ impl EvidenceGatheringAndLogicConcept {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/cpm500evidenceconfirmed_02.ogg".to_string(),
                     subtitle_text: "Radiation levels are off the charts there. Anything over five hundred counts per minute is what we are looking for.".to_string(),
                     tags: vec![WalkieTag::ContextualHint, WalkieTag::MediumLength, WalkieTag::PositiveReinforcement],
-                    length_seconds: 7,
+                    length_seconds: 8,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/cpm500evidenceconfirmed_03.ogg".to_string(),
@@ -57,13 +57,13 @@ impl EvidenceGatheringAndLogicConcept {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/cpm500evidenceconfirmed_05.ogg".to_string(),
                     subtitle_text: "When the Geiger clicks that fast and reads above five hundred, you have got yourself some solid proof.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::MediumLength, WalkieTag::PositiveReinforcement],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/cpm500evidenceconfirmed_06.ogg".to_string(),
                     subtitle_text: "High radiation detected. That is the five hundred plus C P M evidence right there.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::PositiveReinforcement, WalkieTag::ShortBrevity],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/cpm500evidenceconfirmed_07.ogg".to_string(),
@@ -81,7 +81,7 @@ impl EvidenceGatheringAndLogicConcept {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/cpm500evidenceconfirmed_09.ogg".to_string(),
                     subtitle_text: "Good job getting that high C P M reading. That confirms one more piece of evidence.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::MediumLength, WalkieTag::PositiveReinforcement],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/cpm500evidenceconfirmed_10.ogg".to_string(),
@@ -113,7 +113,7 @@ impl EvidenceGatheringAndLogicConcept {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/clearevidencefoundnoactionckey_04.ogg".to_string(),
                     subtitle_text: "That's a clear sign from your equipment. You can note that down immediately.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::Guidance, WalkieTag::MediumLength],
-                    length_seconds: 5,
+                    length_seconds: 6,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/clearevidencefoundnoactionckey_05.ogg".to_string(),
@@ -125,7 +125,7 @@ impl EvidenceGatheringAndLogicConcept {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/clearevidencefoundnoactionckey_06.ogg".to_string(),
                     subtitle_text: "Looks like you've got one! There's a quick way to add that to your findings without returning to base.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::Guidance, WalkieTag::MediumLength],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/clearevidencefoundnoactionckey_07.ogg".to_string(),
@@ -137,13 +137,13 @@ impl EvidenceGatheringAndLogicConcept {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/clearevidencefoundnoactionckey_08.ogg".to_string(),
                     subtitle_text: "Aha! That's exactly what we're looking for. You can log that piece of evidence immediately.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::MediumLength, WalkieTag::PositiveReinforcement],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/clearevidencefoundnoactionckey_09.ogg".to_string(),
                     subtitle_text: "Don't let that evidence slip your mind. You can mark it as found directly with your current gear.".to_string(),
                     tags: vec![WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::ReminderMedium],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/clearevidencefoundnoactionckey_10.ogg".to_string(),
@@ -187,19 +187,19 @@ impl EvidenceGatheringAndLogicConcept {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/clearevidencefoundnoactiontruck_06.ogg".to_string(),
                     subtitle_text: "Are you planning on memorising all the evidence? Bold strategy. Or, you could just use the journal in the truck.".to_string(),
                     tags: vec![WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::SnarkyHumor],
-                    length_seconds: 7,
+                    length_seconds: 8,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/clearevidencefoundnoactiontruck_07.ogg".to_string(),
                     subtitle_text: "That piece of evidence you found earlier was a good start. Let's get it officially recorded back at base, shall we?".to_string(),
                     tags: vec![WalkieTag::DelayedObservation, WalkieTag::Encouraging, WalkieTag::Guidance, WalkieTag::MediumLength],
-                    length_seconds: 7,
+                    length_seconds: 8,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/clearevidencefoundnoactiontruck_08.ogg".to_string(),
                     subtitle_text: "Don't want to lose track of your findings. The truck journal is there to help you piece it all together.".to_string(),
                     tags: vec![WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::ReminderLow],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/clearevidencefoundnoactiontruck_09.ogg".to_string(),
@@ -261,7 +261,7 @@ impl EvidenceGatheringAndLogicConcept {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/emflevel5evidenceconfirmed_08.ogg".to_string(),
                     subtitle_text: "E M F Level Five detected. Significant paranormal energy in this location.".to_string(),
                     tags: vec![WalkieTag::FormalishReminder, WalkieTag::MediumLength, WalkieTag::PositiveReinforcement],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/emflevel5evidenceconfirmed_09.ogg".to_string(),
@@ -281,7 +281,7 @@ impl EvidenceGatheringAndLogicConcept {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/evpevidenceconfirmed_01.ogg".to_string(),
                     subtitle_text: "Your recorder says E V P RECORDED. That is a definite piece of evidence right there.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::MediumLength, WalkieTag::PositiveReinforcement],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/evpevidenceconfirmed_02.ogg".to_string(),
@@ -299,7 +299,7 @@ impl EvidenceGatheringAndLogicConcept {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/evpevidenceconfirmed_04.ogg".to_string(),
                     subtitle_text: "If the recorder shows E V P, that is a solid clue. Do not forget to mark it down.".to_string(),
                     tags: vec![WalkieTag::MediumLength, WalkieTag::PositiveReinforcement, WalkieTag::ReminderMedium],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/evpevidenceconfirmed_05.ogg".to_string(),
@@ -355,7 +355,7 @@ impl EvidenceGatheringAndLogicConcept {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/floatingorbsevidenceconfirmed_03.ogg".to_string(),
                     subtitle_text: "Yep, there they are. Floating Orbs confirmed. Make sure you have got your lights off for the best view.".to_string(),
                     tags: vec![WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::PositiveReinforcement],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/floatingorbsevidenceconfirmed_04.ogg".to_string(),
@@ -391,7 +391,7 @@ impl EvidenceGatheringAndLogicConcept {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/floatingorbsevidenceconfirmed_09.ogg".to_string(),
                     subtitle_text: "That is them. Floating Orbs. Only visible through the night vision, remember.".to_string(),
                     tags: vec![WalkieTag::MediumLength, WalkieTag::PositiveReinforcement, WalkieTag::ReminderLow],
-                    length_seconds: 5,
+                    length_seconds: 6,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/floatingorbsevidenceconfirmed_10.ogg".to_string(),
@@ -459,7 +459,7 @@ impl EvidenceGatheringAndLogicConcept {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/freezingtempsevidenceconfirmed_10.ogg".to_string(),
                     subtitle_text: "You found it. The thermometer confirms freezing temperatures. Good work.".to_string(),
                     tags: vec![WalkieTag::PositiveReinforcement, WalkieTag::ShortBrevity],
-                    length_seconds: 5,
+                    length_seconds: 6,
                 },
             ],
             Self::InTruckWithEvidenceNoJournal => vec![
@@ -467,7 +467,7 @@ impl EvidenceGatheringAndLogicConcept {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/intruckwithevidencenojournal_01.ogg".to_string(),
                     subtitle_text: "Right, back in the warm. Now, about that evidence you found... the journal tab is where you can make sense of it all.".to_string(),
                     tags: vec![WalkieTag::ContextualHint, WalkieTag::FirstTimeHint, WalkieTag::Guidance, WalkieTag::MediumLength],
-                    length_seconds: 7,
+                    length_seconds: 8,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/intruckwithevidencenojournal_02.ogg".to_string(),
@@ -485,13 +485,13 @@ impl EvidenceGatheringAndLogicConcept {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/intruckwithevidencenojournal_04.ogg".to_string(),
                     subtitle_text: "Now that you're back, let's get that evidence logged. Check the journal tab on your monitor.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::Guidance, WalkieTag::MediumLength],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/intruckwithevidencenojournal_05.ogg".to_string(),
                     subtitle_text: "The brains of this operation is that journal. Input your findings, and it does the heavy lifting of deduction.".to_string(),
                     tags: vec![WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::PositiveReinforcement],
-                    length_seconds: 7,
+                    length_seconds: 8,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/intruckwithevidencenojournal_06.ogg".to_string(),
@@ -509,7 +509,7 @@ impl EvidenceGatheringAndLogicConcept {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/intruckwithevidencenojournal_08.ogg".to_string(),
                     subtitle_text: "Before you head back out, make sure to update the journal with any new evidence. It's key to a correct ID.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::Guidance, WalkieTag::MediumLength],
-                    length_seconds: 7,
+                    length_seconds: 8,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/intruckwithevidencenojournal_09.ogg".to_string(),
@@ -521,7 +521,7 @@ impl EvidenceGatheringAndLogicConcept {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/intruckwithevidencenojournal_10.ogg".to_string(),
                     subtitle_text: "Systematically recording your evidence in the journal is crucial. That's how we go from spooky to specific.".to_string(),
                     tags: vec![WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::NeutralObservation],
-                    length_seconds: 7,
+                    length_seconds: 8,
                 },
             ],
             Self::JournalConflictingEvidence => vec![
@@ -541,13 +541,13 @@ impl EvidenceGatheringAndLogicConcept {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/journalconflictingevidence_03.ogg".to_string(),
                     subtitle_text: "That's odd. The evidence you've logged doesn't point to any ghost we know. Are you sure about all those readings?".to_string(),
                     tags: vec![WalkieTag::MediumLength, WalkieTag::PlayerStruggling, WalkieTag::Questioning],
-                    length_seconds: 7,
+                    length_seconds: 8,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/journalconflictingevidence_04.ogg".to_string(),
                     subtitle_text: "Either we've discovered a brand new type of spook, or some of that evidence is a bit contradictory. Best to re-evaluate.".to_string(),
                     tags: vec![WalkieTag::Guidance, WalkieTag::Humorous, WalkieTag::MediumLength, WalkieTag::PlayerStruggling],
-                    length_seconds: 8,
+                    length_seconds: 9,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/journalconflictingevidence_05.ogg".to_string(),
@@ -565,7 +565,7 @@ impl EvidenceGatheringAndLogicConcept {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/journalconflictingevidence_07.ogg".to_string(),
                     subtitle_text: "My system shows no matches for that evidence. Perhaps one of your readings was a false positive, or you mis-clicked in the journal?".to_string(),
                     tags: vec![WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::PlayerStruggling, WalkieTag::Questioning],
-                    length_seconds: 8,
+                    length_seconds: 9,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/journalconflictingevidence_08.ogg".to_string(),
@@ -583,7 +583,7 @@ impl EvidenceGatheringAndLogicConcept {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/journalconflictingevidence_10.ogg".to_string(),
                     subtitle_text: "Error in the logic somewhere. The journal can't find a ghost that fits all that. One of your evidences is likely incorrect.".to_string(),
                     tags: vec![WalkieTag::ConcernedWarning, WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::PlayerStruggling],
-                    length_seconds: 8,
+                    length_seconds: 9,
                 },
             ],
             Self::JournalPointsToOneGhostNoCraft => vec![
@@ -603,7 +603,7 @@ impl EvidenceGatheringAndLogicConcept {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/journalpointstooneghostnocraft_03.ogg".to_string(),
                     subtitle_text: "The journal has narrowed it down to a single suspect. Next step is crafting that repellent.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::MediumLength, WalkieTag::NeutralObservation],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/journalpointstooneghostnocraft_04.ogg".to_string(),
@@ -633,7 +633,7 @@ impl EvidenceGatheringAndLogicConcept {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/journalpointstooneghostnocraft_08.ogg".to_string(),
                     subtitle_text: "The journal has done its job, it has picked a ghost. Now it's your turn to make the repellent.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::Encouraging, WalkieTag::MediumLength],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/journalpointstooneghostnocraft_09.ogg".to_string(),
@@ -665,7 +665,7 @@ impl EvidenceGatheringAndLogicConcept {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/potentialghostidwithnewevidenceprompt_03.ogg".to_string(),
                     subtitle_text: "Okay, the latest evidence is coming in clear now. My guess? That points to a specific ghost type. Get to the truck, update the journal, and let's verify.".to_string(),
                     tags: vec![WalkieTag::Informative, WalkieTag::MediumLength],
-                    length_seconds: 10,
+                    length_seconds: 11,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/potentialghostidwithnewevidenceprompt_04.ogg".to_string(),
@@ -695,7 +695,7 @@ impl EvidenceGatheringAndLogicConcept {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/potentialghostidwithnewevidenceprompt_08.ogg".to_string(),
                     subtitle_text: "The new evidence is undeniable. We're likely facing a known type of ghost. Let's get to the truck and confirm our findings.".to_string(),
                     tags: vec![WalkieTag::Informative, WalkieTag::MediumLength],
-                    length_seconds: 8,
+                    length_seconds: 9,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/potentialghostidwithnewevidenceprompt_09.ogg".to_string(),
@@ -721,7 +721,7 @@ impl EvidenceGatheringAndLogicConcept {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/rlpresenceevidenceconfirmed_02.ogg".to_string(),
                     subtitle_text: "Aha, the red light reveals its true colours. Or, well, an orange glow. That is evidence.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::Humorous, WalkieTag::MediumLength, WalkieTag::PositiveReinforcement],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/rlpresenceevidenceconfirmed_03.ogg".to_string(),
@@ -733,13 +733,13 @@ impl EvidenceGatheringAndLogicConcept {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/rlpresenceevidenceconfirmed_04.ogg".to_string(),
                     subtitle_text: "That orange shimmer with the red light. That is a bingo for Red Light Presence.".to_string(),
                     tags: vec![WalkieTag::PositiveReinforcement, WalkieTag::ShortBrevity],
-                    length_seconds: 5,
+                    length_seconds: 6,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/rlpresenceevidenceconfirmed_05.ogg".to_string(),
                     subtitle_text: "The red torch is showing something important there. That distinct glow is an evidence type.".to_string(),
                     tags: vec![WalkieTag::ContextualHint, WalkieTag::MediumLength, WalkieTag::PositiveReinforcement],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/rlpresenceevidenceconfirmed_06.ogg".to_string(),
@@ -757,7 +757,7 @@ impl EvidenceGatheringAndLogicConcept {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/rlpresenceevidenceconfirmed_08.ogg".to_string(),
                     subtitle_text: "Good job with the red torch. That glow is a key indicator. Get it logged.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::MediumLength, WalkieTag::PositiveReinforcement],
-                    length_seconds: 5,
+                    length_seconds: 6,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/rlpresenceevidenceconfirmed_09.ogg".to_string(),
@@ -795,7 +795,7 @@ impl EvidenceGatheringAndLogicConcept {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/spiritboxevidenceconfirmed_04.ogg".to_string(),
                     subtitle_text: "A voice from beyond. Or just bad radio. No, that was the Spirit Box. Note it down.".to_string(),
                     tags: vec![WalkieTag::Humorous, WalkieTag::MediumLength, WalkieTag::PositiveReinforcement],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/spiritboxevidenceconfirmed_05.ogg".to_string(),
@@ -807,13 +807,13 @@ impl EvidenceGatheringAndLogicConcept {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/spiritboxevidenceconfirmed_06.ogg".to_string(),
                     subtitle_text: "That is what we are listening for on the Spirit Box. Make a note of that success.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::MediumLength, WalkieTag::PositiveReinforcement],
-                    length_seconds: 5,
+                    length_seconds: 6,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/spiritboxevidenceconfirmed_07.ogg".to_string(),
                     subtitle_text: "If you heard a voice through the Spirit Box, that is a vital clue. Do not forget to record it.".to_string(),
                     tags: vec![WalkieTag::MediumLength, WalkieTag::PositiveReinforcement, WalkieTag::ReminderMedium],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/spiritboxevidenceconfirmed_08.ogg".to_string(),
@@ -863,7 +863,7 @@ impl EvidenceGatheringAndLogicConcept {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/uvectoplasmevidenceconfirmed_05.ogg".to_string(),
                     subtitle_text: "That eerie green glow is exactly what we are looking for with the UV. Ectoplasm found.".to_string(),
                     tags: vec![WalkieTag::MediumLength, WalkieTag::PositiveReinforcement],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/evidence_gathering_and_logic/uvectoplasmevidenceconfirmed_06.ogg".to_string(),

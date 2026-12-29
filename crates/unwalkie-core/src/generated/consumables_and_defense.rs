@@ -37,7 +37,7 @@ impl ConsumablesAndDefenseConcept {
                     ogg_path: "walkie/generated/consumables_and_defense/quartzcrackedfeedback_03.ogg".to_string(),
                     subtitle_text: "That crack means the quartz is working, taking the brunt of the hunt. Keep an eye on it, it gets weaker with each hit.".to_string(),
                     tags: vec![WalkieTag::ConcernedWarning, WalkieTag::Guidance, WalkieTag::MediumLength],
-                    length_seconds: 7,
+                    length_seconds: 8,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/consumables_and_defense/quartzcrackedfeedback_04.ogg".to_string(),
@@ -55,7 +55,7 @@ impl ConsumablesAndDefenseConcept {
                     ogg_path: "walkie/generated/consumables_and_defense/quartzcrackedfeedback_06.ogg".to_string(),
                     subtitle_text: "The quartz is showing signs of wear. That means it's actively protecting you during these hunts.".to_string(),
                     tags: vec![WalkieTag::MediumLength, WalkieTag::NeutralObservation, WalkieTag::PositiveReinforcement],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/consumables_and_defense/quartzcrackedfeedback_07.ogg".to_string(),
@@ -99,7 +99,7 @@ impl ConsumablesAndDefenseConcept {
                     ogg_path: "walkie/generated/consumables_and_defense/quartzshatteredfeedback_03.ogg".to_string(),
                     subtitle_text: "Well, that quartz has had its day. It's completely broken now. Hope you've got another plan if it hunts again.".to_string(),
                     tags: vec![WalkieTag::ConcernedWarning, WalkieTag::MediumLength, WalkieTag::PlayerStruggling, WalkieTag::SlightlyImpatient],
-                    length_seconds: 7,
+                    length_seconds: 8,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/consumables_and_defense/quartzshatteredfeedback_04.ogg".to_string(),
@@ -135,7 +135,7 @@ impl ConsumablesAndDefenseConcept {
                     ogg_path: "walkie/generated/consumables_and_defense/quartzshatteredfeedback_09.ogg".to_string(),
                     subtitle_text: "With the quartz gone, you've lost a layer of protection. Be mindful if the ghost decides to hunt.".to_string(),
                     tags: vec![WalkieTag::ConcernedWarning, WalkieTag::MediumLength, WalkieTag::PlayerStruggling, WalkieTag::ReminderMedium],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/consumables_and_defense/quartzshatteredfeedback_10.ogg".to_string(),
@@ -173,13 +173,13 @@ impl ConsumablesAndDefenseConcept {
                     ogg_path: "walkie/generated/consumables_and_defense/quartzunusedinrelevantsituation_05.ogg".to_string(),
                     subtitle_text: "Feeling like a target? That quartz stone in your inventory might just give you a bit of breathing room if it starts hunting.".to_string(),
                     tags: vec![WalkieTag::ContextualHint, WalkieTag::Encouraging, WalkieTag::Guidance, WalkieTag::MediumLength],
-                    length_seconds: 7,
+                    length_seconds: 8,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/consumables_and_defense/quartzunusedinrelevantsituation_06.ogg".to_string(),
                     subtitle_text: "Don't forget about your protective charms. That quartz can really dampen a ghost's enthusiasm during a hunt.".to_string(),
                     tags: vec![WalkieTag::Guidance, WalkieTag::Humorous, WalkieTag::MediumLength, WalkieTag::ReminderMedium],
-                    length_seconds: 7,
+                    length_seconds: 8,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/consumables_and_defense/quartzunusedinrelevantsituation_07.ogg".to_string(),
@@ -223,7 +223,7 @@ impl ConsumablesAndDefenseConcept {
                     ogg_path: "walkie/generated/consumables_and_defense/sageactivatedineffectively_03.ogg".to_string(),
                     subtitle_text: "Are you trying to smoke out the whole house or just the ghost? Get that sage closer to the action.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::MediumLength, WalkieTag::PlayerStruggling, WalkieTag::SnarkyHumor],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/consumables_and_defense/sageactivatedineffectively_04.ogg".to_string(),
@@ -241,19 +241,19 @@ impl ConsumablesAndDefenseConcept {
                     ogg_path: "walkie/generated/consumables_and_defense/sageactivatedineffectively_06.ogg".to_string(),
                     subtitle_text: "That sage smells lovely, I'm sure, but it's more effective if the ghost can smell it too. Or, you know, sense it.".to_string(),
                     tags: vec![WalkieTag::Guidance, WalkieTag::Humorous, WalkieTag::MediumLength, WalkieTag::PlayerStruggling],
-                    length_seconds: 7,
+                    length_seconds: 8,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/consumables_and_defense/sageactivatedineffectively_07.ogg".to_string(),
                     subtitle_text: "You've lit the sage, now make sure the smoke actually envelops the area where the ghost is active.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::MediumLength, WalkieTag::PlayerStruggling],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/consumables_and_defense/sageactivatedineffectively_08.ogg".to_string(),
                     subtitle_text: "Just lighting the sage isn't enough, you need to get that calming smoke near the source of the trouble.".to_string(),
                     tags: vec![WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::PlayerStruggling, WalkieTag::ReminderMedium],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/consumables_and_defense/sageactivatedineffectively_09.ogg".to_string(),
@@ -279,13 +279,13 @@ impl ConsumablesAndDefenseConcept {
                     ogg_path: "walkie/generated/consumables_and_defense/sageunuseddefensivelyduringhunt_02.ogg".to_string(),
                     subtitle_text: "It's on your tail! If you have sage, light it up! It might confuse it enough for you to get away.".to_string(),
                     tags: vec![WalkieTag::ConcernedWarning, WalkieTag::DirectHint, WalkieTag::PlayerStruggling, WalkieTag::ShortBrevity, WalkieTag::UrgentReminder],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/consumables_and_defense/sageunuseddefensivelyduringhunt_03.ogg".to_string(),
                     subtitle_text: "This would be an excellent moment to use that sage bundle you're carrying, if you want to try and break its focus.".to_string(),
                     tags: vec![WalkieTag::Guidance, WalkieTag::ImmediateResponse, WalkieTag::MediumLength, WalkieTag::PlayerStruggling],
-                    length_seconds: 7,
+                    length_seconds: 8,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/consumables_and_defense/sageunuseddefensivelyduringhunt_04.ogg".to_string(),
@@ -321,7 +321,7 @@ impl ConsumablesAndDefenseConcept {
                     ogg_path: "walkie/generated/consumables_and_defense/sageunuseddefensivelyduringhunt_09.ogg".to_string(),
                     subtitle_text: "A lit sage bundle can make you harder to track during a hunt. Worth a try if it's closing in.".to_string(),
                     tags: vec![WalkieTag::ContextualHint, WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::PlayerStruggling],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/consumables_and_defense/sageunuseddefensivelyduringhunt_10.ogg".to_string(),
@@ -353,7 +353,7 @@ impl ConsumablesAndDefenseConcept {
                     ogg_path: "walkie/generated/consumables_and_defense/sageunusedinrelevantsituation_04.ogg".to_string(),
                     subtitle_text: "The sage needs to be activated to work. Once lit, the smoke can have a calming effect on most entities.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
-                    length_seconds: 7,
+                    length_seconds: 8,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/consumables_and_defense/sageunusedinrelevantsituation_05.ogg".to_string(),
@@ -365,7 +365,7 @@ impl ConsumablesAndDefenseConcept {
                     ogg_path: "walkie/generated/consumables_and_defense/sageunusedinrelevantsituation_06.ogg".to_string(),
                     subtitle_text: "Don't forget your cleansing tools. That sage can be surprisingly effective if the ghost is getting agitated.".to_string(),
                     tags: vec![WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::ReminderMedium],
-                    length_seconds: 7,
+                    length_seconds: 8,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/consumables_and_defense/sageunusedinrelevantsituation_07.ogg".to_string(),

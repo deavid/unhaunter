@@ -30,13 +30,13 @@ impl BasicGearUsageConcept {
                     ogg_path: "walkie/generated/basic_gear_usage/didnotcycletoothergear_02.ogg".to_string(),
                     subtitle_text: "Don't forget about the other gear in your backpack. A different tool might give you the clue you're missing.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::ReminderLow],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/basic_gear_usage/didnotcycletoothergear_03.ogg".to_string(),
                     subtitle_text: "You've got more than just that one piece of equipment, you know. Try cycling through what you're carrying.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::MediumLength, WalkieTag::ReminderMedium],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/basic_gear_usage/didnotcycletoothergear_04.ogg".to_string(),
@@ -92,7 +92,7 @@ impl BasicGearUsageConcept {
                     ogg_path: "walkie/generated/basic_gear_usage/didnotswitchstartinggearinhotspot_02.ogg".to_string(),
                     subtitle_text: "That spot is definitely cold. Before you move on, quickly check that area with your EMF meter as well.".to_string(),
                     tags: vec![WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::PositiveReinforcement, WalkieTag::SuggestStopThermometer, WalkieTag::SuggestUseEMFMeter],
-                    length_seconds: 7,
+                    length_seconds: 8,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/basic_gear_usage/didnotswitchstartinggearinhotspot_03.ogg".to_string(),
@@ -116,7 +116,7 @@ impl BasicGearUsageConcept {
                     ogg_path: "walkie/generated/basic_gear_usage/didnotswitchstartinggearinhotspot_06.ogg".to_string(),
                     subtitle_text: "Don't just rely on one tool if an area feels promising. Make sure you've tried both your thermometer and EMF meter there.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::Guidance, WalkieTag::MediumLength],
-                    length_seconds: 8,
+                    length_seconds: 9,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/basic_gear_usage/didnotswitchstartinggearinhotspot_07.ogg".to_string(),
@@ -128,13 +128,13 @@ impl BasicGearUsageConcept {
                     ogg_path: "walkie/generated/basic_gear_usage/didnotswitchstartinggearinhotspot_08.ogg".to_string(),
                     subtitle_text: "Before you wander off from an active spot, make sure you've checked for both temperature changes and EMF spikes.".to_string(),
                     tags: vec![WalkieTag::ContextualHint, WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::Questioning],
-                    length_seconds: 7,
+                    length_seconds: 8,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/basic_gear_usage/didnotswitchstartinggearinhotspot_09.ogg".to_string(),
                     subtitle_text: "Standard procedure is to check with all your basic gear in an active zone. If you used one, try the other.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::MediumLength, WalkieTag::ReminderMedium],
-                    length_seconds: 7,
+                    length_seconds: 8,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/basic_gear_usage/didnotswitchstartinggearinhotspot_10.ogg".to_string(),
@@ -148,7 +148,7 @@ impl BasicGearUsageConcept {
                     ogg_path: "walkie/generated/basic_gear_usage/emfnonemf5fixation_01.ogg".to_string(),
                     subtitle_text: "That EMF is definitely picking something up. Level five is what we're hoping for as solid evidence, though.".to_string(),
                     tags: vec![WalkieTag::FirstTimeHint, WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::NeutralObservation, WalkieTag::SuggestStopEMFMeter],
-                    length_seconds: 7,
+                    length_seconds: 8,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/basic_gear_usage/emfnonemf5fixation_02.ogg".to_string(),
@@ -166,7 +166,7 @@ impl BasicGearUsageConcept {
                     ogg_path: "walkie/generated/basic_gear_usage/emfnonemf5fixation_04.ogg".to_string(),
                     subtitle_text: "A reading below five on the EMF is interesting, and shows activity, but it's not the clincher evidence we need from it.".to_string(),
                     tags: vec![WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::NeutralObservation, WalkieTag::SuggestStopEMFMeter],
-                    length_seconds: 8,
+                    length_seconds: 9,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/basic_gear_usage/emfnonemf5fixation_05.ogg".to_string(),
@@ -216,7 +216,7 @@ impl BasicGearUsageConcept {
                     ogg_path: "walkie/generated/basic_gear_usage/gearselectednotactivated_02.ogg".to_string(),
                     subtitle_text: "That's a handy bit of kit, but it's just a paperweight if it's not active. Give it a click.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::FirstTimeHint, WalkieTag::Humorous, WalkieTag::MediumLength],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/basic_gear_usage/gearselectednotactivated_03.ogg".to_string(),
@@ -228,7 +228,7 @@ impl BasicGearUsageConcept {
                     ogg_path: "walkie/generated/basic_gear_usage/gearselectednotactivated_04.ogg".to_string(),
                     subtitle_text: "Is that piece of equipment supposed to be doing something? Might need a little nudge to get it started.".to_string(),
                     tags: vec![WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::Questioning],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/basic_gear_usage/gearselectednotactivated_05.ogg".to_string(),
@@ -246,7 +246,7 @@ impl BasicGearUsageConcept {
                     ogg_path: "walkie/generated/basic_gear_usage/gearselectednotactivated_07.ogg".to_string(),
                     subtitle_text: "Ready with that bit of kit? Just needs to be powered on, and we're in business.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::Guidance, WalkieTag::ShortBrevity],
-                    length_seconds: 5,
+                    length_seconds: 6,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/basic_gear_usage/gearselectednotactivated_08.ogg".to_string(),
@@ -320,7 +320,7 @@ impl BasicGearUsageConcept {
                     ogg_path: "walkie/generated/basic_gear_usage/thermometernonfreezingfixation_09.ogg".to_string(),
                     subtitle_text: "If the temperature is hovering but not plummeting, it might be a sign the ghost is nearby, but not necessarily *freezing* evidence.".to_string(),
                     tags: vec![WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::NeutralObservation, WalkieTag::SuggestStopThermometer],
-                    length_seconds: 8,
+                    length_seconds: 9,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/basic_gear_usage/thermometernonfreezingfixation_10.ogg".to_string(),

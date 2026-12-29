@@ -43,7 +43,7 @@ impl TutorialGearExplanationsConcept {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/emfmeterenabledintro_03.ogg".to_string(),
                     subtitle_text: "Your EMF Meter is crucial for tracking energy fluctuations. When a ghost interacts with objects or manifests, it can cause the meter to spike. Aim for a level five confirmation.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::LongDetailed],
-                    length_seconds: 12,
+                    length_seconds: 13,
                 },
             ],
             Self::FlashlightEnabledIntro => vec![
@@ -123,7 +123,7 @@ impl TutorialGearExplanationsConcept {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/recorderenabledintro_03.ogg".to_string(),
                     subtitle_text: "Your Digital Voice Recorder is for capturing disembodied voices. Sometimes ghosts will speak directly into it. These EVPs are crucial evidence.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
-                    length_seconds: 10,
+                    length_seconds: 11,
                 },
             ],
             Self::RedTorchEnabledIntro => vec![
@@ -143,7 +143,7 @@ impl TutorialGearExplanationsConcept {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/redtorchenabledintro_03.ogg".to_string(),
                     subtitle_text: "With the Red Torch, you're looking for a unique visual signature. If the ghost illuminates orange under its beam, that's 'RL Presence' evidence.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
-                    length_seconds: 9,
+                    length_seconds: 10,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/redtorchenabledintro_04.ogg".to_string(),
@@ -161,7 +161,7 @@ impl TutorialGearExplanationsConcept {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/redtorchenabledintro_06.ogg".to_string(),
                     subtitle_text: "The Red Torch is your tool for uncovering 'RL Presence'. Look for that tell-tale orange luminosity on the ghost itself.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
-                    length_seconds: 8,
+                    length_seconds: 9,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/redtorchenabledintro_07.ogg".to_string(),
@@ -199,7 +199,7 @@ impl TutorialGearExplanationsConcept {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/sagebundleselectedintro_02.ogg".to_string(),
                     subtitle_text: "This is a Sage Bundle. Light it near the ghost to drop its rage, disorient it, and push back miasma. It's single-use, so pick your moment.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
-                    length_seconds: 9,
+                    length_seconds: 10,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/sagebundleselectedintro_03.ogg".to_string(),
@@ -213,19 +213,19 @@ impl TutorialGearExplanationsConcept {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/saltselectedintro_01.ogg".to_string(),
                     subtitle_text: "Salt doesn't block a ghost; it tracks and angers it. When a ghost steps in a pile, it gets enraged and leaves glowing traces you can spot with the UV Torch.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
-                    length_seconds: 10,
+                    length_seconds: 11,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/saltselectedintro_02.ogg".to_string(),
                     subtitle_text: "This is Salt. Lay it down in doorways or suspected paths. If a ghost passes through it, you might see disturbed salt or even footprints with a UV Torch.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::LongDetailed],
-                    length_seconds: 10,
+                    length_seconds: 11,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/saltselectedintro_03.ogg".to_string(),
                     subtitle_text: "Use Salt to track where the entity moves. Stepping in a pile enrages the ghost and leaves traces behind that light up under ultraviolet light.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
-                    length_seconds: 9,
+                    length_seconds: 10,
                 },
             ],
             Self::SpiritBoxEnabledIntro => vec![
@@ -253,7 +253,7 @@ impl TutorialGearExplanationsConcept {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/thermometerenabledintro_01.ogg".to_string(),
                     subtitle_text: "The Thermometer detects temperature changes. A sudden drop can indicate paranormal activity. Look for readings near or below 0°C or 32°F.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::LongDetailed],
-                    length_seconds: 12,
+                    length_seconds: 13,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/thermometerenabledintro_02.ogg".to_string(),
@@ -273,7 +273,7 @@ impl TutorialGearExplanationsConcept {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/uvtorchenabledintro_01.ogg".to_string(),
                     subtitle_text: "The UV Torch shines ultraviolet light. Sweep it over the ghost to see if it glows green for 'UV Ectoplasm', and use it to spot glowing salt traces.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
-                    length_seconds: 10,
+                    length_seconds: 11,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/uvtorchenabledintro_02.ogg".to_string(),
@@ -299,7 +299,7 @@ impl TutorialGearExplanationsConcept {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/videocamenabledintro_02.ogg".to_string(),
                     subtitle_text: "This is a Video Camera. You can use it to monitor areas for visual phenomena like 'Ghost Orbs'. Place it strategically to cover suspected active zones.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
-                    length_seconds: 10,
+                    length_seconds: 11,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_gear_explanations/videocamenabledintro_03.ogg".to_string(),

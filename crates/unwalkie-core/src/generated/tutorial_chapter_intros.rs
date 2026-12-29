@@ -34,7 +34,7 @@ impl TutorialChapterIntrosConcept {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/expertchallengeintro_02.ogg".to_string(),
                     subtitle_text: "Base to Unhaunter. Only our best Unhaunters take on cases like this. The entity is powerful and remorseless. Do not underestimate it.".to_string(),
                     tags: vec![WalkieTag::DirectWarning, WalkieTag::GrimAtmosphere, WalkieTag::MediumLength, WalkieTag::SeriousTone],
-                    length_seconds: 10,
+                    length_seconds: 11,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/expertchallengeintro_03.ogg".to_string(),
@@ -70,13 +70,13 @@ impl TutorialChapterIntrosConcept {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/expertchallengeintro_08.ogg".to_string(),
                     subtitle_text: "Base to Unhaunter, I'm getting chills just looking at the readings. This is where Unhaunters become legends, or statistics. The entity is a true nightmare. Don't become another casualty.".to_string(),
                     tags: vec![WalkieTag::DirectWarning, WalkieTag::GrimAtmosphere, WalkieTag::MediumLength, WalkieTag::SeriousTone],
-                    length_seconds: 13,
+                    length_seconds: 14,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/expertchallengeintro_09.ogg".to_string(),
                     subtitle_text: "Hello there. The risks on this assignment are off the charts. The entity is incredibly powerful. Consider this your final warning.".to_string(),
                     tags: vec![WalkieTag::DirectWarning, WalkieTag::GrimAtmosphere, WalkieTag::MediumLength, WalkieTag::SeriousTone],
-                    length_seconds: 9,
+                    length_seconds: 10,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/expertchallengeintro_10.ogg".to_string(),
@@ -96,19 +96,19 @@ impl TutorialChapterIntrosConcept {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/hardchallengeintro_02.ogg".to_string(),
                     subtitle_text: "Base to Unhaunter. We've got a tough one here. The entity is highly active and potentially dangerous. Standard approaches may not be enough.".to_string(),
                     tags: vec![WalkieTag::DirectWarning, WalkieTag::MediumLength, WalkieTag::SeriousTone],
-                    length_seconds: 10,
+                    length_seconds: 11,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/hardchallengeintro_03.ogg".to_string(),
                     subtitle_text: "Looks like you made it. This contract is rated for experienced Unhaunters. The threat level is high. Be cautious and thorough.".to_string(),
                     tags: vec![WalkieTag::DirectWarning, WalkieTag::MediumLength, WalkieTag::SeriousTone],
-                    length_seconds: 9,
+                    length_seconds: 10,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/hardchallengeintro_04.ogg".to_string(),
                     subtitle_text: "Okay, you're at the location. Alright, things are more serious now. This entity is known to be aggressive. Don't take any unnecessary risks.".to_string(),
                     tags: vec![WalkieTag::DirectWarning, WalkieTag::MediumLength, WalkieTag::SeriousTone],
-                    length_seconds: 10,
+                    length_seconds: 11,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/hardchallengeintro_05.ogg".to_string(),
@@ -152,7 +152,7 @@ impl TutorialChapterIntrosConcept {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/masterchallengeintro_01.ogg".to_string(),
                     subtitle_text: "Alright, Unhaunter, you're on site. This is a master-level challenge. Frankly, we don't expect you to succeed. This entity is beyond anything we've encountered. Good luck.".to_string(),
                     tags: vec![WalkieTag::DirectWarning, WalkieTag::FatalisticTone, WalkieTag::GrimAtmosphere, WalkieTag::MediumLength, WalkieTag::SeriousTone],
-                    length_seconds: 12,
+                    length_seconds: 13,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/masterchallengeintro_02.ogg".to_string(),
@@ -188,7 +188,7 @@ impl TutorialChapterIntrosConcept {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/masterchallengeintro_07.ogg".to_string(),
                     subtitle_text: "Another day, another ghost. The readings are off the scale. It's a miracle the building is still standing. Whatever you do, it probably won't be enough.".to_string(),
                     tags: vec![WalkieTag::DirectWarning, WalkieTag::FatalisticTone, WalkieTag::GrimAtmosphere, WalkieTag::MediumLength, WalkieTag::SeriousTone],
-                    length_seconds: 10,
+                    length_seconds: 11,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/masterchallengeintro_08.ogg".to_string(),
@@ -206,7 +206,7 @@ impl TutorialChapterIntrosConcept {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/masterchallengeintro_10.ogg".to_string(),
                     subtitle_text: "Welcome to the mission. This is the Unhaunter's Everest, wreathed in shadow and despair. Go, if you must. But don't say we didn't warn you. Extensively.".to_string(),
                     tags: vec![WalkieTag::DirectWarning, WalkieTag::FatalisticTone, WalkieTag::GrimAtmosphere, WalkieTag::MediumLength, WalkieTag::SeriousTone],
-                    length_seconds: 10,
+                    length_seconds: 11,
                 },
             ],
             Self::StandardChallengeIntro => vec![
@@ -214,7 +214,7 @@ impl TutorialChapterIntrosConcept {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/standardchallengeintro_01.ogg".to_string(),
                     subtitle_text: "Alright, Unhaunter, you're on site. This is a standard contract, nothing too out of the ordinary... hopefully. You've got full access to all authorized equipment in the truck. Standard protocols apply. Good hunting.".to_string(),
                     tags: vec![WalkieTag::MediumLength, WalkieTag::NeutralObservation],
-                    length_seconds: 14,
+                    length_seconds: 15,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/standardchallengeintro_02.ogg".to_string(),
@@ -226,7 +226,7 @@ impl TutorialChapterIntrosConcept {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/standardchallengeintro_03.ogg".to_string(),
                     subtitle_text: "Looks like you made it. This is a standard contract. Expect typical paranormal activity. All tools are at your disposal. Get to it.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::MediumLength, WalkieTag::NeutralObservation],
-                    length_seconds: 10,
+                    length_seconds: 11,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/standardchallengeintro_04.ogg".to_string(),
@@ -250,7 +250,7 @@ impl TutorialChapterIntrosConcept {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/standardchallengeintro_07.ogg".to_string(),
                     subtitle_text: "Another day, another ghost. This is a standard run. You know the drill, and you've got all your toys.".to_string(),
                     tags: vec![WalkieTag::Humorous, WalkieTag::MediumLength, WalkieTag::NeutralObservation],
-                    length_seconds: 7,
+                    length_seconds: 8,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/standardchallengeintro_08.ogg".to_string(),
@@ -268,7 +268,7 @@ impl TutorialChapterIntrosConcept {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/standardchallengeintro_10.ogg".to_string(),
                     subtitle_text: "Welcome to the mission. Standard investigation protocol applies here. Full access to equipment. Identify and neutralize the target.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::MediumLength, WalkieTag::NeutralObservation],
-                    length_seconds: 10,
+                    length_seconds: 11,
                 },
             ],
             Self::TutorialChapter1Intro => vec![
@@ -288,7 +288,7 @@ impl TutorialChapterIntrosConcept {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/tutorialchapter1intro_03.ogg".to_string(),
                     subtitle_text: "Alright, you're at the practice facility. Everything here is set up for learning, so don't worry about making mistakes. Only EMF and Thermometer for now, focus on learning how to use them.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
-                    length_seconds: 12,
+                    length_seconds: 13,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/tutorialchapter1intro_04.ogg".to_string(),
@@ -382,7 +382,7 @@ impl TutorialChapterIntrosConcept {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/tutorialchapter3intro_02.ogg".to_string(),
                     subtitle_text: "Welcome back. Now you'll learn to use the Recorder for EVP and the Geiger Counter for CPM readings. Keep an eye out for more gear in later stages.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
-                    length_seconds: 10,
+                    length_seconds: 11,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/tutorialchapter3intro_03.ogg".to_string(),
@@ -412,13 +412,13 @@ impl TutorialChapterIntrosConcept {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/tutorialchapter3intro_07.ogg".to_string(),
                     subtitle_text: "Base to Unhaunter. Seems you arrived and good to go. Take a look to the Recorder and the Geiger Counter... You'll need them to deal with the entity here.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
-                    length_seconds: 9,
+                    length_seconds: 10,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/tutorialchapter3intro_08.ogg".to_string(),
                     subtitle_text: "Base to Unhaunter, we are getting some new readings here. The entity might not be as calm as the one you faced so far. Focus on advanced evidence collection using the Recorder and Geiger Counter.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
-                    length_seconds: 13,
+                    length_seconds: 14,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/tutorialchapter3intro_09.ogg".to_string(),
@@ -480,7 +480,7 @@ impl TutorialChapterIntrosConcept {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/tutorialchapter4intro_08.ogg".to_string(),
                     subtitle_text: "Base to Unhaunter, we are picking up some communication signals. The Spirit Box should help you decipher them, and the Red Torch might reveal the source.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
-                    length_seconds: 9,
+                    length_seconds: 10,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/tutorialchapter4intro_09.ogg".to_string(),
@@ -500,7 +500,7 @@ impl TutorialChapterIntrosConcept {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/tutorialchapter5intro_01.ogg".to_string(),
                     subtitle_text: "Alright investigator, you're at the final chapter of basic training. This entity is more defensive, so the Salt, Quartz Stone, and Sage Bundle will be crucial.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
-                    length_seconds: 10,
+                    length_seconds: 11,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/tutorialchapter5intro_02.ogg".to_string(),
@@ -530,7 +530,7 @@ impl TutorialChapterIntrosConcept {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/tutorialchapter5intro_06.ogg".to_string(),
                     subtitle_text: "Alright Unhaunter, next step. This entity will test your defensive skills. Learn to use the Salt, Quartz Stone, and Sage Bundle effectively.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
-                    length_seconds: 9,
+                    length_seconds: 10,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/tutorialchapter5intro_07.ogg".to_string(),
@@ -542,13 +542,13 @@ impl TutorialChapterIntrosConcept {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/tutorialchapter5intro_08.ogg".to_string(),
                     subtitle_text: "Base to Unhaunter, we are picking up some interesting readings. We expect this entity to be a significant threat. The Salt, Quartz Stone, and Sage Bundle are for mitigating that.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
-                    length_seconds: 11,
+                    length_seconds: 12,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/tutorialchapter5intro_09.ogg".to_string(),
                     subtitle_text: "Hello there. The entity here requires a more direct approach. Master the Salt, Quartz Stone, and Sage Bundle for this encounter.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::MediumLength],
-                    length_seconds: 8,
+                    length_seconds: 9,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/tutorial_chapter_intros/tutorialchapter5intro_10.ogg".to_string(),

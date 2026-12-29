@@ -33,7 +33,7 @@ impl IncorrectRepellentHintConcept {
                     ogg_path: "walkie/generated/incorrect_repellent_hint/incorrectrepellenthintcpm500_02.ogg".to_string(),
                     subtitle_text: "Your repellent doesn't match the radiation signature. Geiger counter readings never exceed 500 cpm from this entity. Removing that evidence.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::DirectWarning, WalkieTag::Guidance, WalkieTag::MediumLength],
-                    length_seconds: 10,
+                    length_seconds: 11,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/incorrect_repellent_hint/incorrectrepellenthintcpm500_03.ogg".to_string(),
@@ -77,7 +77,7 @@ impl IncorrectRepellentHintConcept {
                     ogg_path: "walkie/generated/incorrect_repellent_hint/incorrectrepellenthintemflevel5_04.ogg".to_string(),
                     subtitle_text: "That's not the correct repellent formulation. My EMF sensors detect no Level 5 electromagnetic activity. Updating your evidence log.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::DirectWarning, WalkieTag::Guidance, WalkieTag::MediumLength],
-                    length_seconds: 10,
+                    length_seconds: 11,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/incorrect_repellent_hint/incorrectrepellenthintemflevel5_05.ogg".to_string(),
@@ -109,7 +109,7 @@ impl IncorrectRepellentHintConcept {
                     ogg_path: "walkie/generated/incorrect_repellent_hint/incorrectrepellenthintevprecording_04.ogg".to_string(),
                     subtitle_text: "That's not the right repellent for this ghost. Sound pattern analysis rules out EVP activity. Crossing that evidence off your list.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::DirectWarning, WalkieTag::Guidance, WalkieTag::MediumLength],
-                    length_seconds: 9,
+                    length_seconds: 10,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/incorrect_repellent_hint/incorrectrepellenthintevprecording_05.ogg".to_string(),
@@ -129,7 +129,7 @@ impl IncorrectRepellentHintConcept {
                     ogg_path: "walkie/generated/incorrect_repellent_hint/incorrectrepellenthintfloatingorbs_02.ogg".to_string(),
                     subtitle_text: "Your repellent doesn't match the entity's signature. Night vision scans show no Floating Orbs pattern. Removing that evidence from your list.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::DirectWarning, WalkieTag::Guidance, WalkieTag::MediumLength],
-                    length_seconds: 9,
+                    length_seconds: 10,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/incorrect_repellent_hint/incorrectrepellenthintfloatingorbs_03.ogg".to_string(),
@@ -147,7 +147,7 @@ impl IncorrectRepellentHintConcept {
                     ogg_path: "walkie/generated/incorrect_repellent_hint/incorrectrepellenthintfloatingorbs_05.ogg".to_string(),
                     subtitle_text: "Repellent formulation error detected. Optical sensors confirm this ghost doesn't produce Floating Orbs. Marking that as excluded.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::DirectWarning, WalkieTag::Guidance, WalkieTag::MediumLength],
-                    length_seconds: 9,
+                    length_seconds: 10,
                 },
             ],
             Self::IncorrectRepellentHintFreezingTemp => vec![
@@ -173,7 +173,7 @@ impl IncorrectRepellentHintConcept {
                     ogg_path: "walkie/generated/incorrect_repellent_hint/incorrectrepellenthintfreezingtemp_04.ogg".to_string(),
                     subtitle_text: "That's not the right repellent mix. My sensors indicate this ghost doesn't exhibit Freezing Temps behavior. Updating your evidence log.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::DirectWarning, WalkieTag::Guidance, WalkieTag::MediumLength],
-                    length_seconds: 9,
+                    length_seconds: 10,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/incorrect_repellent_hint/incorrectrepellenthintfreezingtemp_05.ogg".to_string(),
@@ -187,7 +187,7 @@ impl IncorrectRepellentHintConcept {
                     ogg_path: "walkie/generated/incorrect_repellent_hint/incorrectrepellenthintrlpresence_01.ogg".to_string(),
                     subtitle_text: "That repellent formula isn't matching up. My analysis indicates we're not dealing with a ghost that shows RL Presence. I'm ruling that one out on your journal.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::DirectWarning, WalkieTag::Guidance, WalkieTag::MediumLength],
-                    length_seconds: 10,
+                    length_seconds: 11,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/incorrect_repellent_hint/incorrectrepellenthintrlpresence_02.ogg".to_string(),
@@ -211,7 +211,7 @@ impl IncorrectRepellentHintConcept {
                     ogg_path: "walkie/generated/incorrect_repellent_hint/incorrectrepellenthintrlpresence_05.ogg".to_string(),
                     subtitle_text: "Repellent formulation error. Red light monitoring confirms no RL Presence activity. Updating your evidence log accordingly.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::DirectWarning, WalkieTag::Guidance, WalkieTag::MediumLength],
-                    length_seconds: 9,
+                    length_seconds: 10,
                 },
             ],
             Self::IncorrectRepellentHintSpiritBox => vec![
