@@ -441,8 +441,12 @@ pub(crate) fn apply_ethereal_visuals<D: DifficultySettings>(
         final_color = apply_hunt_warning_override(final_color, opacity, ethereal, elapsed, t);
     }
     *dst_color = final_color.into();
-    *dst_color = dst_color
-        .with_luminance((dst_color.luminance() - e_infra / t.infra_luma_divisor).clamp(0.0, 1.0));
+    let target_luma = (dst_color.luminance() - e_infra / t.infra_luma_divisor).clamp(0.0, 1.0);
+    *dst_color = if target_luma <= 0.0 || dst_color.luminance() <= 0.0 {
+        Color::srgba(0.0, 0.0, 0.0, final_color.alpha)
+    } else {
+        dst_color.with_luminance(target_luma)
+    };
 }
 
 #[inline]
@@ -929,8 +933,10 @@ mod tests {
         );
         assert_close("eth_dark.opacity", op_dark, 0.210_000_01);
         let dark_srgba = col_dark.to_srgba();
-        // Known upstream quirk: pure black `with_luminance(0.0)` divides 0/0 -> NaN in Bevy.
-        assert!(dark_srgba.red.is_nan() && dark_srgba.green.is_nan() && dark_srgba.blue.is_nan());
+        // Pure black must stay finite black instead of dividing 0/0 -> NaN in Bevy's with_luminance.
+        assert_eq!(dark_srgba.red, 0.0);
+        assert_eq!(dark_srgba.green, 0.0);
+        assert_eq!(dark_srgba.blue, 0.0);
         assert_close("eth_dark.color.a", dark_srgba.alpha, 1.0);
 
         // 1b. Dim darkroom (non-zero visible floor avoids 0/0 luminance division)
