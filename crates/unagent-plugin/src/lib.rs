@@ -52,7 +52,6 @@ impl Plugin for UnhaunterAgentPlugin {
             .init_resource::<AgentTimeState>()
             .init_resource::<AgentCommandQueues>()
             .init_resource::<AutopilotState>()
-            .init_resource::<autopilot::radio::AutopilotRadioState>()
             .init_resource::<theo::blueprint::ArchitecturalBlueprint>()
             .init_resource::<theo::belief::WorldBelief>()
             .init_resource::<theo::runner::TheoV3State>()
@@ -79,13 +78,8 @@ impl Plugin for UnhaunterAgentPlugin {
                 (
                     (
                         drain_agent_commands,
-                        autopilot::memory::update_investigator_memory
-                            .run_if(theo::runner::theo_v3_disabled),
-                        autopilot::tactics::tick_autopilot.run_if(theo::runner::theo_v3_disabled),
-                        autopilot::radio::tick_autopilot_radio
-                            .run_if(theo::runner::theo_v3_disabled),
-                        theo::runner::update_theo_v3_belief.run_if(theo::runner::theo_v3_enabled),
-                        theo::runner::tick_theo_v3_director.run_if(theo::runner::theo_v3_enabled),
+                        theo::runner::update_theo_v3_belief,
+                        theo::runner::tick_theo_v3_director,
                         handle_agent_actions,
                     )
                         .chain()

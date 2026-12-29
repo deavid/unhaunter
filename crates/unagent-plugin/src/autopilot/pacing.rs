@@ -33,15 +33,6 @@ pub(crate) struct HumanPaceLimiter {
 }
 
 impl HumanPaceLimiter {
-    /// Zero all cooldown timers (e.g., when starting a new goal).
-    pub(crate) fn reset(&mut self) {
-        self.global_cooldown_secs = 0.0;
-        self.ui_cooldown_secs = 0.0;
-        self.world_cooldown_secs = 0.0;
-        self.gear_cooldown_secs = 0.0;
-        self.emergency_cooldown_secs = 0.0;
-    }
-
     /// Advance all cooldown timers by `dt` seconds, clamped at zero.
     pub(crate) fn tick(&mut self, dt: f32) {
         let dt = dt.max(0.0);

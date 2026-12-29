@@ -1,7 +1,6 @@
-//! Bevy runtime adapter & single-owner skill executor for Theo v3 (`THEO_V3=1`).
+//! Bevy runtime adapter & single-owner skill executor for Theo v3.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::OnceLock;
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -120,22 +119,6 @@ const SCAN_TOOL_ORDER: &[GearKind] = &[
 
 const RADIO_COOLDOWN_SECS: f64 = 7.0;
 const RADIO_URGENT_COOLDOWN_SECS: f64 = 2.0;
-
-static THEO_V3_ENABLED: OnceLock<bool> = OnceLock::new();
-
-/// Returns `true` unless `THEO_V3` is explicitly set to `"0"` or `"false"` (case-insensitive).
-pub fn theo_v3_enabled() -> bool {
-    *THEO_V3_ENABLED.get_or_init(|| {
-        !std::env::var("THEO_V3")
-            .ok()
-            .is_some_and(|v| v == "0" || v.eq_ignore_ascii_case("false"))
-    })
-}
-
-/// Returns `true` when legacy autopilot systems should remain active.
-pub fn theo_v3_disabled() -> bool {
-    !theo_v3_enabled()
-}
 
 /// Returns `true` for skills that must run outside the Van/Truck UI.
 pub(crate) fn should_exit_truck_for_skill(skill: &SkillRequest) -> bool {
@@ -4874,6 +4857,13 @@ pub(crate) fn should_exit_van_recovery(
     base_complete
 }
 
+pub(crate) fn can_exit_truck_after_van_recovery(
+    truck_exit_cooldown_secs: f32,
+    post_empty_flask_van_wait_pending: bool,
+) -> bool {
+    truck_exit_cooldown_secs <= 0.0 && !post_empty_flask_van_wait_pending
+}
+
 fn exec_recover_in_van(ctx: &mut ExecCtx, reason: VanRecoveryReason) {
     match reason {
         VanRecoveryReason::HighAsphyxia => ctx.state.asphyxia_recovery_pending = true,
@@ -4941,7 +4931,10 @@ fn exec_recover_in_van(ctx: &mut ExecCtx, reason: VanRecoveryReason) {
         ctx.state.post_hunt_recovery_pending = false;
         ctx.belief.radio.regroup_requested = false;
         ctx.state.in_truck_recovery_secs = 0.0;
-        if ctx.state.truck_exit_cooldown_secs <= 0.0 {
+        if can_exit_truck_after_van_recovery(
+            ctx.state.truck_exit_cooldown_secs,
+            ctx.state.post_empty_flask_van_wait_pending,
+        ) {
             click_exit_truck(ctx.ui, ctx.action_state);
             ctx.state.truck_exit_cooldown_secs = 0.8;
         }
@@ -6526,6 +6519,16 @@ mod tests {
         update_post_empty_flask_van_wait(&mut state, false, true, 5.1, 25.1);
         assert!(!state.post_empty_flask_van_wait_pending);
         assert!(!state.expel_sprayed);
+    }
+
+    #[test]
+    fn recover_in_van_suppresses_truck_exit_during_post_empty_flask_wait() {
+        // Cooldown expired + no pending post-empty-flask wait -> allowed to exit.
+        assert!(can_exit_truck_after_van_recovery(0.0, false));
+        // Cooldown active -> cannot exit.
+        assert!(!can_exit_truck_after_van_recovery(0.2, false));
+        // Post-empty-flask wait pending -> must stay inside Truck even with zero cooldown.
+        assert!(!can_exit_truck_after_van_recovery(0.0, true));
     }
 
     #[test]

@@ -13,19 +13,15 @@ use uninvestigation_core::evidence::Evidence;
 pub const DEFAULT_MAX_ROAMS: u32 = 4;
 
 /// Maximum Van distance (in tiles) considered a clear close exit during a hunt.
-/// Aligns with `autopilot::survival::NEAR_VAN_EXIT_DIST_TILES`.
 pub const CLEAR_EXIT_MAX_DIST_TILES: f32 = 11.0;
 
 /// Immediate asphyxia threshold triggering an emergency Van retreat.
-/// Aligns with `autopilot::survival::ASPHYXIA_IMMEDIATE_RETREAT`.
 pub const ASPHYXIA_IMMEDIATE_RETREAT: f32 = 12.0;
 
 /// Acute asphyxia threshold triggering an emergency Van retreat.
-/// Aligns with `autopilot::survival::ASPHYXIA_ACUTE_RETREAT`.
 pub const ASPHYXIA_ACUTE_RETREAT: f32 = 11.5;
 
 /// Chronic asphyxia threshold triggering an emergency Van retreat.
-/// Aligns with `autopilot::survival::ASPHYXIA_CHRONIC_RETREAT`.
 pub const ASPHYXIA_CHRONIC_RETREAT: f32 = 9.0;
 
 /// Sanity percentage below which Theo retreats to the Van to recover.
@@ -61,7 +57,6 @@ pub const BAIT_STAND_GROUND_MIN_HEALTH: f32 = 50.0;
 pub const BAIT_FATAL_SANITY: f32 = 20.0;
 
 /// Maximum number of transit-spine hub rooms kept lit simultaneously.
-/// Aligns with `autopilot::survival::MAX_SELECTIVE_LIT_ROOMS`.
 pub const MAX_LIT_HUB_ROOMS: usize = 3;
 
 /// Maximum detour distance (in tiles) allowed to flip the breaker on during Roam 1.
