@@ -191,6 +191,18 @@ pub(crate) fn belt_and_backpack_system(
             }
 
             let Some(entity) = player_gear.belt[slot] else {
+                // Pressing [1]-[4] on an empty belt slot while holding an OVF item clips it onto the belt.
+                if player_gear.overflow_entity().is_some() {
+                    writer_belt.write(RequestBeltAction {
+                        slot: slot as u8,
+                        action: BeltAction::DrawOrToggle,
+                    });
+                    if let Some(fb) = feedback {
+                        fb.trigger_select(slot);
+                    }
+                    FlatAudio::play_ui(commands, "sounds/item-pickup-whoosh.ogg", 0.42);
+                    return;
+                }
                 if let Some(fb) = feedback {
                     fb.trigger_empty(slot);
                 }
@@ -199,6 +211,18 @@ pub(crate) fn belt_and_backpack_system(
             };
 
             if player_gear.active_belt_index() == Some(slot) {
+                // Never double-tap-consume consumables via [1]-[4]; require explicit [R] / right-click.
+                if let Ok((kind, ..)) = q_gear_item.get_mut(entity)
+                    && matches!(
+                        *kind,
+                        GearKind::Salt
+                            | GearKind::SageBundle
+                            | GearKind::RepellentFlask
+                            | GearKind::QuartzStone
+                    )
+                {
+                    return;
+                }
                 let target_is_on =
                     if let Ok((kind, toggle_opt, flashlight_opt, battery_opt, elec_opt)) =
                         q_gear_item.get_mut(entity)
@@ -256,6 +280,39 @@ pub(crate) fn belt_and_backpack_system(
                     slot: slot as u8,
                     action: BeltAction::DrawOrToggle,
                 });
+
+                // Auto-enable non-consumable toggleable gadgets (and OFF Flashlight -> Low)
+                // when switching into their [1]-[4] belt slot.
+                if let Ok((kind, toggle_opt, flashlight_opt, battery_opt, _elec_opt)) =
+                    q_gear_item.get_mut(entity)
+                {
+                    let has_battery = battery_opt.is_none_or(|b| b.level > 0.0);
+                    let is_consumable_or_passive = matches!(
+                        *kind,
+                        GearKind::RepellentFlask
+                            | GearKind::Salt
+                            | GearKind::SageBundle
+                            | GearKind::QuartzStone
+                            | GearKind::MotionSensor
+                            | GearKind::None
+                    );
+                    if has_battery && !is_consumable_or_passive {
+                        if *kind == GearKind::Flashlight {
+                            if flashlight_opt.is_some_and(|fl| {
+                                fl.status
+                                    == ungearitems_core::components::flashlight::FlashlightStatus::Off
+                            }) {
+                                commands.entity(entity).insert(Triggered);
+                            }
+                        } else if let Some(mut toggle) = toggle_opt
+                            && !toggle.is_on
+                        {
+                            toggle.is_on = true;
+                            commands.entity(entity).insert(Triggered);
+                        }
+                    }
+                }
+
                 if let Some(fb) = feedback {
                     fb.trigger_select(slot);
                 }

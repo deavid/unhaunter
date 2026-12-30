@@ -17,7 +17,7 @@ use unboard_core::resources::{
 use uncommon_states_core::UIContextState;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use ungear_core::components::{
-    core::{DockedInVan, Electronic, StatusText},
+    core::{Battery, DockedInVan, Electronic, StatusText},
     deployedgear::DeployedGear,
     playergear::{BELT_SLOT_COUNT, PlayerGear},
 };
@@ -760,9 +760,13 @@ pub struct TheoV3State {
     pub asphyxia_recovery_pending: bool,
     pub sanity_recovery_pending: bool,
     pub health_recovery_pending: bool,
+    pub battery_recovery_pending: bool,
+    pub low_battery_needs_recharge: bool,
+    pub battery_recovery_complete: bool,
     pub asphyxia_recovery_cooldown_secs: f32,
     pub sanity_retreat_cooldown_secs: f32,
     pub health_retreat_cooldown_secs: f32,
+    pub battery_retreat_cooldown_secs: f32,
     pub p0_drop_stuck_secs: f32,
     pub in_truck_recovery_secs: f32,
     pub hide_elapsed_secs: f32,
@@ -862,9 +866,13 @@ impl Default for TheoV3State {
             asphyxia_recovery_pending: false,
             sanity_recovery_pending: false,
             health_recovery_pending: false,
+            battery_recovery_pending: false,
+            low_battery_needs_recharge: false,
+            battery_recovery_complete: true,
             asphyxia_recovery_cooldown_secs: 0.0,
             sanity_retreat_cooldown_secs: 0.0,
             health_retreat_cooldown_secs: 0.0,
+            battery_retreat_cooldown_secs: 0.0,
             p0_drop_stuck_secs: 0.0,
             in_truck_recovery_secs: 0.0,
             hide_elapsed_secs: 0.0,
@@ -1022,6 +1030,7 @@ pub(crate) struct BeliefWorldParams<'w, 's> {
             Option<&'static Electronic>,
             Option<&'static GearKind>,
             Option<&'static Toggleable>,
+            Option<&'static Battery>,
         ),
     >,
     q_deployed_gear: Query<
@@ -1474,6 +1483,7 @@ fn sample_instruments_and_evidence(
     vis_data: Option<&VisibilityData>,
     now_secs: f64,
 ) {
+    let mut carried_batteries: Vec<(GearKind, f32)> = Vec::new();
     if let Some(gear) = gear {
         let active = gear.resolved_active_hand();
         for slot in active.into_iter().chain(
@@ -1481,7 +1491,12 @@ fn sample_instruments_and_evidence(
                 .into_iter()
                 .filter(|&e| Some(e) != active),
         ) {
-            if let Ok((st, elec, gk, tog)) = world.q_gear.get(slot) {
+            if let Ok((st, elec, gk, tog, bat)) = world.q_gear.get(slot) {
+                if let (Some(kind), Some(battery)) = (gk, bat)
+                    && battery.level.is_finite()
+                {
+                    carried_batteries.push((*kind, battery.level.clamp(0.0, 1.0)));
+                }
                 process_instrument_reading(
                     env,
                     state,
@@ -1498,6 +1513,12 @@ fn sample_instruments_and_evidence(
             }
         }
     }
+    state.low_battery_needs_recharge = evaluate_low_battery_needs_recharge(
+        &carried_batteries,
+        crate::theo::planner::LOW_BATTERY_ALL_TOOLS,
+        crate::theo::planner::LOW_BATTERY_RETREAT_TOOL,
+    );
+    state.battery_recovery_complete = is_battery_recovery_complete(&carried_batteries);
 
     state.deployed_on_breach_tools.clear();
     if let (Some(bt), Some(rt)) = (env.board_topology.as_ref(), env.room_topology.as_ref()) {
@@ -2042,6 +2063,7 @@ pub(crate) fn tick_theo_v3_director(
     if in_truck.is_none() {
         state.sanity_retreat_cooldown_secs = (state.sanity_retreat_cooldown_secs - dt).max(0.0);
         state.health_retreat_cooldown_secs = (state.health_retreat_cooldown_secs - dt).max(0.0);
+        state.battery_retreat_cooldown_secs = (state.battery_retreat_cooldown_secs - dt).max(0.0);
     }
     state.roam_backoff_secs = (state.roam_backoff_secs - dt).max(0.0);
     state.interact_cooldown_secs = (state.interact_cooldown_secs - dt).max(0.0);
@@ -2732,6 +2754,9 @@ fn build_planner_snapshot(ctx: &ExecCtx, hunt_active_or_warning: bool) -> Planne
         sanity_recovery_pending: ctx.state.sanity_recovery_pending,
         health_recovery_pending: ctx.state.health_recovery_pending,
         health_retreat_cooldown_active: ctx.state.health_retreat_cooldown_secs > 0.0,
+        low_battery_needs_recharge: ctx.state.low_battery_needs_recharge,
+        battery_recovery_pending: ctx.state.battery_recovery_pending,
+        battery_retreat_cooldown_active: ctx.state.battery_retreat_cooldown_secs > 0.0,
         has_held_item: ctx.gear.is_some_and(|g| g.held_item.is_some()),
     }
 }
@@ -4841,6 +4866,49 @@ fn exec_survive_hunt(ctx: &mut ExecCtx, triage: HuntTriage) {
     }
 }
 
+/// Primary investigation tools whose depletion forces Theo back to the Van to recharge.
+fn is_primary_investigation_tool(kind: GearKind) -> bool {
+    matches!(
+        kind,
+        GearKind::Thermometer
+            | GearKind::EMFMeter
+            | GearKind::UVTorch
+            | GearKind::Flashlight
+            | GearKind::GeigerCounter
+            | GearKind::RedTorch
+            | GearKind::SpiritBox
+            | GearKind::Recorder
+    )
+}
+
+/// Returns `true` when any primary investigation tool in Theo's belt is depleted
+/// (`<= depleted_tool_threshold`) OR every carried battery-powered tool is below
+/// `min_all_threshold`.
+pub(crate) fn evaluate_low_battery_needs_recharge(
+    carried_batteries: &[(GearKind, f32)],
+    min_all_threshold: f32,
+    depleted_tool_threshold: f32,
+) -> bool {
+    if carried_batteries.is_empty() {
+        return false;
+    }
+    let any_primary_depleted = carried_batteries.iter().any(|&(kind, level)| {
+        is_primary_investigation_tool(kind) && level <= depleted_tool_threshold
+    });
+    let all_low = carried_batteries
+        .iter()
+        .all(|&(_, level)| level < min_all_threshold);
+    any_primary_depleted || all_low
+}
+
+/// Returns `true` when Theo's carried battery-powered tools are recharged enough to
+/// resume field investigation (or if no battery-powered tools are carried).
+pub(crate) fn is_battery_recovery_complete(carried_batteries: &[(GearKind, f32)]) -> bool {
+    carried_batteries
+        .iter()
+        .all(|&(_, level)| level >= crate::theo::planner::BATTERY_RECOVERY_TARGET)
+}
+
 /// Evaluates whether a Van recovery stay has completed (with hysteresis: Trigger != Exit).
 pub(crate) fn should_exit_van_recovery(
     asphyxia_pending: bool,
@@ -4884,6 +4952,7 @@ fn exec_recover_in_van(ctx: &mut ExecCtx, reason: VanRecoveryReason) {
         VanRecoveryReason::HighAsphyxia => ctx.state.asphyxia_recovery_pending = true,
         VanRecoveryReason::LowSanity => ctx.state.sanity_recovery_pending = true,
         VanRecoveryReason::LowHealth => ctx.state.health_recovery_pending = true,
+        VanRecoveryReason::LowBattery => ctx.state.battery_recovery_pending = true,
         _ => {}
     }
     if !ctx.in_truck_now {
@@ -4923,15 +4992,20 @@ fn exec_recover_in_van(ctx: &mut ExecCtx, reason: VanRecoveryReason) {
         sanity,
         ctx.state.in_truck_recovery_secs,
     );
-    if should_exit_van_recovery(
-        ctx.state.asphyxia_recovery_pending,
-        ctx.state.sanity_recovery_pending,
-        ctx.state.health_recovery_pending,
-        base_complete,
-        sanity,
-        health,
-        ctx.state.in_truck_recovery_secs,
-    ) {
+    let battery_wait_incomplete = ctx.state.battery_recovery_pending
+        && !ctx.state.battery_recovery_complete
+        && ctx.state.in_truck_recovery_secs < crate::theo::planner::MAX_VAN_RECOVERY_SECS;
+    if !battery_wait_incomplete
+        && should_exit_van_recovery(
+            ctx.state.asphyxia_recovery_pending,
+            ctx.state.sanity_recovery_pending,
+            ctx.state.health_recovery_pending,
+            base_complete,
+            sanity,
+            health,
+            ctx.state.in_truck_recovery_secs,
+        )
+    {
         if ctx.state.asphyxia_recovery_pending {
             ctx.state.asphyxia_recovery_cooldown_secs = 30.0;
         }
@@ -4939,10 +5013,15 @@ fn exec_recover_in_van(ctx: &mut ExecCtx, reason: VanRecoveryReason) {
             ctx.state.health_retreat_cooldown_secs =
                 crate::theo::planner::HEALTH_RETREAT_COOLDOWN_SECS;
         }
+        if ctx.state.battery_recovery_pending && !ctx.state.battery_recovery_complete {
+            ctx.state.battery_retreat_cooldown_secs =
+                crate::theo::planner::BATTERY_RETREAT_COOLDOWN_SECS;
+        }
         ctx.state.sanity_retreat_cooldown_secs = crate::theo::planner::MIN_FIELD_WORK_SECS;
         ctx.state.asphyxia_recovery_pending = false;
         ctx.state.sanity_recovery_pending = false;
         ctx.state.health_recovery_pending = false;
+        ctx.state.battery_recovery_pending = false;
         ctx.state.post_hunt_recovery_pending = false;
         ctx.belief.radio.regroup_requested = false;
         ctx.state.in_truck_recovery_secs = 0.0;
@@ -6428,6 +6507,46 @@ mod tests {
         assert!(should_exit_van_recovery(
             false, true, false, false, 60.0, 100.0, 45.0
         ));
+    }
+
+    #[test]
+    fn low_battery_trigger_and_recharge_exit_hysteresis() {
+        use crate::theo::planner::{
+            BATTERY_RECOVERY_TARGET, LOW_BATTERY_ALL_TOOLS, LOW_BATTERY_RETREAT_TOOL,
+        };
+
+        assert!(!evaluate_low_battery_needs_recharge(
+            &[],
+            LOW_BATTERY_ALL_TOOLS,
+            LOW_BATTERY_RETREAT_TOOL
+        ));
+        // Healthy mix -> keep investigating.
+        assert!(!evaluate_low_battery_needs_recharge(
+            &[(GearKind::Thermometer, 0.45), (GearKind::EMFMeter, 0.80)],
+            LOW_BATTERY_ALL_TOOLS,
+            LOW_BATTERY_RETREAT_TOOL
+        ));
+        // Single depleted primary investigation tool (<= 0.05) -> return to Van.
+        assert!(evaluate_low_battery_needs_recharge(
+            &[(GearKind::Thermometer, 0.04), (GearKind::EMFMeter, 0.85)],
+            LOW_BATTERY_ALL_TOOLS,
+            LOW_BATTERY_RETREAT_TOOL
+        ));
+        // All carried battery-powered tools below 0.15 -> return to Van.
+        assert!(evaluate_low_battery_needs_recharge(
+            &[(GearKind::Thermometer, 0.12), (GearKind::Flashlight, 0.10)],
+            LOW_BATTERY_ALL_TOOLS,
+            LOW_BATTERY_RETREAT_TOOL
+        ));
+        // Hysteresis: must reach BATTERY_RECOVERY_TARGET (0.85) before resuming field work.
+        assert!(!is_battery_recovery_complete(&[
+            (GearKind::Thermometer, 0.60),
+            (GearKind::EMFMeter, 0.90),
+        ]));
+        assert!(is_battery_recovery_complete(&[
+            (GearKind::Thermometer, BATTERY_RECOVERY_TARGET),
+            (GearKind::EMFMeter, 0.95),
+        ]));
     }
 
     #[test]

@@ -37,6 +37,7 @@ use ungearitems_core::components::uvtorch::UVTorch;
 use ungearitems_core::events::RequestCraftRepellent;
 use uninteraction_core::interaction::Toggleable;
 use unmission_core::types::{SimulationState, SimulationTeardownSet};
+use unnoise_core::weather::VanPowerState;
 use unplayer_core::components::{
     PlayerDisconnected, PlayerInactive, PlayerLeftMission, PlayerSpectating, PlayerSprite,
 };
@@ -599,6 +600,12 @@ fn handle_request_belt_action(
         }
 
         let Some(entity) = p_gear.belt[slot] else {
+            // Clip OVF item straight into an empty belt slot on DrawOrToggle.
+            if matches!(msg.message.action, BeltAction::DrawOrToggle)
+                && p_gear.clip_overflow_to_belt(slot).is_some()
+            {
+                continue;
+            }
             continue;
         };
 
@@ -1641,23 +1648,69 @@ pub(crate) fn despawn_gear_on_teardown(
     manifest.hydrated = false;
 }
 
-/// Authority: automatically recharges all electronic gear docked on the Van wall at `+0.020/sec`
-/// (`0% -> 100%` in `50s`), replicated via `Battery`.
+/// Authority: automatically recharges all electronic gear docked on the Van wall at
+/// `+0.020/sec` scaled by `VanPowerState::charger_rate_multiplier()` (`1.0` ShoreNormal,
+/// `0.25` ShoreBrownout, `0.60` OnUpsBattery Tier 0, `0.0` Tier 1+), AND recharges
+/// battery-powered gear carried by living players currently `InTruck` whenever shore power
+/// is up (`ShoreNormal` or `ShoreBrownout`, cut out during any outage / UPS mode).
+#[allow(clippy::type_complexity)]
 pub(crate) fn system_van_battery_charging(
     time: Res<Time>,
-    mut q_docked: Query<&mut Battery, With<DockedInVan>>,
+    q_in_truck_players: Query<
+        &PlayerGear,
+        (
+            With<untruck_core::components::in_truck::InTruck>,
+            Without<PlayerSpectating>,
+            Without<PlayerDisconnected>,
+            Without<PlayerLeftMission>,
+        ),
+    >,
+    mut q_batteries: Query<(Entity, &mut Battery, Has<DockedInVan>)>,
+    mut van_power: Option<ResMut<VanPowerState>>,
 ) {
     let dt = time.delta_secs();
-    if dt <= 0.0 {
-        return;
+    let charge_mult = van_power
+        .as_deref()
+        .map_or(1.0, VanPowerState::charger_rate_multiplier);
+    let shore_power_up = van_power.as_deref().is_none_or(|vp| {
+        !vp.grid_outage_active
+            && matches!(
+                vp.mode,
+                unnoise_core::weather::VanPowerMode::ShoreNormal
+                    | unnoise_core::weather::VanPowerMode::ShoreBrownout
+            )
+    });
+
+    let mut carried_in_truck: std::collections::HashSet<Entity> = std::collections::HashSet::new();
+    if shore_power_up {
+        for p_gear in q_in_truck_players.iter() {
+            for ent in p_gear.all_gear_entities() {
+                carried_in_truck.insert(ent);
+            }
+        }
     }
-    for mut battery in q_docked.iter_mut() {
+
+    let mut active_charging_items = 0_u32;
+
+    for (entity, mut battery, is_docked) in q_batteries.iter_mut() {
+        let should_charge = is_docked || carried_in_truck.contains(&entity);
+        if !should_charge {
+            continue;
+        }
         if battery.drain_rate != 0.0 {
             battery.drain_rate = 0.0;
         }
         if battery.level < 1.0 {
-            battery.level = (battery.level + VAN_BATTERY_CHARGE_RATE_PER_SEC * dt).min(1.0);
+            active_charging_items += 1;
+            if dt > 0.0 && charge_mult > 0.0 {
+                battery.level =
+                    (battery.level + VAN_BATTERY_CHARGE_RATE_PER_SEC * charge_mult * dt).min(1.0);
+            }
         }
+    }
+
+    if let Some(ref mut vp) = van_power {
+        vp.active_charging_items = active_charging_items;
     }
 }
 
@@ -1997,7 +2050,8 @@ pub(crate) fn app_setup(app: &mut App) {
         Update,
         hydrate_player_gear
             .run_if(resource_exists::<AuthorityRole>)
-            .run_if(in_state(UIContextState::InGame)),
+            .run_if(in_state(UIContextState::InGame))
+            .run_if(in_state(SimulationState::Ready)),
     );
     app.add_systems(
         Update,
@@ -3207,5 +3261,164 @@ mod tests {
         assert_eq!(defeat_living_ghost.outcome, MissionGearOutcome::Defeat);
         assert_eq!(defeat_living_ghost.returned, vec![(GearKind::SpiritBox, 1)]);
         assert!(defeat_living_ghost.lost.is_empty());
+    }
+
+    #[test]
+    fn van_battery_charging_throttles_by_van_power_tier_and_counts_active_items() {
+        let mut app = App::new();
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_secs(1));
+        app.insert_resource(time);
+        app.init_resource::<VanPowerState>();
+        app.add_systems(Update, system_van_battery_charging);
+
+        let item_a = app
+            .world_mut()
+            .spawn((
+                DockedInVan,
+                Battery {
+                    level: 0.20,
+                    drain_rate: 0.0,
+                },
+            ))
+            .id();
+        let item_b = app
+            .world_mut()
+            .spawn((
+                DockedInVan,
+                Battery {
+                    level: 0.50,
+                    drain_rate: 0.0,
+                },
+            ))
+            .id();
+        let _full_item = app
+            .world_mut()
+            .spawn((
+                DockedInVan,
+                Battery {
+                    level: 1.0,
+                    drain_rate: 0.0,
+                },
+            ))
+            .id();
+
+        // ShoreBrownout -> 25% of +0.020/s = +0.005/s, active_charging_items == 2.
+        app.world_mut().resource_mut::<VanPowerState>().mode =
+            unnoise_core::weather::VanPowerMode::ShoreBrownout;
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<VanPowerState>()
+                .active_charging_items,
+            2
+        );
+        assert!((app.world().get::<Battery>(item_a).unwrap().level - 0.205).abs() < 1e-4);
+
+        // OnUpsBattery Tier 0 (>= 0.40) -> 60% of +0.020/s = +0.012/s.
+        {
+            let mut vp = app.world_mut().resource_mut::<VanPowerState>();
+            vp.mode = unnoise_core::weather::VanPowerMode::OnUpsBattery;
+            vp.ups_charge = 0.70;
+        }
+        app.update();
+        assert!((app.world().get::<Battery>(item_b).unwrap().level - 0.517).abs() < 1e-4);
+
+        // OnUpsBattery Tier 1 (< 0.40) -> ChargerShed 0% rate.
+        app.world_mut().resource_mut::<VanPowerState>().ups_charge = 0.30;
+        let before = app.world().get::<Battery>(item_a).unwrap().level;
+        app.update();
+        assert_eq!(app.world().get::<Battery>(item_a).unwrap().level, before);
+    }
+
+    #[test]
+    fn in_truck_carried_gear_charges_on_shore_power_and_stops_on_ups_or_outage() {
+        let mut app = App::new();
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_secs(1));
+        app.insert_resource(time);
+        app.init_resource::<VanPowerState>();
+        app.add_systems(Update, system_van_battery_charging);
+
+        let belt_item = app
+            .world_mut()
+            .spawn(Battery {
+                level: 0.40,
+                drain_rate: 0.01,
+            })
+            .id();
+        let bag_item = app
+            .world_mut()
+            .spawn(Battery {
+                level: 0.60,
+                drain_rate: 0.0,
+            })
+            .id();
+        let mut p_gear = PlayerGear::default();
+        p_gear.belt[0] = Some(belt_item);
+        p_gear.backpack = vec![Some(bag_item)];
+        app.world_mut()
+            .spawn((untruck_core::components::in_truck::InTruck, p_gear));
+
+        // ShoreNormal -> charges both belt and backpack items (+0.020/s).
+        app.update();
+        assert!((app.world().get::<Battery>(belt_item).unwrap().level - 0.42).abs() < 1e-4);
+        assert!((app.world().get::<Battery>(bag_item).unwrap().level - 0.62).abs() < 1e-4);
+        assert_eq!(
+            app.world().get::<Battery>(belt_item).unwrap().drain_rate,
+            0.0
+        );
+
+        // ShoreBrownout -> still charges at 25% (+0.005/s).
+        app.world_mut().resource_mut::<VanPowerState>().mode =
+            unnoise_core::weather::VanPowerMode::ShoreBrownout;
+        app.update();
+        assert!((app.world().get::<Battery>(belt_item).unwrap().level - 0.425).abs() < 1e-4);
+
+        // OnUpsBattery (even Tier 0) -> wireless carried charging cuts out completely.
+        {
+            let mut vp = app.world_mut().resource_mut::<VanPowerState>();
+            vp.mode = unnoise_core::weather::VanPowerMode::OnUpsBattery;
+            vp.ups_charge = 0.80;
+        }
+        let belt_before_ups = app.world().get::<Battery>(belt_item).unwrap().level;
+        app.update();
+        assert_eq!(
+            app.world().get::<Battery>(belt_item).unwrap().level,
+            belt_before_ups
+        );
+
+        // Active grid outage -> also stops charging.
+        {
+            let mut vp = app.world_mut().resource_mut::<VanPowerState>();
+            vp.mode = unnoise_core::weather::VanPowerMode::ShoreNormal;
+            vp.grid_outage_active = true;
+        }
+        app.update();
+        assert_eq!(
+            app.world().get::<Battery>(belt_item).unwrap().level,
+            belt_before_ups
+        );
+    }
+
+    #[test]
+    fn clip_overflow_to_belt_moves_ovf_into_empty_slot_and_selects_it() {
+        let mut world = World::new();
+        let ovf = world.spawn_empty().id();
+        let occupied = world.spawn_empty().id();
+        let mut gear = PlayerGear::default();
+        gear.belt[0] = Some(occupied);
+        gear.active_slot = Some(ungear_core::components::playergear::ActiveHandSlot::Overflow(ovf));
+        gear.sync_legacy_mirrors();
+
+        // Refuses occupied slot 0.
+        assert_eq!(gear.clip_overflow_to_belt(0), None);
+        assert_eq!(gear.overflow_entity(), Some(ovf));
+
+        // Clips into empty slot 1 and selects it.
+        assert_eq!(gear.clip_overflow_to_belt(1), Some(ovf));
+        assert_eq!(gear.belt[1], Some(ovf));
+        assert_eq!(gear.overflow_entity(), None);
+        assert_eq!(gear.active_belt_index(), Some(1));
     }
 }

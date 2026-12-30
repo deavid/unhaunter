@@ -34,6 +34,19 @@ pub const MIN_FIELD_WORK_SECS: f32 = 120.0;
 /// Exit threshold for sanity recovery inside the Van (hysteresis: Trigger != Exit).
 pub const SANITY_RECOVERY_TARGET: f32 = 85.0;
 
+/// Primary investigation tool battery level (`<= 5%`) triggering return-to-Van recharge.
+pub const LOW_BATTERY_RETREAT_TOOL: f32 = 0.05;
+
+/// Fleet-wide battery threshold (`< 15%` across all carried tools) triggering return-to-Van recharge.
+pub const LOW_BATTERY_ALL_TOOLS: f32 = 0.15;
+
+/// Exit threshold for battery recovery inside the Van (hysteresis: Trigger != Exit).
+pub const BATTERY_RECOVERY_TARGET: f32 = 0.85;
+
+/// Cooldown after a capped battery-recovery exit (e.g. `VanDark` blackout) so Theo
+/// doesn't immediately ping-pong back into the Van while tools remain depleted.
+pub const BATTERY_RETREAT_COOLDOWN_SECS: f32 = 30.0;
+
 /// Health percentage below which Theo retreats to the Van to recover.
 pub const LOW_HEALTH_RETREAT: f32 = 50.0;
 
@@ -90,6 +103,7 @@ pub enum VanRecoveryReason {
     LowHealth,
     HighAsphyxia,
     TeammateRegroup,
+    LowBattery,
 }
 
 /// Strategic intent behind an exploratory roam pass.
@@ -204,6 +218,12 @@ pub struct PlannerSnapshot {
     pub health_recovery_pending: bool,
     /// True during post-cap cooldown so exiting Van with `health < LOW_HEALTH_RETREAT` doesn't loop.
     pub health_retreat_cooldown_active: bool,
+    /// True when any primary investigation tool is depleted (`<= 5%`) or all carried tools `< 15%`.
+    pub low_battery_needs_recharge: bool,
+    /// True once a low-battery return-to-Van started until tools recharge to `BATTERY_RECOVERY_TARGET`.
+    pub battery_recovery_pending: bool,
+    /// True during post-cap cooldown so exiting Van with depleted tools doesn't loop.
+    pub battery_retreat_cooldown_active: bool,
     /// True while Theo is physically holding a hauled object (`PlayerGear.held_item.is_some()`).
     pub has_held_item: bool,
 }
@@ -255,6 +275,9 @@ impl Default for PlannerSnapshot {
             sanity_recovery_pending: false,
             health_recovery_pending: false,
             health_retreat_cooldown_active: false,
+            low_battery_needs_recharge: false,
+            battery_recovery_pending: false,
+            battery_retreat_cooldown_active: false,
             has_held_item: false,
         }
     }
@@ -363,6 +386,12 @@ fn choose_van_recovery_reason(snap: &PlannerSnapshot) -> Option<VanRecoveryReaso
         Some(VanRecoveryReason::HuntSurvived)
     } else if snap.teammate_regroup_requested {
         Some(VanRecoveryReason::TeammateRegroup)
+    } else if !snap.hunt_active_or_warning
+        && !stand_ground_bait
+        && !snap.battery_retreat_cooldown_active
+        && (snap.battery_recovery_pending || snap.low_battery_needs_recharge)
+    {
+        Some(VanRecoveryReason::LowBattery)
     } else {
         None
     }
@@ -488,6 +517,10 @@ pub fn decide_next_plan(snap: &PlannerSnapshot) -> PlanDecision {
             VanRecoveryReason::TeammateRegroup => {
                 ("Teammate requested Van regroup", "Regrouping at Van.")
             }
+            VanRecoveryReason::LowBattery => (
+                "Carried investigation tool battery depleted — recharging in Van",
+                "Tool battery drained — heading to Van to recharge.",
+            ),
         };
         return PlanDecision {
             priority: Priority::P0Survival,
@@ -1709,6 +1742,80 @@ mod tests {
             SkillRequest::BaitAndExpel {
                 breach_room: "Kitchen".to_string(),
             }
+        );
+    }
+
+    #[test]
+    fn low_battery_triggers_van_recovery_unless_hunting_or_baiting() {
+        let low_bat = PlannerSnapshot {
+            equipped: true,
+            low_battery_needs_recharge: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            decide_next_plan(&low_bat).skill,
+            SkillRequest::RecoverInVan {
+                reason: VanRecoveryReason::LowBattery
+            }
+        );
+
+        // Hysteresis stays latched while battery_recovery_pending is true.
+        let latched = PlannerSnapshot {
+            equipped: true,
+            in_truck: true,
+            low_battery_needs_recharge: false,
+            battery_recovery_pending: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            decide_next_plan(&latched).skill,
+            SkillRequest::RecoverInVan {
+                reason: VanRecoveryReason::LowBattery
+            }
+        );
+
+        // Active hunt or vital emergency preempts low-battery return.
+        let hunting = PlannerSnapshot {
+            equipped: true,
+            hunt_active_or_warning: true,
+            low_battery_needs_recharge: true,
+            ..Default::default()
+        };
+        assert!(!matches!(
+            decide_next_plan(&hunting).skill,
+            SkillRequest::RecoverInVan {
+                reason: VanRecoveryReason::LowBattery
+            }
+        ));
+
+        let low_hp = PlannerSnapshot {
+            equipped: true,
+            health: 20.0,
+            low_battery_needs_recharge: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            decide_next_plan(&low_hp).skill,
+            SkillRequest::RecoverInVan {
+                reason: VanRecoveryReason::LowHealth
+            }
+        );
+
+        // Cooldown after MAX_VAN_RECOVERY_SECS cap breaks immediate Van door ping-pong.
+        let after_cap = PlannerSnapshot {
+            equipped: true,
+            low_battery_needs_recharge: true,
+            battery_retreat_cooldown_active: true,
+            ..Default::default()
+        };
+        assert!(
+            !matches!(
+                decide_next_plan(&after_cap).skill,
+                SkillRequest::RecoverInVan {
+                    reason: VanRecoveryReason::LowBattery
+                }
+            ),
+            "battery_retreat_cooldown_active must break immediate Van re-entry loop"
         );
     }
 }
