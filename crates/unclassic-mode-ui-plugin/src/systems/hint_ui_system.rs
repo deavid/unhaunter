@@ -165,8 +165,37 @@ fn hint_ui_event_and_animation_system(
     }
 }
 
-fn cleanup_hint_ui_system(mut commands: Commands, query: Query<Entity, With<HintBoxUIRoot>>) {
+fn cleanup_hint_ui_system(
+    mut commands: Commands,
+    mut ui_state: ResMut<HintUiState>,
+    query: Query<Entity, With<HintBoxUIRoot>>,
+) {
+    *ui_state = HintUiState::default();
     for entity in query.iter() {
         commands.entity(entity).despawn();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleanup_hint_ui_resets_hint_ui_state_and_despawns_root() {
+        let mut app = App::new();
+        app.insert_resource(HintUiState {
+            current_text: "Stale hint from mission 1".to_string(),
+            phase: HintAnimationPhase::Visible,
+            ..default()
+        });
+        let root = app.world_mut().spawn(HintBoxUIRoot).id();
+        app.add_systems(Update, cleanup_hint_ui_system);
+
+        app.update();
+
+        assert!(app.world().get_entity(root).is_err());
+        let state = app.world().resource::<HintUiState>();
+        assert_eq!(state.phase, HintAnimationPhase::Idle);
+        assert!(state.current_text.is_empty());
     }
 }

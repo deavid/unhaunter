@@ -40,6 +40,14 @@ pub struct RequestStartMission {
 #[derive(Debug, Clone, Serialize, Deserialize, Message)]
 pub struct RequestJoinMission;
 
+/// Sent by a client to notify the server that the player is leaving the
+/// currently running mission (e.g. returning to the Lobby via `Esc -> Q`)
+/// without disconnecting from the room.
+///
+/// On the server this arrives as `FromClient<RequestLeaveMission>`.
+#[derive(Debug, Clone, Serialize, Deserialize, Message)]
+pub struct RequestLeaveMission;
+
 /// Explicit reason for requesting that the authority conclude the current mission.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub enum MissionEndReason {

@@ -22,7 +22,9 @@ use uninteraction_core::interaction::Toggleable;
 use unlight_core::resources::light_grid::LightGrid;
 use unmetrics_core::metrics::SendMetric;
 use unplayer_core::components::PlayerTag;
-use unplayer_core::components::{Hiding, PlayerDisconnected, PlayerInactive, PlayerSpectating};
+use unplayer_core::components::{
+    Hiding, PlayerDisconnected, PlayerInactive, PlayerLeftMission, PlayerSpectating,
+};
 use unspatial_core::boardposition::BoardPosition;
 use unspatial_core::position::Position;
 use untruck_core::components::in_truck::InTruck;
@@ -157,6 +159,7 @@ pub(crate) fn ghost_movement(
             Without<PlayerSpectating>,
             Without<PlayerDisconnected>,
             Without<PlayerInactive>,
+            Without<PlayerLeftMission>,
             Without<InTruck>,
         ),
     >,
@@ -735,6 +738,7 @@ fn calculate_player_curiosity_score(
             Without<PlayerSpectating>,
             Without<PlayerDisconnected>,
             Without<PlayerInactive>,
+            Without<PlayerLeftMission>,
             Without<InTruck>,
         ),
     >,

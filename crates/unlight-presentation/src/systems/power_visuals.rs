@@ -161,6 +161,13 @@ fn update_single_visual(
     *material_handle = MeshMaterial2d(materials1.add(target_mat));
 }
 
+#[derive(Resource, Debug, Default)]
+pub(crate) struct LastPowerVisualState(pub(crate) Option<bool>);
+
+pub(crate) fn reset_last_power_visual_state(mut last: ResMut<LastPowerVisualState>) {
+    last.0 = None;
+}
+
 pub(crate) fn update_power_visuals(
     lg: If<Res<LightGrid>>,
     sprite_db: Res<SpriteDB>,
@@ -171,11 +178,11 @@ pub(crate) fn update_power_visuals(
         TileVisualChangedQuery<'_, '_>,
     )>,
     q_breaker_behavior: Query<&Behavior>,
-    mut last_has_power: Local<Option<bool>>,
+    mut last_has_power: ResMut<LastPowerVisualState>,
 ) {
     let has_power = lg.has_power(&q_breaker_behavior);
-    let power_changed = Some(has_power) != *last_has_power;
-    *last_has_power = Some(has_power);
+    let power_changed = Some(has_power) != last_has_power.0;
+    last_has_power.0 = Some(has_power);
 
     if power_changed {
         for (_entity, behavior, mut material_handle) in q_set.p0().iter_mut() {
@@ -199,5 +206,21 @@ pub(crate) fn update_power_visuals(
                 &mut materials1,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reset_last_power_visual_state_clears_cached_value() {
+        let mut app = App::new();
+        app.insert_resource(LastPowerVisualState(Some(true)));
+        app.add_systems(Update, reset_last_power_visual_state);
+
+        app.update();
+
+        assert_eq!(app.world().resource::<LastPowerVisualState>().0, None);
     }
 }

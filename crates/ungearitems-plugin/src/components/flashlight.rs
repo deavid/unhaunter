@@ -115,10 +115,12 @@ pub(crate) fn update_flashlight_skin(
             };
         }
 
+        // Always clear FlashlightStatus when depleted, even during EMI glitching.
+        if battery.level <= 0.0 && locally_owned.is_some() {
+            flashlight.status = FlashlightStatus::Off;
+        }
+
         if electronic.glitch_timer <= 0.0 {
-            if battery.level <= 0.0 && locally_owned.is_some() {
-                flashlight.status = FlashlightStatus::Off;
-            }
             skin.inner_temp += skin.output_power / 90000.0;
             skin.inner_temp /= 1.0004;
             if skin.heatsink_temp > 1.0 && flashlight.status != FlashlightStatus::Off {

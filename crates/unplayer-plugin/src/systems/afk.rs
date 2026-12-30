@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use unplayer_core::components::{PlayerInactive, PlayerSprite};
+use unplayer_core::components::{PlayerInactive, PlayerLeftMission, PlayerSprite};
 use unreplicon_core::resources::AuthorityRole;
 use unspatial_core::direction::Direction;
 use unspatial_core::position::Position;
@@ -32,13 +32,25 @@ pub(crate) fn track_afk_system(
             Option<&mut AfkTracker>,
             Has<PlayerInactive>,
             Has<InTruck>,
+            Has<PlayerLeftMission>,
         ),
         With<PlayerSprite>,
     >,
 ) {
     let dt = time.delta_secs();
 
-    for (entity, position, direction, tracker_opt, is_inactive, in_truck) in q_players.iter_mut() {
+    for (entity, position, direction, tracker_opt, is_inactive, in_truck, left_mission) in
+        q_players.iter_mut()
+    {
+        if left_mission {
+            if is_inactive {
+                commands.entity(entity).remove::<PlayerInactive>();
+            }
+            if tracker_opt.is_some() {
+                commands.entity(entity).remove::<AfkTracker>();
+            }
+            continue;
+        }
         if in_truck {
             // Players in the truck are never AFK
             if is_inactive {

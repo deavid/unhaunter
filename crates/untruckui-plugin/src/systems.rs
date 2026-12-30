@@ -13,6 +13,10 @@ use untruck_core::types::truck_button::TruckButtonType;
 #[derive(Component)]
 pub(crate) struct ProgressIndicator;
 
+// Component to mark the audio entity spawned during a hold-button press
+#[derive(Component)]
+struct HoldSound;
+
 fn cleanup(mut commands: Commands, qtui: Query<Entity, With<TruckUI>>) {
     for e in qtui.iter() {
         commands.entity(e).despawn();
@@ -25,9 +29,25 @@ fn show_ui(mut qtui: Query<&mut Visibility, With<TruckUI>>) {
     }
 }
 
-fn hide_ui(mut qtui: Query<&mut Visibility, With<TruckUI>>) {
+fn hide_ui(
+    mut commands: Commands,
+    mut qtui: Query<&mut Visibility, With<TruckUI>>,
+    mut q_buttons: Query<&mut TruckUIButton>,
+    q_progress: Query<Entity, With<ProgressIndicator>>,
+    q_hold_sound: Query<Entity, With<HoldSound>>,
+) {
     for mut v in qtui.iter_mut() {
         *v = Visibility::Hidden;
+    }
+    for mut button in &mut q_buttons {
+        button.holding = false;
+        button.hold_timer = None;
+    }
+    for entity in &q_progress {
+        commands.entity(entity).despawn();
+    }
+    for entity in &q_hold_sound {
+        commands.entity(entity).despawn();
     }
 }
 
@@ -59,12 +79,7 @@ fn hold_button_system(
     progress_query: Query<(Entity, &ChildOf), With<ProgressIndicator>>,
     mut ev_truckui: MessageWriter<TruckUIEvent>,
     mut hold_sound: Local<Option<Entity>>,
-    q_craft_tracker: Query<&RepellentCraftTracker, With<MissionGoalEntity>>,
 ) {
-    let Ok(craft_tracker) = q_craft_tracker.single() else {
-        warn_once!("Craft Tracker component not found");
-        return;
-    };
     // Track which buttons are currently being held
     let mut active_buttons = Vec::new();
 
@@ -80,14 +95,9 @@ fn hold_button_system(
             button.require_release = false;
         }
 
-        // Skip disabled buttons
+        // Skip disabled buttons (journal_ui_systems owns CraftRepellent.disabled,
+        // including the full-unused-flask re-craft allowance at 0 remaining crafts).
         if button.disabled {
-            continue;
-        }
-
-        // Check if this is a craft repellent button and we've reached the limit
-        if matches!(button.class, TruckButtonType::CraftRepellent) && !craft_tracker.can_craft() {
-            button.disabled = true;
             continue;
         }
 
@@ -157,11 +167,14 @@ fn hold_button_system(
 
                     // Play sound
                     let sound_entity = commands
-                        .spawn((FlatAudio {
-                            sound_file: "sounds/fadein-progress-1000ms.ogg".to_string(),
-                            volume_multiplier: 1.0,
-                            category: AudioCategory::Effects,
-                        },))
+                        .spawn((
+                            HoldSound,
+                            FlatAudio {
+                                sound_file: "sounds/fadein-progress-1000ms.ogg".to_string(),
+                                volume_multiplier: 1.0,
+                                category: AudioCategory::Effects,
+                            },
+                        ))
                         .id();
 
                     // Store sound entity to stop it later
@@ -192,15 +205,11 @@ fn hold_button_system(
                         // Trigger action
                         match button_class {
                             TruckButtonType::CraftRepellent => {
-                                // Check if we can still craft
-                                if craft_tracker.can_craft() {
-                                    button.disabled = true; // Disable button to prevent multiple triggers
-                                    ev_truckui.write(TruckUIEvent::CraftRepellent);
-                                    info!("Sent CraftRepellent event");
-                                } else {
-                                    info!("Craft repellent limit reached!");
-                                    // Optimization for net clients: if the UI haven't updated yet, don't let them click.
-                                }
+                                // `journal_ui_systems` owns `button.disabled` (including the
+                                // full-unused-flask re-craft allowance at 0 remaining crafts).
+                                button.disabled = true; // Prevent duplicate triggers during cooldown
+                                ev_truckui.write(TruckUIEvent::CraftRepellent);
+                                info!("Sent CraftRepellent event");
                             }
                             TruckButtonType::EndMission => {
                                 ev_truckui.write(TruckUIEvent::EndMission);
@@ -277,21 +286,20 @@ fn update_craft_button_text(
         return;
     }
 
-    for (mut button, children) in &mut q_button {
+    for (button, children) in &mut q_button {
         if matches!(button.class, TruckButtonType::CraftRepellent) {
             let remaining = craft_tracker.remaining_crafts();
-            let can_craft = craft_tracker.can_craft();
 
-            // Update button disabled state
-            button.disabled = !can_craft;
-
-            // Find the text child and update text
+            // Find the text child and update text (`journal_ui_systems` owns `button.disabled`
+            // so re-crafting a full unused flask at 0 crafts remains enabled).
             for &child in children {
                 if let Ok(mut text) = q_text.get_mut(child) {
                     if remaining > 0 {
                         text.0 = format!("Craft Repellent ({})", remaining);
-                    } else {
+                    } else if button.disabled {
                         text.0 = "End Mission - No More Repellents".to_string();
+                    } else {
+                        text.0 = "Re-craft Repellent (0)".to_string();
                     }
                     break;
                 }
@@ -305,12 +313,10 @@ fn update_end_mission_button_status(
     mission_end_req: Res<unmission_core::resources::MissionEndRequested>,
     mut q_button: Query<&mut TruckUIButton, With<Button>>,
 ) {
-    if !mission_end_req.is_changed() {
-        return;
-    }
+    let disabled = !mission_end_req.0;
     for mut button in &mut q_button {
-        if matches!(button.class, TruckButtonType::EndMission) {
-            button.disabled = !mission_end_req.0;
+        if matches!(button.class, TruckButtonType::EndMission) && button.disabled != disabled {
+            button.disabled = disabled;
         }
     }
 }

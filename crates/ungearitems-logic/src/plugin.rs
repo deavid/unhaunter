@@ -6,7 +6,7 @@ pub(crate) fn app_setup(app: &mut App) {
         Update,
         (
             crate::systems::common::system_electronic_interference,
-            crate::systems::common::system_battery_drain,
+            crate::systems::common::system_battery_drain.run_if(resource_exists::<AuthorityRole>),
             crate::systems::common::update_repellentflask_skeleton,
             crate::systems::common::handle_craft_repellent_request
                 .run_if(resource_exists::<AuthorityRole>),

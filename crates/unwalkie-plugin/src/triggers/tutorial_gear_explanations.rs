@@ -5,7 +5,7 @@ use undifficulty_core::current_difficulty::CurrentDifficulty;
 use ungear_core::components::playergear::PlayerGear;
 use ungear_core::types::gear::kind::GearKind;
 use uninteraction_core::interaction::Toggleable;
-use unplayer_core::components::{MainPlayer, PlayerSprite};
+use unplayer_core::components::{MainPlayer, PlayerSpectating, PlayerSprite};
 use unwalkie_core::events::walkie_types::WalkieEvent;
 use unwalkie_core::messages::ProposeWalkieEvent;
 use unwalkie_core::resources::WalkiePlay;
@@ -33,7 +33,14 @@ fn trigger_evidence_gear_explanations(
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     current_difficulty_res: Res<CurrentDifficulty>,
-    player_gear_query: Query<&PlayerGear, (With<PlayerSprite>, With<MainPlayer>)>,
+    player_gear_query: Query<
+        &PlayerGear,
+        (
+            With<PlayerSprite>,
+            With<MainPlayer>,
+            Without<PlayerSpectating>,
+        ),
+    >,
     time: Res<Time>,
     q_gear: Query<&GearKind>,
     q_toggle: Query<&Toggleable>,
@@ -97,7 +104,14 @@ fn trigger_support_item_explanations(
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     current_difficulty_res: Res<CurrentDifficulty>,
-    player_gear_query: Query<&PlayerGear, (With<PlayerSprite>, With<MainPlayer>)>,
+    player_gear_query: Query<
+        &PlayerGear,
+        (
+            With<PlayerSprite>,
+            With<MainPlayer>,
+            Without<PlayerSpectating>,
+        ),
+    >,
     time: Res<Time>,
     q_gear: Query<&GearKind>,
 ) {
@@ -107,7 +121,7 @@ fn trigger_support_item_explanations(
     }
 
     for player_gear in player_gear_query.iter() {
-        if let Some(entity) = player_gear.right_hand
+        if let Some(entity) = player_gear.resolved_active_hand()
             && let Ok(kind) = q_gear.get(entity)
             && matches!(
                 kind,

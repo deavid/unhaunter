@@ -25,6 +25,19 @@ pub(crate) fn app_setup(app: &mut App) {
 
     // 4. Register systems
     app.add_systems(
+        OnEnter(UIContextState::InGame),
+        reward::reset_local_player_died,
+    );
+    app.add_systems(
+        Update,
+        (
+            profile_update::refund_deposit_on_quit,
+            reward::reset_local_player_died,
+        )
+            .chain()
+            .run_if(on_message::<unmission_core::events::QuitMissionEvent>),
+    );
+    app.add_systems(
         Update,
         (reward::store_deposit_stake, reward::record_career_death)
             .run_if(in_state(UIContextState::InGame).and(resource_exists::<LocalPlayerRole>)),

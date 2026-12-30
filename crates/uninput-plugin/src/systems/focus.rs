@@ -1,4 +1,5 @@
 use bevy::prelude::*;
+use bevy::window::WindowFocused;
 use uncommon_states_core::UIContextState;
 use uninput_core::components::PlayerInput;
 use uninput_core::resources::MissionInputFocus;
@@ -17,18 +18,17 @@ fn derive_mission_input_focus(
         *app_state.get() == UIContextState::InGame && *game_state.get() == InGameUiState::Running;
 }
 
-/// Resets stale input the frame focus is lost, preventing drift/walking-in-place during modals.
-/// When a modal opens, input readers stop writing to PlayerInput. But the last frame's
-/// movement vector is still present. Executors like apply_movement_intent would keep
-/// the player drifting. This system zeros PlayerInput entirely when focus is lost.
+/// Resets stale input the frame focus is lost (modal open or OS/browser window blur),
+/// preventing drift/walking-in-place or stuck belt keys on Alt-Tab / WASM blur.
 fn reset_stale_input_on_focus_loss(
     mut q_input: Query<&mut PlayerInput>,
     focus: Res<MissionInputFocus>,
+    mut ev_window_focus: MessageReader<WindowFocused>,
     mut had_focus: Local<bool>,
 ) {
+    let window_lost_focus = ev_window_focus.read().any(|ev| !ev.focused);
     let has_focus = focus.has_focus;
-    if *had_focus && !has_focus {
-        // Focus was just lost this frame. Zero all input to prevent stale drift.
+    if (*had_focus && !has_focus) || window_lost_focus {
         for mut input in &mut q_input {
             input.zero();
         }

@@ -198,7 +198,16 @@ fn cleanup(
     }
 }
 
-fn pause(mut qg: Query<&mut Visibility, (With<GameUI>, Without<MissionFadeOverlay>)>) {
+fn pause(
+    mut qg: Query<
+        &mut Visibility,
+        (
+            With<GameUI>,
+            Without<MissionFadeOverlay>,
+            Without<NameplateGearIcon>,
+        ),
+    >,
+) {
     for mut vis in qg.iter_mut() {
         *vis = Visibility::Hidden;
     }

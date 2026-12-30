@@ -151,7 +151,8 @@ pub(crate) fn hydrate_players_system(
                     )
                     .insert(ResolutionFactor(player_rf))
                     .insert(MapTileSprite)
-                    .insert(SpriteLayer(0.00001));
+                    .insert(SpriteLayer(0.00001))
+                    .insert(Visibility::Inherited);
             }
         }
 
@@ -213,9 +214,26 @@ pub(crate) fn hydrate_players_system(
     }
 }
 
+fn cleanup_player_hydration_on_exit(
+    mut commands: Commands,
+    q_hydrated: Query<Entity, With<PlayerHydrated>>,
+    q_focus_rings: Query<Entity, With<FocusRing>>,
+) {
+    for entity in q_hydrated.iter() {
+        commands.entity(entity).remove::<PlayerHydrated>();
+    }
+    for entity in q_focus_rings.iter() {
+        commands.entity(entity).despawn();
+    }
+}
+
 pub(crate) fn app_setup(app: &mut App) {
     app.add_systems(
         Update,
         hydrate_players_system.run_if(in_state(uncommon_states_core::UIContextState::InGame)),
+    );
+    app.add_systems(
+        OnExit(uncommon_states_core::UIContextState::InGame),
+        cleanup_player_hydration_on_exit,
     );
 }

@@ -6,13 +6,15 @@ use uncommon_states_core::UIContextState;
 use unmapload_core::hydration::HydrationStage;
 use unmission_core::types::SimulationState;
 use unplayer_core::components::{
-    MainPlayer, PlayerDisconnected, PlayerSpawnRequest, PlayerSprite, PlayerTag,
+    Hiding, MainPlayer, PlayerDisconnected, PlayerLeftMission, PlayerSpawnRequest, PlayerSprite,
+    PlayerTag,
 };
 use unreplicon_core::events::{PlayerNetworkDisconnected, PlayerNetworkReconnected};
 use unreplicon_core::ownership::LocallyOwned;
 use unreplicon_core::resources::{AuthorityRole, LocalPlayer, LocalPlayerRole};
 use unspatial_core::boardposition::MapEntityFieldBPos;
 use unspatial_core::position::Position;
+use untruck_core::components::in_truck::InTruck;
 
 fn tag_player_spawn_points(
     mut q: Query<(Entity, &Behavior), With<HydrationStage<3>>>,
@@ -127,6 +129,17 @@ fn apply_network_player_connection_state(
     }
 }
 
+/// Authority: strips transient in-mission state (`InTruck`, `Hiding`) when a player
+/// voluntarily leaves the active mission for the Lobby.
+fn cleanup_markers_on_leave_mission(
+    mut commands: Commands,
+    q_left: Query<Entity, Added<PlayerLeftMission>>,
+) {
+    for entity in q_left.iter() {
+        commands.entity(entity).remove::<(InTruck, Hiding)>();
+    }
+}
+
 /// Authority-owned teardown for player entities.
 fn despawn_players_on_teardown(
     mut commands: Commands,
@@ -154,6 +167,7 @@ pub(crate) fn app_setup(app: &mut App) {
             hydrate_player_spatial_tags.run_if(resource_exists::<AuthorityRole>),
             sync_spatial_listener,
             apply_network_player_connection_state.run_if(resource_exists::<AuthorityRole>),
+            cleanup_markers_on_leave_mission.run_if(resource_exists::<AuthorityRole>),
         )
             .run_if(in_state(UIContextState::InGame)),
     );

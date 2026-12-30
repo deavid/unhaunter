@@ -76,6 +76,9 @@ pub(crate) fn update_repellentflask_skeleton(
 ) {
     let is_authority = authority.is_some();
     for (entity, mut repellent, is_locally_owned, has_deployed, ep) in q_repellent.iter_mut() {
+        if matches!(ep, Some(EquipmentPosition::Backpacked)) {
+            continue;
+        }
         let is_deployed = has_deployed || matches!(ep, Some(EquipmentPosition::Deployed));
         if !is_locally_owned && !(is_authority && is_deployed) {
             continue;
@@ -158,7 +161,7 @@ pub(crate) fn system_battery_drain(
             &mut Battery,
             &mut Toggleable,
             Option<&GearKind>,
-            Option<&Flashlight>,
+            Option<&mut Flashlight>,
             Option<&Electronic>,
         ),
         Without<DockedInVan>,
@@ -178,9 +181,10 @@ pub(crate) fn system_battery_drain(
         _ => 1.0,
     };
 
-    for (mut battery, mut toggle, kind, flashlight, electronic) in q_battery.iter_mut() {
+    for (mut battery, mut toggle, kind, mut flashlight, electronic) in q_battery.iter_mut() {
         if toggle.is_on {
-            let base_rate = active_battery_drain_rate(kind, flashlight, battery.drain_rate);
+            let base_rate =
+                active_battery_drain_rate(kind, flashlight.as_deref(), battery.drain_rate);
             battery.drain_rate = base_rate;
             let emi_mult = match electronic {
                 Some(e) if e.glitch_intensity > 0.25 => 1.0 + 2.5 * e.glitch_intensity,
@@ -191,6 +195,9 @@ pub(crate) fn system_battery_drain(
                 battery.level = 0.0;
                 toggle.is_on = false;
                 battery.drain_rate = 0.0;
+                if let Some(fl) = flashlight.as_deref_mut() {
+                    fl.status = FlashlightStatus::Off;
+                }
             }
         } else if battery.drain_rate != 0.0 {
             battery.drain_rate = 0.0;
@@ -627,6 +634,39 @@ mod tests {
         assert!(
             (tut_drop - 0.5 * (10.0 / 360.0)).abs() < 1e-4,
             "expected 0.5x tutorial mercy on TutorialChapter1"
+        );
+    }
+
+    #[test]
+    fn battery_depletion_clears_flashlight_status_to_off() {
+        let mut app = App::new();
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_secs_f32(10.0));
+        app.insert_resource(time);
+        app.add_systems(Update, system_battery_drain);
+
+        let e = app
+            .world_mut()
+            .spawn((
+                Battery {
+                    level: 0.001,
+                    drain_rate: DRAIN_RATE_FLASHLIGHT_HIGH,
+                },
+                Toggleable { is_on: true },
+                GearKind::Flashlight,
+                Flashlight {
+                    status: FlashlightStatus::High,
+                },
+            ))
+            .id();
+
+        app.update();
+
+        assert_eq!(app.world().get::<Battery>(e).unwrap().level, 0.0);
+        assert!(!app.world().get::<Toggleable>(e).unwrap().is_on);
+        assert_eq!(
+            app.world().get::<Flashlight>(e).unwrap().status,
+            FlashlightStatus::Off
         );
     }
 }

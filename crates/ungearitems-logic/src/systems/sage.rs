@@ -10,15 +10,19 @@ pub(crate) struct SageBurnTimer(pub Timer);
 
 pub(crate) fn update_sage_skeleton(
     time: Res<Time>,
-    mut q_sage: Query<
-        (Entity, &mut SageBundleData, Option<&mut SageBurnTimer>),
-        With<unreplicon_core::ownership::LocallyOwned>,
-    >,
+    authority: Option<Res<AuthorityRole>>,
+    mut q_sage: Query<(
+        Entity,
+        &mut SageBundleData,
+        Option<&mut SageBurnTimer>,
+        Has<unreplicon_core::ownership::LocallyOwned>,
+    )>,
     q_triggered: Query<&uninteraction_core::interaction::Triggered>,
     mut commands: Commands,
 ) {
-    for (entity, mut sage, burn_timer) in q_sage.iter_mut() {
-        if q_triggered.get(entity).is_ok() {
+    let is_authority = authority.is_some();
+    for (entity, mut sage, burn_timer, is_locally_owned) in q_sage.iter_mut() {
+        if is_locally_owned && q_triggered.get(entity).is_ok() {
             commands
                 .entity(entity)
                 .remove::<uninteraction_core::interaction::Triggered>();
@@ -34,7 +38,7 @@ pub(crate) fn update_sage_skeleton(
             }
         }
 
-        if sage.is_active && !sage.consumed {
+        if (is_locally_owned || is_authority) && sage.is_active && !sage.consumed {
             if let Some(mut timer) = burn_timer {
                 timer.0.tick(time.delta());
                 if timer.0.is_finished() {
@@ -190,6 +194,40 @@ mod tests {
         assert!(app.world().get::<SageBurnTimer>(sage_entity).is_some());
 
         // Advance past BURN_DURATION_SECS
+        time.advance_by(Duration::from_secs_f32(
+            SageBundleData::BURN_DURATION_SECS + 0.1,
+        ));
+        app.insert_resource(time);
+        app.update();
+
+        let sage = app.world().get::<SageBundleData>(sage_entity).unwrap();
+        assert!(!sage.is_active);
+        assert!(sage.consumed);
+        assert!(app.world().get::<SageBurnTimer>(sage_entity).is_none());
+    }
+
+    #[test]
+    fn dropped_lit_sage_continues_burning_on_authority_without_locally_owned() {
+        let mut app = App::new();
+        let mut time = Time::<()>::default();
+        app.insert_resource(time);
+        app.insert_resource(AuthorityRole);
+        app.add_systems(Update, update_sage_skeleton);
+
+        let sage_entity = app
+            .world_mut()
+            .spawn((
+                SageBundleData {
+                    is_active: true,
+                    consumed: false,
+                },
+                SageBurnTimer(Timer::from_seconds(
+                    SageBundleData::BURN_DURATION_SECS,
+                    TimerMode::Once,
+                )),
+            ))
+            .id();
+
         time.advance_by(Duration::from_secs_f32(
             SageBundleData::BURN_DURATION_SECS + 0.1,
         ));

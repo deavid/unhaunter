@@ -30,7 +30,10 @@ fn handle_hand_toggle(
             electronic.map_or(0.0, |e| e.glitch_timer),
         )
     } else {
-        let target_on = if is_main { !toggle.is_on } else { toggle.is_on };
+        let mut target_on = if is_main { !toggle.is_on } else { toggle.is_on };
+        if target_on && battery.is_some_and(|b| b.level <= 0.0) {
+            target_on = false;
+        }
         if toggle.is_on != target_on {
             toggle.is_on = target_on;
         }

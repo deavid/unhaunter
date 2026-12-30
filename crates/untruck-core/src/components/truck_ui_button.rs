@@ -66,10 +66,12 @@ impl From<TruckButtonType> for TruckUIButton {
             _ => None,
         };
 
+        let disabled = matches!(value, TruckButtonType::EndMission);
+
         TruckUIButton {
             status: TruckButtonState::Off,
             class: value,
-            disabled: false,
+            disabled,
             hold_duration,
             hold_timer: None,
             holding: false,

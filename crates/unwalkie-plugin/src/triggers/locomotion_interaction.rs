@@ -269,8 +269,14 @@ fn check_door_interaction_hesitation(
     }
 }
 
-/// Triggers a walkie-talkie event if the player attempts to grab an item when their inventory and hand are full,
-/// and this state of attempting to grab while full persists.
+/// In `0.4.0`, a player is struggling with grab/drop when all 4 belt slots are full
+/// and an unclipped overflow item is also occupying the overflow hand.
+fn is_inventory_full_for_grab_struggle(player_gear: &PlayerGear) -> bool {
+    player_gear.is_belt_full() && player_gear.overflow_entity().is_some()
+}
+
+/// Triggers a walkie-talkie event if the player attempts to grab an item when their belt
+/// and overflow hand are full, and this state persists.
 fn trigger_struggling_with_grab_drop(
     time: Res<Time>,
     app_state: Res<State<UIContextState>>,
@@ -300,47 +306,32 @@ fn trigger_struggling_with_grab_drop(
     // Iterate all players (First Responder)
     for (player_gear, input_mapping) in player_query.iter() {
         if player_gear.held_item.is_some() {
-            // If the player is already grabbing something, just skip this hint.
+            // If the player is already carrying furniture, skip this hint.
             continue;
         }
-        // 2.b. Check Player Full State
-        let right_hand_full = player_gear.right_hand.is_some();
-        let inventory_full = player_gear.inventory.len() >= 2;
-        let player_is_completely_full = right_hand_full && inventory_full;
+        let player_is_completely_full = is_inventory_full_for_grab_struggle(player_gear);
 
-        // 3.c. Detecting a Failed Grab Attempt to Start/Check Timer
+        // Detecting a Failed Grab Attempt to Start/Check Timer
         if keyboard_input.just_pressed(input_mapping.controls.grab) && player_is_completely_full {
             if full_and_failed_grab_timer.is_none() {
                 *full_and_failed_grab_timer = Some(Stopwatch::new());
-                // Timer starts, will be ticked below if it's Some.
             }
-            // If timer was already Some (player pressed grab again while full and timer running), it just continues.
         } else if !player_is_completely_full && full_and_failed_grab_timer.is_some() {
-            // Player is no longer full, so reset the timer.
             *full_and_failed_grab_timer = None;
         }
 
-        // Re-check player_is_completely_full because they might have dropped/used an item
-        // through a means other than the grab key (e.g., using a consumable from inventory directly)
-        // which would not have reset the timer in the block above.
-        let updated_right_hand_full = player_gear.right_hand.is_some();
-        let updated_inventory_full = player_gear.inventory.len() >= 2;
-        let updated_player_is_completely_full = updated_right_hand_full && updated_inventory_full;
-
-        if updated_player_is_completely_full {
+        if player_is_completely_full {
             if let Some(ref mut stopwatch) = *full_and_failed_grab_timer {
                 stopwatch.tick(time.delta());
-                if stopwatch.elapsed_secs() > 5.0 {
-                    // Duration player struggles
-                    // FIXME: Additional verification and tuning is needed for this trigger. It worked before, but it was too much.
-                    if crate::triggers::net::walkie_set_or_propose(
+                if stopwatch.elapsed_secs() > 5.0
+                    && crate::triggers::net::walkie_set_or_propose(
                         WalkieEvent::StrugglingWithGrabDrop,
                         time.elapsed_secs_f64(),
                         &mut walkie_play,
                         &mut ev_propose,
-                    ) {
-                        *full_and_failed_grab_timer = None; // Reset timer after successful trigger
-                    }
+                    )
+                {
+                    *full_and_failed_grab_timer = None;
                 }
             }
         } else {
@@ -658,6 +649,85 @@ mod tests {
         assert_eq!(
             app.world().resource::<WalkiePlay>().event,
             Some(WalkieEvent::HuntActiveNearHidingSpotNoHide)
+        );
+    }
+
+    #[test]
+    fn struggling_with_grab_drop_uses_0_4_belt_and_overflow_model() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin));
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs(3)));
+        app.world_mut()
+            .resource_mut::<Time<Virtual>>()
+            .set_max_delta(Duration::from_secs(60));
+        app.init_state::<UIContextState>();
+        app.insert_resource(WalkiePlay {
+            last_message_time: -10_000.0,
+            ..Default::default()
+        });
+        app.add_message::<ProposeWalkieEvent>();
+        let mut keys = ButtonInput::<KeyCode>::default();
+        let input_mapping = PlayerInputMapping::default();
+        let grab_key = input_mapping.controls.grab;
+        keys.press(grab_key);
+        app.insert_resource(keys);
+        app.add_systems(Update, trigger_struggling_with_grab_drop);
+
+        app.world_mut()
+            .resource_mut::<NextState<UIContextState>>()
+            .set(UIContextState::InGame);
+
+        // Case 1: Only 3 belt slots filled (even with legacy inventory.len() >= 2) -> must NOT fire.
+        let mut partial_gear = PlayerGear::default();
+        let e0 = app.world_mut().spawn_empty().id();
+        let e1 = app.world_mut().spawn_empty().id();
+        let e2 = app.world_mut().spawn_empty().id();
+        partial_gear.set_belt_slot(0, Some(e0));
+        partial_gear.set_belt_slot(1, Some(e1));
+        partial_gear.set_belt_slot(2, Some(e2));
+        partial_gear.right_hand = Some(e0);
+        partial_gear.inventory = vec![e1, e2];
+        assert!(!is_inventory_full_for_grab_struggle(&partial_gear));
+
+        let player = app
+            .world_mut()
+            .spawn((MainPlayer, partial_gear, input_mapping))
+            .id();
+        app.update();
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<WalkiePlay>().event, None);
+
+        // Case 2: All 4 belt slots full, NO overflow item -> must NOT fire.
+        let e3 = app.world_mut().spawn_empty().id();
+        {
+            let mut pg = app.world_mut().get_mut::<PlayerGear>(player).unwrap();
+            pg.set_belt_slot(3, Some(e3));
+        }
+        app.update();
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<WalkiePlay>().event, None);
+
+        // Case 3: All 4 belt slots full AND overflow item present -> fires after >5s.
+        let ovf = app.world_mut().spawn_empty().id();
+        {
+            let mut pg = app.world_mut().get_mut::<PlayerGear>(player).unwrap();
+            pg.place_grabbed_gear(ovf);
+            assert!(is_inventory_full_for_grab_struggle(&pg));
+        }
+        // Explicitly re-trigger just_pressed for grab key (Case 1/2 updates consumed it).
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(grab_key);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(grab_key);
+        app.update(); // starts stopwatch and ticks +3s
+        app.update(); // +6s > 5s -> fires
+        assert_eq!(
+            app.world().resource::<WalkiePlay>().event,
+            Some(WalkieEvent::StrugglingWithGrabDrop)
         );
     }
 }

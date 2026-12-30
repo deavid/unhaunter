@@ -19,6 +19,12 @@ pub struct PlayerTag;
 #[reflect(Component, Default)]
 pub struct PlayerDisconnected;
 
+/// Component added to players who have voluntarily left the active mission
+/// (e.g. returning to the Lobby via `Esc -> Q`) while remaining connected to the room.
+#[derive(Component, Debug, Clone, Default, Reflect, Serialize, Deserialize)]
+#[reflect(Component, Default)]
+pub struct PlayerLeftMission;
+
 /// Marks a player entity that is connected but unresponsive (AFK for >2 minutes).
 #[derive(Component, Debug, Clone, Default, Reflect, Serialize, Deserialize)]
 #[reflect(Component, Default)]

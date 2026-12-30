@@ -97,10 +97,11 @@ fn ghost_near_hunt(
     difficulty: Res<CurrentDifficulty>,
     hunt_signals: Res<GhostHuntSignals>,
     q_gear: Query<&GearKind>,
+    app_state: Res<State<UIContextState>>,
     time: Res<Time>,
 ) {
-    if !difficulty.0.is_tutorial_difficulty() {
-        // Not in tutorial mode, no need to tell the player.
+    if app_state.get() != &UIContextState::InGame || !difficulty.0.is_tutorial_difficulty() {
+        // Not in game or not in tutorial mode, no need to tell the player.
         return;
     }
     // Find the active player's position and gear

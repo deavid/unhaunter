@@ -42,3 +42,30 @@ pub(crate) fn tick_mission_concluding(
     next_app_state.set(UIContextState::Summary);
     commands.remove_resource::<MissionConcludingCinematic>();
 }
+
+pub(crate) fn cleanup_mission_concluding(mut commands: Commands) {
+    commands.remove_resource::<MissionConcludingCinematic>();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleanup_mission_concluding_removes_resource() {
+        let mut app = App::new();
+        app.insert_resource(MissionConcludingCinematic {
+            timer: Timer::from_seconds(2.5, TimerMode::Once),
+            inputs_blocked: true,
+        });
+        app.add_systems(Update, cleanup_mission_concluding);
+
+        app.update();
+
+        assert!(
+            app.world()
+                .get_resource::<MissionConcludingCinematic>()
+                .is_none()
+        );
+    }
+}

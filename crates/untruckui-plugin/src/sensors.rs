@@ -19,7 +19,9 @@ use unghost_core::resources::rf_anomaly::{RfAnomalyField, apply_rf_multipath_flu
 use uninput_core::states::InGameUiState;
 use uninteraction_core::interaction::Toggleable;
 use unmission_core::types::SimulationState;
-use unplayer_core::components::{PlayerDisconnected, PlayerSpectating, PlayerSprite};
+use unplayer_core::components::{
+    PlayerDisconnected, PlayerLeftMission, PlayerSpectating, PlayerSprite,
+};
 use unreplicon_core::identity::generate_deterministic_name;
 use unspatial_core::position::Position;
 use unspatial_core::viewpoint::{ActiveViewpoint, RemoteFeedKind, ViewMode};
@@ -378,7 +380,11 @@ fn resolve_bodycam_name(
             Option<&Position>,
             Has<untruck_core::components::in_truck::InTruck>,
         ),
-        (Without<PlayerSpectating>, Without<PlayerDisconnected>),
+        (
+            Without<PlayerSpectating>,
+            Without<PlayerDisconnected>,
+            Without<PlayerLeftMission>,
+        ),
     >,
 ) -> String {
     if let Some(entry) = feed.and_then(|f| f.sources.iter().find(|e| e.entity == entity))
@@ -549,7 +555,11 @@ fn update_sensors_ui(
             Option<&Position>,
             Has<untruck_core::components::in_truck::InTruck>,
         ),
-        (Without<PlayerSpectating>, Without<PlayerDisconnected>),
+        (
+            Without<PlayerSpectating>,
+            Without<PlayerDisconnected>,
+            Without<PlayerLeftMission>,
+        ),
     >,
     q_belt_items: Query<(
         Option<&Toggleable>,

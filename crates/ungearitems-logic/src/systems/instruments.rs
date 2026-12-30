@@ -18,7 +18,9 @@ use unghost_core::components::logic::ghost_influence::GhostInfluence;
 use unghost_core::components::logic::ghost_sprite::GhostSprite;
 use unghost_core::tags::GhostTag;
 use uninteraction_core::interaction::Toggleable;
-use unplayer_core::components::{PlayerDisconnected, PlayerSpectating, PlayerSprite};
+use unplayer_core::components::{
+    PlayerDisconnected, PlayerLeftMission, PlayerSpectating, PlayerSprite,
+};
 use unreplicon_core::messages::ReplicatedSoundEvent;
 use unreplicon_core::ownership::Owner;
 use unspatial_core::boardposition::BoardPosition;
@@ -131,6 +133,7 @@ pub(crate) fn update_motionsensor_authority(
             With<PlayerSprite>,
             Without<PlayerSpectating>,
             Without<PlayerDisconnected>,
+            Without<PlayerLeftMission>,
         ),
     >,
     mut ev_sound: MessageWriter<ToClients<ReplicatedSoundEvent>>,

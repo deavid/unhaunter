@@ -224,21 +224,20 @@ pub(crate) fn update_quartz_skeleton(
     mut commands: Commands,
     time: Res<Time>,
     difficulty: Res<CurrentDifficulty>,
-    mut q_quartz: Query<
-        (
-            Entity,
-            &mut QuartzStoneData,
-            Option<&mut QuartzLogicState>,
-            Option<&mut QuartzStoneSkin>,
-            &Position,
-            &EquipmentPosition,
-        ),
-        With<LocallyOwned>,
-    >,
+    authority: Option<Res<unreplicon_core::resources::AuthorityRole>>,
+    mut q_quartz: Query<(
+        Entity,
+        &mut QuartzStoneData,
+        Option<&mut QuartzLogicState>,
+        Option<&mut QuartzStoneSkin>,
+        &Position,
+        &EquipmentPosition,
+    )>,
     mut q_ghost: Query<(&Position, &mut GhostSprite), With<GhostTag>>,
     mut ev_cracked: MessageWriter<QuartzCrackedEvent>,
 ) {
     let measure = metrics::UPDATE_QUARTZ_AND_GHOST.time_measure();
+    let is_authority = authority.is_some();
     let dt = time.delta_secs();
     for (entity, mut quartz, o_state, mut o_skin, pos, _ep) in q_quartz.iter_mut() {
         let mut fallback_state = if o_state.is_none() {
@@ -260,19 +259,21 @@ pub(crate) fn update_quartz_skeleton(
             None => fallback_state.as_mut().expect("initialized above"),
         };
 
-        if state.energy_absorbed > 10.0 * difficulty.0.ghost_hunt_duration().sqrt()
-            && quartz.cracks <= MAX_CRACKS
-        {
-            state.energy_absorbed = 0.0;
-            state.cracked_time = 5.0;
-            quartz.cracks += 1;
-            ev_cracked.write(QuartzCrackedEvent {
-                position: [pos.x, pos.y, pos.z, pos.visual_priority],
-            });
-        }
+        if is_authority {
+            if state.energy_absorbed > 10.0 * difficulty.0.ghost_hunt_duration().sqrt()
+                && quartz.cracks <= MAX_CRACKS
+            {
+                state.energy_absorbed = 0.0;
+                state.cracked_time = 5.0;
+                quartz.cracks += 1;
+                ev_cracked.write(QuartzCrackedEvent {
+                    position: [pos.x, pos.y, pos.z, pos.visual_priority],
+                });
+            }
 
-        for (ghost_pos, mut ghost) in q_ghost.iter_mut() {
-            aux_quartz_update(&mut quartz, state, pos, ghost_pos, &mut ghost, dt);
+            for (ghost_pos, mut ghost) in q_ghost.iter_mut() {
+                aux_quartz_update(&mut quartz, state, pos, ghost_pos, &mut ghost, dt);
+            }
         }
 
         // Mirror accumulators into QuartzStoneSkin when present (client / PeerHost)
@@ -335,6 +336,7 @@ mod tests {
         time.advance_by(Duration::from_secs_f32(0.5));
         app.insert_resource(time);
         app.insert_resource(CurrentDifficulty::default());
+        app.insert_resource(unreplicon_core::resources::AuthorityRole);
         app.add_message::<QuartzCrackedEvent>();
         app.add_systems(Update, update_quartz_skeleton);
 
@@ -348,7 +350,6 @@ mod tests {
                 },
                 Position::new_i64(2, 2, 0),
                 EquipmentPosition::Deployed,
-                LocallyOwned,
             ))
             .id();
 

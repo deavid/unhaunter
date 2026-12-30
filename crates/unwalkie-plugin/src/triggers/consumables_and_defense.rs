@@ -524,10 +524,21 @@ fn trigger_sage_unused_defensively_during_hunt_system(
         return;
     }
 
-    // 2. Get Player & Ghost Info
-    for player_gear in player_query.iter() {
-        let current_ghost_is_hunting = hunt_signals.any_hunting;
+    let current_ghost_is_hunting = hunt_signals.any_hunting;
 
+    // 2. Allow exiting InHunt even when the player is currently InTruck or PlayerSpectating,
+    // so the tracker never stays latched across a hunt that ended while outside the house.
+    if player_query.is_empty() {
+        if matches!(tracker.phase, HuntPhaseForSageCheck::InHunt { .. })
+            && !current_ghost_is_hunting
+        {
+            *tracker = HuntSageUsageTracker::default();
+        }
+        return;
+    }
+
+    // 3. Get Player & Ghost Info
+    for player_gear in player_query.iter() {
         match &mut tracker.phase {
             HuntPhaseForSageCheck::NotInHunt => {
                 if current_ghost_is_hunting {

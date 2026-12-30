@@ -1,9 +1,7 @@
 use bevy::prelude::*;
 use unaudiospatial_core::components::FlatAudio;
-use unbehavior_core::components::FloorItemCollidable;
 use unboard_core::resources::board_topology::BoardCollisionField;
 use ungear_core::components::core::{Battery, Electronic};
-use ungear_core::components::deployedgear::DeployedGear;
 use ungear_core::components::playergear::{BELT_SLOT_COUNT, PlayerGear};
 use ungear_core::drop_placement::find_drop_position;
 use ungear_core::messages::{
@@ -14,13 +12,12 @@ use ungear_core::resources::backpack::{
     BELT_HOLD_THRESHOLD_SECS, BackpackUiState, BeltUiFeedbackState, DEPLOY_CHANNEL_SECS,
     InventoryChannel, RUMMAGE_CHANNEL_SECS,
 };
-use ungear_core::types::gear::equipment::EquipmentPosition;
 use ungear_core::types::gear::kind::GearKind;
 use ungearitems_core::components::flashlight::Flashlight;
 use uninput_core::components::PlayerInput;
 use uninteraction_core::interaction::{Toggleable, Triggered};
 use unlocomotion_core::components::PlayerLocomotionState;
-use unplayer_core::components::{MainPlayer, PlayerSprite};
+use unplayer_core::components::{MainPlayer, PlayerSpectating, PlayerSprite};
 use unreplicon_core::ownership::LocallyOwned;
 use unspatial_core::direction::Direction;
 use unspatial_core::position::Position;
@@ -74,7 +71,7 @@ pub(crate) fn belt_and_backpack_system(
             &mut PlayerInput,
             &PlayerLocomotionState,
         ),
-        With<MainPlayer>,
+        (With<MainPlayer>, Without<PlayerSpectating>),
     >,
     mut q_gear_item: Query<(
         &GearKind,
@@ -214,6 +211,15 @@ pub(crate) fn belt_and_backpack_system(
                                 )
                             })
                         } else if let Some(mut toggle) = toggle_opt {
+                            if !toggle.is_on && battery_opt.is_some_and(|b| b.level <= 0.0) {
+                                // Block toggling a depleted (0%) battery item ON.
+                                FlatAudio::play_ui(
+                                    commands,
+                                    "sounds/effects-chirp-click.ogg",
+                                    0.22,
+                                );
+                                return;
+                            }
                             toggle.is_on = !toggle.is_on;
                             Some(toggle.is_on)
                         } else {
@@ -383,18 +389,8 @@ pub(crate) fn belt_and_backpack_system(
                 hold_state.deployed_this_hold[slot as usize] = true;
                 if let Some(drop_pos) = resolve_drop_spot(player_pos, &board_collision, &pickables)
                 {
-                    if let Some(entity) = player_gear.belt[slot as usize] {
-                        commands.entity(entity).remove::<LocallyOwned>();
-                        commands.entity(entity).insert((
-                            FloorItemCollidable,
-                            drop_pos,
-                            drop_dir,
-                            DeployedGear {
-                                direction: drop_dir,
-                            },
-                            EquipmentPosition::Deployed,
-                        ));
-                    }
+                    // Wait for server confirmation before stripping LocallyOwned or inserting
+                    // FloorItemCollidable / DeployedGear so a denied drop never desyncs.
                     debug!(
                         "belt_and_backpack: completing DeployBelt drop for slot {slot} at ({:.2}, {:.2}, {:.2})",
                         drop_pos.x, drop_pos.y, drop_pos.z
@@ -418,18 +414,7 @@ pub(crate) fn belt_and_backpack_system(
                 hold_state.ovf_deployed_this_hold = true;
                 if let Some(drop_pos) = resolve_drop_spot(player_pos, &board_collision, &pickables)
                 {
-                    if let Some(entity) = player_gear.overflow_entity() {
-                        commands.entity(entity).remove::<LocallyOwned>();
-                        commands.entity(entity).insert((
-                            FloorItemCollidable,
-                            drop_pos,
-                            drop_dir,
-                            DeployedGear {
-                                direction: drop_dir,
-                            },
-                            EquipmentPosition::Deployed,
-                        ));
-                    }
+                    // Wait for server confirmation before mutating entity ownership or floor tags.
                     writer_drop_overflow.write(RequestDropOverflow {
                         position: [drop_pos.x, drop_pos.y, drop_pos.z],
                         direction: [drop_dir.dx, drop_dir.dy, drop_dir.dz],

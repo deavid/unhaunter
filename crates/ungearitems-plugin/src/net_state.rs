@@ -20,6 +20,7 @@ use bevy_replicon::prelude::{
 use uncommon_states_core::UIContextState;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use undifficulty_core::difficulty_settings::DifficultySettings;
+use ungear_core::components::core::Battery;
 use ungear_core::components::playergear::PlayerGear;
 use ungearitems_core::components::flashlight::{Flashlight, FlashlightStatus};
 use ungearitems_core::components::quartz::QuartzStoneData;
@@ -55,6 +56,13 @@ pub(crate) fn app_setup(app: &mut App) {
 
     // Client-side: send gear state every frame.
     // Gated to pure clients — the authority already has ground-truth locally.
+    app.add_systems(
+        Update,
+        enforce_local_zero_battery_shutoff
+            .before(ungearitems_core::GearStateExportSet)
+            .run_if(in_state(UIContextState::InGame))
+            .run_if(resource_exists::<LocalPlayerRole>),
+    );
     app.add_systems(
         Update,
         (
@@ -319,6 +327,50 @@ fn send_export_toggleable(
 }
 
 // ---------------------------------------------------------------------------
+// Local 0%-battery shutoff (prevents pure MP client re-export loop)
+// ---------------------------------------------------------------------------
+
+#[allow(clippy::type_complexity)]
+fn enforce_local_zero_battery_shutoff(
+    mut q_gear: Query<
+        (
+            &Battery,
+            Option<&mut Toggleable>,
+            Option<&mut Flashlight>,
+            Option<&mut UVTorch>,
+            Option<&mut RedTorch>,
+        ),
+        With<LocallyOwned>,
+    >,
+) {
+    for (battery, toggleable, flashlight, uvtorch, redtorch) in q_gear.iter_mut() {
+        if battery.level > 0.0 {
+            continue;
+        }
+        if let Some(mut t) = toggleable
+            && t.is_on
+        {
+            t.is_on = false;
+        }
+        if let Some(mut fl) = flashlight
+            && fl.status != FlashlightStatus::Off
+        {
+            fl.status = FlashlightStatus::Off;
+        }
+        if let Some(mut uv) = uvtorch
+            && uv.enabled
+        {
+            uv.enabled = false;
+        }
+        if let Some(mut red) = redtorch
+            && red.enabled
+        {
+            red.enabled = false;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Import systems (authority only)
 // ---------------------------------------------------------------------------
 
@@ -329,6 +381,7 @@ fn handle_import_flashlight(
             &Owner,
             &mut Flashlight,
             Option<&mut Toggleable>,
+            Option<&Battery>,
             Option<&Position>,
         ),
         (Without<LocallyOwned>, With<Replicated>),
@@ -338,7 +391,8 @@ fn handle_import_flashlight(
 ) {
     for msg in reader.read() {
         let entity = msg.message.entity;
-        let Ok((owner, mut flashlight, toggleable, gear_pos)) = q_gear.get_mut(entity) else {
+        let Ok((owner, mut flashlight, toggleable, battery, gear_pos)) = q_gear.get_mut(entity)
+        else {
             warn!("handle_import_flashlight: entity {:?} not found", entity);
             continue;
         };
@@ -349,11 +403,19 @@ fn handle_import_flashlight(
             );
             continue;
         }
-        let is_on = msg.message.data.status != FlashlightStatus::Off;
-        if flashlight.status != msg.message.data.status {
+        let mut incoming = msg.message.data.clone();
+        if incoming.status != FlashlightStatus::Off && battery.is_some_and(|b| b.level <= 0.0) {
+            warn!(
+                "handle_import_flashlight: forcing OFF for depleted battery on {:?}",
+                entity
+            );
+            incoming.status = FlashlightStatus::Off;
+        }
+        let is_on = incoming.status != FlashlightStatus::Off;
+        if flashlight.status != incoming.status {
             info!(
                 "RECV: UPDATING FLASHLIGHT: Entity: {:?}, New Status: {:?}",
-                entity, msg.message.data.status
+                entity, incoming.status
             );
             emit_gear_toggle_sound(
                 &mut ev_replicated_sound,
@@ -364,7 +426,7 @@ fn handle_import_flashlight(
                 &q_players,
             );
         }
-        *flashlight = msg.message.data.clone();
+        *flashlight = incoming;
         if let Some(mut t) = toggleable {
             t.is_on = is_on;
         }
@@ -378,6 +440,7 @@ fn handle_import_uvtorch(
             &Owner,
             &mut UVTorch,
             Option<&mut Toggleable>,
+            Option<&Battery>,
             Option<&Position>,
         ),
         (Without<LocallyOwned>, With<Replicated>),
@@ -387,7 +450,7 @@ fn handle_import_uvtorch(
 ) {
     for msg in reader.read() {
         let entity = msg.message.entity;
-        let Ok((owner, mut uvtorch, toggleable, gear_pos)) = q_gear.get_mut(entity) else {
+        let Ok((owner, mut uvtorch, toggleable, battery, gear_pos)) = q_gear.get_mut(entity) else {
             warn!("handle_import_uvtorch: entity {:?} not found", entity);
             continue;
         };
@@ -395,7 +458,15 @@ fn handle_import_uvtorch(
             warn!("handle_import_uvtorch: ownership mismatch for {:?}", entity);
             continue;
         }
-        let enabled = msg.message.data.enabled;
+        let mut incoming = msg.message.data.clone();
+        if incoming.enabled && battery.is_some_and(|b| b.level <= 0.0) {
+            warn!(
+                "handle_import_uvtorch: forcing OFF for depleted battery on {:?}",
+                entity
+            );
+            incoming.enabled = false;
+        }
+        let enabled = incoming.enabled;
         if uvtorch.enabled != enabled {
             emit_gear_toggle_sound(
                 &mut ev_replicated_sound,
@@ -406,7 +477,7 @@ fn handle_import_uvtorch(
                 &q_players,
             );
         }
-        *uvtorch = msg.message.data.clone();
+        *uvtorch = incoming;
         if let Some(mut t) = toggleable {
             t.is_on = enabled;
         }
@@ -420,6 +491,7 @@ fn handle_import_redtorch(
             &Owner,
             &mut RedTorch,
             Option<&mut Toggleable>,
+            Option<&Battery>,
             Option<&Position>,
         ),
         (Without<LocallyOwned>, With<Replicated>),
@@ -429,7 +501,8 @@ fn handle_import_redtorch(
 ) {
     for msg in reader.read() {
         let entity = msg.message.entity;
-        let Ok((owner, mut redtorch, toggleable, gear_pos)) = q_gear.get_mut(entity) else {
+        let Ok((owner, mut redtorch, toggleable, battery, gear_pos)) = q_gear.get_mut(entity)
+        else {
             warn!("handle_import_redtorch: entity {:?} not found", entity);
             continue;
         };
@@ -440,7 +513,15 @@ fn handle_import_redtorch(
             );
             continue;
         }
-        let enabled = msg.message.data.enabled;
+        let mut incoming = msg.message.data.clone();
+        if incoming.enabled && battery.is_some_and(|b| b.level <= 0.0) {
+            warn!(
+                "handle_import_redtorch: forcing OFF for depleted battery on {:?}",
+                entity
+            );
+            incoming.enabled = false;
+        }
+        let enabled = incoming.enabled;
         if redtorch.enabled != enabled {
             emit_gear_toggle_sound(
                 &mut ev_replicated_sound,
@@ -451,7 +532,7 @@ fn handle_import_redtorch(
                 &q_players,
             );
         }
-        *redtorch = msg.message.data.clone();
+        *redtorch = incoming;
         if let Some(mut t) = toggleable {
             t.is_on = enabled;
         }
@@ -534,7 +615,18 @@ fn handle_import_sage(
             warn!("handle_import_sage: ownership mismatch for {:?}", entity);
             continue;
         }
-        *sage = msg.message.data.clone();
+        // Authority owns burn completion (`SageBurnTimer`): never allow client imports
+        // to resurrect a consumed bundle or cancel an active burn.
+        if sage.consumed {
+            warn!(
+                "handle_import_sage: ignored client import on already-consumed sage {:?}",
+                entity
+            );
+            continue;
+        }
+        if !sage.is_active && msg.message.data.is_active {
+            sage.is_active = true;
+        }
     }
 }
 
@@ -544,7 +636,7 @@ fn handle_import_quartz(
 ) {
     for msg in reader.read() {
         let entity = msg.message.entity;
-        let Ok((owner, mut quartz)) = q_gear.get_mut(entity) else {
+        let Ok((owner, quartz)) = q_gear.get_mut(entity) else {
             warn!("handle_import_quartz: entity {:?} not found", entity);
             continue;
         };
@@ -552,7 +644,14 @@ fn handle_import_quartz(
             warn!("handle_import_quartz: ownership mismatch for {:?}", entity);
             continue;
         }
-        *quartz = msg.message.data.clone();
+        // Authority owns `QuartzStoneData.cracks` via `update_quartz_skeleton`;
+        // never let a stale or malicious client import overwrite cracks.
+        if msg.message.data.cracks != quartz.cracks {
+            warn!(
+                "handle_import_quartz: ignored client cracks overwrite ({} -> {}) for {:?}",
+                quartz.cracks, msg.message.data.cracks, entity
+            );
+        }
     }
 }
 
@@ -562,7 +661,12 @@ fn handle_import_quartz(
 fn handle_import_toggleable(
     mut reader: MessageReader<FromClient<ExportClientComponent<Toggleable>>>,
     mut q_gear: Query<
-        (&Owner, &mut Toggleable, Option<&Position>),
+        (
+            &Owner,
+            &mut Toggleable,
+            Option<&Position>,
+            Option<&ungear_core::components::core::Battery>,
+        ),
         (Without<LocallyOwned>, With<Replicated>),
     >,
     q_players: PlayerSoundOriginQuery,
@@ -570,7 +674,7 @@ fn handle_import_toggleable(
 ) {
     for msg in reader.read() {
         let entity = msg.message.entity;
-        let Ok((owner, mut toggleable, gear_pos)) = q_gear.get_mut(entity) else {
+        let Ok((owner, mut toggleable, gear_pos, battery)) = q_gear.get_mut(entity) else {
             warn!("handle_import_toggleable: entity {:?} not found", entity);
             continue;
         };
@@ -579,6 +683,14 @@ fn handle_import_toggleable(
                 "handle_import_toggleable: ownership mismatch for {:?}",
                 entity
             );
+            continue;
+        }
+        if msg.message.data.is_on && battery.is_some_and(|b| b.level <= 0.0) {
+            warn!(
+                "handle_import_toggleable: rejected turning on depleted item {:?}",
+                entity
+            );
+            toggleable.is_on = false;
             continue;
         }
         if toggleable.is_on != msg.message.data.is_on {
@@ -606,13 +718,44 @@ fn handle_import_toggleable(
 ///
 /// Runs on all authority nodes. On host/single-player, no messages will arrive
 /// from the pure-client path (there are no pure clients), so this is a no-op.
+/// Generous per-tick cap for client-reported repellent particle hits/misses.
+/// Far above legitimate lag bursts, while clamping malicious `1e9` payloads.
+const MAX_REPELLENT_HITS_PER_TICK: f32 = 50.0;
+
 fn handle_repellent_hits(
     mut reader: MessageReader<FromClient<RepellentHitNetMessage>>,
     mut q_ghost: Query<&mut GhostSprite>,
+    q_flasks: Query<(&Owner, &RepellentFlask)>,
 ) {
     for msg in reader.read() {
-        let hits = msg.message.hits_this_frame;
-        let misses = msg.message.misses_this_frame;
+        let mut hits = msg.message.hits_this_frame;
+        let mut misses = msg.message.misses_this_frame;
+        if !hits.is_finite() || !misses.is_finite() || hits < 0.0 || misses < 0.0 {
+            warn!(
+                "handle_repellent_hits: rejected non-finite or negative payload hits={} misses={} from client {:?}",
+                hits, misses, msg.client_id
+            );
+            continue;
+        }
+        if hits > MAX_REPELLENT_HITS_PER_TICK || misses > MAX_REPELLENT_HITS_PER_TICK {
+            warn!(
+                "handle_repellent_hits: capping suspicious payload hits={:.3} misses={:.3} to {:.1} from client {:?}",
+                hits, misses, MAX_REPELLENT_HITS_PER_TICK, msg.client_id
+            );
+            hits = hits.min(MAX_REPELLENT_HITS_PER_TICK);
+            misses = misses.min(MAX_REPELLENT_HITS_PER_TICK);
+        }
+        if hits > 0.0 || misses > 0.0 {
+            let has_active_flask = q_flasks.iter().any(|(owner, flask)| {
+                from_owner_id(owner.0) == msg.client_id && flask.active && flask.qty > 0
+            });
+            if !has_active_flask {
+                warn!(
+                    "handle_repellent_hits: client {:?} reported hits={:.3} misses={:.3} without an active RepellentFlask (lenient accept)",
+                    msg.client_id, hits, misses
+                );
+            }
+        }
         for mut ghost in q_ghost.iter_mut() {
             ghost.repellent_hits_frame += hits;
             ghost.repellent_misses_frame += misses;
@@ -856,6 +999,143 @@ mod tests {
             app.world()
                 .resource::<Messages<ToClients<ReplicatedSoundEvent>>>()
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn handle_repellent_hits_rejects_invalid_and_caps_bursts() {
+        let mut app = App::new();
+        app.add_message::<FromClient<RepellentHitNetMessage>>();
+        app.add_systems(Update, handle_repellent_hits);
+
+        let client_entity = app.world_mut().spawn_empty().id();
+        let client_id = ClientId::Client(client_entity);
+        let ghost_entity = app.world_mut().spawn(GhostSprite::default()).id();
+        app.world_mut().spawn((
+            Owner(OwnerId::Client(client_entity)),
+            RepellentFlask {
+                liquid_content: Some(uninvestigation_core::ghost::GhostType::BeanSidhe),
+                active: true,
+                qty: 100,
+            },
+        ));
+
+        // NaN, Inf, and negative payloads are rejected.
+        for (hits, misses) in [
+            (f32::NAN, 1.0),
+            (1.0, f32::INFINITY),
+            (-2.0, 0.5),
+            (0.5, -0.1),
+        ] {
+            app.world_mut().write_message(FromClient {
+                client_id,
+                message: RepellentHitNetMessage {
+                    hits_this_frame: hits,
+                    misses_this_frame: misses,
+                },
+            });
+        }
+        app.update();
+        let g = app.world().get::<GhostSprite>(ghost_entity).unwrap();
+        assert_eq!(g.repellent_hits_frame, 0.0);
+        assert_eq!(g.repellent_misses_frame, 0.0);
+
+        // Suspiciously large values are capped at MAX_REPELLENT_HITS_PER_TICK.
+        app.world_mut().write_message(FromClient {
+            client_id,
+            message: RepellentHitNetMessage {
+                hits_this_frame: 1000.0,
+                misses_this_frame: 5.0,
+            },
+        });
+        app.update();
+        let g = app.world().get::<GhostSprite>(ghost_entity).unwrap();
+        assert_eq!(g.repellent_hits_frame, MAX_REPELLENT_HITS_PER_TICK);
+        assert_eq!(g.repellent_misses_frame, 5.0);
+    }
+
+    #[test]
+    fn import_quartz_and_sage_preserve_authority_state() {
+        let mut app = App::new();
+        app.add_message::<FromClient<ExportClientComponent<QuartzStoneData>>>();
+        app.add_message::<FromClient<ExportClientComponent<SageBundleData>>>();
+        app.add_systems(Update, (handle_import_quartz, handle_import_sage));
+
+        let client_entity = app.world_mut().spawn_empty().id();
+        let client_id = ClientId::Client(client_entity);
+        let owner = Owner(OwnerId::Client(client_entity));
+
+        let quartz = app
+            .world_mut()
+            .spawn((owner.clone(), Replicated, QuartzStoneData { cracks: 3 }))
+            .id();
+        let sage_consumed = app
+            .world_mut()
+            .spawn((
+                owner.clone(),
+                Replicated,
+                SageBundleData {
+                    is_active: false,
+                    consumed: true,
+                },
+            ))
+            .id();
+        let sage_burning = app
+            .world_mut()
+            .spawn((
+                owner,
+                Replicated,
+                SageBundleData {
+                    is_active: true,
+                    consumed: false,
+                },
+            ))
+            .id();
+
+        app.world_mut().write_message(FromClient {
+            client_id,
+            message: ExportClientComponent {
+                entity: quartz,
+                data: QuartzStoneData { cracks: 0 },
+            },
+        });
+        app.world_mut().write_message(FromClient {
+            client_id,
+            message: ExportClientComponent {
+                entity: sage_consumed,
+                data: SageBundleData {
+                    is_active: false,
+                    consumed: false,
+                },
+            },
+        });
+        app.world_mut().write_message(FromClient {
+            client_id,
+            message: ExportClientComponent {
+                entity: sage_burning,
+                data: SageBundleData {
+                    is_active: false,
+                    consumed: false,
+                },
+            },
+        });
+        app.update();
+
+        assert_eq!(
+            app.world().get::<QuartzStoneData>(quartz).unwrap().cracks,
+            3
+        );
+        assert!(
+            app.world()
+                .get::<SageBundleData>(sage_consumed)
+                .unwrap()
+                .consumed
+        );
+        assert!(
+            app.world()
+                .get::<SageBundleData>(sage_burning)
+                .unwrap()
+                .is_active
         );
     }
 }

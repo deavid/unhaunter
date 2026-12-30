@@ -19,6 +19,12 @@ use unvitals_core::events::PlayerDiedEvent;
 #[derive(Resource, Default, Debug)]
 pub(crate) struct LocalPlayerDiedThisMission;
 
+/// Removes `LocalPlayerDiedThisMission` so a death in a previous mission that was quit
+/// via `Esc -> Q` (bypassing `Summary`) never carries over and zeroes the next mission's payout.
+pub(crate) fn reset_local_player_died(mut commands: Commands) {
+    commands.remove_resource::<LocalPlayerDiedThisMission>();
+}
+
 /// A T2 runtime resource that caches the deposit amount for the current mission.
 /// This bridges the T3b persistence state into T2 career logic.
 #[derive(Resource, Default, Debug)]
@@ -267,5 +273,20 @@ mod tests {
         );
         assert!(out.insurer_debt_added > 0);
         assert_eq!(out.insurer_risk_tier, 1);
+    }
+
+    #[test]
+    fn reset_local_player_died_removes_marker() {
+        let mut app = App::new();
+        app.insert_resource(LocalPlayerDiedThisMission);
+        app.add_systems(Update, reset_local_player_died);
+
+        app.update();
+
+        assert!(
+            app.world()
+                .get_resource::<LocalPlayerDiedThisMission>()
+                .is_none()
+        );
     }
 }

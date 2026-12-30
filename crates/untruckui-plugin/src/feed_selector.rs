@@ -7,7 +7,9 @@ use ungear_core::components::deployedgear::DeployedGear;
 use ungear_core::types::gear::kind::GearKind;
 use uninput_core::states::InGameUiState;
 use uninteraction_core::interaction::Toggleable;
-use unplayer_core::components::{MainPlayer, PlayerDisconnected, PlayerSpectating, PlayerSprite};
+use unplayer_core::components::{
+    MainPlayer, PlayerDisconnected, PlayerLeftMission, PlayerSpectating, PlayerSprite,
+};
 use unreplicon_core::identity::generate_deterministic_name;
 use unspatial_core::position::Position;
 use unspatial_core::viewpoint::RemoteFeedKind;
@@ -302,7 +304,11 @@ pub(crate) fn refresh_camera_feed_sources(
             Has<MainPlayer>,
             Has<InTruck>,
         ),
-        (Without<PlayerSpectating>, Without<PlayerDisconnected>),
+        (
+            Without<PlayerSpectating>,
+            Without<PlayerDisconnected>,
+            Without<PlayerLeftMission>,
+        ),
     >,
 ) {
     let mut entries = Vec::new();

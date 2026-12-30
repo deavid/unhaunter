@@ -1,3 +1,4 @@
+use crate::systems::reward::{CurrentMissionDeposit, LocalPlayerDiedThisMission};
 use bevy::prelude::*;
 use bevy_persistent::Persistent;
 use uncareer_core::events::{CareerDeathRecordedEvent, CareerRewardCalculatedEvent};
@@ -106,5 +107,160 @@ pub(crate) fn apply_career_death_to_profile(
             );
         }
         info!("Profile: Recorded death for map {}", ev.map_path);
+    }
+}
+
+/// Refunds `insurance_deposit` back to `bank` when the local player quits a mission
+/// alive via `Esc -> Q` (`QuitMissionEvent`).
+///
+/// Must run *before* `reset_local_player_died` so `LocalPlayerDiedThisMission` can be
+/// checked before it is cleared. Deposits are only lost on death; quitting alive returns
+/// the staked deposit immediately and zeroes `insurance_deposit` to prevent double-refunds.
+pub(crate) fn refund_deposit_on_quit(
+    player_profile: Option<ResMut<Persistent<PlayerProfileData>>>,
+    died: Option<Res<LocalPlayerDiedThisMission>>,
+    local_deposit: Option<ResMut<CurrentMissionDeposit>>,
+) {
+    if let Some(mut deposit) = local_deposit {
+        deposit.amount = 0;
+    }
+
+    if died.is_some() {
+        info!("Profile: Local player died this mission; insurance deposit forfeited on quit");
+        return;
+    }
+
+    let Some(mut player_profile) = player_profile else {
+        return;
+    };
+
+    let refund = player_profile.progression.insurance_deposit;
+    if refund > 0 {
+        player_profile.progression.bank += refund;
+        player_profile.progression.insurance_deposit = 0;
+        if let Err(e) = player_profile.persist() {
+            warn!(
+                "Failed to persist PlayerProfileData after quit deposit refund: {:?}",
+                e
+            );
+        }
+        info!("Profile: Refunded ${} insurance deposit on quit", refund);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::state::app::StatesPlugin;
+    use bevy_persistent::StorageFormat;
+    use uncommon_states_core::UIContextState;
+    use unmission_core::events::QuitMissionEvent;
+    use unvitals_core::events::PlayerDiedEvent;
+
+    struct TempProfilePath(std::path::PathBuf);
+    impl TempProfilePath {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "uncareer_test_profile_{}_{}.ron",
+                name,
+                std::process::id()
+            ));
+            let _ = std::fs::remove_file(&path);
+            Self(path)
+        }
+    }
+    impl Drop for TempProfilePath {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    fn build_quit_test_app(
+        profile_path: &std::path::Path,
+        bank: i64,
+        deposit: i64,
+        died: bool,
+    ) -> App {
+        let mut initial_profile = PlayerProfileData::default();
+        initial_profile.progression.bank = bank;
+        initial_profile.progression.insurance_deposit = deposit;
+
+        let persistent_profile = Persistent::<PlayerProfileData>::builder()
+            .name("test_profile")
+            .format(StorageFormat::RonPrettyWithStructNames)
+            .path(profile_path)
+            .default(initial_profile)
+            .build()
+            .expect("build persistent profile");
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, StatesPlugin));
+        app.init_state::<UIContextState>();
+        app.add_message::<QuitMissionEvent>();
+        app.add_message::<PlayerDiedEvent>();
+        app.insert_resource(persistent_profile);
+        crate::systems::app_setup(&mut app);
+        app.insert_resource(CurrentMissionDeposit { amount: deposit });
+        if died {
+            app.insert_resource(LocalPlayerDiedThisMission);
+        }
+        app
+    }
+
+    #[test]
+    fn quit_mission_alive_refunds_deposit_and_prevents_double_refund() {
+        let tmp = TempProfilePath::new("quit_alive");
+        let mut app = build_quit_test_app(&tmp.0, 500, 250, false);
+
+        app.world_mut().write_message(QuitMissionEvent);
+        app.update();
+
+        let profile = app.world().resource::<Persistent<PlayerProfileData>>();
+        assert_eq!(profile.progression.bank, 750);
+        assert_eq!(profile.progression.insurance_deposit, 0);
+        assert_eq!(app.world().resource::<CurrentMissionDeposit>().amount, 0);
+
+        // Sending QuitMissionEvent again must not double-refund.
+        app.world_mut().write_message(QuitMissionEvent);
+        app.update();
+
+        let profile = app.world().resource::<Persistent<PlayerProfileData>>();
+        assert_eq!(profile.progression.bank, 750);
+        assert_eq!(profile.progression.insurance_deposit, 0);
+    }
+
+    #[test]
+    fn quit_mission_dead_does_not_refund_and_clears_death_marker_after_check() {
+        let tmp = TempProfilePath::new("quit_dead");
+        let mut app = build_quit_test_app(&tmp.0, 500, 250, true);
+
+        app.world_mut().write_message(QuitMissionEvent);
+        app.update();
+
+        // Ordering check: refund_deposit_on_quit saw LocalPlayerDiedThisMission so bank
+        // was NOT refunded, and reset_local_player_died subsequently cleared the marker.
+        let profile = app.world().resource::<Persistent<PlayerProfileData>>();
+        assert_eq!(profile.progression.bank, 500);
+        assert_eq!(app.world().resource::<CurrentMissionDeposit>().amount, 0);
+        assert!(
+            app.world()
+                .get_resource::<LocalPlayerDiedThisMission>()
+                .is_none()
+        );
+
+        // Subsequent alive quit in a new mission (after LocalPlayerDiedThisMission was cleared)
+        // refunds normally.
+        {
+            let mut profile = app
+                .world_mut()
+                .resource_mut::<Persistent<PlayerProfileData>>();
+            profile.progression.insurance_deposit = 100;
+        }
+        app.world_mut().write_message(QuitMissionEvent);
+        app.update();
+
+        let profile = app.world().resource::<Persistent<PlayerProfileData>>();
+        assert_eq!(profile.progression.bank, 600);
+        assert_eq!(profile.progression.insurance_deposit, 0);
     }
 }

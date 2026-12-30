@@ -32,7 +32,7 @@ use ungearitems_core::components::uvtorch::UVTorch;
 use ungearitems_core::events::RequestCraftRepellent;
 use uninteraction_core::interaction::Toggleable;
 use unmission_core::types::SimulationState;
-use unplayer_core::components::{PlayerDisconnected, PlayerSprite};
+use unplayer_core::components::{PlayerDisconnected, PlayerSpectating, PlayerSprite};
 use unreplicon_core::components::{NetworkEntityReady, SimulationAuthorized};
 use unreplicon_core::events::{PlayerNetworkDisconnected, PlayerNetworkReconnected};
 use unreplicon_core::messages::{RequestDrop, RequestGrab};
@@ -163,6 +163,9 @@ fn force_item_inactive_in_backpack(commands: &mut Commands, entity: Entity) {
         if let Some(mut bat) = em.get_mut::<Battery>() {
             bat.drain_rate = 0.0;
         }
+        if let Some(mut flask) = em.get_mut::<RepellentFlask>() {
+            flask.active = false;
+        }
         em.insert(EquipmentPosition::Backpacked);
     });
 }
@@ -220,12 +223,22 @@ fn docked_item_priority(
     1.0
 }
 
+/// Generous reach-distance sanity threshold (tiles). Far above the normal `1.0` pickup
+/// reach so high-ping movement lag never triggers false warnings.
+const MAX_INTERACT_REACH_SANITY: f32 = 12.0;
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn handle_request_grab(
     mut reader: MessageReader<FromClient<RequestGrab>>,
     mut commands: Commands,
     q_items: Query<
-        (Entity, Option<&Owner>, Option<&GearKind>, Has<Behavior>),
+        (
+            Entity,
+            Option<&Owner>,
+            Option<&GearKind>,
+            Has<Behavior>,
+            Option<&Position>,
+        ),
         With<FloorItemCollidable>,
     >,
     q_floor_positions: Query<
@@ -240,7 +253,13 @@ fn handle_request_grab(
         Option<&mut UVTorch>,
         Option<&mut RedTorch>,
     )>,
-    mut q_players: Query<(&Owner, &mut PlayerGear, &Position, Option<&Direction>)>,
+    mut q_players: Query<(
+        &Owner,
+        &mut PlayerGear,
+        &Position,
+        Option<&Direction>,
+        Has<PlayerSpectating>,
+    )>,
     local_player: Option<Res<LocalPlayerRole>>,
     mut local_audio: MessageWriter<PlayerGearAudioMessage>,
     mut remote_audio: MessageWriter<ToClients<PlayerGearAudioMessage>>,
@@ -249,7 +268,8 @@ fn handle_request_grab(
         let client_id = msg.client_id;
         let item_entity = msg.message.entity;
 
-        let Ok((entity, old_owner, gear_kind, is_furniture)) = q_items.get(item_entity) else {
+        let Ok((entity, old_owner, gear_kind, is_furniture, item_pos)) = q_items.get(item_entity)
+        else {
             warn!(
                 "handle_request_grab: requested entity {:?} is not a valid floor item for client {:?}",
                 item_entity, client_id
@@ -257,9 +277,9 @@ fn handle_request_grab(
             continue;
         };
 
-        let Some((_owner, mut player_gear, player_pos, player_dir)) = q_players
+        let Some((_owner, mut player_gear, player_pos, player_dir, is_spectating)) = q_players
             .iter_mut()
-            .find(|(o, _, _, _)| from_owner_id(o.0) == client_id)
+            .find(|(o, _, _, _, _)| from_owner_id(o.0) == client_id)
         else {
             warn!(
                 "handle_request_grab: could not find PlayerGear for client {:?}",
@@ -267,6 +287,24 @@ fn handle_request_grab(
             );
             continue;
         };
+
+        if is_spectating {
+            warn!(
+                "handle_request_grab: rejected grab of {:?} from spectating client {:?}",
+                entity, client_id
+            );
+            continue;
+        }
+
+        if let Some(item_pos) = item_pos {
+            let dist = player_pos.distance(item_pos);
+            if !dist.is_finite() || dist > MAX_INTERACT_REACH_SANITY {
+                warn!(
+                    "handle_request_grab: suspicious reach distance {:.2} for {:?} from client {:?} (lenient accept)",
+                    dist, entity, client_id
+                );
+            }
+        }
 
         let is_gear = gear_kind.is_some();
         if is_furniture && !is_gear && player_gear.held_item.is_some() {
@@ -385,7 +423,7 @@ fn handle_request_drop(
         (With<FloorItemCollidable>, Without<PlayerSprite>),
     >,
     board_collision: Res<BoardCollisionField>,
-    mut q_players: Query<(&Owner, &mut PlayerGear, &Position)>,
+    mut q_players: Query<(&Owner, &mut PlayerGear, &Position, Has<PlayerSpectating>)>,
     local_player: Option<Res<LocalPlayerRole>>,
     mut local_audio: MessageWriter<PlayerGearAudioMessage>,
     mut remote_audio: MessageWriter<ToClients<PlayerGearAudioMessage>>,
@@ -412,12 +450,20 @@ fn handle_request_drop(
             continue;
         }
 
-        let Some((_owner, mut player_gear, player_pos)) = q_players
+        let Some((_owner, mut player_gear, player_pos, is_spectating)) = q_players
             .iter_mut()
-            .find(|(o, _, _)| from_owner_id(o.0) == client_id)
+            .find(|(o, _, _, _)| from_owner_id(o.0) == client_id)
         else {
             continue;
         };
+
+        if is_spectating {
+            warn!(
+                "handle_request_drop: rejected drop of {:?} from spectating client {:?}",
+                entity, client_id
+            );
+            continue;
+        }
 
         let requested_pos = Position {
             x: msg.message.position[0],
@@ -425,6 +471,23 @@ fn handle_request_drop(
             z: msg.message.position[2],
             ..Default::default()
         };
+        if !requested_pos.x.is_finite()
+            || !requested_pos.y.is_finite()
+            || !requested_pos.z.is_finite()
+        {
+            warn!(
+                "handle_request_drop: rejected non-finite drop position {:?} for {:?} from client {:?}",
+                msg.message.position, entity, client_id
+            );
+            continue;
+        }
+        let dist = player_pos.distance(&requested_pos);
+        if !dist.is_finite() || dist > MAX_INTERACT_REACH_SANITY {
+            warn!(
+                "handle_request_drop: suspicious drop distance {:.2} for {:?} from client {:?} (lenient accept)",
+                dist, entity, client_id
+            );
+        }
         let floor_positions = collect_floor_item_positions(&q_floor_positions, None);
         let Some(drop_pos) = find_drop_position(
             &requested_pos,
@@ -438,6 +501,19 @@ fn handle_request_drop(
             continue;
         };
 
+        let drop_dir = Direction {
+            dx: msg.message.direction[0],
+            dy: msg.message.direction[1],
+            dz: msg.message.direction[2],
+        };
+        if !drop_dir.dx.is_finite() || !drop_dir.dy.is_finite() || !drop_dir.dz.is_finite() {
+            warn!(
+                "handle_request_drop: rejected non-finite drop direction {:?} for {:?} from client {:?}",
+                msg.message.direction, entity, client_id
+            );
+            continue;
+        }
+
         if !player_gear.remove_entity(entity) {
             warn!(
                 "handle_request_drop: entity {:?} was not present in PlayerGear for client {:?}",
@@ -445,12 +521,6 @@ fn handle_request_drop(
             );
             continue;
         }
-
-        let drop_dir = Direction {
-            dx: msg.message.direction[0],
-            dy: msg.message.direction[1],
-            dz: msg.message.direction[2],
-        };
 
         if is_gear {
             deploy_gear_entity_to_floor(&mut commands, entity, drop_pos, drop_dir);
@@ -481,7 +551,13 @@ fn handle_request_belt_action(
         (With<FloorItemCollidable>, Without<PlayerSprite>),
     >,
     board_collision: Res<BoardCollisionField>,
-    mut q_players: Query<(&Owner, &mut PlayerGear, &Position, Option<&Direction>)>,
+    mut q_players: Query<(
+        &Owner,
+        &mut PlayerGear,
+        &Position,
+        Option<&Direction>,
+        Has<PlayerSpectating>,
+    )>,
     local_player: Option<Res<LocalPlayerRole>>,
     mut local_audio: MessageWriter<PlayerGearAudioMessage>,
     mut remote_audio: MessageWriter<ToClients<PlayerGearAudioMessage>>,
@@ -492,12 +568,19 @@ fn handle_request_belt_action(
         if slot >= ungear_core::components::playergear::BELT_SLOT_COUNT {
             continue;
         }
-        let Some((_owner, mut p_gear, player_pos, player_dir)) = q_players
+        let Some((_owner, mut p_gear, player_pos, player_dir, is_spectating)) = q_players
             .iter_mut()
-            .find(|(o, _, _, _)| from_owner_id(o.0) == client_id)
+            .find(|(o, _, _, _, _)| from_owner_id(o.0) == client_id)
         else {
             continue;
         };
+        if is_spectating {
+            warn!(
+                "handle_request_belt_action: rejected belt action from spectating client {:?}",
+                client_id
+            );
+            continue;
+        }
 
         let Some(entity) = p_gear.belt[slot] else {
             continue;
@@ -545,12 +628,28 @@ fn handle_request_belt_action(
                 position,
                 direction,
             } => {
+                if position.iter().any(|v| !v.is_finite())
+                    || direction.iter().any(|v| !v.is_finite())
+                {
+                    warn!(
+                        "handle_request_belt_action: rejected non-finite drop pos/dir from client {:?}",
+                        client_id
+                    );
+                    continue;
+                }
                 let requested_pos = Position {
                     x: position[0],
                     y: position[1],
                     z: position[2],
                     ..Default::default()
                 };
+                let dist = player_pos.distance(&requested_pos);
+                if !dist.is_finite() || dist > MAX_INTERACT_REACH_SANITY {
+                    warn!(
+                        "handle_request_belt_action: suspicious drop distance {:.2} from client {:?} (lenient accept)",
+                        dist, client_id
+                    );
+                }
                 let floor_positions = collect_floor_item_positions(&q_floor_positions, None);
                 let Some(drop_pos) = find_drop_position(
                     &requested_pos,
@@ -595,28 +694,51 @@ fn handle_request_drop_overflow(
         (With<FloorItemCollidable>, Without<PlayerSprite>),
     >,
     board_collision: Res<BoardCollisionField>,
-    mut q_players: Query<(&Owner, &mut PlayerGear)>,
+    mut q_players: Query<(&Owner, &mut PlayerGear, &Position, Has<PlayerSpectating>)>,
     local_player: Option<Res<LocalPlayerRole>>,
     mut local_audio: MessageWriter<PlayerGearAudioMessage>,
     mut remote_audio: MessageWriter<ToClients<PlayerGearAudioMessage>>,
 ) {
     for msg in reader.read() {
         let client_id = msg.client_id;
-        let Some((_owner, mut p_gear)) = q_players
+        let Some((_owner, mut p_gear, player_pos, is_spectating)) = q_players
             .iter_mut()
-            .find(|(o, _)| from_owner_id(o.0) == client_id)
+            .find(|(o, _, _, _)| from_owner_id(o.0) == client_id)
         else {
             continue;
         };
+        if is_spectating {
+            warn!(
+                "handle_request_drop_overflow: rejected overflow drop from spectating client {:?}",
+                client_id
+            );
+            continue;
+        }
         let Some(entity) = p_gear.overflow_entity() else {
             continue;
         };
+        if msg.message.position.iter().any(|v| !v.is_finite())
+            || msg.message.direction.iter().any(|v| !v.is_finite())
+        {
+            warn!(
+                "handle_request_drop_overflow: rejected non-finite drop pos/dir from client {:?}",
+                client_id
+            );
+            continue;
+        }
         let requested_pos = Position {
             x: msg.message.position[0],
             y: msg.message.position[1],
             z: msg.message.position[2],
             ..Default::default()
         };
+        let dist = player_pos.distance(&requested_pos);
+        if !dist.is_finite() || dist > MAX_INTERACT_REACH_SANITY {
+            warn!(
+                "handle_request_drop_overflow: suspicious drop distance {:.2} from client {:?} (lenient accept)",
+                dist, client_id
+            );
+        }
         let floor_positions = collect_floor_item_positions(&q_floor_positions, None);
         let Some(drop_pos) = find_drop_position(
             &requested_pos,
@@ -637,6 +759,13 @@ fn handle_request_drop_overflow(
             dy: msg.message.direction[1],
             dz: msg.message.direction[2],
         };
+        if !drop_dir.dx.is_finite() || !drop_dir.dy.is_finite() || !drop_dir.dz.is_finite() {
+            warn!(
+                "handle_request_drop: rejected non-finite drop direction {:?} for {:?} from client {:?}",
+                msg.message.direction, entity, client_id
+            );
+            continue;
+        }
         deploy_gear_entity_to_floor(&mut commands, entity, drop_pos, drop_dir);
         emit_player_gear_audio(
             "sounds/item-drop-clunk.ogg",
@@ -775,20 +904,37 @@ fn return_item_to_van(
     entity: Entity,
     q_repellent: &Query<&RepellentFlask>,
 ) {
-    if let Ok(flask) = q_repellent.get(entity)
-        && flask.qty == 0
-        && !flask.active
-    {
-        commands.entity(entity).despawn();
+    if let Ok(flask) = q_repellent.get(entity) {
+        if flask.qty == 0 && !flask.active {
+            commands.entity(entity).despawn();
+        } else {
+            warn!(
+                "return_item_to_van: refusing to dock non-empty RepellentFlask {:?} into Van pool (no Van UI card to retrieve it)",
+                entity
+            );
+        }
         return;
     }
     force_item_docked_in_van(commands, entity);
 }
 
+fn is_allowed_truck_gear(kind: GearKind, difficulty: &CurrentDifficulty) -> bool {
+    if kind == GearKind::None {
+        return false;
+    }
+    kind == GearKind::RepellentFlask || difficulty.0.truck_gear().contains(&kind)
+}
+
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn handle_truck_loadout_message(
     mut reader: MessageReader<FromClient<TruckLoadoutMessage>>,
-    mut q_players: Query<(Entity, &Owner, Option<&LocallyOwned>, &mut PlayerGear)>,
+    mut q_players: Query<(
+        Entity,
+        &Owner,
+        Option<&LocallyOwned>,
+        &mut PlayerGear,
+        Has<untruck_core::components::in_truck::InTruck>,
+    )>,
     q_docked: Query<
         (
             Entity,
@@ -801,6 +947,7 @@ fn handle_truck_loadout_message(
         With<DockedInVan>,
     >,
     q_repellent: Query<&RepellentFlask>,
+    difficulty: Res<CurrentDifficulty>,
     mut commands: Commands,
     mut ev_craft_req: MessageWriter<RequestCraftRepellent>,
 ) {
@@ -825,11 +972,11 @@ fn handle_truck_loadout_message(
 
     for msg in reader.read() {
         let sender_id = msg.client_id;
-        let Some((player_entity, owner, player_locally_owned, mut p_gear)) = q_players
+        let Some((player_entity, owner, player_locally_owned, mut p_gear, in_truck)) = q_players
             .iter_mut()
-            .find_map(|(entity, owner, locally_owned, gear)| {
+            .find_map(|(entity, owner, locally_owned, gear, in_truck)| {
                 if from_owner_id(owner.0) == sender_id {
-                    Some((entity, owner, locally_owned, gear))
+                    Some((entity, owner, locally_owned, gear, in_truck))
                 } else {
                     None
                 }
@@ -841,6 +988,12 @@ fn handle_truck_loadout_message(
             );
             continue;
         };
+        if !in_truck {
+            warn!(
+                "TRUCK_NET_WARN: Client {:?} sent {:?} while not marked InTruck (lenient accept for exit race)",
+                sender_id, msg.message.action
+            );
+        }
         let owner_id = owner.0;
         let is_local_player = player_locally_owned.is_some();
 
@@ -860,6 +1013,13 @@ fn handle_truck_loadout_message(
 
         match msg.message.action {
             TruckLoadoutAction::AddGear(kind) => {
+                if !is_allowed_truck_gear(kind, &difficulty) {
+                    warn!(
+                        "TRUCK_NET_REJECT: Client {:?} requested disallowed AddGear({:?})",
+                        sender_id, kind
+                    );
+                    continue;
+                }
                 if p_gear.is_belt_full() && p_gear.is_backpack_full() {
                     warn!(
                         "TRUCK_NET_FAIL: Client {:?} AddGear but belt+backpack are full on server!",
@@ -880,6 +1040,13 @@ fn handle_truck_loadout_message(
                 claim_from_van(&mut commands, entity, !placed_on_belt);
             }
             TruckLoadoutAction::AddToBelt { slot, kind } => {
+                if !is_allowed_truck_gear(kind, &difficulty) {
+                    warn!(
+                        "TRUCK_NET_REJECT: Client {:?} requested disallowed AddToBelt({slot}, {:?})",
+                        sender_id, kind
+                    );
+                    continue;
+                }
                 let slot_idx = slot as usize;
                 if slot_idx >= ungear_core::components::playergear::BELT_SLOT_COUNT {
                     continue;
@@ -891,6 +1058,15 @@ fn handle_truck_loadout_message(
                     );
                     continue;
                 };
+                if let Some(existing) = p_gear.belt.get(slot_idx).copied().flatten()
+                    && q_repellent.get(existing).is_ok_and(|f| f.qty > 0)
+                {
+                    debug!(
+                        "TRUCK_NET_SKIP: refusing to displace active RepellentFlask {:?} in belt slot {}",
+                        existing, slot_idx
+                    );
+                    continue;
+                }
                 claimed_this_frame.insert(entity);
                 claim_from_van(&mut commands, entity, false);
                 if let Some(old) = p_gear.set_belt_slot(slot_idx, Some(entity)) {
@@ -898,14 +1074,32 @@ fn handle_truck_loadout_message(
                 }
             }
             TruckLoadoutAction::ClearBeltSlot(slot) => {
-                if let Some(e) = p_gear.clear_belt_slot(slot as usize) {
+                let slot_idx = slot as usize;
+                if let Some(existing) = p_gear.belt.get(slot_idx).copied().flatten()
+                    && q_repellent.get(existing).is_ok_and(|f| f.qty > 0)
+                {
+                    continue;
+                }
+                if let Some(e) = p_gear.clear_belt_slot(slot_idx) {
                     return_item_to_van(&mut commands, e, &q_repellent);
                 }
             }
             TruckLoadoutAction::AddToBackpack { slot, kind } => {
+                if !is_allowed_truck_gear(kind, &difficulty) {
+                    warn!(
+                        "TRUCK_NET_REJECT: Client {:?} requested disallowed AddToBackpack({slot}, {:?})",
+                        sender_id, kind
+                    );
+                    continue;
+                }
                 let slot_idx = slot as usize;
                 p_gear.ensure_backpack_capacity();
                 if slot_idx >= p_gear.backpack.len() {
+                    continue;
+                }
+                if let Some(existing) = p_gear.backpack.get(slot_idx).copied().flatten()
+                    && q_repellent.get(existing).is_ok_and(|f| f.qty > 0)
+                {
                     continue;
                 }
                 let Some(entity) = pick_best_docked(kind, &claimed_this_frame) else {
@@ -922,11 +1116,22 @@ fn handle_truck_loadout_message(
                 }
             }
             TruckLoadoutAction::ClearBackpackSlot(slot) => {
-                if let Some(e) = p_gear.clear_backpack_slot(slot as usize) {
+                let slot_idx = slot as usize;
+                if let Some(existing) = p_gear.backpack.get(slot_idx).copied().flatten()
+                    && q_repellent.get(existing).is_ok_and(|f| f.qty > 0)
+                {
+                    continue;
+                }
+                if let Some(e) = p_gear.clear_backpack_slot(slot_idx) {
                     return_item_to_van(&mut commands, e, &q_repellent);
                 }
             }
             TruckLoadoutAction::ClearInventorySlot(slot) => {
+                if let Some(existing) = p_gear.backpack.get(slot).copied().flatten()
+                    && q_repellent.get(existing).is_ok_and(|f| f.qty > 0)
+                {
+                    continue;
+                }
                 if let Some(e) = p_gear.clear_backpack_slot(slot) {
                     return_item_to_van(&mut commands, e, &q_repellent);
                 }
@@ -938,6 +1143,11 @@ fn handle_truck_loadout_message(
                 });
             }
             TruckLoadoutAction::ClearHand(_hand) => {
+                if let Some(existing) = p_gear.resolved_active_hand()
+                    && q_repellent.get(existing).is_ok_and(|f| f.qty > 0)
+                {
+                    continue;
+                }
                 if let Some(e) = p_gear.clear_active_hand() {
                     return_item_to_van(&mut commands, e, &q_repellent);
                 }
@@ -948,7 +1158,13 @@ fn handle_truck_loadout_message(
 
 fn orphan_catcher(
     mut reader: MessageReader<PlayerNetworkDisconnected>,
-    q_all_players: Query<(&PlayerSprite, &Owner)>,
+    mut q_all_players: Query<(
+        &PlayerSprite,
+        &Owner,
+        &Position,
+        Option<&Direction>,
+        &mut PlayerGear,
+    )>,
     q_eligible_survivors: Query<
         (&PlayerSprite, &Owner),
         (With<NetworkEntityReady>, Without<PlayerDisconnected>),
@@ -957,10 +1173,25 @@ fn orphan_catcher(
     mut commands: Commands,
 ) {
     for msg in reader.read() {
-        let Some(disconnected_owner) = q_all_players
-            .iter()
-            .find(|(sprite, _)| sprite.id == msg.player_uuid)
-            .map(|(_, owner)| owner.0)
+        let Some((disconnected_owner, disc_pos, disc_dir, carried_entities, held_entity)) =
+            q_all_players
+                .iter_mut()
+                .find(|(sprite, ..)| sprite.id == msg.player_uuid)
+                .map(|(_, owner, pos, dir, mut gear)| {
+                    let carried = gear.all_gear_entities();
+                    let held = gear.held_item.take().map(|h| h.entity);
+                    let had_items = !carried.is_empty() || held.is_some();
+                    if had_items {
+                        *gear = PlayerGear::default();
+                    }
+                    (
+                        owner.0,
+                        *pos,
+                        dir.copied().unwrap_or_default(),
+                        carried,
+                        held,
+                    )
+                })
         else {
             warn!(
                 "orphan_catcher: no player entity found for UUID {}",
@@ -969,13 +1200,39 @@ fn orphan_catcher(
             continue;
         };
 
+        // Drop carried gear & held furniture to the floor so stock-1 tools are never trapped.
+        for gear_ent in carried_entities {
+            if let Ok(mut ec) = commands.get_entity(gear_ent) {
+                ec.remove::<(Owner, LocallyOwned)>().insert((
+                    FloorItemCollidable,
+                    disc_pos,
+                    disc_dir,
+                    DeployedGear {
+                        direction: disc_dir,
+                    },
+                    EquipmentPosition::Deployed,
+                    SimulationAuthorized,
+                ));
+            }
+        }
+        if let Some(held_ent) = held_entity
+            && let Ok(mut ec) = commands.get_entity(held_ent)
+        {
+            ec.remove::<(Owner, LocallyOwned)>().insert((
+                FloorItemCollidable,
+                disc_pos,
+                disc_dir,
+                SimulationAuthorized,
+            ));
+        }
+
         let Some(survivor_owner) = q_eligible_survivors
             .iter()
             .find(|(sprite, _)| sprite.id != msg.player_uuid)
             .map(|(_, owner)| owner.0)
         else {
             warn!(
-                "orphan_catcher: no surviving player for orphaned gear of UUID {}",
+                "orphan_catcher: no surviving player for orphaned gear of UUID {} (dropped to floor)",
                 msg.player_uuid
             );
             continue;
@@ -1026,6 +1283,12 @@ fn reconcile_gear_on_reconnect(
         for gear_entity in gear.all_gear_entities() {
             commands
                 .entity(gear_entity)
+                .insert(Owner(msg.new_owner_id))
+                .remove::<LocallyOwned>();
+        }
+        if let Some(held) = &gear.held_item {
+            commands
+                .entity(held.entity)
                 .insert(Owner(msg.new_owner_id))
                 .remove::<LocallyOwned>();
         }
@@ -1190,7 +1453,13 @@ pub(crate) fn system_van_battery_charging(
 #[allow(clippy::type_complexity)]
 fn propagate_gear_ownership(
     mut commands: Commands,
-    player_q: Query<&PlayerGear, (With<LocallyOwned>, Changed<PlayerGear>)>,
+    player_q: Query<
+        &PlayerGear,
+        (
+            With<LocallyOwned>,
+            Or<(Changed<PlayerGear>, Added<LocallyOwned>)>,
+        ),
+    >,
     gear_q: Query<
         Entity,
         (
@@ -1236,8 +1505,15 @@ fn cleanup_gear_ownership(
 
 /// Client: when PlayerGear changes on a locally-owned entity, update `EquipmentPosition`
 /// across active hands, clipped belt slots, and backpack slots.
+#[allow(clippy::type_complexity)]
 fn reconcile_gear_equipment_positions(
-    q_gear: Query<&PlayerGear, (With<LocallyOwned>, Changed<PlayerGear>)>,
+    q_gear: Query<
+        &PlayerGear,
+        (
+            With<LocallyOwned>,
+            Or<(Changed<PlayerGear>, Added<LocallyOwned>)>,
+        ),
+    >,
     mut commands: Commands,
 ) {
     for gear in q_gear.iter() {
@@ -1270,10 +1546,11 @@ fn enforce_backpacked_items_off(
         Option<&mut UVTorch>,
         Option<&mut RedTorch>,
         Option<&mut Battery>,
+        Option<&mut RepellentFlask>,
     )>,
 ) {
     let mut shut_off = |entity: Entity| {
-        let Ok((toggle, fl, uv, rt, bat)) = q_items.get_mut(entity) else {
+        let Ok((toggle, fl, uv, rt, bat, flask)) = q_items.get_mut(entity) else {
             return;
         };
         if let Some(mut t) = toggle
@@ -1300,6 +1577,11 @@ fn enforce_backpacked_items_off(
             && b.drain_rate != 0.0
         {
             b.drain_rate = 0.0;
+        }
+        if let Some(mut flask) = flask
+            && flask.active
+        {
+            flask.active = false;
         }
     };
 
@@ -1553,11 +1835,13 @@ mod tests {
         let left_gear = app.world_mut().spawn((Owner(old_owner), LocallyOwned)).id();
         let right_gear = app.world_mut().spawn((Owner(old_owner), LocallyOwned)).id();
         let bag_gear = app.world_mut().spawn((Owner(old_owner), LocallyOwned)).id();
+        let held_item = app.world_mut().spawn((Owner(old_owner), LocallyOwned)).id();
 
         let mut pg = PlayerGear::default();
         pg.set_belt_slot(0, Some(left_gear));
         pg.set_belt_slot(1, Some(right_gear));
         pg.set_backpack_slot(0, Some(bag_gear));
+        pg.held_item = Some(ungear_core::components::playergear::HeldObject { entity: held_item });
 
         let sprite = PlayerSprite::new(Default::default(), NetworkId(1));
         let player_uuid = sprite.id;
@@ -1580,7 +1864,7 @@ mod tests {
         });
         app.update();
 
-        for entity in [player_entity, left_gear, right_gear, bag_gear] {
+        for entity in [player_entity, left_gear, right_gear, bag_gear, held_item] {
             assert_eq!(
                 app.world().get::<Owner>(entity).map(|o| o.0),
                 Some(new_owner)
@@ -1936,6 +2220,9 @@ mod tests {
     fn van_gear_pool_preserves_battery_and_consumables_and_blocks_zero_stock_spawn() {
         let mut app = App::new();
         app.init_resource::<Time>();
+        app.insert_resource(CurrentDifficulty(
+            undifficulty_core::difficulty::Difficulty::StandardChallenge,
+        ));
         app.add_message::<FromClient<TruckLoadoutMessage>>();
         app.add_message::<RequestCraftRepellent>();
         app.add_systems(
@@ -2095,5 +2382,105 @@ mod tests {
         assert_eq!(van_stock_count(GearKind::Salt, 1), 2);
         assert_eq!(van_stock_count(GearKind::Salt, 4), 4);
         assert_eq!(van_stock_count(GearKind::Compass, 4), 1);
+    }
+
+    #[test]
+    fn truck_loadout_rejects_none_and_disallowed_gear() {
+        let difficulty = CurrentDifficulty::default();
+        assert!(!is_allowed_truck_gear(GearKind::None, &difficulty));
+        assert!(is_allowed_truck_gear(GearKind::Flashlight, &difficulty));
+        assert!(is_allowed_truck_gear(GearKind::RepellentFlask, &difficulty));
+
+        // Verify a gear kind absent from default difficulty's truck_gear is rejected.
+        let disallowed = [
+            GearKind::Compass,
+            GearKind::EStaticMeter,
+            GearKind::IonMeter,
+            GearKind::GeigerCounter,
+            GearKind::SpiritBox,
+        ]
+        .into_iter()
+        .find(|k| !difficulty.0.truck_gear().contains(k));
+        if let Some(kind) = disallowed {
+            assert!(!is_allowed_truck_gear(kind, &difficulty));
+        }
+    }
+
+    #[test]
+    fn request_grab_and_drop_reject_spectator_and_non_finite_drop() {
+        let mut app = App::new();
+        app.insert_resource(make_board_field(true));
+        app.add_message::<FromClient<RequestGrab>>();
+        app.add_message::<FromClient<RequestDrop>>();
+        app.add_message::<PlayerGearAudioMessage>();
+        app.add_message::<ToClients<PlayerGearAudioMessage>>();
+        app.add_systems(Update, (handle_request_grab, handle_request_drop));
+
+        let client_entity = app.world_mut().spawn_empty().id();
+        let owner = Owner(OwnerId::Client(client_entity));
+        let client_id = ClientId::Client(client_entity);
+
+        let floor_item = app
+            .world_mut()
+            .spawn((
+                GearKind::Flashlight,
+                FloorItemCollidable,
+                Position::new_i64(2, 2, 0),
+            ))
+            .id();
+        let held_item = app
+            .world_mut()
+            .spawn((GearKind::Thermometer, owner.clone()))
+            .id();
+        let mut pg = PlayerGear::default();
+        pg.set_belt_slot(0, Some(held_item));
+
+        let player_entity = app
+            .world_mut()
+            .spawn((owner, pg, Position::new_i64(2, 2, 0), PlayerSpectating))
+            .id();
+
+        app.world_mut().write_message(FromClient {
+            client_id,
+            message: RequestGrab { entity: floor_item },
+        });
+        app.world_mut().write_message(FromClient {
+            client_id,
+            message: RequestDrop {
+                entity: held_item,
+                position: [2.0, 2.0, 0.0],
+                direction: [1.0, 0.0, 0.0],
+            },
+        });
+        app.update();
+
+        // Spectating player must neither grab nor drop.
+        assert!(app.world().get::<FloorItemCollidable>(floor_item).is_some());
+        assert!(
+            app.world()
+                .get::<PlayerGear>(player_entity)
+                .unwrap()
+                .contains_entity(held_item)
+        );
+
+        // Remove PlayerSpectating and send a non-finite drop position -> still rejected.
+        app.world_mut()
+            .entity_mut(player_entity)
+            .remove::<PlayerSpectating>();
+        app.world_mut().write_message(FromClient {
+            client_id,
+            message: RequestDrop {
+                entity: held_item,
+                position: [f32::NAN, 2.0, 0.0],
+                direction: [1.0, 0.0, 0.0],
+            },
+        });
+        app.update();
+        assert!(
+            app.world()
+                .get::<PlayerGear>(player_entity)
+                .unwrap()
+                .contains_entity(held_item)
+        );
     }
 }

@@ -3,6 +3,7 @@ use unboard_core::components::mapcolor::MapColor;
 use unplayer_core::colors;
 use unplayer_core::components::Hiding;
 use unplayer_core::components::MainPlayer;
+use unplayer_core::components::PlayerLeftMission;
 use unplayer_core::components::PlayerSpectating;
 use unplayer_core::components::PlayerSprite;
 use unreplicon_core::components::LobbyInfo;
@@ -15,10 +16,11 @@ pub(crate) fn apply_player_tint_color(
         Has<Hiding>,
         Has<MainPlayer>,
         Has<PlayerSpectating>,
+        Has<PlayerLeftMission>,
     )>,
 ) {
     let lobby_info = q_lobby.single().ok();
-    for (ps, mut map_color, is_hiding, is_main, is_spectating) in query.iter_mut() {
+    for (ps, mut map_color, is_hiding, is_main, is_spectating, left_mission) in query.iter_mut() {
         let fallback_tint = ps.network_id.0 as usize % 9;
         let tint_index = lobby_info
             .and_then(|li| {
@@ -37,7 +39,9 @@ pub(crate) fn apply_player_tint_color(
             color = Color::Hsla(hsla);
         }
 
-        let alpha = if is_spectating {
+        let alpha = if left_mission {
+            0.0
+        } else if is_spectating {
             if is_main { 0.5 } else { 0.0 }
         } else if is_hiding {
             0.2

@@ -34,6 +34,15 @@ fn handle_journal_evidence_toggle(
 ) {
     let locked = q_gg.single().ok().map(|gg| &gg.evidences_locked);
     for msg in reader.read() {
+        // Force-discard (discard && mark_as_found) is authority-only (IncorrectRepellentHint);
+        // reject client-crafted attempts so clients cannot arbitrarily lock unlocked evidence.
+        if msg.message.discard && msg.message.mark_as_found {
+            warn!(
+                "JOURNAL_NET: rejected client-crafted force-discard (discard=true, mark_as_found=true) from client {:?} for {:?}",
+                msg.client_id, msg.message.evidence
+            );
+            continue;
+        }
         if locked.is_some_and(|set| set.contains(&msg.message.evidence)) {
             warn!(
                 "JOURNAL_NET: rejected evidence toggle from client {:?} for locked evidence {:?}",
@@ -284,6 +293,15 @@ mod tests {
             message: RequestJournalEvidenceToggle {
                 evidence: Evidence::CPM500,
                 discard: false,
+                mark_as_found: true,
+            },
+        });
+        // Client-crafted force-discard on unlocked evidence must be rejected.
+        app.world_mut().write_message(FromClient {
+            client_id,
+            message: RequestJournalEvidenceToggle {
+                evidence: Evidence::FreezingTemp,
+                discard: true,
                 mark_as_found: true,
             },
         });

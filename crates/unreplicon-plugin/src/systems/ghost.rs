@@ -27,9 +27,16 @@ pub(super) fn app_setup(app: &mut App) {
         OnEnter(SimulationState::Spawning),
         setup_goal_entity.run_if(resource_exists::<AuthorityRole>),
     );
+    app.init_resource::<TeardownGraceTimer>();
+
     app.add_systems(
         OnEnter(SimulationState::TearingDown),
         cleanup_ghost_entities.run_if(resource_exists::<AuthorityRole>),
+    );
+
+    app.add_systems(
+        OnExit(SimulationState::TearingDown),
+        reset_teardown_grace_state.run_if(resource_exists::<AuthorityRole>),
     );
 
     // Server: mission lifecycle
@@ -41,12 +48,12 @@ pub(super) fn app_setup(app: &mut App) {
     );
 
     // Client: if the server returns to Lobby (e.g. after an abort) while we are
-    // still InGame, transition back to AppState::Lobby immediately.
+    // still InGame or MissionLoading, transition back immediately.
     app.add_systems(
         Update,
         on_server_phase_lobby
             .run_if(resource_exists::<LocalPlayerRole>)
-            .run_if(in_state(UIContextState::InGame)),
+            .run_if(in_state(UIContextState::InGame).or(in_state(UIContextState::MissionLoading))),
     );
 
     // Client: mirror ServerGamePhase into SimulationState so that systems gated
@@ -77,9 +84,17 @@ fn cleanup_ghost_entities(q_goal: Query<Entity, With<MissionGoalEntity>>, mut co
     }
 }
 
+#[derive(Resource, Debug, Default)]
+pub(crate) struct TeardownGraceTimer(pub(crate) Option<Timer>);
+
+fn reset_teardown_grace_state(mut commands: Commands, mut timer: ResMut<TeardownGraceTimer>) {
+    timer.0 = None;
+    commands.remove_resource::<MissionAbortedByLeader>();
+}
+
 fn server_teardown_grace_period(
     mut commands: Commands,
-    mut timer: Local<Option<Timer>>,
+    mut timer: ResMut<TeardownGraceTimer>,
     time: Res<Time>,
     mut next_app_state: ResMut<NextState<UIContextState>>,
     mut next_sim_state: ResMut<NextState<SimulationState>>,
@@ -95,7 +110,7 @@ fn server_teardown_grace_period(
     solo_mode: Option<Res<SoloEmbeddedMode>>,
     aborted_by_leader: Option<Res<MissionAbortedByLeader>>,
 ) {
-    if timer.is_none() {
+    if timer.0.is_none() {
         let grace_secs = if solo_mode.is_some() && aborted_by_leader.is_some() {
             0.0
         } else {
@@ -108,10 +123,10 @@ fn server_teardown_grace_period(
             gs_count,
             grace_secs
         );
-        *timer = Some(Timer::from_seconds(grace_secs, TimerMode::Once));
+        timer.0 = Some(Timer::from_seconds(grace_secs, TimerMode::Once));
     }
 
-    let Some(grace_timer) = timer.as_mut() else {
+    let Some(grace_timer) = timer.0.as_mut() else {
         return;
     };
     grace_timer.tick(time.delta());
@@ -132,7 +147,7 @@ fn server_teardown_grace_period(
     commands.remove_resource::<MissionAbortedByLeader>();
     next_sim_state.set(SimulationState::Unloaded);
     next_app_state.set(UIContextState::Lobby);
-    *timer = None;
+    timer.0 = None;
 }
 
 /// Marker inserted on authority when a mission ends via `MissionEndReason::LeaderAborted`
@@ -193,5 +208,30 @@ fn sync_sim_state_from_server_phase(
                 next_sim_state.set(SimulationState::Unloaded);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reset_teardown_grace_state_clears_timer_and_abort_marker() {
+        let mut app = App::new();
+        app.insert_resource(TeardownGraceTimer(Some(Timer::from_seconds(
+            5.0,
+            TimerMode::Once,
+        ))));
+        app.insert_resource(MissionAbortedByLeader);
+        app.add_systems(Update, reset_teardown_grace_state);
+
+        app.update();
+
+        assert!(app.world().resource::<TeardownGraceTimer>().0.is_none());
+        assert!(
+            app.world()
+                .get_resource::<MissionAbortedByLeader>()
+                .is_none()
+        );
     }
 }

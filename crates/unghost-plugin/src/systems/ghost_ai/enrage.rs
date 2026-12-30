@@ -17,7 +17,9 @@ use unghost_core::components::logic::ghost_sprite::{GhostBehaviorDynamics, Ghost
 use unghost_core::events::GhostAudioMessage;
 
 use unmetrics_core::metrics::SendMetric;
-use unplayer_core::components::{Hiding, PlayerDisconnected, PlayerInactive, PlayerSpectating};
+use unplayer_core::components::{
+    Hiding, PlayerDisconnected, PlayerInactive, PlayerLeftMission, PlayerSpectating,
+};
 use unspatial_core::position::Position;
 use untruck_core::components::in_truck::InTruck;
 use unvitals_core::components::PlayerVitals;
@@ -31,6 +33,14 @@ pub(crate) struct RageUpdateResult {
     pub rage_limit: f32,
     pub should_trigger_hunt: bool,
 }
+
+type ActivePlayerFilter = (
+    Without<PlayerSpectating>,
+    Without<PlayerDisconnected>,
+    Without<PlayerInactive>,
+    Without<PlayerLeftMission>,
+    Without<InTruck>,
+);
 
 /// Manages the ghost's rage level, hunting behavior, and player interactions
 /// during a hunt.
@@ -47,21 +57,14 @@ pub(crate) fn ghost_enrage(
         (Entity, &mut GhostSprite, &Position, &GhostBehaviorDynamics),
         Without<GhostDeathSignal>,
     >,
-    q_player: Query<
-        (&PlayerVitals, &Position, Option<&Hiding>),
-        (
-            Without<PlayerSpectating>,
-            Without<PlayerDisconnected>,
-            Without<PlayerInactive>,
-            Without<InTruck>,
-        ),
-    >,
+    q_player: Query<(&PlayerVitals, &Position, Option<&Hiding>), ActivePlayerFilter>,
     q_in_truck: Query<
         &PlayerVitals,
         (
             Without<PlayerSpectating>,
             Without<PlayerDisconnected>,
             Without<PlayerInactive>,
+            Without<PlayerLeftMission>,
             With<InTruck>,
         ),
     >,
@@ -255,15 +258,7 @@ fn handle_salty_trace_spawning_simple(
 /// Calculate minimum distance to any alive player
 fn calculate_min_player_distance(
     ghost_position: &Position,
-    q_player: &Query<
-        (&PlayerVitals, &Position, Option<&Hiding>),
-        (
-            Without<PlayerSpectating>,
-            Without<PlayerDisconnected>,
-            Without<PlayerInactive>,
-            Without<InTruck>,
-        ),
-    >,
+    q_player: &Query<(&PlayerVitals, &Position, Option<&Hiding>), ActivePlayerFilter>,
 ) -> f32 {
     q_player
         .iter()
@@ -428,15 +423,7 @@ pub(crate) fn handle_warning_phases(
 pub(crate) fn calculate_rage_update(
     ghost: &mut GhostSprite,
     ghost_position: &Position,
-    q_player: &Query<
-        (&PlayerVitals, &Position, Option<&Hiding>),
-        (
-            Without<PlayerSpectating>,
-            Without<PlayerDisconnected>,
-            Without<PlayerInactive>,
-            Without<InTruck>,
-        ),
-    >,
+    q_player: &Query<(&PlayerVitals, &Position, Option<&Hiding>), ActivePlayerFilter>,
     dynamics: &GhostBehaviorDynamics,
     avg_angry: &mut MeanValue,
     difficulty: &Res<CurrentDifficulty>,
@@ -853,19 +840,21 @@ mod tests {
         world.insert_resource(topology);
         world.spawn((player_vitals, pos));
 
-        let mut state: SystemState<(
+        type RageSystemState<'w, 's> = SystemState<(
             Query<
-                (&PlayerVitals, &Position, Option<&Hiding>),
+                'w,
+                's,
                 (
-                    Without<PlayerSpectating>,
-                    Without<PlayerDisconnected>,
-                    Without<PlayerInactive>,
-                    Without<InTruck>,
+                    &'static PlayerVitals,
+                    &'static Position,
+                    Option<&'static Hiding>,
                 ),
+                ActivePlayerFilter,
             >,
-            Res<CurrentDifficulty>,
-            Res<RoomTopology>,
-        )> = SystemState::new(&mut world);
+            Res<'w, CurrentDifficulty>,
+            Res<'w, RoomTopology>,
+        )>;
+        let mut state: RageSystemState<'_, '_> = SystemState::new(&mut world);
 
         let (q_player, res_diff, res_topo) = state.get(&world);
         calculate_rage_update(

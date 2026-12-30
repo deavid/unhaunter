@@ -41,6 +41,12 @@ pub(crate) struct JournalButtonParams<'w, 's> {
     >,
     pub q_certainty_label:
         Query<'w, 's, (&'static mut Text, &'static mut TextColor), With<FormulaCertaintyLabel>>,
+    pub q_craft_tracker: Query<
+        'w,
+        's,
+        &'static unreplicon_core::repellent_tracker::RepellentCraftTracker,
+        With<MissionGoalEntity>,
+    >,
     pub q_gear: Query<
         'w,
         's,
@@ -260,8 +266,10 @@ pub(crate) fn button_system(mut p: JournalButtonParams) {
                 }
             }
             TruckButtonType::CraftRepellent => {
+                let can_craft = p.q_craft_tracker.single().is_ok_and(|t| t.can_craft());
                 if let Some(target_ghost) = gg.ghost_type {
                     let mut already_has_flask = false;
+                    let mut has_full_unused_flask = false;
                     if let Ok(player_gear) = p.q_gear.single() {
                         let slots = player_gear
                             .left_hand
@@ -271,17 +279,23 @@ pub(crate) fn button_system(mut p: JournalButtonParams) {
 
                         for entity in slots {
                             if let Ok(flask) = p.q_flask.get(entity)
-                                && flask.liquid_content == Some(target_ghost)
+                                && !flask.active
+                                && flask.liquid_content.is_some()
                                 && flask.qty
                                     == ungearitems_core::components::repellentflask::RepellentFlask::MAX_QTY
-                                && !flask.active
                             {
-                                already_has_flask = true;
-                                break;
+                                has_full_unused_flask = true;
+                                if flask.liquid_content == Some(target_ghost) {
+                                    already_has_flask = true;
+                                    break;
+                                }
                             }
                         }
                     }
-                    tui_button.disabled = already_has_flask;
+                    // Allow re-crafting a full unused flask even when remaining crafts is 0
+                    // (matching server authority in `handle_craft_repellent_request`).
+                    tui_button.disabled =
+                        already_has_flask || (!can_craft && !has_full_unused_flask);
                 } else {
                     tui_button.disabled = true;
                 }

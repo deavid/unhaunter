@@ -656,7 +656,7 @@ fn handle_request_select_difficulty(
 
 fn handle_request_start_mission(
     mut reader: MessageReader<FromClient<RequestStartMission>>,
-    q_lobby: Query<&LobbyInfo>,
+    q_lobby: Query<(&LobbyInfo, &ServerGamePhase)>,
     q_old_selected: Query<Entity, With<SelectedMission>>,
     uuid_map: Res<ClientUuidMap>,
     mut ev_load: MessageWriter<LoadLevelEvent>,
@@ -671,7 +671,7 @@ fn handle_request_start_mission(
         let Some(sender_uuid) = client_uuid(msg.client_id, &uuid_map) else {
             continue;
         };
-        for lobby in q_lobby.iter() {
+        for (lobby, phase) in q_lobby.iter() {
             if Some(sender_uuid) != lobby.leader_uuid {
                 warn!(
                     "RequestStartMission from non-leader {:?}; ignored",
@@ -679,10 +679,24 @@ fn handle_request_start_mission(
                 );
                 continue;
             }
+            if *phase != ServerGamePhase::Lobby {
+                warn!(
+                    "RequestStartMission ignored because ServerGamePhase is {:?} (expected Lobby)",
+                    phase
+                );
+                continue;
+            }
             let Some(map_filepath) = &lobby.selected_map else {
                 warn!("RequestStartMission but no map selected; ignored");
                 continue;
             };
+            if !maps.maps.iter().any(|map| map.path == *map_filepath) {
+                warn!(
+                    "RequestStartMission ignored because selected map '{}' does not exist in Maps",
+                    map_filepath
+                );
+                continue;
+            }
             // Watchpoint #6: if a previous mission is still in TearingDown,
             // force-finalize teardown so fast mission restarts never collide.
             if *sim_state.get() == SimulationState::TearingDown {

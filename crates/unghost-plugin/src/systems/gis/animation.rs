@@ -1,5 +1,7 @@
 use bevy::prelude::*;
 use unmetrics_core::metrics::SendMetric;
+use unmission_core::types::SimulationState;
+use unreplicon_core::resources::AuthorityRole;
 use unspatial_core::position::Position;
 
 use crate::metrics;
@@ -10,7 +12,9 @@ use unghost_core::components::logic::interaction::{InteractionMotion, Locked};
 pub(crate) fn app_setup(app: &mut App) {
     app.add_systems(
         bevy::prelude::Update,
-        (tween_animation_system, door_lock_timer_system),
+        (tween_animation_system, door_lock_timer_system)
+            .run_if(resource_exists::<AuthorityRole>)
+            .run_if(in_state(SimulationState::Ready)),
     );
 }
 
