@@ -1,0 +1,30 @@
+[package]
+name = "unloadout-plugin"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+repository.workspace = true
+license.workspace = true
+authors.workspace = true
+homepage.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bevy = { workspace = true }
+uuid = { workspace = true }
+
+unaudiospatial-core = { workspace = true }
+uncareer-core = { workspace = true }
+uncommon-app-core = { workspace = true }
+uncommon-states-core = { workspace = true }
+undifficulty-core = { workspace = true }
+ungear-core = { workspace = true }
+unlobby-core = { workspace = true }
+unmenu-core = { workspace = true }
+unmission-core = { workspace = true }
+unplayer-core = { workspace = true }
+unprofile-core = { workspace = true }
+unrender-std = { workspace = true }
+unreplicon-core = { workspace = true }

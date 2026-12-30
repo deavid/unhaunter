@@ -57,6 +57,7 @@ use unwalkie_plugin::plugin::{UnhaunterWalkieCorePlugin, UnhaunterWalkiePlugin};
 use unworldaudio_plugin::plugin::UnhaunterWorldAudioPlugin;
 
 // UI & Menu Systems
+use unloadout_plugin::plugin::UnhaunterLoadoutPlugin;
 use unlobby_plugin::plugin::UnhaunterLobbyPlugin;
 use unmainmenu_plugin::plugin::UnhaunterMenuPlugin;
 use unmanual_plugin::plugin::UnhaunterManualPlugin;
@@ -124,6 +125,7 @@ fn app_build_inner_with_mode(
         low_graphics,
         include_draft_maps,
         experimental_gear,
+        free_agency_gear,
         net_mode,
         installation_id_file,
         dedicated,
@@ -151,6 +153,9 @@ fn app_build_inner_with_mode(
         ungear_core::difficulty_ext::set_experimental_gear_flag(true);
     }
     let mut app = App::new();
+    if free_agency_gear {
+        app.insert_resource(ungear_core::catalog::DevFreeAgencyGear);
+    }
 
     let filter = crate::log_filter::build_log_filter(verbose);
 
@@ -454,6 +459,7 @@ fn app_build_inner_with_mode(
                         crate::embedded_server::create_memory_socket_pair();
                     let guard = crate::embedded_server::spawn_peer_host_server(
                         include_draft_maps,
+                        free_agency_gear,
                         port,
                         bind_addresses,
                         procman_channel.clone(),
@@ -515,6 +521,7 @@ fn app_build_inner_with_mode(
             },
         },
         UnhaunterLobbyPlugin,
+        UnhaunterLoadoutPlugin,
         UnhaunterTmxMapPlugin { include_draft_maps },
         UnhaunterMapLoadCorePlugin,
         UnhaunterMissionPlugin,
@@ -536,12 +543,18 @@ fn app_build_inner_with_mode(
     }
 
     if !dedicated {
-        app.insert_resource(crate::embedded_server::EmbeddedServerConfig { include_draft_maps });
+        app.insert_resource(crate::embedded_server::EmbeddedServerConfig {
+            include_draft_maps,
+            free_agency_gear,
+        });
         app.add_plugins(crate::embedded_server::EmbeddedServerPlugin);
         if matches!(net_mode, crate::app_args::CliNetMode::Solo) {
             let (server_sock, client_sock) = crate::embedded_server::create_memory_socket_pair();
-            let server_app =
-                crate::embedded_server::build_embedded_solo_server(include_draft_maps, server_sock);
+            let server_app = crate::embedded_server::build_embedded_solo_server(
+                include_draft_maps,
+                free_agency_gear,
+                server_sock,
+            );
             app.insert_non_send_resource(crate::embedded_server::EmbeddedServer(server_app));
             app.insert_resource(
                 unreplicon_transport::resources::PendingMemoryClientSocket::new(client_sock),
@@ -811,6 +824,7 @@ mod tests {
                     low_graphics: false,
                     include_draft_maps: false,
                     experimental_gear: false,
+                    free_agency_gear: false,
                     net_mode: CliNetMode::Solo,
                     installation_id_file: None,
                     dedicated: false,
@@ -840,6 +854,7 @@ mod tests {
                     low_graphics: false,
                     include_draft_maps: false,
                     experimental_gear: false,
+                    free_agency_gear: false,
                     net_mode: CliNetMode::Solo,
                     installation_id_file: None,
                     dedicated: false,
@@ -869,6 +884,7 @@ mod tests {
                     low_graphics: false,
                     include_draft_maps: false,
                     experimental_gear: false,
+                    free_agency_gear: false,
                     net_mode: CliNetMode::Solo,
                     installation_id_file: None,
                     dedicated: true,

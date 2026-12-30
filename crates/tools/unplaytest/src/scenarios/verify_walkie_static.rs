@@ -476,6 +476,7 @@ pub async fn run_verify_walkie_static(
             "-s".to_string(),
             "-screen 0 1280x800x24".to_string(),
             game_bin.to_string_lossy().into_owned(),
+            "--free-agency-gear".to_string(),
             "--installation-id-file".to_string(),
             uuid_file.to_string_lossy().into_owned(),
             "--agent-port".to_string(),

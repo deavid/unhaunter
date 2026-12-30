@@ -17,6 +17,7 @@ use unreplicon_core::resources::DisconnectRequest;
 pub(crate) enum MenuID {
     Campaign,
     CustomMission,
+    GearShop,
     MultiplayerLobby,
     Hub,
     Manual,
@@ -31,6 +32,7 @@ impl std::fmt::Display for MenuID {
         let text = match &self {
             MenuID::Campaign => "Campaign",
             MenuID::CustomMission => "Custom Mission",
+            MenuID::GearShop => "Equipment Shop",
             MenuID::MultiplayerLobby => "Multiplayer Lobby",
             MenuID::Hub => "Play Online",
             MenuID::Manual => "Manual",
@@ -145,6 +147,7 @@ pub(crate) fn setup_ui(
             vec![
                 (MenuID::Campaign, MenuID::Campaign.to_string()),
                 (MenuID::CustomMission, MenuID::CustomMission.to_string()),
+                (MenuID::GearShop, MenuID::GearShop.to_string()),
                 (MenuID::Hub, MenuID::Hub.to_string()),
             ]
         }
@@ -229,6 +232,7 @@ pub(crate) fn menu_event(
     mut next_app_state: ResMut<NextState<UIContextState>>,
     mut next_map_hub_state: ResMut<NextState<MapHubState>>,
     mut current_mission_select_mode: ResMut<CurrentMissionSelectMode>,
+    mut loadout_ctx: ResMut<unloadout_plugin::plugin::LoadoutStagingContext>,
     menu_items: Query<(&MenuID, &MenuItemInteractive)>,
     mut ev_disconnect: MessageWriter<DisconnectRequest>,
     hub_status: Res<unhub_plugin::hub_client::HubStatus>,
@@ -256,6 +260,15 @@ pub(crate) fn menu_event(
                     next_app_state.set(UIContextState::MapHub);
                     next_map_hub_state.set(MapHubState::DifficultySelection);
                     info!("Transitioning to MapHub/DifficultySelection state (for Custom Mission)");
+                }
+                MenuID::GearShop => {
+                    *loadout_ctx = unloadout_plugin::plugin::LoadoutStagingContext {
+                        mode: unloadout_plugin::plugin::LoadoutStagingMode::ShopOnly,
+                        return_state: UIContextState::MainMenu,
+                        ..default()
+                    };
+                    next_app_state.set(UIContextState::LoadoutStaging);
+                    info!("Transitioning to LoadoutStaging (Equipment Shop)");
                 }
                 MenuID::MultiplayerLobby => {
                     next_app_state.set(UIContextState::Lobby);

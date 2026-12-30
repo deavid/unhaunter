@@ -58,6 +58,7 @@ pub(crate) struct LobbyVersionWarning;
 pub(crate) enum LobbyMenuAction {
     SelectMap,
     SelectDifficulty,
+    Loadout,
     StartMission,
     AbortMission,
     ExitLobby,
@@ -131,6 +132,7 @@ pub(crate) fn setup_ui(
             let items = [
                 (LobbyMenuAction::SelectMap, "Select Map"),
                 (LobbyMenuAction::SelectDifficulty, "Select Difficulty"),
+                (LobbyMenuAction::Loadout, "Loadout & Shop"),
                 (LobbyMenuAction::StartMission, "Start Mission"),
                 (LobbyMenuAction::AbortMission, "Abort Mission"),
                 (LobbyMenuAction::ExitLobby, "Exit Lobby"),
@@ -296,6 +298,52 @@ pub(crate) fn cleanup_ui(mut commands: Commands, q: Query<Entity, With<LobbyMain
     }
 }
 
+fn resolve_lobby_coverage<'a>(
+    lobby_info: Option<&LobbyInfo>,
+    maps: &'a Maps,
+) -> (
+    Option<&'a untmxmap_core::types::mission_data::TmxMissionData>,
+    Difficulty,
+    i64,
+) {
+    let map_data = lobby_info
+        .and_then(|li| li.selected_map.as_ref())
+        .and_then(|path| {
+            maps.maps
+                .iter()
+                .find(|m| &m.path == path)
+                .map(|m| &m.mission_data)
+        });
+    let diff = lobby_info
+        .and_then(|li| Difficulty::from_str(&li.selected_difficulty).ok())
+        .unwrap_or_default();
+    let required_coverage = map_data
+        .map(|m| {
+            uncareer_core::economy::resolve_contract_terms(
+                m.mission_reward_base,
+                m.required_deposit,
+                m.is_campaign_mission,
+                diff,
+            )
+            .1
+            .max(0)
+        })
+        .unwrap_or(0);
+    (map_data, diff, required_coverage)
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct LobbyClickContext<'w, 's> {
+    pub commands: Commands<'w, 's>,
+    pub maps: Res<'w, Maps>,
+    pub profile: Option<Res<'w, unprofile_core::store::PlayerProfileStore>>,
+    pub free_agency: Option<Res<'w, ungear_core::catalog::DevFreeAgencyGear>>,
+    pub loadout_ctx: Option<ResMut<'w, unloadout_plugin::plugin::LoadoutStagingContext>>,
+    pub q_warning: Query<'w, 's, &'static mut Text, With<LobbyVersionWarning>>,
+    pub current_map_seed: ResMut<'w, CurrentMapSeed>,
+    pub current_difficulty: ResMut<'w, CurrentDifficulty>,
+}
+
 pub(crate) fn handle_clicks(
     mut ev_clicks: If<MessageReader<MenuItemClicked>>,
     mut ev_escape: If<MessageReader<MenuEscapeEvent>>,
@@ -310,8 +358,7 @@ pub(crate) fn handle_clicks(
     entry_timer: Res<StateEntryTimer>,
     local_player: Res<LocalPlayer>,
     q_selected_mission: Query<&SelectedMission>,
-    mut current_map_seed: ResMut<CurrentMapSeed>,
-    mut current_difficulty: ResMut<CurrentDifficulty>,
+    mut ctx: LobbyClickContext,
     mut ev_start: MessageWriter<RequestStartMission>,
     mut ev_join: MessageWriter<RequestJoinMission>,
     mut ev_abort: MessageWriter<RequestEndMission>,
@@ -356,6 +403,23 @@ pub(crate) fn handle_clicks(
                     next_lobby_state.set(LobbyScreen::DifficultySelection);
                 }
             }
+            Some(LobbyMenuAction::Loadout) => {
+                let (map_data, diff, required_coverage) =
+                    resolve_lobby_coverage(lobby_info, &ctx.maps);
+                if let Some(loadout_ctx) = ctx.loadout_ctx.as_mut() {
+                    **loadout_ctx = unloadout_plugin::plugin::LoadoutStagingContext {
+                        mode: unloadout_plugin::plugin::LoadoutStagingMode::SoloPreLaunch,
+                        map_filepath: map_data.map(|m| m.map_filepath.clone()).unwrap_or_default(),
+                        map_display_name: map_data
+                            .map(|m| m.display_name.clone())
+                            .unwrap_or_else(|| "Lobby Contract".to_string()),
+                        difficulty: diff,
+                        required_deposit: if is_room_owner { required_coverage } else { 0 },
+                        return_state: UIContextState::Lobby,
+                    };
+                }
+                next_lobby_state.set(LobbyScreen::Loadout);
+            }
             Some(LobbyMenuAction::StartMission) => {
                 let host_in_mission = !q_selected_mission.is_empty();
 
@@ -364,13 +428,13 @@ pub(crate) fn handle_clicks(
                     // notifying the server would leave the player without an avatar.
                     if let Ok(mission) = q_selected_mission.single() {
                         ev_join.write(RequestJoinMission);
-                        current_map_seed.0 = mission.map_seed;
+                        ctx.current_map_seed.0 = mission.map_seed;
                         if let Ok(diff) = Difficulty::from_str(&mission.difficulty_id) {
                             info!(
                                 "MULTIPLAYER_MISSION_JOIN_CLICK: map='{}' seed={} mission_difficulty={:?} previous_current_difficulty={:?}",
-                                mission.map_path, mission.map_seed, diff, current_difficulty.0
+                                mission.map_path, mission.map_seed, diff, ctx.current_difficulty.0
                             );
-                            *current_difficulty = CurrentDifficulty::new(diff);
+                            *ctx.current_difficulty = CurrentDifficulty::new(diff);
                         } else {
                             warn!(
                                 "Unknown difficulty '{}'; keeping current",
@@ -392,6 +456,29 @@ pub(crate) fn handle_clicks(
                     }
                 } else if is_room_owner {
                     let selected_map = lobby_info.and_then(|li| li.selected_map.clone());
+                    let (_, _, required_coverage) = resolve_lobby_coverage(lobby_info, &ctx.maps);
+                    if ctx.free_agency.is_none()
+                        && let Some(profile) = ctx.profile.as_deref()
+                        && profile.progression.insurance_reserve < required_coverage
+                    {
+                        let msg = format!(
+                            "Need ${required_coverage} Insurance Reserve — open Van Loadout to Fund Required"
+                        );
+                        warn!(
+                            "Cannot start mission: insufficient Insurance Reserve (${} / ${}). Fund Required in Loadout.",
+                            profile.progression.insurance_reserve.max(0),
+                            required_coverage
+                        );
+                        if let Ok(mut warning_text) = ctx.q_warning.single_mut() {
+                            warning_text.0 = msg;
+                        }
+                        unaudiospatial_core::components::FlatAudio::play_ui(
+                            &mut ctx.commands,
+                            "sounds/invalid-action-buzz.ogg",
+                            0.45,
+                        );
+                        continue;
+                    }
                     match selected_map {
                         Some(map_filepath) if !map_filepath.is_empty() => {
                             let map_seed = uncommon_app_core::random_seed::heavy_rng_seed();
@@ -430,7 +517,9 @@ pub(crate) struct LobbyUpdateParams<'w, 's> {
     pub local_player: Res<'w, LocalPlayer>,
     pub authority_role: Option<Res<'w, AuthorityRole>>,
     pub local_player_role: Option<Res<'w, LocalPlayerRole>>,
+    pub profile: Option<Res<'w, unprofile_core::store::PlayerProfileStore>>,
     pub q_lobby: Query<'w, 's, Ref<'static, LobbyInfo>>,
+    pub q_added_lobby_ui: Query<'w, 's, (), Added<LobbyMainUI>>,
     pub q_selected_mission: Query<'w, 's, Entity, With<SelectedMission>>,
     pub auto_join_armed: Option<Res<'w, MissionAutoJoinArmed>>,
     pub hub_conn_status: Option<Res<'w, unhub_plugin::hub_client::HubConnectionStatus>>,
@@ -540,11 +629,18 @@ pub(crate) fn update_display(
                     *vis = Visibility::Inherited;
                 }
             }
+            LobbyMenuAction::Loadout => {
+                *vis = if host_in_mission {
+                    Visibility::Hidden
+                } else {
+                    Visibility::Inherited
+                };
+            }
             _ => {}
         }
     }
 
-    // Update Version Warning
+    // Update Version Warning (preserve local reserve shortfall message when no hub warning)
     if let Ok(mut warning_text) = q_warning.single_mut() {
         let warning = if let Some(hub_status) = params.hub_conn_status.as_ref() {
             match hub_status.status {
@@ -565,17 +661,33 @@ pub(crate) fn update_display(
         } else {
             "".to_string()
         };
-        if warning_text.0 != warning {
-            warning_text.0 = warning;
+        if !warning.is_empty() {
+            if warning_text.0 != warning {
+                warning_text.0 = warning;
+            }
+        } else if warning_text.0.starts_with("Need $") {
+            let (_, _, required_coverage) =
+                resolve_lobby_coverage(lobby_info.as_deref(), &params.maps);
+            let reserve_ok = params
+                .profile
+                .as_deref()
+                .is_none_or(|p| p.progression.insurance_reserve >= required_coverage);
+            if reserve_ok {
+                warning_text.0.clear();
+            }
+        } else if !warning_text.0.is_empty() {
+            warning_text.0.clear();
         }
     }
 
-    if lobby_info
-        .as_ref()
-        .map(|li| !li.is_changed())
-        .unwrap_or(true)
+    if params.q_added_lobby_ui.is_empty()
+        && lobby_info
+            .as_ref()
+            .map(|li| !li.is_changed())
+            .unwrap_or(true)
         && !params.maps.is_changed()
         && !params.local_player.is_changed()
+        && !params.profile.as_ref().is_some_and(|p| p.is_changed())
         && !params.hub_conn_status.is_some_and(|s| s.is_changed())
     {
         return;
@@ -645,18 +757,42 @@ pub(crate) fn update_display(
             }
             text.0 = status_lines.join("\n");
         } else {
-            let diff_str = lobby_info
-                .as_deref()
-                .map(|li| li.selected_difficulty.as_str())
-                .unwrap_or("");
-            if let Ok(diff) = Difficulty::from_str(diff_str) {
+            let (_, diff, required_coverage) =
+                resolve_lobby_coverage(lobby_info.as_deref(), &params.maps);
+            let coverage_line = if required_coverage <= 0 {
+                "Required Coverage: Free ($0)".to_string()
+            } else {
+                format!("Required Coverage: ${required_coverage}")
+            };
+            let reserve_line = if let Some(profile) = params.profile.as_deref() {
+                let reserve = profile.progression.insurance_reserve.max(0);
+                let max_res = profile.progression.max_insurance_reserve();
+                if is_room_owner && reserve < required_coverage {
+                    let short = required_coverage - reserve;
+                    format!(
+                        "Insurance Reserve: ${reserve} / ${max_res} (Short ${short} — fund in Loadout)"
+                    )
+                } else {
+                    format!("Insurance Reserve: ${reserve} / ${max_res}")
+                }
+            } else {
+                String::new()
+            };
+            if reserve_line.is_empty() {
                 text.0 = format!(
-                    "Difficulty: {}\n{}",
+                    "Difficulty: {}\n{}\n\n{}",
                     diff.difficulty_name(),
-                    diff.difficulty_description()
+                    diff.difficulty_description(),
+                    coverage_line,
                 );
             } else {
-                text.0 = format!("Difficulty: {}", diff_str);
+                text.0 = format!(
+                    "Difficulty: {}\n{}\n\n{}\n{}",
+                    diff.difficulty_name(),
+                    diff.difficulty_description(),
+                    coverage_line,
+                    reserve_line,
+                );
             }
         }
     }

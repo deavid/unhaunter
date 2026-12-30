@@ -8071,6 +8071,7 @@ dependencies = [
  "uncommon-app-core",
  "uncommon-states-core",
  "undifficulty-core",
+ "unloadout-plugin",
  "unmaphub-core",
  "unmenu-core",
  "unprofile-core",
@@ -8299,6 +8300,7 @@ dependencies = [
  "undifficulty-core",
  "uninvestigation-core",
  "unspatial-core",
+ "uuid",
 ]
 
 [[package]]
@@ -8316,6 +8318,7 @@ dependencies = [
  "undifficulty-core",
  "ungear-core",
  "ungearitems-core",
+ "unghost-core",
  "uninteraction-core",
  "unlight-core",
  "unmetrics-core",
@@ -8326,6 +8329,7 @@ dependencies = [
  "unspatial-core",
  "untruck-core",
  "unvitals-core",
+ "uuid",
 ]
 
 [[package]]
@@ -8501,6 +8505,7 @@ dependencies = [
  "unlight-core",
  "unlight-plugin",
  "unlight-presentation",
+ "unloadout-plugin",
  "unlobby-plugin",
  "unlocomotion-plugin",
  "unmainmenu-plugin",
@@ -8835,6 +8840,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "unloadout-plugin"
+version = "0.4.0-dev"
+dependencies = [
+ "bevy",
+ "unaudiospatial-core",
+ "uncareer-core",
+ "uncommon-app-core",
+ "uncommon-states-core",
+ "undifficulty-core",
+ "ungear-core",
+ "unlobby-core",
+ "unmenu-core",
+ "unmission-core",
+ "unplayer-core",
+ "unprofile-core",
+ "unrender-std",
+ "unreplicon-core",
+ "uuid",
+]
+
+[[package]]
 name = "unlobby-core"
 version = "0.4.0-dev"
 dependencies = [
@@ -8848,11 +8874,15 @@ version = "0.4.0-dev"
 dependencies = [
  "bevy",
  "enum-iterator",
+ "unaudiospatial-core",
+ "uncareer-core",
  "uncommon-app-core",
  "uncommon-states-core",
  "undifficulty-core",
+ "ungear-core",
  "unhub-client",
  "unhub-plugin",
+ "unloadout-plugin",
  "unlobby-core",
  "unmapload-core",
  "unmenu-core",
@@ -8908,6 +8938,7 @@ dependencies = [
  "uncommon-states-core",
  "unhub-client",
  "unhub-plugin",
+ "unloadout-plugin",
  "unmaphub-core",
  "unmenu-core",
  "unprofile-core",
@@ -8975,6 +9006,7 @@ dependencies = [
  "unbehavior",
  "unbehavior-core",
  "unboard-core",
+ "uncareer-core",
  "uncommon-states-core",
  "undifficulty-core",
  "unmapload-core",
@@ -9048,6 +9080,7 @@ dependencies = [
  "serde",
  "uncareer-core",
  "undifficulty-core",
+ "ungear-core",
  "uninvestigation-core",
 ]
 
@@ -9240,6 +9273,7 @@ dependencies = [
  "serde",
  "uncareer-core",
  "undifficulty-core",
+ "ungear-core",
  "uninvestigation-core",
  "uuid",
  "web-time",
@@ -9256,6 +9290,7 @@ dependencies = [
  "uncareer-core",
  "uncommon-states-core",
  "undifficulty-core",
+ "ungear-core",
  "uninvestigation-core",
  "unprofile-core",
  "unreplicon-core",
@@ -9314,6 +9349,7 @@ dependencies = [
  "bevy_replicon_renet2",
  "unbehavior-core",
  "unboard-core",
+ "uncareer-core",
  "uncommon-states-core",
  "undifficulty-core",
  "ungear-core",
@@ -9456,6 +9492,7 @@ dependencies = [
  "bevy",
  "bevy_asset_loader",
  "bevy_replicon",
+ "unaudiospatial-core",
  "unbehavior-core",
  "unboard-core",
  "uncareer-core",
@@ -9467,6 +9504,7 @@ dependencies = [
  "ungearitems-core",
  "unghost-core",
  "uninvestigation-core",
+ "unloadout-plugin",
  "unmission-core",
  "unplayer-core",
  "unprofile-core",

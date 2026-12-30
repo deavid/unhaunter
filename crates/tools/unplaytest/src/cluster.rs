@@ -56,7 +56,7 @@ impl MatchCluster {
         let mut server = ManagedProcess::spawn_with_options(
             "dedicated_server",
             server_bin,
-            ["--host", &port_str, "-v"],
+            ["--host", &port_str, "--free-agency-gear", "-v"],
             &server_log,
             None,
             envs,

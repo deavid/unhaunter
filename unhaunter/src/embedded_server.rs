@@ -18,6 +18,7 @@ pub struct EmbeddedServer(pub App);
 #[derive(Resource, Debug, Clone)]
 pub struct EmbeddedServerConfig {
     pub include_draft_maps: bool,
+    pub free_agency_gear: bool,
 }
 
 /// Guard owning a native `--peer-host` background server thread.
@@ -69,6 +70,7 @@ pub fn create_memory_socket_pair() -> (MemorySocketServer, MemorySocketClient) {
 /// and no `UnhaunterMetricsPlugin`).
 pub fn build_embedded_solo_server(
     include_draft_maps: bool,
+    free_agency_gear: bool,
     server_socket: MemorySocketServer,
 ) -> App {
     let mut server_app = app_build_inner(
@@ -78,6 +80,7 @@ pub fn build_embedded_solo_server(
             low_graphics: false,
             include_draft_maps,
             experimental_gear: false,
+            free_agency_gear,
             net_mode: CliNetMode::Solo,
             installation_id_file: None,
             dedicated: true,
@@ -106,6 +109,7 @@ pub fn build_embedded_solo_server(
 #[cfg(not(target_arch = "wasm32"))]
 pub fn spawn_peer_host_server(
     include_draft_maps: bool,
+    free_agency_gear: bool,
     port: u16,
     bind_addresses: Vec<String>,
     procman_channel: Option<String>,
@@ -139,6 +143,7 @@ pub fn spawn_peer_host_server(
                     low_graphics: false,
                     include_draft_maps,
                     experimental_gear: false,
+                    free_agency_gear,
                     net_mode: CliNetMode::PeerHost {
                         port,
                         bind_addresses,
@@ -224,11 +229,14 @@ fn manage_embedded_server_lifecycle_system(world: &mut World) {
             info!("Rebuilding solo EmbeddedServer after client transport teardown");
             world.remove_non_send_resource::<EmbeddedServer>();
         }
-        let include_draft_maps = world
+        let (include_draft_maps, free_agency_gear) = world
             .get_resource::<EmbeddedServerConfig>()
-            .is_some_and(|c| c.include_draft_maps);
+            .map_or((false, false), |c| {
+                (c.include_draft_maps, c.free_agency_gear)
+            });
         let (server_sock, client_sock) = create_memory_socket_pair();
-        let server_app = build_embedded_solo_server(include_draft_maps, server_sock);
+        let server_app =
+            build_embedded_solo_server(include_draft_maps, free_agency_gear, server_sock);
         world.insert_non_send_resource(EmbeddedServer(server_app));
         world.insert_resource(PendingMemoryClientSocket::new(client_sock));
     } else if !is_solo && has_server {

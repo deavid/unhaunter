@@ -22,6 +22,7 @@ unprofile-core = { workspace = true }
 uncareer-core = { workspace = true }
 unmaphub-core = { workspace = true }
 unreplicon-core = { workspace = true }
+unloadout-plugin = { workspace = true }
 
 bevy = { workspace = true }
 bevy_asset_loader = { workspace = true }

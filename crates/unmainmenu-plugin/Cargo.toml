@@ -20,5 +20,6 @@ unprofile-core = { workspace = true }
 unmaphub-core = { workspace = true }
 unhub-client = { workspace = true }
 unhub-plugin = { workspace = true }
+unloadout-plugin = { workspace = true }
 
 bevy = { workspace = true }

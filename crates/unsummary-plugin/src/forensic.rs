@@ -105,8 +105,12 @@ pub(crate) fn track_mission_economy_telemetry(
         textures.live_deployed_gear.push((*pos, label));
     }
 
-    // 1st crafted repellent flask is covered by insurance; each extra flask is billed.
+    // 1st crafted repellent flask is covered by insurance on non-Hard+ contracts; each extra flask is billed.
     let crafted_max = q_tracker.iter().map(|t| t.crafted_count).max().unwrap_or(0);
+    sd.repellents_crafted_count = sd
+        .repellents_crafted_count
+        .max(crafted_max)
+        .max(sd.repellent_used_amt);
     let extra_from_crafts = crafted_max.saturating_sub(1);
     let extra_from_uses = sd.repellent_used_amt.saturating_sub(1);
     sd.extra_repellent_refills = extra_from_crafts.max(extra_from_uses);

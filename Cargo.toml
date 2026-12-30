@@ -162,6 +162,7 @@ members = [
     "crates/unmaphub-core",                # Map hub difficulty selection state types
     "crates/unmaphub-plugin",              # Difficulty selection UI screen (map hub)
     "crates/unlobby-plugin",               # Multiplayer lobby screen
+    "crates/unloadout-plugin",             # Shared equipment shop, locker & van stash UI (Spec 19)
     "crates/unmenusettings-plugin",        # Settings UI
     "crates/unmanual-core",                # Tutorial / field manual data
     "crates/unmanual-plugin",
@@ -461,6 +462,7 @@ unlobby-core = { path = "crates/unlobby-core" }                                 
 unmaphub-core = { path = "crates/unmaphub-core" }                               # Map hub difficulty selection state types
 unmaphub-plugin = { path = "crates/unmaphub-plugin" }                           # Difficulty selection UI screen (map hub)
 unlobby-plugin = { path = "crates/unlobby-plugin" }                             # Multiplayer lobby screen
+unloadout-plugin = { path = "crates/unloadout-plugin" }                         # Shared equipment shop, locker & van stash UI (Spec 19)
 unmenusettings-plugin = { path = "crates/unmenusettings-plugin" }               # Settings UI
 unmanual-core = { path = "crates/unmanual-core" }                               # Tutorial / field manual data
 unmanual-plugin = { path = "crates/unmanual-plugin" }
@@ -547,6 +549,7 @@ unghost-presentation = { workspace = true }
 unlight-plugin = { workspace = true }
 unlight-presentation = { workspace = true }
 unlobby-plugin = { workspace = true }
+unloadout-plugin = { workspace = true }
 unmapload-plugin = { workspace = true }
 unmaphub-plugin = { workspace = true }
 unmainmenu-plugin = { workspace = true }

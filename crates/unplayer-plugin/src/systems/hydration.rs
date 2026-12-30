@@ -4,7 +4,7 @@ use unbehavior_core::behavior::{Behavior, Util};
 use unboard_core::components::spawning::PlayerSpawnPoint;
 use uncommon_states_core::UIContextState;
 use unmapload_core::hydration::HydrationStage;
-use unmission_core::types::SimulationState;
+use unmission_core::types::{SimulationState, SimulationTeardownSet};
 use unplayer_core::components::{
     Hiding, MainPlayer, PlayerDisconnected, PlayerLeftMission, PlayerSpawnRequest, PlayerSprite,
     PlayerTag,
@@ -171,8 +171,14 @@ pub(crate) fn app_setup(app: &mut App) {
         )
             .run_if(in_state(UIContextState::InGame)),
     );
+    app.configure_sets(
+        OnEnter(SimulationState::TearingDown),
+        SimulationTeardownSet::Settle.before(SimulationTeardownSet::Despawn),
+    );
     app.add_systems(
         OnEnter(SimulationState::TearingDown),
-        despawn_players_on_teardown.run_if(resource_exists::<AuthorityRole>),
+        despawn_players_on_teardown
+            .in_set(SimulationTeardownSet::Despawn)
+            .run_if(resource_exists::<AuthorityRole>),
     );
 }

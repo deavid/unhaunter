@@ -272,6 +272,7 @@ pub(crate) fn app_setup(app: &mut App) {
     app.add_systems(
         OnEnter(unmission_core::types::SimulationState::TearingDown),
         despawn_ghosts_on_teardown
+            .in_set(unmission_core::types::SimulationTeardownSet::Despawn)
             .run_if(resource_exists::<unreplicon_core::resources::AuthorityRole>),
     );
     // Runs on all nodes (authority and clients): inserts SpectralInfluence whenever

@@ -33,6 +33,7 @@ pub async fn run_verify_solo_unification(
         "-s",
         "-screen 0 1280x800x24",
         &game_bin_str,
+        "--free-agency-gear",
         "--mute",
         "--agent-port",
         &agent_port_str,
@@ -267,18 +268,6 @@ async fn wait_for_button(client: &AgentClient, substr: &str, timeout: Duration) 
 }
 
 async fn wait_for_ingame(client: &AgentClient, timeout: Duration) -> Result<()> {
-    let deadline = Instant::now() + timeout;
-    loop {
-        if let Ok(p) = client.perception().await
-            && p.ui_context == "InGame"
-            && p.player.is_some()
-        {
-            return Ok(());
-        }
-        if Instant::now() >= deadline {
-            let last = client.perception().await.ok();
-            bail!("timed out waiting for InGame with player; last={last:?}");
-        }
-        tokio::time::sleep(Duration::from_millis(400)).await;
-    }
+    client.wait_in_game_ready(timeout).await?;
+    Ok(())
 }

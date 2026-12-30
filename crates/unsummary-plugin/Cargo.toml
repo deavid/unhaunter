@@ -26,6 +26,7 @@ unbehavior-core = { workspace = true }
 unspatial-core = { workspace = true }
 uncareer-core = { workspace = true }
 unmission-core = { workspace = true }
+unaudiospatial-core = { workspace = true }
 unplayer-core = { workspace = true }
 uninvestigation-core = { workspace = true }
 unvitals-core = { workspace = true }
@@ -37,3 +38,4 @@ unclassic-mode-core = { workspace = true }
 unprofile-core = { workspace = true }
 unrender-std = { workspace = true }
 untruckui-plugin = { workspace = true }
+unloadout-plugin = { workspace = true }

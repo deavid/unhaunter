@@ -22,6 +22,10 @@ unmenu-core = { workspace = true }
 unmapload-core = { workspace = true }
 undifficulty-core = { workspace = true }
 unprofile-core = { workspace = true }
+uncareer-core = { workspace = true }
+ungear-core = { workspace = true }
+unloadout-plugin = { workspace = true }
+unaudiospatial-core = { workspace = true }
 unrender-std = { workspace = true }
 unlobby-core = { workspace = true }
 unplayer-core = { workspace = true }

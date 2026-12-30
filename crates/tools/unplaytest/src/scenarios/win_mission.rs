@@ -106,6 +106,7 @@ async fn start_solo_mission(cfg: &WinMissionConfig) -> Result<(ClusterHandle, Ag
         "-s",
         "-screen 0 1280x800x24",
         &game_bin_str,
+        "--free-agency-gear",
         "--mute",
         "--agent-port",
         &agent_port_str,
