@@ -1,0 +1,99 @@
+WalkiePhraseFile(
+  event_lines: [
+    WalkieEventConceptEntry(
+      name: "WeatherStormApproaching",
+      lines: [
+        WalkieLineEntry(
+          tts_text: "Heads up. Radar shows a heavy squall moving straight over your site. Expect rough weather and a bit of static on the line.",
+          subtitle_text: "Heads up. Radar shows a heavy squall moving straight over your site. Expect rough weather and a bit of static on the line.",
+          tags: [Informative, ConcernedWarning, ShortBrevity, ContextualHint],
+        ),
+        WalkieLineEntry(
+          tts_text: "Barometer is dropping fast out there. Looks like a proper storm front rolling in, so keep an eye on your readings and radio.",
+          subtitle_text: "Barometer's dropping fast out there. Looks like a proper storm front rolling in, so keep an eye on your readings and radio.",
+          tags: [Informative, NeutralObservation, MediumLength, ContextualHint],
+        ),
+        WalkieLineEntry(
+          tts_text: "Just picked up distant cells closing on your street. Rain should turn sharp shortly, with some interference on the channel.",
+          subtitle_text: "Just picked up distant cells closing on your street. Rain should turn sharp shortly, with some interference on the channel.",
+          tags: [Informative, NeutralObservation, ShortBrevity, ContextualHint],
+        ),
+      ],
+    ),
+    WalkieEventConceptEntry(
+      name: "WeatherGridBrownout",
+      lines: [
+        WalkieLineEntry(
+          tts_text: "Utility telemetry shows street voltage sagging. The van chargers will crawl and the monitors might flicker for a bit.",
+          subtitle_text: "Utility telemetry shows street voltage sagging. The van chargers will crawl and the monitors might flicker for a bit.",
+          tags: [Informative, DirectWarning, MediumLength, ContextualHint],
+        ),
+        WalkieLineEntry(
+          tts_text: "Bit of a brownout hitting the block. That is the street grid, not our gear. Expect slow charging in the van until it steadies.",
+          subtitle_text: "Bit of a brownout hitting the block. That's the street grid, not our gear. Expect slow charging in the van until it steadies.",
+          tags: [Informative, NeutralObservation, MediumLength, ContextualHint],
+        ),
+        WalkieLineEntry(
+          tts_text: "Mains power is dipping low outside. Van screens may sag slightly, so double check any camera feed before you trust it.",
+          subtitle_text: "Mains power is dipping low outside. Van screens may sag slightly, so double-check any camera feed before you trust it.",
+          tags: [Informative, ConcernedWarning, MediumLength, ContextualHint],
+        ),
+      ],
+    ),
+    WalkieEventConceptEntry(
+      name: "WeatherStreetBlackout",
+      lines: [
+        WalkieLineEntry(
+          tts_text: "Street grid just dropped out completely. The house breaker is still on, so do not waste time flipping it. The van is on battery backup now.",
+          subtitle_text: "Street grid just dropped out completely. The house breaker is still ON, so don't waste time flipping it. The van is on battery backup now.",
+          tags: [DirectWarning, SeriousTone, ImmediateResponse, MediumLength],
+        ),
+        WalkieLineEntry(
+          tts_text: "Whole neighbourhood just lost mains power. Your breaker inside has not tripped, so leave it be. We have switched the van over to internal battery.",
+          subtitle_text: "Whole neighbourhood just lost mains power. Your breaker inside hasn't tripped, so leave it be. We've switched the van over to internal battery.",
+          tags: [DirectWarning, Guidance, ImmediateResponse, MediumLength],
+        ),
+        WalkieLineEntry(
+          tts_text: "That strike took out the street supply. The house breaker is still switched on, this is purely external. Van monitors are running on backup battery now.",
+          subtitle_text: "That strike took out the street supply. The house breaker is still switched ON, this is purely external. Van monitors are running on backup battery now.",
+          tags: [DirectWarning, SeriousTone, ImmediateResponse, MediumLength],
+        ),
+      ],
+    ),
+    WalkieEventConceptEntry(
+      name: "WeatherVanUpsCritical",
+      lines: [
+        WalkieLineEntry(
+          tts_text: "Van backup battery is under fifteen percent. Wrap up what you can before the monitors and repeater go dark.",
+          subtitle_text: "Van backup battery is under 15%. Wrap up what you can before the monitors and repeater go dark.",
+          tags: [DirectWarning, UrgentReminder, ShortBrevity, SeriousTone],
+        ),
+        WalkieLineEntry(
+          tts_text: "Critical warning on the van battery, dropping fast now. You are about to lose screens and my relay on this channel.",
+          subtitle_text: "Critical warning on the van battery, dropping fast now. You're about to lose screens and my relay on this channel.",
+          tags: [DirectWarning, UrgentReminder, ShortBrevity, ConcernedWarning],
+        ),
+      ],
+    ),
+    WalkieEventConceptEntry(
+      name: "WeatherGridRestored",
+      lines: [
+        WalkieLineEntry(
+          tts_text: "Utility power is back online. Van shore power is restored and the backup battery is recharging now.",
+          subtitle_text: "Utility power is back online. Van shore power is restored and the backup battery is recharging now.",
+          tags: [Informative, PositiveReinforcement, ShortBrevity, ImmediateResponse],
+        ),
+        WalkieLineEntry(
+          tts_text: "Good news, the street grid just came back up. Chargers are back to full speed and the monitors are steady.",
+          subtitle_text: "Good news, the street grid just came back up. Chargers are back to full speed and the monitors are steady.",
+          tags: [Informative, Encouraging, ShortBrevity, ImmediateResponse],
+        ),
+        WalkieLineEntry(
+          tts_text: "Mains are back on the block. Van is off battery reserve and topping up normally again.",
+          subtitle_text: "Mains are back on the block. Van is off battery reserve and topping up normally again.",
+          tags: [Informative, NeutralObservation, ShortBrevity, ImmediateResponse],
+        ),
+      ],
+    ),
+  ],
+)

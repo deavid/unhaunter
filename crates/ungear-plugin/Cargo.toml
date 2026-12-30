@@ -17,6 +17,7 @@ unrender-std = { workspace = true }
 unspatial-core = { workspace = true }
 uncommon-app-core = { workspace = true }
 unboard-core = { workspace = true }
+unnoise-core = { workspace = true }
 unplayer-core = { workspace = true }
 untruck-core = { workspace = true }
 unmetrics-core = { workspace = true }

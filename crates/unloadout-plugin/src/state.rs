@@ -97,6 +97,62 @@ impl LoadoutStatusBanner {
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct DeployInFlight(pub bool);
 
+/// Holds the contract `map_seed` rolled upon entering `LoadoutStaging` (`SoloPreLaunch`)
+/// so the briefing weather forecast preview matches `InGame` 1:1 while replays roll fresh seeds.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct StagedMapSeed(pub Option<u64>);
+
+impl StagedMapSeed {
+    /// Returns the existing staged seed, or rolls and stores a deterministic non-zero seed
+    /// mixed from `entropy_nanos`.
+    pub fn ensure_rolled(&mut self, entropy_nanos: u64) -> u64 {
+        if let Some(seed) = self.0 {
+            return seed;
+        }
+        let mixed = unnoise_core::weather::mix_u64(entropy_nanos ^ 0x9e37_79b9_7f4a_7c15);
+        let seed = if mixed == 0 { 1 } else { mixed };
+        self.0 = Some(seed);
+        seed
+    }
+
+    pub fn clear(&mut self) {
+        self.0 = None;
+    }
+}
+
+/// Maps `unnoise_core::weather::WeatherIconId` to Vega's procedural `WeatherArtGlyph`.
+pub fn map_weather_icon(
+    icon: unnoise_core::weather::WeatherIconId,
+) -> unrender_std::weather_art::WeatherArtGlyph {
+    use unnoise_core::weather::WeatherIconId;
+    use unrender_std::weather_art::WeatherArtGlyph;
+    match icon {
+        WeatherIconId::ClearMoon => WeatherArtGlyph::ClearMoon,
+        WeatherIconId::PartlyCloudy => WeatherArtGlyph::PartlyCloudy,
+        WeatherIconId::Overcast => WeatherArtGlyph::Overcast,
+        WeatherIconId::WindSteady => WeatherArtGlyph::WindSteady,
+        WeatherIconId::WindGusts => WeatherArtGlyph::WindGusts,
+        WeatherIconId::Drizzle => WeatherArtGlyph::Drizzle,
+        WeatherIconId::RainSteady => WeatherArtGlyph::RainSteady,
+        WeatherIconId::RainPouring => WeatherArtGlyph::RainPouring,
+        WeatherIconId::Thunderstorm => WeatherArtGlyph::Thunderstorm,
+        WeatherIconId::SleetMix => WeatherArtGlyph::SleetMix,
+        WeatherIconId::Snow => WeatherArtGlyph::Snow,
+    }
+}
+
+/// Returns the dark-UI stencil tint color for a weather icon.
+pub fn weather_icon_tint(icon: unnoise_core::weather::WeatherIconId) -> Color {
+    use unnoise_core::weather::WeatherIconId;
+    match icon {
+        WeatherIconId::Thunderstorm => Color::srgb(0.96, 0.30, 0.30),
+        WeatherIconId::RainPouring | WeatherIconId::WindGusts | WeatherIconId::SleetMix => {
+            Color::srgb(1.0, 0.72, 0.22)
+        }
+        _ => Color::srgb(0.78, 0.90, 0.98),
+    }
+}
+
 /// Returns the catalog entries visible in the Shop & Stash UI under the current flags.
 pub fn visible_catalog_kinds() -> Vec<GearKind> {
     let show_exp = experimental_gear_enabled();
@@ -332,6 +388,34 @@ mod tests {
         // Duplicate settlement for the same mission_id is ignored
         assert!(apply_gear_settlement_to_profile(&mut profile, &settlement).is_none());
         assert_eq!(profile.gear_locker.get(&GearKind::Thermometer), Some(&2));
+    }
+
+    #[test]
+    fn staged_map_seed_locks_preview_until_cleared_for_replay() {
+        let mut staged = StagedMapSeed::default();
+        let s1 = staged.ensure_rolled(12_345);
+        assert_ne!(s1, 0);
+        // Re-reading returns the exact same seed so Staging matches InGame 1:1.
+        assert_eq!(staged.ensure_rolled(99_999), s1);
+
+        let preview = unnoise_core::weather::WeatherForecastPreview::from_contract(
+            "maps/map_house1.tmx",
+            s1,
+            Difficulty::StandardChallenge,
+        );
+        let ingame = unnoise_core::weather::WeatherState::from_contract(
+            "maps/map_house1.tmx",
+            s1,
+            Difficulty::StandardChallenge,
+        );
+        assert_eq!(preview.weather_seed, ingame.weather_seed);
+        assert_eq!(preview.archetype, ingame.archetype);
+        assert_eq!(preview.icon, ingame.icon_id());
+
+        // Clearing on exit lets a replay roll a fresh seed.
+        staged.clear();
+        let s2 = staged.ensure_rolled(99_999);
+        assert_ne!(s2, s1);
     }
 
     #[test]

@@ -914,6 +914,7 @@ struct CameraFeedOverlayQueries<'w, 's> {
 struct CameraFeedTelemetryParams<'w> {
     haunt_state: Option<Res<'w, HauntState>>,
     rf_field: Option<Res<'w, RfAnomalyField>>,
+    van_power: Option<Res<'w, unnoise_core::weather::VanPowerState>>,
     local_audio: Option<ResMut<'w, Messages<LocalSoundEvent>>>,
 }
 
@@ -974,7 +975,11 @@ fn sync_camera_feed_viewpoint_and_viewport(
         .iter()
         .any(|t| t.contents == TabContents::CameraFeed && t.state == TabState::Selected);
 
-    let current_entry = if in_truck && cam_tab_selected {
+    let monitors_powered = telemetry
+        .van_power
+        .as_deref()
+        .is_none_or(unnoise_core::weather::VanPowerState::digital_monitors_powered);
+    let current_entry = if in_truck && cam_tab_selected && monitors_powered {
         feed.current().map(|(_, _, e)| e)
     } else {
         None

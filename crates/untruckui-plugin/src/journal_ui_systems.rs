@@ -61,6 +61,7 @@ pub(crate) struct JournalButtonParams<'w, 's> {
     pub potential_id_timer: ResMut<'w, PotentialIDTimer>,
     pub keyboard_input: Res<'w, ButtonInput<KeyCode>>,
     pub difficulty: Res<'w, CurrentDifficulty>,
+    pub van_power: Option<Res<'w, unnoise_core::weather::VanPowerState>>,
     pub ev_evidence_toggle: MessageWriter<'w, RequestJournalEvidenceToggle>,
     pub ev_ghost_toggle: MessageWriter<'w, RequestJournalGhostToggle>,
 }
@@ -293,8 +294,12 @@ pub(crate) fn button_system(mut p: JournalButtonParams) {
                     }
                     // Allow re-crafting a full unused flask even when remaining crafts is 0
                     // (matching server authority in `handle_craft_repellent_request`).
+                    let ups_locked = !has_full_unused_flask
+                        && p.van_power
+                            .as_deref()
+                            .is_some_and(|vp| !vp.can_craft_repellent());
                     tui_button.disabled =
-                        already_has_flask || (!can_craft && !has_full_unused_flask);
+                        already_has_flask || ups_locked || (!can_craft && !has_full_unused_flask);
                 } else {
                     tui_button.disabled = true;
                 }

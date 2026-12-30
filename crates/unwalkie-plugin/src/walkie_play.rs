@@ -355,6 +355,8 @@ struct WalkieTalkParams<'w, 's> {
     haunt_state: Option<Res<'w, HauntState>>,
     rf_field: Option<Res<'w, RfAnomalyField>>,
     storm_surge: Option<Res<'w, WalkieStormSurge>>,
+    weather_state: Option<Res<'w, unnoise_core::weather::WeatherState>>,
+    van_power: Option<Res<'w, unnoise_core::weather::VanPowerState>>,
     current_difficulty: Option<Res<'w, CurrentDifficulty>>,
     audio_settings: Option<Res<'w, Persistent<AudioSettings>>>,
     time: Res<'w, Time>,
@@ -408,6 +410,34 @@ fn walkie_talk(
     mut stopwatch: Local<Stopwatch>,
     mut env: ResMut<WalkieInterferenceState>,
 ) {
+    // Spec 21 v3: When the Mission Van UPS is completely depleted (Tier 3 — Van Dark),
+    // the HQ-to-Van walkie repeater is unpowered. Silence active transmissions and suppress new ones.
+    if p.van_power
+        .as_deref()
+        .is_some_and(|vp| !vp.walkie_repeater_powered())
+    {
+        for (entity, _sound_state, _, _) in p.q_sound_state.iter() {
+            p.commands.entity(entity).despawn();
+        }
+        if p.walkie_play.event.is_some() || p.walkie_play.state.is_some() {
+            p.walkie_play.event = None;
+            p.walkie_play.state = None;
+            p.walkie_play.current_voice_line = None;
+            p.walkie_play.urgent_pending = false;
+        }
+        for (mut text, mut vis) in p.qt.iter_mut() {
+            if !text.0.is_empty() {
+                text.0.clear();
+            }
+            if *vis != Visibility::Hidden {
+                *vis = Visibility::Hidden;
+            }
+        }
+        stopwatch.reset();
+        env.reset_playback();
+        return;
+    }
+
     p.walkie_play.decay_priority_bar();
 
     let dt = p.time.delta_secs();
@@ -432,7 +462,11 @@ fn walkie_talk(
         p.time.elapsed_secs(),
         p.walkie_play.current_seed as u32,
     );
-    let storm = p
+    let sferic_boost = p
+        .weather_state
+        .as_deref()
+        .map_or(0.0, |w| (0.35 * w.sferic_pulse).clamp(0.0, 0.35));
+    let storm = (p
         .storm_surge
         .as_ref()
         .map(|s| {
@@ -442,7 +476,9 @@ fn walkie_talk(
                 0.0
             }
         })
-        .unwrap_or(0.0);
+        .unwrap_or(0.0)
+        + sferic_boost)
+        .clamp(0.0, 0.45);
     let combined_raw = combine_walkie_interference_sources(raw_intensity, rf_loss, storm);
     let interference = match p.current_difficulty.as_ref() {
         Some(d) => effective_walkie_interference_for_difficulty(combined_raw, in_truck, d.0),
@@ -1132,5 +1168,78 @@ mod tests {
         assert_eq!(truck_dsp.console_mix, 1.0);
         assert_eq!(truck_dsp.interference, 0.0);
         assert_eq!(truck_dsp.carrier_gate, 1.0);
+    }
+
+    #[test]
+    fn van_dark_gates_walkie_repeater_and_sferic_pulse_boosts_interference() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            50,
+        )));
+        app.init_resource::<WalkiePlay>();
+        app.init_resource::<WalkieInterferenceState>();
+        app.init_resource::<WalkieStormSurge>();
+        app.add_message::<OnScreenHintEvent>();
+        app.add_message::<WalkieTalkingEvent>();
+        app.insert_resource(CurrentDifficulty(Difficulty::StandardChallenge));
+
+        let mut weather = unnoise_core::weather::WeatherState::from_contract(
+            "maps/test.tmx",
+            7,
+            Difficulty::StandardChallenge,
+        );
+        weather.sferic_pulse = 1.0;
+        app.insert_resource(weather);
+        app.insert_resource(unnoise_core::weather::VanPowerState::default());
+        app.add_systems(Update, walkie_talk);
+
+        app.world_mut()
+            .spawn((MainPlayer, Position::new_i64(0, 0, 0)));
+        app.world_mut()
+            .resource_mut::<WalkiePlay>()
+            .set_forced(WalkieEvent::GearInVan, 1.0, 99);
+        app.update(); // None -> Intro
+        let intro_ents: Vec<Entity> = app
+            .world_mut()
+            .query_filtered::<Entity, With<WalkieSoundState>>()
+            .iter(app.world())
+            .collect();
+        for e in intro_ents {
+            app.world_mut().entity_mut(e).despawn();
+        }
+        app.update(); // Intro -> Talking
+        app.update();
+
+        let dsp = app
+            .world_mut()
+            .query::<&WalkieRadioDspNode>()
+            .single(app.world())
+            .expect("WalkieRadioDspNode attached to Talking entity")
+            .clone();
+        assert!(
+            dsp.interference >= 0.34,
+            "expected sferic_pulse = 1.0 to add ~0.35 RF interference, got {}",
+            dsp.interference
+        );
+
+        // Kill Van UPS -> repeater shuts off immediately and clears active playback.
+        {
+            let mut vp = app
+                .world_mut()
+                .resource_mut::<unnoise_core::weather::VanPowerState>();
+            vp.mode = unnoise_core::weather::VanPowerMode::OnUpsBattery;
+            vp.ups_charge = 0.0;
+            vp.tier = unnoise_core::weather::VanUpsTier::VanDark;
+        }
+        app.update();
+        assert!(app.world().resource::<WalkiePlay>().event.is_none());
+        assert_eq!(
+            app.world_mut()
+                .query_filtered::<Entity, With<WalkieSoundState>>()
+                .iter(app.world())
+                .count(),
+            0
+        );
     }
 }

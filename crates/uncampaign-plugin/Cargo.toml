@@ -21,6 +21,7 @@ unmenu-core = { workspace = true }
 unprofile-core = { workspace = true }
 uncareer-core = { workspace = true }
 unmaphub-core = { workspace = true }
+unnoise-core = { workspace = true }
 unreplicon-core = { workspace = true }
 unloadout-plugin = { workspace = true }
 

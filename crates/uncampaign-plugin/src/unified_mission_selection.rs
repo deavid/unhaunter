@@ -296,6 +296,20 @@ fn format_mission_details(
     } else {
         lines.push(format!("Contract Payout: ${}", resolved_reward));
     }
+    if matches!(
+        active_difficulty,
+        undifficulty_core::difficulty::Difficulty::TutorialChapter1
+            | undifficulty_core::difficulty::Difficulty::TutorialChapter2
+    ) {
+        let preview = unnoise_core::weather::WeatherForecastPreview::from_contract(
+            &m.map_filepath,
+            0,
+            active_difficulty,
+        );
+        lines.push(format!("Weather Outlook: {}", preview.summary_line()));
+    } else {
+        lines.push("Weather Outlook: Nocturnal forecast locked in Van Loadout".to_string());
+    }
     let text = lines.join("\n");
     let img = if m.preview_image_path.is_empty() {
         "img/placeholder_mission.png"

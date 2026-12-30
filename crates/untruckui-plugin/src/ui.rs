@@ -67,6 +67,9 @@ fn setup_ui(
     gear_registry: Res<GearSpawnerRegistry>,
     sprite_registry: Res<SpriteRegistry>,
     mut images: ResMut<Assets<Image>>,
+    weather_icons: Option<Res<unrender_std::weather_art::WeatherUiIcons>>,
+    weather: Option<Res<unnoise_core::weather::WeatherState>>,
+    van_power: Option<Res<unnoise_core::weather::VanPowerState>>,
 ) {
     const MARGIN_PERCENT: f32 = 0.5;
     const MARGIN: UiRect = UiRect::percent(
@@ -123,6 +126,8 @@ fn setup_ui(
         p.spawn((
             MaterialNode(panel_material.clone()),
             Node {
+                position_type: PositionType::Relative,
+                overflow: Overflow::clip(),
                 border: UiRect::all(Val::Px(1.0)),
                 padding: UiRect::left(Val::Percent(MARGIN_PERCENT)),
                 margin: MARGIN,
@@ -134,7 +139,10 @@ fn setup_ui(
                 ..default()
             },
         ))
-        .with_children(sensors);
+        .with_children(|sp| {
+            sensors(sp);
+            crate::weather_power::spawn_digital_monitor_power_overlays(sp, &truck_ui_assets, false);
+        });
     };
     let mid_column = |p: Cb| {
         let mut title_tab = |p: Cb, tab: TabContents| {
@@ -164,7 +172,11 @@ fn setup_ui(
                 Text::new(&truck_tab.tabname),
                 TextFont {
                     font: truck_ui_assets.font_londrina_light.clone(),
-                    font_size: 30.0 * FONT_SCALE,
+                    font_size: if truck_tab.state == TabState::Selected {
+                        32.0 * FONT_SCALE
+                    } else {
+                        26.0 * FONT_SCALE
+                    },
                     ..default()
                 },
                 TextColor(txt_fg),
@@ -232,6 +244,8 @@ fn setup_ui(
             } else {
                 Display::None
             },
+            position_type: PositionType::Relative,
+            overflow: Overflow::clip(),
             justify_content: JustifyContent::FlexStart,
             flex_direction: FlexDirection::Column,
             row_gap: Val::Percent(MARGIN_PERCENT),
@@ -255,9 +269,19 @@ fn setup_ui(
             base_node(&TabContents::LocationMap),
             TabContents::LocationMap,
         ))
-        .with_children(|p| location_map::setup_location_map_ui(p, &truck_ui_assets));
+        .with_children(|p| {
+            location_map::setup_location_map_ui(p, &truck_ui_assets);
+            crate::weather_power::spawn_digital_monitor_power_overlays(p, &truck_ui_assets, false);
+        });
         p.spawn((base_node(&TabContents::CameraFeed), TabContents::CameraFeed))
-            .with_children(|p| camera_feed::setup_camera_feed_ui(p, &truck_ui_assets));
+            .with_children(|p| {
+                camera_feed::setup_camera_feed_ui(p, &truck_ui_assets);
+                crate::weather_power::spawn_digital_monitor_power_overlays(
+                    p,
+                    &truck_ui_assets,
+                    true,
+                );
+            });
         p.spawn((base_node(&TabContents::Journal), TabContents::Journal))
             .with_children(|p| journalui::setup_journal_ui(p, &truck_ui_assets, &difficulty));
     };
@@ -265,6 +289,8 @@ fn setup_ui(
         p.spawn((
             MaterialNode(panel_material.clone()),
             Node {
+                position_type: PositionType::Relative,
+                overflow: Overflow::clip(),
                 border: UiRect::all(Val::Px(1.0)),
                 padding: UiRect::all(Val::Px(1.0)),
                 margin: MARGIN,
@@ -276,7 +302,10 @@ fn setup_ui(
                 ..default()
             },
         ))
-        .with_children(|p| activity::setup_activity_ui(p, &truck_ui_assets, &mut images));
+        .with_children(|p| {
+            activity::setup_activity_ui(p, &truck_ui_assets, &mut images);
+            crate::weather_power::spawn_digital_monitor_power_overlays(p, &truck_ui_assets, false);
+        });
 
         p.spawn((
             Node {
@@ -415,8 +444,7 @@ fn setup_ui(
                 width: Val::Percent(98.0),
                 height: Val::Percent(96.0),
                 justify_content: JustifyContent::FlexStart,
-                flex_direction: FlexDirection::Row,
-                column_gap: Val::Percent(MARGIN_PERCENT),
+                flex_direction: FlexDirection::Column,
                 padding: MARGIN,
                 margin: MARGIN,
                 ..default()
@@ -425,7 +453,25 @@ fn setup_ui(
             BackgroundColor(colors::TRUCKUI_BGCOLOR),
         ))
         .insert(TruckUI)
-        .with_children(truck_ui);
+        .with_children(|root| {
+            crate::weather_power::setup_van_weather_power_header(
+                root,
+                &truck_ui_assets,
+                weather_icons.as_deref(),
+                weather.as_deref(),
+                van_power.as_deref(),
+            );
+            root.spawn(Node {
+                width: Val::Percent(100.0),
+                flex_grow: 1.0,
+                min_height: Val::Px(10.0),
+                justify_content: JustifyContent::FlexStart,
+                flex_direction: FlexDirection::Row,
+                column_gap: Val::Percent(MARGIN_PERCENT),
+                ..default()
+            })
+            .with_children(truck_ui);
+        });
 }
 
 fn update_tab_interactions(
@@ -506,8 +552,8 @@ fn update_tab_interactions(
             TabState::Disabled => colors::INVENTORY_STATS_COLOR.with_alpha(0.05),
         };
         textfont.font_size = match tt.state {
-            TabState::Selected => 30.0 * FONT_SCALE,
-            _ => 22.0 * FONT_SCALE,
+            TabState::Selected => 32.0 * FONT_SCALE,
+            _ => 26.0 * FONT_SCALE,
         };
         if let Some(mat) = materials.get_mut(panmat) {
             mat.color = match tt.state {

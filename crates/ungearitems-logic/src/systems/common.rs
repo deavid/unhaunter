@@ -18,6 +18,7 @@ use ungearitems_core::events::RequestCraftRepellent;
 use unghost_core::resources::haunt_state::HauntState;
 use uninteraction_core::interaction::Toggleable;
 use unmetrics_core::metrics::SendMetric;
+use unnoise_core::weather::{VanPowerState, WeatherEventSignal};
 use unreplicon_core::messages::ReplicatedSoundEvent;
 use unreplicon_core::network_id::NetworkId;
 use unreplicon_core::ownership::{LocallyOwned, Owner};
@@ -311,6 +312,8 @@ pub(crate) fn handle_craft_repellent_request(
     q_repellent: Query<&RepellentFlask>,
     mut q_toggle: Query<&mut Toggleable>,
     mut q_crafttracker: Query<&mut RepellentCraftTracker>,
+    mut van_power: Option<ResMut<VanPowerState>>,
+    mut ev_weather_signals: Option<MessageWriter<WeatherEventSignal>>,
     mut ev_replicated_sound: MessageWriter<ToClients<ReplicatedSoundEvent>>,
     mut commands: Commands,
 ) {
@@ -357,6 +360,19 @@ pub(crate) fn handle_craft_repellent_request(
         if !is_full_old_repellent && !craft_tracker.can_craft() {
             warn!("REPELLENT: Can't craft - missing compatible flask");
             return;
+        }
+        if !is_full_old_repellent
+            && let Some(ref mut vp) = van_power
+            && let Err(reason) = vp.consume_repellent_craft_burst()
+        {
+            warn!("REPELLENT: Craft blocked by Van UPS lockout: {reason}");
+            if let Some(ref mut writer) = ev_weather_signals {
+                writer.write(WeatherEventSignal::RepellentUpsLockedOut);
+            }
+            // Always enqueue into pending_signals so authoritative weather sync broadcasts it to MP clients.
+            vp.pending_signals
+                .push(WeatherEventSignal::RepellentUpsLockedOut);
+            continue;
         }
 
         let new_entity = gear_registry.spawn(&mut commands, GearKind::RepellentFlask);
@@ -573,6 +589,81 @@ mod tests {
         assert_eq!(gear.belt[3], Some(new_flask));
         assert_eq!(gear.active_slot, Some(ActiveHandSlot::Belt(3)));
         assert_eq!(gear.right_hand, Some(new_flask));
+    }
+
+    #[test]
+    fn handle_craft_repellent_deducts_ups_burst_and_blocks_under_15_percent() {
+        use unnoise_core::weather::{VanPowerMode, VanUpsTier};
+        use unreplicon_core::ownership::OwnerId;
+
+        let mut app = App::new();
+        app.init_resource::<GearSpawnerRegistry>();
+        app.insert_resource(VanPowerState {
+            mode: VanPowerMode::OnUpsBattery,
+            tier: VanUpsTier::ChargerShed,
+            ups_charge: 0.30,
+            ..Default::default()
+        });
+        app.add_message::<RequestCraftRepellent>();
+        app.add_message::<WeatherEventSignal>();
+        app.add_message::<ToClients<ReplicatedSoundEvent>>();
+        app.add_systems(Update, handle_craft_repellent_request);
+
+        app.world_mut().spawn(RepellentCraftTracker::new(2));
+        let player = app
+            .world_mut()
+            .spawn((
+                PlayerGear::default(),
+                Owner(OwnerId::Client(Entity::from_raw_u32(1).unwrap())),
+            ))
+            .id();
+
+        // First craft at 0.30 UPS succeeds and deducts 0.18 -> 0.12 (CriticalReserve).
+        app.world_mut().write_message(RequestCraftRepellent {
+            ghost_type: uninvestigation_core::ghost::GhostType::BeanSidhe,
+            player_entity: player,
+        });
+        app.update();
+        {
+            let vp = app.world().resource::<VanPowerState>();
+            assert!((vp.ups_charge - 0.12).abs() < 1e-4);
+            assert_eq!(vp.tier, VanUpsTier::CriticalReserve);
+        }
+        assert_eq!(
+            app.world()
+                .get::<PlayerGear>(player)
+                .unwrap()
+                .belt
+                .iter()
+                .flatten()
+                .count(),
+            1
+        );
+
+        // Empty the crafted flask (simulating field use) so the second craft requires fresh synthesis.
+        let flask_ent = app.world().get::<PlayerGear>(player).unwrap().belt[0].unwrap();
+        app.world_mut()
+            .get_mut::<RepellentFlask>(flask_ent)
+            .unwrap()
+            .qty = 0;
+
+        // Second craft at 0.12 UPS (< 0.15) is blocked and emits RepellentUpsLockedOut.
+        app.world_mut().write_message(RequestCraftRepellent {
+            ghost_type: uninvestigation_core::ghost::GhostType::BeanSidhe,
+            player_entity: player,
+        });
+        app.update();
+        let vp = app.world().resource::<VanPowerState>();
+        assert!((vp.ups_charge - 0.12).abs() < 1e-4);
+        assert!(
+            vp.pending_signals
+                .contains(&WeatherEventSignal::RepellentUpsLockedOut),
+            "RepellentUpsLockedOut must always be queued in pending_signals for MP broadcast"
+        );
+        let signals = app.world().resource::<Messages<WeatherEventSignal>>();
+        let mut reader = signals.get_cursor();
+        let list: Vec<_> = reader.read(signals).copied().collect();
+        assert!(list.contains(&WeatherEventSignal::RepellentUpsLockedOut));
     }
 
     #[test]

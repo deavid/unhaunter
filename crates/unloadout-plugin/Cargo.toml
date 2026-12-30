@@ -24,6 +24,7 @@ ungear-core = { workspace = true }
 unlobby-core = { workspace = true }
 unmenu-core = { workspace = true }
 unmission-core = { workspace = true }
+unnoise-core = { workspace = true }
 unplayer-core = { workspace = true }
 unprofile-core = { workspace = true }
 unrender-std = { workspace = true }

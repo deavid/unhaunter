@@ -20,3 +20,4 @@ pub(crate) mod sanity;
 pub(crate) mod sensors;
 pub(crate) mod systems;
 pub(crate) mod ui;
+pub(crate) mod weather_power;

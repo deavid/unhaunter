@@ -16,6 +16,7 @@ use crate::triggers::truck_craft_prompt;
 use crate::triggers::tutorial_gear_explanations;
 use crate::triggers::tutorial_introductions;
 use crate::triggers::tutorial_specific;
+use crate::triggers::weather_and_grid;
 
 pub(crate) fn app_setup(app: &mut App) {
     base1::app_setup(app);
@@ -34,4 +35,5 @@ pub(crate) fn app_setup(app: &mut App) {
     tutorial_gear_explanations::app_setup(app);
     tutorial_introductions::app_setup(app);
     tutorial_specific::app_setup(app);
+    weather_and_grid::app_setup(app);
 }

@@ -17,6 +17,7 @@ untruck-core = { workspace = true }
 undifficulty-core = { workspace = true }
 uncommon-app-core = { workspace = true }
 unmission-core = { workspace = true }
+unnoise-core = { workspace = true }
 unplayer-core = { workspace = true }
 unvitals-core = { workspace = true }
 unrender-std = { workspace = true }

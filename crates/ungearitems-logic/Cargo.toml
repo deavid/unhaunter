@@ -25,6 +25,7 @@ unghost-core = { workspace = true }
 uninteraction-core = { workspace = true }
 unmetrics-core = { workspace = true }
 unmission-core = { workspace = true }
+unnoise-core = { workspace = true }
 unplayer-core = { workspace = true }
 unreplicon-core = { workspace = true }
 unspatial-core = { workspace = true }
@@ -33,3 +34,4 @@ enum-iterator = { workspace = true }
 
 [dev-dependencies]
 ndarray = { workspace = true }
+uninvestigation-core = { workspace = true }

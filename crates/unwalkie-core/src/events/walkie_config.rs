@@ -127,6 +127,13 @@ impl WalkieEvent {
             WalkieEvent::AllObjectivesMetReminderToEndMission => 180.0 * count,
             WalkieEvent::PlayerLeavesTruckWithoutChangingLoadout => 120.0 * count,
             WalkieEvent::IncorrectRepellentHint(_) => 10.0 * count,
+
+            // --- Weather and Grid Power Events (Spec 21 v3) ---
+            WalkieEvent::WeatherStormApproaching => 180.0 * count,
+            WalkieEvent::WeatherGridBrownout => 90.0 * count,
+            WalkieEvent::WeatherStreetBlackout => 60.0 * count,
+            WalkieEvent::WeatherVanUpsCritical => 45.0 * count,
+            WalkieEvent::WeatherGridRestored => 45.0 * count,
         }
     }
 
@@ -200,6 +207,13 @@ impl WalkieEvent {
             WalkieEvent::HuntWarningNoPlayerEvasion => WalkieEventPriority::Urgent,
             WalkieEvent::AllObjectivesMetReminderToEndMission => WalkieEventPriority::Medium,
             WalkieEvent::PlayerLeavesTruckWithoutChangingLoadout => WalkieEventPriority::Medium,
+
+            // --- Weather and Grid Power Events (Spec 21 v3) ---
+            WalkieEvent::WeatherStormApproaching => WalkieEventPriority::Medium,
+            WalkieEvent::WeatherGridBrownout => WalkieEventPriority::High,
+            WalkieEvent::WeatherStreetBlackout => WalkieEventPriority::VeryHigh,
+            WalkieEvent::WeatherVanUpsCritical => WalkieEventPriority::Urgent,
+            WalkieEvent::WeatherGridRestored => WalkieEventPriority::High,
         }
     }
 
@@ -287,6 +301,13 @@ impl WalkieEvent {
             WalkieEvent::GearInVan => WalkieRepeatBehavior::LowRepeat,
             WalkieEvent::ClearEvidenceFoundNoActionCKey => WalkieRepeatBehavior::LowRepeat,
             WalkieEvent::ClearEvidenceFoundNoActionTruck => WalkieRepeatBehavior::LowRepeat,
+
+            // --- Weather and Grid Power Events (Spec 21 v3) ---
+            WalkieEvent::WeatherStormApproaching => WalkieRepeatBehavior::NormalRepeat,
+            WalkieEvent::WeatherGridBrownout => WalkieRepeatBehavior::HighRepeat,
+            WalkieEvent::WeatherStreetBlackout => WalkieRepeatBehavior::AlwaysRepeat,
+            WalkieEvent::WeatherVanUpsCritical => WalkieRepeatBehavior::AlwaysRepeat,
+            WalkieEvent::WeatherGridRestored => WalkieRepeatBehavior::AlwaysRepeat,
         }
     }
 

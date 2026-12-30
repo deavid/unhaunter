@@ -12,6 +12,7 @@ use crate::{
         repellent_and_expulsion::RepellentAndExpulsionConcept,
         tutorial_chapter_intros::TutorialChapterIntrosConcept,
         tutorial_gear_explanations::TutorialGearExplanationsConcept,
+        weather_and_grid::WeatherAndGridConcept,
     },
     traits::ConceptTrait,
 };
@@ -260,6 +261,21 @@ impl WalkieEvent {
             WalkieEvent::PlayerLeavesTruckWithoutChangingLoadout => {
                 Box::new(Base1Concept::PlayerLeavesTruckWithoutChangingLoadout)
             }
+            WalkieEvent::WeatherStormApproaching => {
+                Box::new(WeatherAndGridConcept::WeatherStormApproaching)
+            }
+            WalkieEvent::WeatherGridBrownout => {
+                Box::new(WeatherAndGridConcept::WeatherGridBrownout)
+            }
+            WalkieEvent::WeatherStreetBlackout => {
+                Box::new(WeatherAndGridConcept::WeatherStreetBlackout)
+            }
+            WalkieEvent::WeatherVanUpsCritical => {
+                Box::new(WeatherAndGridConcept::WeatherVanUpsCritical)
+            }
+            WalkieEvent::WeatherGridRestored => {
+                Box::new(WeatherAndGridConcept::WeatherGridRestored)
+            }
         }
     }
 
@@ -479,6 +495,21 @@ impl WalkieEvent {
             }
             WalkieEvent::PlayerLeavesTruckWithoutChangingLoadout => {
                 "Remember to check the Loadout tab in the truck to equip different gear."
+            }
+            WalkieEvent::WeatherStormApproaching => {
+                "Storm front incoming: rain intensity and radio interference will increase."
+            }
+            WalkieEvent::WeatherGridBrownout => {
+                "Street Brownout: Van chargers throttled to 25% speed and digital monitors sag."
+            }
+            WalkieEvent::WeatherStreetBlackout => {
+                "Street Blackout: House breaker is still ON. Van runs on UPS battery (<40% halts charging, <15% locks repellent)."
+            }
+            WalkieEvent::WeatherVanUpsCritical => {
+                "Van UPS <15%: Repellent synthesis locked out. At 0%, monitors and radio repeater go dark (Journal stays usable)."
+            }
+            WalkieEvent::WeatherGridRestored => {
+                "Street utility power restored: Van shore power, full charging, and UPS recharge online."
             }
             WalkieEvent::IncorrectRepellentHint(_) => unreachable!("handled above as Cow::Owned"),
         })

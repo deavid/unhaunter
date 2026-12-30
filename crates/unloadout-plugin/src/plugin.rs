@@ -21,6 +21,7 @@ impl Plugin for UnhaunterLoadoutPlugin {
             .init_resource::<LoadoutStagingContext>()
             .init_resource::<LoadoutStatusBanner>()
             .init_resource::<crate::state::DeployInFlight>()
+            .init_resource::<crate::state::StagedMapSeed>()
             .init_resource::<crate::ui::DifficultySyncState>()
             .init_resource::<crate::ui::AutoPackOnEntryPending>()
             .init_resource::<crate::ui::LastRenderedLoadoutFingerprint>()

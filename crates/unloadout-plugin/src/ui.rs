@@ -20,9 +20,11 @@ use unmenu_core::assets::MenuAssets;
 use unmenu_core::colors as menu_colors;
 use unmenu_core::scrollbar::{self, ScrollableListContainer};
 use unmenu_core::templates;
+use unnoise_core::weather::WeatherForecastPreview;
 use unplayer_core::colors::player_color;
 use unprofile_core::store::PlayerProfileStore;
 use unrender_std::resources::sprite_registry::SpriteRegistry;
+use unrender_std::weather_art::WeatherUiIcons;
 use unreplicon_core::components::{LobbyInfo, LobbyVanManifest, ServerGamePhase};
 use unreplicon_core::messages::{
     ReportLockerSnapshot, RequestAutoPackRequired, RequestClearMyStakedGear,
@@ -32,9 +34,10 @@ use unreplicon_core::messages::{
 use unreplicon_core::resources::{LocalPlayer, MissionAutoJoinArmed};
 
 use crate::state::{
-    DeployInFlight, LoadoutStagingContext, LoadoutStagingMode, LoadoutStatusBanner,
+    DeployInFlight, LoadoutStagingContext, LoadoutStagingMode, LoadoutStatusBanner, StagedMapSeed,
     build_locker_snapshot, can_request_stake, manifest_player_pledged, manifest_readiness_summary,
-    manifest_total_for_kind, try_buy_gear, visible_catalog_kinds,
+    manifest_total_for_kind, map_weather_icon, try_buy_gear, visible_catalog_kinds,
+    weather_icon_tint,
 };
 
 // Palette matching Unhaunter's haunted-menu aesthetic (translucent dark glass + warm amber accent)
@@ -291,6 +294,10 @@ pub(crate) fn setup_staging_ui(
     gear_assets: Option<Res<GearAssets>>,
     gear_registry: Option<Res<GearSpawnerRegistry>>,
     sprite_registry: Option<Res<SpriteRegistry>>,
+    weather_icons: Option<Res<WeatherUiIcons>>,
+    mut images: Option<ResMut<Assets<Image>>>,
+    mut staged_seed: Option<ResMut<StagedMapSeed>>,
+    time: Option<Res<Time>>,
     profile: Option<Res<PlayerProfileStore>>,
     ctx: Res<LoadoutStagingContext>,
     mut banner: ResMut<LoadoutStatusBanner>,
@@ -306,19 +313,43 @@ pub(crate) fn setup_staging_ui(
     if let Some(fp) = last_fp.as_mut() {
         fp.0 = None;
     }
-    if ctx.mode == LoadoutStagingMode::SoloPreLaunch {
+    let weather_preview = if ctx.mode == LoadoutStagingMode::SoloPreLaunch {
         if let Some(sync) = diff_sync.as_mut() {
             sync.pending = true;
             sync.sent_while_in_lobby = false;
         }
         auto_pack_pending.0 = true;
+        let entropy = time.map_or(1, |t| t.elapsed().as_nanos() as u64);
+        let seed = staged_seed.as_mut().map_or_else(
+            || unnoise_core::weather::mix_u64(entropy ^ 0x9e37_79b9_7f4a_7c15),
+            |s| s.ensure_rolled(entropy),
+        );
+        Some(WeatherForecastPreview::from_contract(
+            &ctx.map_filepath,
+            seed,
+            ctx.difficulty,
+        ))
     } else {
         if let Some(sync) = diff_sync.as_mut() {
             sync.pending = false;
             sync.sent_while_in_lobby = false;
         }
         auto_pack_pending.0 = false;
-    }
+        if let Some(s) = staged_seed.as_mut() {
+            s.clear();
+        }
+        None
+    };
+    let created_icons = if weather_icons.is_none() {
+        images.as_mut().map(|imgs| {
+            let icons = WeatherUiIcons::create(imgs);
+            commands.insert_resource(icons.clone());
+            icons
+        })
+    } else {
+        None
+    };
+    let icons_ref = weather_icons.as_deref().or(created_icons.as_ref());
     let Some(menu_assets) = menu_assets else {
         return;
     };
@@ -331,6 +362,8 @@ pub(crate) fn setup_staging_ui(
         gear_assets.as_deref(),
         gear_registry.as_deref(),
         sprite_registry.as_deref(),
+        icons_ref,
+        weather_preview.as_ref(),
         false,
         &ctx,
         effective_deposit,
@@ -370,6 +403,8 @@ pub(crate) fn setup_lobby_loadout_ui(
         gear_assets.as_deref(),
         gear_registry.as_deref(),
         sprite_registry.as_deref(),
+        None,
+        None,
         true,
         &ctx,
         effective_deposit,
@@ -383,6 +418,7 @@ pub(crate) fn cleanup_loadout_ui(
     mut auto_pack_pending: ResMut<AutoPackOnEntryPending>,
     mut diff_sync: Option<ResMut<DifficultySyncState>>,
     mut deploy_in_flight: Option<ResMut<DeployInFlight>>,
+    mut staged_seed: Option<ResMut<StagedMapSeed>>,
 ) {
     auto_pack_pending.0 = false;
     if let Some(sync) = diff_sync.as_mut() {
@@ -391,6 +427,9 @@ pub(crate) fn cleanup_loadout_ui(
     }
     if let Some(in_flight) = deploy_in_flight.as_mut() {
         in_flight.0 = false;
+    }
+    if let Some(seed) = staged_seed.as_mut() {
+        seed.clear();
     }
     for e in q_root.iter() {
         commands.entity(e).despawn();
@@ -523,6 +562,8 @@ fn build_loadout_panel(
     gear_assets: Option<&GearAssets>,
     gear_registry: Option<&GearSpawnerRegistry>,
     sprite_registry: Option<&SpriteRegistry>,
+    weather_icons: Option<&WeatherUiIcons>,
+    weather_preview: Option<&WeatherForecastPreview>,
     is_lobby: bool,
     ctx: &LoadoutStagingContext,
     effective_deposit: i64,
@@ -638,6 +679,54 @@ fn build_loadout_panel(
                                         },
                                         TextColor(COLOR_TEXT),
                                     ));
+                                }
+
+                                if let Some(preview) = weather_preview {
+                                    let tint = weather_icon_tint(preview.icon);
+                                    card.spawn(Node {
+                                        width: Val::Percent(100.0),
+                                        flex_direction: FlexDirection::Row,
+                                        align_items: AlignItems::Center,
+                                        column_gap: Val::Px(7.0 * UI_SCALE),
+                                        padding: UiRect::axes(
+                                            Val::Px(8.0 * UI_SCALE),
+                                            Val::Px(5.0 * UI_SCALE),
+                                        ),
+                                        border: UiRect::all(Val::Px(1.0)),
+                                        ..default()
+                                    })
+                                    .insert((
+                                        BackgroundColor(Color::srgba(0.05, 0.07, 0.10, 0.90)),
+                                        BorderColor::all(BORDER_SUBTLE),
+                                    ))
+                                    .with_children(|wx| {
+                                        if let Some(icons) = weather_icons {
+                                            wx.spawn((
+                                                Node {
+                                                    width: Val::Px(20.0 * UI_SCALE),
+                                                    height: Val::Px(20.0 * UI_SCALE),
+                                                    flex_shrink: 0.0,
+                                                    ..default()
+                                                },
+                                                ImageNode {
+                                                    image: icons.weather_handle(map_weather_icon(
+                                                        preview.icon,
+                                                    )),
+                                                    color: tint,
+                                                    ..default()
+                                                },
+                                            ));
+                                        }
+                                        wx.spawn((
+                                            Text::new(preview.summary_line()),
+                                            TextFont {
+                                                font: menu_assets.font_titillium_regular.clone(),
+                                                font_size: 13.0 * FONT_SCALE,
+                                                ..default()
+                                            },
+                                            TextColor(tint),
+                                        ));
+                                    });
                                 }
 
                                 card.spawn((
@@ -1193,6 +1282,7 @@ fn try_deploy_mission(
     profile: Option<&mut PlayerProfileStore>,
     reserve_cache: Option<&mut crate::systems::LastReportedLockerSnapshot>,
     banner: &mut LoadoutStatusBanner,
+    mut staged_seed: Option<&mut StagedMapSeed>,
     time: &Time,
     current_difficulty: Option<&mut CurrentDifficulty>,
     auto_join: Option<&mut MissionAutoJoinArmed>,
@@ -1266,7 +1356,10 @@ fn try_deploy_mission(
     if let Some(diff) = current_difficulty {
         diff.0 = ctx.difficulty;
     }
-    let map_seed = time.elapsed().as_nanos() as u64 ^ 0x9e37_79b9_7f4a_7c15;
+    let map_seed = staged_seed.as_mut().map_or_else(
+        || unnoise_core::weather::mix_u64(time.elapsed().as_nanos() as u64 ^ 0x9e37_79b9_7f4a_7c15),
+        |s| s.ensure_rolled(time.elapsed().as_nanos() as u64),
+    );
     writers.ev_select_diff.write(RequestSelectDifficulty {
         difficulty_id: ctx.difficulty.to_string(),
     });
@@ -1291,6 +1384,7 @@ pub(crate) struct LoadoutButtonState<'w> {
     profile: Option<ResMut<'w, PlayerProfileStore>>,
     reserve_cache: Option<ResMut<'w, crate::systems::LastReportedLockerSnapshot>>,
     banner: ResMut<'w, LoadoutStatusBanner>,
+    staged_seed: Option<ResMut<'w, StagedMapSeed>>,
     time: Res<'w, Time>,
     current_difficulty: Option<ResMut<'w, CurrentDifficulty>>,
     auto_join: Option<ResMut<'w, MissionAutoJoinArmed>>,
@@ -1513,6 +1607,7 @@ pub(crate) fn handle_loadout_buttons(
                             state.profile.as_deref_mut(),
                             state.reserve_cache.as_deref_mut(),
                             &mut state.banner,
+                            state.staged_seed.as_deref_mut(),
                             &state.time,
                             state.current_difficulty.as_deref_mut(),
                             state.auto_join.as_deref_mut(),
@@ -1581,6 +1676,7 @@ pub(crate) fn handle_loadout_keyboard(
             state.profile.as_deref_mut(),
             state.reserve_cache.as_deref_mut(),
             &mut state.banner,
+            state.staged_seed.as_deref_mut(),
             &state.time,
             state.current_difficulty.as_deref_mut(),
             state.auto_join.as_deref_mut(),

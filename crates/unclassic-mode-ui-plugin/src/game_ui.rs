@@ -996,9 +996,9 @@ fn update_walkie_subtitle_position(
     mut q_root: Query<&mut Node, With<WalkieTextUIRoot>>,
 ) {
     let target_top = if *ui_state.get() == InGameUiState::Truck {
-        Val::Px(64.0)
+        Val::Px(94.0 * uncommon_app_core::platform::plt::UI_SCALE)
     } else {
-        Val::Px(10.0)
+        Val::Px(10.0 * uncommon_app_core::platform::plt::UI_SCALE)
     };
     for mut node in &mut q_root {
         if node.top != target_top {
