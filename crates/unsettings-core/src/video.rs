@@ -3,13 +3,13 @@ use enum_iterator::Sequence;
 use serde::{Deserialize, Serialize};
 
 #[derive(Component, Resource, Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(default)]
 pub struct VideoSettings {
     pub window_size: WindowSize,
     pub aspect_ratio: AspectRatio,
     pub ui_scale: Scale,
     pub font_scale: Scale,
     pub max_upscale_factor: UpscaleFactorChoice,
-    #[serde(default)]
     pub quality: VideoQuality,
 }
 
@@ -187,5 +187,25 @@ mod tests {
         assert_eq!(settings.aspect_ratio, AspectRatio::Ar16_10);
         assert_eq!(settings.ui_scale, Scale::Scale120);
         assert_eq!(settings.font_scale, Scale::Scale090);
+    }
+
+    #[test]
+    fn v0_3_1_video_settings_ron_deserializes_with_defaults() {
+        let v031_ron = r#"VideoSettings(
+    window_size: Big,
+    aspect_ratio: Ar16_9,
+    ui_scale: Scale110,
+    font_scale: Scale090,
+)"#;
+
+        let parsed: VideoSettings =
+            ron::from_str(v031_ron).expect("v0.3.1 VideoSettings RON must deserialize");
+
+        assert_eq!(parsed.window_size, WindowSize::Big);
+        assert_eq!(parsed.aspect_ratio, AspectRatio::Ar16_9);
+        assert_eq!(parsed.ui_scale, Scale::Scale110);
+        assert_eq!(parsed.font_scale, Scale::Scale090);
+        assert_eq!(parsed.max_upscale_factor, UpscaleFactorChoice::Upscale6x);
+        assert_eq!(parsed.quality, VideoQuality::High);
     }
 }

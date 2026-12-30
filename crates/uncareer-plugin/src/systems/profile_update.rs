@@ -1,16 +1,15 @@
 use crate::systems::reward::{CurrentMissionDeposit, LocalPlayerDiedThisMission};
 use bevy::prelude::*;
-use bevy_persistent::Persistent;
 use uncareer_core::events::{CareerDeathRecordedEvent, CareerRewardCalculatedEvent};
 use unmission_core::summary::SummaryData;
-use unprofile_core::profile::PlayerProfileData;
+use unprofile_core::store::PlayerProfileStore;
 
 /// Reacts to `CareerRewardCalculatedEvent` and persists the outcome to `PlayerProfileData`.
 /// Uses `Option<ResMut<...>>` so the system is safe on dedicated servers where no local
 /// profile exists.
 pub(crate) fn apply_career_reward_to_profile(
     mut ev_reward: MessageReader<CareerRewardCalculatedEvent>,
-    player_profile: Option<ResMut<Persistent<PlayerProfileData>>>,
+    player_profile: Option<ResMut<PlayerProfileStore>>,
     mut sd: Option<ResMut<SummaryData>>,
 ) {
     let Some(mut player_profile) = player_profile else {
@@ -78,7 +77,7 @@ pub(crate) fn apply_career_reward_to_profile(
 /// profile exists.
 pub(crate) fn apply_career_death_to_profile(
     mut ev_death: MessageReader<CareerDeathRecordedEvent>,
-    player_profile: Option<ResMut<Persistent<PlayerProfileData>>>,
+    player_profile: Option<ResMut<PlayerProfileStore>>,
     mut sd: Option<ResMut<SummaryData>>,
 ) {
     let Some(mut player_profile) = player_profile else {
@@ -117,7 +116,7 @@ pub(crate) fn apply_career_death_to_profile(
 /// checked before it is cleared. Deposits are only lost on death; quitting alive returns
 /// the staked deposit immediately and zeroes `insurance_deposit` to prevent double-refunds.
 pub(crate) fn refund_deposit_on_quit(
-    player_profile: Option<ResMut<Persistent<PlayerProfileData>>>,
+    player_profile: Option<ResMut<PlayerProfileStore>>,
     died: Option<Res<LocalPlayerDiedThisMission>>,
     local_deposit: Option<ResMut<CurrentMissionDeposit>>,
 ) {
@@ -152,53 +151,23 @@ pub(crate) fn refund_deposit_on_quit(
 mod tests {
     use super::*;
     use bevy::state::app::StatesPlugin;
-    use bevy_persistent::StorageFormat;
     use uncommon_states_core::UIContextState;
     use unmission_core::events::QuitMissionEvent;
     use unvitals_core::events::PlayerDiedEvent;
 
-    struct TempProfilePath(std::path::PathBuf);
-    impl TempProfilePath {
-        fn new(name: &str) -> Self {
-            let path = std::env::temp_dir().join(format!(
-                "uncareer_test_profile_{}_{}.ron",
-                name,
-                std::process::id()
-            ));
-            let _ = std::fs::remove_file(&path);
-            Self(path)
-        }
-    }
-    impl Drop for TempProfilePath {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
-
-    fn build_quit_test_app(
-        profile_path: &std::path::Path,
-        bank: i64,
-        deposit: i64,
-        died: bool,
-    ) -> App {
-        let mut initial_profile = PlayerProfileData::default();
+    fn build_quit_test_app(bank: i64, deposit: i64, died: bool) -> App {
+        let mut initial_profile = unprofile_core::profile::PlayerProfileData::default();
         initial_profile.progression.bank = bank;
         initial_profile.progression.insurance_deposit = deposit;
 
-        let persistent_profile = Persistent::<PlayerProfileData>::builder()
-            .name("test_profile")
-            .format(StorageFormat::RonPrettyWithStructNames)
-            .path(profile_path)
-            .default(initial_profile)
-            .build()
-            .expect("build persistent profile");
+        let profile_store = PlayerProfileStore::in_memory(initial_profile);
 
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, StatesPlugin));
         app.init_state::<UIContextState>();
         app.add_message::<QuitMissionEvent>();
         app.add_message::<PlayerDiedEvent>();
-        app.insert_resource(persistent_profile);
+        app.insert_resource(profile_store);
         crate::systems::app_setup(&mut app);
         app.insert_resource(CurrentMissionDeposit { amount: deposit });
         if died {
@@ -209,13 +178,12 @@ mod tests {
 
     #[test]
     fn quit_mission_alive_refunds_deposit_and_prevents_double_refund() {
-        let tmp = TempProfilePath::new("quit_alive");
-        let mut app = build_quit_test_app(&tmp.0, 500, 250, false);
+        let mut app = build_quit_test_app(500, 250, false);
 
         app.world_mut().write_message(QuitMissionEvent);
         app.update();
 
-        let profile = app.world().resource::<Persistent<PlayerProfileData>>();
+        let profile = app.world().resource::<PlayerProfileStore>();
         assert_eq!(profile.progression.bank, 750);
         assert_eq!(profile.progression.insurance_deposit, 0);
         assert_eq!(app.world().resource::<CurrentMissionDeposit>().amount, 0);
@@ -224,22 +192,21 @@ mod tests {
         app.world_mut().write_message(QuitMissionEvent);
         app.update();
 
-        let profile = app.world().resource::<Persistent<PlayerProfileData>>();
+        let profile = app.world().resource::<PlayerProfileStore>();
         assert_eq!(profile.progression.bank, 750);
         assert_eq!(profile.progression.insurance_deposit, 0);
     }
 
     #[test]
     fn quit_mission_dead_does_not_refund_and_clears_death_marker_after_check() {
-        let tmp = TempProfilePath::new("quit_dead");
-        let mut app = build_quit_test_app(&tmp.0, 500, 250, true);
+        let mut app = build_quit_test_app(500, 250, true);
 
         app.world_mut().write_message(QuitMissionEvent);
         app.update();
 
         // Ordering check: refund_deposit_on_quit saw LocalPlayerDiedThisMission so bank
         // was NOT refunded, and reset_local_player_died subsequently cleared the marker.
-        let profile = app.world().resource::<Persistent<PlayerProfileData>>();
+        let profile = app.world().resource::<PlayerProfileStore>();
         assert_eq!(profile.progression.bank, 500);
         assert_eq!(app.world().resource::<CurrentMissionDeposit>().amount, 0);
         assert!(
@@ -251,15 +218,13 @@ mod tests {
         // Subsequent alive quit in a new mission (after LocalPlayerDiedThisMission was cleared)
         // refunds normally.
         {
-            let mut profile = app
-                .world_mut()
-                .resource_mut::<Persistent<PlayerProfileData>>();
+            let mut profile = app.world_mut().resource_mut::<PlayerProfileStore>();
             profile.progression.insurance_deposit = 100;
         }
         app.world_mut().write_message(QuitMissionEvent);
         app.update();
 
-        let profile = app.world().resource::<Persistent<PlayerProfileData>>();
+        let profile = app.world().resource::<PlayerProfileStore>();
         assert_eq!(profile.progression.bank, 600);
         assert_eq!(profile.progression.insurance_deposit, 0);
     }

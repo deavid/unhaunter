@@ -22,4 +22,3 @@ unhub-client = { workspace = true }
 unhub-plugin = { workspace = true }
 
 bevy = { workspace = true }
-bevy-persistent = { workspace = true }

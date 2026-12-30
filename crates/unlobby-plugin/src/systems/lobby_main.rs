@@ -2,7 +2,6 @@ use std::str::FromStr;
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy_persistent::Persistent;
 use uncommon_app_core::platform::plt::{FONT_SCALE, UI_SCALE};
 use uncommon_states_core::UIContextState;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
@@ -18,7 +17,7 @@ use unmenu_core::events::{MenuEscapeEvent, MenuItemClicked};
 use unmenu_core::templates;
 use unmission_core::types::SimulationState;
 use unplayer_core::colors::player_color;
-use unprofile_core::profile::PlayerProfileData;
+use unprofile_core::store::PlayerProfileStore;
 use unrender_std::components::visuals::AlphaModulator;
 use unreplicon_core::components::{LobbyInfo, SelectedMission};
 use unreplicon_core::messages::{
@@ -70,7 +69,7 @@ pub(crate) struct StateEntryTimer(pub f32);
 pub(crate) fn setup_ui(
     mut commands: Commands,
     menu_assets: Option<Res<MenuAssets>>,
-    player_profile: Option<Res<Persistent<PlayerProfileData>>>,
+    player_profile: Option<Res<PlayerProfileStore>>,
     q_ui: Query<Entity, With<LobbyMainUI>>,
     time: Res<Time>,
     mut entry_timer: ResMut<StateEntryTimer>,

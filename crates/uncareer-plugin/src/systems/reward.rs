@@ -1,5 +1,4 @@
 use bevy::prelude::*;
-use bevy_persistent::Persistent;
 use unboard_core::resources::board_topology::BoardTopology;
 use uncareer_core::economy::{EconomyInput, settle_mission_economy};
 use uncareer_core::events::{CareerDeathRecordedEvent, CareerRewardCalculatedEvent};
@@ -8,7 +7,7 @@ use undifficulty_core::current_difficulty::CurrentDifficulty;
 use unmission_core::summary::{ActiveMissionEvaluator, SummaryData};
 use unplayer_core::components::PlayerSprite;
 use unprofile_core::events::DepositStakedEvent;
-use unprofile_core::profile::PlayerProfileData;
+use unprofile_core::store::PlayerProfileStore;
 use unreplicon_core::resources::LocalPlayer;
 use unvitals_core::events::PlayerDiedEvent;
 
@@ -46,7 +45,7 @@ pub(crate) fn store_deposit_stake(
 pub(crate) fn calculate_and_emit_rewards(
     evaluator: Option<Res<ActiveMissionEvaluator>>,
     deposit: Res<CurrentMissionDeposit>,
-    player_profile: Option<Res<Persistent<PlayerProfileData>>>,
+    player_profile: Option<Res<PlayerProfileStore>>,
     mut ev_reward: MessageWriter<CareerRewardCalculatedEvent>,
     mut sd: ResMut<SummaryData>,
     died: Option<Res<LocalPlayerDiedThisMission>>,

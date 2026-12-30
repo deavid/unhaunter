@@ -2,7 +2,6 @@ use crate::colors;
 use crate::journalui::{FormulaCertaintyFill, FormulaCertaintyLabel};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy_persistent::Persistent;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use ungear_core::difficulty_ext::DifficultyGearExt;
 use unghost_core::difficulty_ext::DifficultyGhostExt;
@@ -11,7 +10,7 @@ use uninvestigation_core::evidence::Evidence;
 use uninvestigation_core::ghost::GhostType;
 use uninvestigation_core::messages::{RequestJournalEvidenceToggle, RequestJournalGhostToggle};
 use uninvestigation_core::resources::potential_id_timer::PotentialIDTimer;
-use unprofile_core::profile::PlayerProfileData;
+use unprofile_core::store::PlayerProfileStore;
 use unreplicon_core::components::MissionGoalEntity;
 use untruck_core::components::truck_ui_button::TruckUIButton;
 use untruck_core::events::truck::TruckUIEvent;
@@ -58,7 +57,7 @@ pub(crate) struct JournalButtonParams<'w, 's> {
     pub q_gg: Query<'w, 's, &'static GhostGuess, With<MissionGoalEntity>>,
     pub ev_truckui: MessageWriter<'w, TruckUIEvent>,
     pub walkie_play: ResMut<'w, WalkiePlay>,
-    pub profile_data: ResMut<'w, Persistent<PlayerProfileData>>,
+    pub profile_data: ResMut<'w, PlayerProfileStore>,
     pub potential_id_timer: ResMut<'w, PotentialIDTimer>,
     pub keyboard_input: Res<'w, ButtonInput<KeyCode>>,
     pub difficulty: Res<'w, CurrentDifficulty>,
@@ -500,18 +499,9 @@ mod tests {
         app.init_resource::<WalkiePlay>();
         app.init_resource::<PotentialIDTimer>();
         app.init_resource::<Time>();
-        let tmp_path = std::env::temp_dir().join(format!(
-            "unhaunter_journal_locked_test_{}.ron",
-            std::process::id()
+        app.insert_resource(PlayerProfileStore::in_memory(
+            unprofile_core::profile::PlayerProfileData::default(),
         ));
-        let persistent_profile = Persistent::<PlayerProfileData>::builder()
-            .name("test_profile")
-            .format(bevy_persistent::StorageFormat::RonPrettyWithStructNames)
-            .path(&tmp_path)
-            .default(PlayerProfileData::default())
-            .build()
-            .expect("build persistent profile");
-        app.insert_resource(persistent_profile);
         app.add_message::<RequestJournalEvidenceToggle>();
         app.add_message::<RequestJournalGhostToggle>();
         app.add_message::<TruckUIEvent>();
@@ -550,7 +540,6 @@ mod tests {
             .id();
 
         app.update();
-        let _ = std::fs::remove_file(&tmp_path);
 
         assert!(
             app.world()

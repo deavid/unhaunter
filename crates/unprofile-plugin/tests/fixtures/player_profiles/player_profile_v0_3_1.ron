@@ -1,0 +1,65 @@
+PlayerProfileData(
+    progression: ProgressionData(
+        bank: 8420,
+        insurance_deposit: 0,
+        player_xp: 24500,
+        player_level: 21,
+    ),
+    achievements: AchievementData(
+        expelled_first_ghost: true,
+    ),
+    statistics: StatisticsData(
+        total_missions_completed: 14,
+        total_deaths: 2,
+        total_play_time_seconds: 3120.5,
+    ),
+    map_statistics: {
+        "maps/stage1a.tmx": {
+            TutorialChapter1: MapStatisticsData(
+                total_missions_completed: 2,
+                total_deaths: 0,
+                total_play_time_seconds: 210.0,
+                total_mission_completed_time_seconds: 195.0,
+                best_score: 1400,
+                best_grade: A,
+            ),
+        },
+        "maps/map_house1.tmx": {
+            StandardChallenge: MapStatisticsData(
+                total_missions_completed: 6,
+                total_deaths: 1,
+                total_play_time_seconds: 1450.25,
+                total_mission_completed_time_seconds: 1200.0,
+                best_score: 18200,
+                best_grade: A,
+            ),
+            HardChallenge: MapStatisticsData(
+                total_missions_completed: 2,
+                total_deaths: 1,
+                total_play_time_seconds: 680.0,
+                total_mission_completed_time_seconds: 510.0,
+                best_score: 24600,
+                best_grade: B,
+            ),
+        },
+    },
+    walkie_event_stats: {
+        "EMFLevel5EvidenceConfirmed": WalkieEventStats(
+            play_count: 5,
+            last_played_at_time: 1800.5,
+        ),
+        "GhostNearHunt": WalkieEventStats(
+            play_count: 3,
+            last_played_at_time: 2410.0,
+        ),
+    },
+    times_evidence_acknowledged_on_gear: {
+        FreezingTemp: 4,
+        EMFLevel5: 6,
+    },
+    times_evidence_acknowledged_in_journal: {
+        FreezingTemp: 3,
+        EMFLevel5: 5,
+        SpiritBox: 2,
+    },
+)

@@ -1,13 +1,12 @@
 use crate::colors;
 use bevy::prelude::*;
-use bevy_persistent::Persistent;
 use bevy_platform::collections::{HashMap, HashSet};
 use unghost_core::events::{EvidenceClarityThresholdCrossed, GhostActualTypeChanged};
 use uninput_core::states::InGameUiState;
 use uninvestigation_core::evidence::Evidence;
 use uninvestigation_core::ghost::GhostType;
 use unmapload_core::events::loadlevel::LevelLoadedEvent;
-use unprofile_core::profile::PlayerProfileData;
+use unprofile_core::store::PlayerProfileStore;
 use untruck_core::components::truck_ui_button::TruckUIButton;
 use untruck_core::types::truck_button::{TruckButtonState, TruckButtonType};
 use unwalkie_core::resources::WalkiePlay;
@@ -54,7 +53,7 @@ pub(crate) fn cache_ghost_type_from_events(
 pub(crate) fn update_journal_button_blinking_system(
     walkie_play: Res<WalkiePlay>,
     current_high_clarity: Res<CurrentHighClarityEvidences>,
-    profile_data: Res<Persistent<PlayerProfileData>>,
+    profile_data: Res<PlayerProfileStore>,
     mut button_query: Query<(&mut TruckUIButton, &mut BorderColor)>,
     time: Res<Time>,
     mut seen_evidence_hints: ResMut<SeenEvidenceHints>,

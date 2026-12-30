@@ -8066,7 +8066,6 @@ name = "uncampaign-plugin"
 version = "0.4.0-dev"
 dependencies = [
  "bevy",
- "bevy-persistent",
  "bevy_asset_loader",
  "uncareer-core",
  "uncommon-app-core",
@@ -8093,7 +8092,6 @@ name = "uncareer-plugin"
 version = "0.4.0-dev"
 dependencies = [
  "bevy",
- "bevy-persistent",
  "unboard-core",
  "uncareer-core",
  "uncommon-states-core",
@@ -8849,7 +8847,6 @@ name = "unlobby-plugin"
 version = "0.4.0-dev"
 dependencies = [
  "bevy",
- "bevy-persistent",
  "enum-iterator",
  "uncommon-app-core",
  "uncommon-states-core",
@@ -8907,7 +8904,6 @@ name = "unmainmenu-plugin"
 version = "0.4.0-dev"
 dependencies = [
  "bevy",
- "bevy-persistent",
  "uncommon-app-core",
  "uncommon-states-core",
  "unhub-client",
@@ -9240,11 +9236,13 @@ version = "0.4.0-dev"
 dependencies = [
  "bevy",
  "bevy_platform",
+ "semver",
  "serde",
  "uncareer-core",
  "undifficulty-core",
  "uninvestigation-core",
  "uuid",
+ "web-time",
 ]
 
 [[package]]
@@ -9252,13 +9250,17 @@ name = "unprofile-plugin"
 version = "0.4.0-dev"
 dependencies = [
  "bevy",
- "bevy-persistent",
  "dirs",
+ "gloo-storage",
  "ron 0.12.1",
+ "uncareer-core",
  "uncommon-states-core",
+ "undifficulty-core",
+ "uninvestigation-core",
  "unprofile-core",
  "unreplicon-core",
  "uuid",
+ "web-time",
 ]
 
 [[package]]
@@ -9345,6 +9347,7 @@ dependencies = [
  "unprofile-core",
  "unreplicon-core",
  "url",
+ "uuid",
  "web-time",
 ]
 
@@ -9360,6 +9363,7 @@ version = "0.4.0-dev"
 dependencies = [
  "bevy",
  "enum-iterator",
+ "ron 0.12.1",
  "serde",
  "strum",
 ]
@@ -9450,7 +9454,6 @@ name = "unsummary-plugin"
 version = "0.4.0-dev"
 dependencies = [
  "bevy",
- "bevy-persistent",
  "bevy_asset_loader",
  "bevy_replicon",
  "unbehavior-core",
@@ -9575,7 +9578,6 @@ name = "untruckui-plugin"
 version = "0.4.0-dev"
 dependencies = [
  "bevy",
- "bevy-persistent",
  "bevy_asset_loader",
  "bevy_platform",
  "unaudiospatial-core",

@@ -20,7 +20,6 @@ use bevy::picking::Pickable;
 use bevy::prelude::*;
 use bevy::ui::ComputedNode;
 use bevy::ui::ScrollPosition;
-use bevy_persistent::Persistent;
 use uncommon_app_core::platform::plt::FONT_SCALE;
 use uncommon_states_core::UIContextState;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
@@ -39,6 +38,7 @@ use unmenu_core::{
     events::{MenuEscapeEvent, MenuItemClicked},
     scrollbar, templates,
 };
+use unprofile_core::store::PlayerProfileStore;
 use unreplicon_core::messages::{RequestSelectDifficulty, RequestSelectMap, RequestStartMission};
 use unreplicon_core::resources::{MissionAutoJoinArmed, SessionOrigin};
 use untmxmap_core::resources::maps::Maps;
@@ -127,7 +127,7 @@ fn handle_selection_input(
     time: Res<Time<Real>>,
     mut next_app_state: ResMut<NextState<UIContextState>>,
     mut next_map_hub_state: ResMut<NextState<MapHubState>>,
-    mut player_profile: ResMut<Persistent<unprofile_core::profile::PlayerProfileData>>,
+    mut player_profile: ResMut<PlayerProfileStore>,
     mut q_desc_text: Query<&mut Text, With<MissionDescriptionText>>,
 ) {
     let mut selected_identifier: Option<usize> = None;
@@ -363,7 +363,7 @@ pub(crate) fn setup_ui(
     menu_assets: Res<MenuAssets>,
     campaign_assets: Res<CampaignAssets>,
     asset_server: Res<AssetServer>,
-    player_profile_resource: Res<Persistent<unprofile_core::profile::PlayerProfileData>>,
+    player_profile_resource: Res<PlayerProfileStore>,
     maps_resource: Res<Maps>,
     mission_select_mode: Res<CurrentMissionSelectMode>,
     difficulty_resource: Res<CurrentDifficulty>,

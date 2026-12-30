@@ -11,7 +11,6 @@ use bevy::{
     prelude::*,
     ui::IsDefaultUiCamera,
 };
-use bevy_persistent::Persistent;
 use bevy_replicon::prelude::Remote;
 use unboard_core::entity::{GameSprite, MapTileSprite};
 use unboard_core::resources::board_topology::BoardTopology;
@@ -32,7 +31,6 @@ use unmission_core::summary::{
     SummaryData, SummaryLineCategory,
 };
 use unplayer_core::components::PlayerSprite;
-use unprofile_core::profile::PlayerProfileData;
 use unrender_std::custom_material1::CustomMaterial1;
 use unreplicon_core::components::{LobbyInfo, ServerGamePhase};
 use unreplicon_core::messages::{RequestSelectDifficulty, RequestSelectMap, RequestStartMission};
@@ -387,7 +385,7 @@ pub(crate) fn handle_replay_button(
     q_lobby: Query<&LobbyInfo>,
     session_origin: Option<Res<SessionOrigin>>,
     local_player: Option<Res<LocalPlayer>>,
-    mut player_profile: Option<ResMut<Persistent<PlayerProfileData>>>,
+    mut player_profile: Option<ResMut<unprofile_core::store::PlayerProfileStore>>,
     mut auto_join: Option<ResMut<MissionAutoJoinArmed>>,
     mut select_difficulty: MessageWriter<RequestSelectDifficulty>,
     mut select_map: MessageWriter<RequestSelectMap>,
@@ -527,7 +525,7 @@ pub(crate) fn setup_ui(
     local_player: Option<Res<LocalPlayer>>,
     q_lobby: Query<&LobbyInfo>,
     q_phase: Query<&ServerGamePhase>,
-    player_profile: Option<Res<Persistent<PlayerProfileData>>>,
+    player_profile: Option<Res<unprofile_core::store::PlayerProfileStore>>,
     floor_state: Res<SummaryFloorState>,
     textures: Res<SummaryBlueprintTextures>,
 ) {

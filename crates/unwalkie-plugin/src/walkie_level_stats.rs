@@ -1,7 +1,6 @@
 use bevy::prelude::*;
-use bevy_persistent::Persistent;
 use unmission_core::events::LevelReadyEvent;
-use unprofile_core::profile::PlayerProfileData;
+use unprofile_core::store::PlayerProfileStore;
 use unwalkie_core::events::walkie_types::WalkieEvent;
 use unwalkie_core::resources::WalkiePlay;
 
@@ -15,7 +14,7 @@ fn parse_walkie_event(event_str: &str) -> Option<WalkieEvent> {
 /// in previous missions.
 pub(crate) fn load_walkie_event_stats(
     mut ev_level_ready: MessageReader<LevelReadyEvent>,
-    player_profile: Res<Persistent<PlayerProfileData>>,
+    player_profile: Res<PlayerProfileStore>,
     mut walkie_play: ResMut<WalkiePlay>,
 ) {
     // Only process newly loaded levels

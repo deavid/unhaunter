@@ -25,4 +25,3 @@ unreplicon-core = { workspace = true }
 
 bevy = { workspace = true }
 bevy_asset_loader = { workspace = true }
-bevy-persistent = { workspace = true }

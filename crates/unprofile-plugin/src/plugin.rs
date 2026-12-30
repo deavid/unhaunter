@@ -1,7 +1,8 @@
 use bevy::prelude::*;
-use bevy_persistent::prelude::*;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
-use unprofile_core::profile::{PlayerProfileData, RuntimeInstallationId};
+use unprofile_core::profile::RuntimeInstallationId;
+use unprofile_core::store::PlayerProfileStore;
 use unreplicon_core::resources::LocalPlayer;
 use uuid::Uuid;
 
@@ -17,34 +18,11 @@ impl Plugin for UnhaunterProfilePlugin {
         app.insert_resource(unprofile_core::config::ProfileConfig {
             installation_id_file: self.installation_id_file.clone(),
         });
-        let config_dir_path = dirs::config_dir()
-            .map(|native_config_dir| native_config_dir.join("unhaunter-game").join("config"))
-            .unwrap_or_else(|| {
-                warn!("Could not find native config directory. Using local 'config/' directory.");
-                Path::new("local").join("config")
-            });
 
-        let player_profile_persistence = Persistent::<PlayerProfileData>::builder()
-            .name("player_profile")
-            .format(StorageFormat::RonPrettyWithStructNames)
-            .path(config_dir_path.join("player_profile.ron"))
-            .default(PlayerProfileData::default())
-            .build()
-            .unwrap_or_else(|e| {
-                panic!(
-                    "CRITICAL: Failed to initialize player profile persistence setup: {:?}",
-                    e
-                )
-            });
-
-        app.insert_resource(player_profile_persistence);
-
-        #[cfg(debug_assertions)]
-        {
-            #[cfg(target_os = "linux")]
-            {
-                crate::dev_tools::app_setup(app);
-            }
+        let (store, recovery_notice) = crate::storage::load_player_profile_store();
+        app.insert_resource(store);
+        if let Some(notice) = recovery_notice {
+            app.insert_resource(notice);
         }
 
         // Make sure any stuck deposit is properly set on startup
@@ -68,7 +46,7 @@ pub(crate) fn app_setup(app: &mut App) {
 }
 
 fn emit_deposit_stake(
-    player_profile: Res<Persistent<PlayerProfileData>>,
+    player_profile: Res<PlayerProfileStore>,
     mut ev_stake: MessageWriter<DepositStakedEvent>,
 ) {
     let amount = player_profile.progression.insurance_deposit;
@@ -78,7 +56,7 @@ fn emit_deposit_stake(
 
 fn initialize_installation_id(
     mut commands: Commands,
-    mut player_profile: ResMut<Persistent<PlayerProfileData>>,
+    mut player_profile: ResMut<PlayerProfileStore>,
     profile_config: Res<unprofile_core::config::ProfileConfig>,
 ) {
     #[cfg(target_arch = "wasm32")]
@@ -159,7 +137,7 @@ fn initialize_local_player_identity(
     info!("LocalPlayer identity set to UUID: {}", runtime_id.0);
 }
 
-fn recover_stuck_insurance_deposit(mut player_profile: ResMut<Persistent<PlayerProfileData>>) {
+fn recover_stuck_insurance_deposit(mut player_profile: ResMut<PlayerProfileStore>) {
     if player_profile.progression.insurance_deposit > 0 {
         info!(
             "Recovering insurance deposit ({} Bank) due to incomplete previous session.",
@@ -170,14 +148,14 @@ fn recover_stuck_insurance_deposit(mut player_profile: ResMut<Persistent<PlayerP
         player_profile.progression.insurance_deposit = 0;
 
         if let Err(e) = player_profile.persist() {
-            panic!("Failed to persist PlayerProfileData: {:?}", e);
+            error!("Failed to persist PlayerProfileData: {:?}", e);
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use unprofile_core::profile::PlayerProfileData;
 
     #[test]
     fn loads_legacy_beta5_profile_with_removed_gear_ack_field() {

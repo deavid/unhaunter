@@ -1,6 +1,5 @@
 use bevy::prelude::*;
 use bevy::time::Stopwatch;
-use bevy_persistent::Persistent;
 
 use unbehavior_core::behavior::Behavior;
 use unbehavior_core::components::Door;
@@ -15,7 +14,7 @@ use uninput_core::states::InGameUiState;
 use unlocomotion_core::components::PlayerLocomotionState;
 use unmetrics_core::metrics::SendMetric;
 use unplayer_core::components::{Hiding, MainPlayer, PlayerSpectating, PlayerSprite};
-use unprofile_core::profile::PlayerProfileData;
+use unprofile_core::store::PlayerProfileStore;
 use unspatial_core::position::Position;
 use untruck_core::components::in_truck::InTruck;
 use unwalkie_core::events::walkie_types::WalkieEvent;
@@ -48,7 +47,7 @@ fn check_player_stuck_at_start(
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     mut stuck_timer: Local<Stopwatch>,
-    player_profile: Res<Persistent<PlayerProfileData>>,
+    player_profile: Res<PlayerProfileStore>,
     mut initial_position: Local<Option<Position>>,
 ) {
     if app_state.get() != &UIContextState::InGame
@@ -132,7 +131,7 @@ fn check_erratic_movement_early(
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     mut not_entered_timer: Local<Stopwatch>,
     mut avg_position: Local<Option<Position>>,
-    player_profile: Res<Persistent<PlayerProfileData>>,
+    player_profile: Res<PlayerProfileStore>,
     mut initial_position: Local<Option<Position>>,
 ) {
     if app_state.get() != &UIContextState::InGame {

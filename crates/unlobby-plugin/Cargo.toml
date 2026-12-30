@@ -23,7 +23,6 @@ unmapload-core = { workspace = true }
 undifficulty-core = { workspace = true }
 unprofile-core = { workspace = true }
 unrender-std = { workspace = true }
-bevy-persistent = { workspace = true }
 unlobby-core = { workspace = true }
 unplayer-core = { workspace = true }
 unhub-plugin = { workspace = true }

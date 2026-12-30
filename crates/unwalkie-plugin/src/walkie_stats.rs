@@ -1,13 +1,12 @@
 use bevy::prelude::*;
-use bevy_persistent::Persistent;
-use unprofile_core::profile::PlayerProfileData;
+use unprofile_core::store::PlayerProfileStore;
 use unwalkie_core::resources::{WalkiePlay, WalkieSoundState};
 
 /// System that updates the WalkieEventStats in the player profile
 /// when walkie events are played.
 pub(crate) fn update_walkie_stats(
     walkie_play: Res<WalkiePlay>,
-    mut player_profile: ResMut<Persistent<PlayerProfileData>>,
+    mut player_profile: ResMut<PlayerProfileStore>,
     time: Res<Time>,
 ) {
     // If a walkie event finished playing (event exists but state is None)
