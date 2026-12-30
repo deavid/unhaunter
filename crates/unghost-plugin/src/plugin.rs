@@ -55,6 +55,7 @@ impl Plugin for UnhaunterGhostLogicPlugin {
         crate::systems::journal::app_setup(app);
         crate::systems::hint_events::app_setup(app);
         crate::systems::miasma_hazard::app_setup(app);
+        crate::systems::rf_anomaly_sync::app_setup(app);
         ghost_events::app_setup(app);
         metrics::register_logic(app);
         app.init_resource::<ObjectInteractionConfig>()

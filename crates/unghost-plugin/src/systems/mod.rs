@@ -7,4 +7,5 @@ pub(crate) mod hydration;
 pub(crate) mod influence_sync;
 pub(crate) mod journal;
 pub(crate) mod miasma_hazard;
+pub(crate) mod rf_anomaly_sync;
 pub(crate) mod sound_field_pulse;

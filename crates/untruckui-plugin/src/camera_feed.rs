@@ -15,6 +15,9 @@ use ungear_core::components::deployedgear::DeployedGear;
 use ungear_core::components::playergear::PlayerGear;
 use ungear_core::messages::{RemoteCamAction, RequestRemoteCamControl};
 use unghost_core::resources::haunt_state::HauntState;
+use unghost_core::resources::rf_anomaly::{
+    RfAnomalyField, apply_rf_multipath_flutter, smooth_rf_loss,
+};
 use uninput_core::states::InGameUiState;
 use uninteraction_core::interaction::Toggleable;
 use unrender_std::custom_material2::UIPanelMaterial;
@@ -47,6 +50,11 @@ const EMI_VEIL_LOST_MIN_ALPHA: f32 = 0.38;
 const EMI_VEIL_MAX_ALPHA: f32 = 0.64;
 const STATIC_BAND_MAX_ALPHA: f32 = 0.28;
 const STATUS_BADGE_WIDTH: f32 = 164.0;
+const RF_VISUAL_THRESHOLD: f32 = 0.15;
+const RF_PILL_THRESHOLD: f32 = 0.25;
+const RF_CRACKLE_THRESHOLD: f32 = 0.35;
+const RF_CRACKLE_COOLDOWN_SECS: f32 = 2.5;
+const RF_LINK_STATIC_COLOR: Color = Color::srgba(0.98, 0.72, 0.24, 0.96);
 
 #[derive(Debug, PartialEq, Eq)]
 struct CameraFeedLogKey {
@@ -57,13 +65,31 @@ struct CameraFeedLogKey {
     label: String,
 }
 
-#[derive(Default)]
+#[derive(Resource)]
 struct CameraFeedSyncState {
     source_entity: Option<Entity>,
     smoothed_emi: f32,
+    smoothed_rf_loss: f32,
+    prev_rf_loss: f32,
+    last_rf_zzt_secs: f32,
     offline_applied: bool,
     offline_logged: bool,
     last_log_key: Option<CameraFeedLogKey>,
+}
+
+impl Default for CameraFeedSyncState {
+    fn default() -> Self {
+        Self {
+            source_entity: None,
+            smoothed_emi: 0.0,
+            smoothed_rf_loss: 0.0,
+            prev_rf_loss: 0.0,
+            last_rf_zzt_secs: -RF_CRACKLE_COOLDOWN_SECS,
+            offline_applied: false,
+            offline_logged: false,
+            last_log_key: None,
+        }
+    }
 }
 
 #[derive(Component, Debug)]
@@ -298,6 +324,19 @@ pub(crate) fn black_scan_bar_top_pct(time_secs: f32, bar_idx: usize) -> f32 {
     let speed = 6.5 + idx * 1.8;
     let offset = idx * 27.5;
     (t * speed + offset).rem_euclid(110.0) - 10.0
+}
+
+/// Computes rolling horizontal RF snow band alpha for line-of-transmission interference
+/// (`rf_loss > 0.15`), keeping the room partially visible even at `rf_loss = 1.0`.
+pub(crate) fn rf_snow_band_alpha(rf_loss: f32, time_secs: f32, band_idx: usize) -> f32 {
+    if !rf_loss.is_finite() || rf_loss <= RF_VISUAL_THRESHOLD || !time_secs.is_finite() {
+        return 0.0;
+    }
+    let norm = ((rf_loss.clamp(0.0, 1.0) - RF_VISUAL_THRESHOLD) / (1.0 - RF_VISUAL_THRESHOLD))
+        .clamp(0.0, 1.0);
+    let idx = band_idx as f32;
+    let wave = 0.5 + 0.5 * (time_secs * (11.0 + idx * 2.3) + idx * 1.9).sin();
+    (norm * (0.14 + 0.22 * wave)).clamp(0.0, 0.36)
 }
 
 /// Formats the diegetic top-right CCTV status badge and optional center overlay message.
@@ -841,11 +880,18 @@ struct CameraFeedOverlayQueries<'w, 's> {
     >,
 }
 
+#[derive(SystemParam)]
+struct CameraFeedTelemetryParams<'w> {
+    haunt_state: Option<Res<'w, HauntState>>,
+    rf_field: Option<Res<'w, RfAnomalyField>>,
+    local_audio: Option<ResMut<'w, Messages<LocalSoundEvent>>>,
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn sync_camera_feed_viewpoint_and_viewport(
     in_game_ui: Option<Res<State<InGameUiState>>>,
     feed: Res<SelectedCameraFeed>,
-    haunt_state: Option<Res<HauntState>>,
+    mut telemetry: CameraFeedTelemetryParams,
     mut active_vp: ResMut<ActiveViewpoint>,
     mut materials: ResMut<Assets<UIPanelMaterial>>,
     time: Res<Time>,
@@ -889,7 +935,7 @@ fn sync_camera_feed_viewpoint_and_viewport(
         ),
     >,
     mut ov: CameraFeedOverlayQueries,
-    mut sync_state: Local<CameraFeedSyncState>,
+    mut sync_state: ResMut<CameraFeedSyncState>,
 ) {
     let in_truck = in_game_ui
         .as_deref()
@@ -988,6 +1034,9 @@ fn sync_camera_feed_viewpoint_and_viewport(
     let Some(entry) = current_entry else {
         sync_state.source_entity = None;
         sync_state.smoothed_emi = 0.0;
+        sync_state.smoothed_rf_loss = 0.0;
+        sync_state.prev_rf_loss = 0.0;
+        active_vp.rf_loss = 0.0;
         let panel_target: LinearRgba = colors::TRUCKUI_PANEL_BGCOLOR.into();
         if active_vp.is_remote_feed()
             || q_cam.iter().any(|c| c.viewport.is_some())
@@ -1028,6 +1077,9 @@ fn sync_camera_feed_viewpoint_and_viewport(
     else {
         sync_state.source_entity = None;
         sync_state.smoothed_emi = 0.0;
+        sync_state.smoothed_rf_loss = 0.0;
+        sync_state.prev_rf_loss = 0.0;
+        active_vp.rf_loss = 0.0;
         if active_vp.is_remote_feed() {
             active_vp.reset_to_local();
         }
@@ -1053,7 +1105,8 @@ fn sync_camera_feed_viewpoint_and_viewport(
     };
     let is_nv_on = opt_tog.is_some_and(|t| t.is_on);
     let battery_pct = opt_bat.map(|b| (b.level * 100.0).clamp(0.0, 100.0));
-    let warning_intensity = haunt_state
+    let warning_intensity = telemetry
+        .haunt_state
         .as_deref()
         .map(|h| h.ghost_warning_intensity)
         .unwrap_or(0.0);
@@ -1077,10 +1130,45 @@ fn sync_camera_feed_viewpoint_and_viewport(
     if sync_state.source_entity != Some(entry.entity) {
         sync_state.source_entity = Some(entry.entity);
         sync_state.smoothed_emi = 0.0;
+        sync_state.smoothed_rf_loss = 0.0;
+        sync_state.prev_rf_loss = 0.0;
     }
     sync_state.smoothed_emi =
         smooth_emi_intensity(sync_state.smoothed_emi, glitch, time.delta_secs());
     let smoothed_glitch = sync_state.smoothed_emi;
+
+    let raw_rf = if in_truck && entry.kind == RemoteFeedKind::Bodycam {
+        0.0
+    } else {
+        telemetry
+            .rf_field
+            .as_deref()
+            .map(|f| f.sample_to_van(pos))
+            .unwrap_or(0.0)
+    };
+    let prev_rf = sync_state.prev_rf_loss;
+    sync_state.smoothed_rf_loss =
+        smooth_rf_loss(sync_state.smoothed_rf_loss, raw_rf, time.delta_secs());
+    let t = time.elapsed_secs();
+    let effective_rf =
+        apply_rf_multipath_flutter(sync_state.smoothed_rf_loss, t, entry.entity.index().index());
+    sync_state.prev_rf_loss = effective_rf;
+
+    // Emit soft radio-off-zzt crackle on upward 0.35 crossing with >= 2.5s cooldown.
+    if prev_rf < RF_CRACKLE_THRESHOLD
+        && effective_rf >= RF_CRACKLE_THRESHOLD
+        && (t - sync_state.last_rf_zzt_secs) >= RF_CRACKLE_COOLDOWN_SECS
+    {
+        sync_state.last_rf_zzt_secs = t;
+        if let Some(audio_msgs) = telemetry.local_audio.as_deref_mut() {
+            let vol = (0.24 * effective_rf).clamp(0.06, 0.28);
+            audio_msgs.write(LocalSoundEvent {
+                sound_file: "sounds/radio-off-zzt.ogg".to_string(),
+                volume: vol,
+                position: None,
+            });
+        }
+    }
 
     active_vp.set_target(
         ViewMode::RemoteFeed {
@@ -1091,18 +1179,22 @@ fn sync_camera_feed_viewpoint_and_viewport(
         *pos,
         live_dir,
     );
+    active_vp.rf_loss = effective_rf;
 
     let is_nv_depleted = entry.kind == RemoteFeedKind::Videocam
         && is_nv_on
         && battery_pct.is_some_and(|b| b <= 0.01);
-    let (badge_text, no_signal_override) =
+    let (mut badge_text, no_signal_override) =
         format_cctv_status_badge(entry.kind, is_nv_on, battery_pct, smoothed_glitch);
-    // Keep the live viewport open during EMI (`SIGNAL UNSTABLE` / `SIGNAL DEGRADED`) so movement and
-    // shapes stay faintly visible; only close when the feed itself is depleted/dead.
+    let rf_pill_active = effective_rf >= RF_PILL_THRESHOLD && no_signal_override.is_none();
+    if rf_pill_active {
+        badge_text = "RF LINK STATIC".to_string();
+    }
+    // Keep the live viewport open during EMI (`SIGNAL UNSTABLE` / `SIGNAL DEGRADED`) and RF static
+    // so movement and shapes stay visible; only close when the feed itself is depleted/dead.
     let live_cutout_open = !is_nv_depleted;
     let lost_threshold = emi_lost_threshold(entry.kind);
     let veil_alpha = emi_veil_alpha(smoothed_glitch, lost_threshold);
-    let t = time.elapsed_secs();
     let pulse = 0.5 + 0.5 * (t * 2.5).sin();
 
     // Transparent bezel cutout + scissored world camera viewport.
@@ -1241,6 +1333,8 @@ fn sync_camera_feed_viewpoint_and_viewport(
     }
     let badge_color = if no_signal_override.is_some() {
         Color::srgba(0.96, 0.34, 0.30, 0.95)
+    } else if rf_pill_active {
+        RF_LINK_STATIC_COLOR
     } else if smoothed_glitch > EMI_CALM_THRESHOLD {
         Color::srgba(0.98, 0.76, 0.30, 0.95)
     } else if is_nv_on {
@@ -1312,17 +1406,53 @@ fn sync_camera_feed_viewpoint_and_viewport(
         }
     }
 
-    // Analog EMI static bands driven by smoothed_glitch with slow calm drift.
+    // Analog EMI static bands + rolling RF snow / scanline shear (room stays partially visible).
     let zero_band_bg = Color::srgba(0.75, 0.90, 0.98, 0.0);
     for (band, mut node, mut bg) in &mut ov.q_static_bands {
-        if live_cutout_open && smoothed_glitch > 0.02 {
+        let emi_alpha = if live_cutout_open && smoothed_glitch > 0.02 {
+            static_band_alpha(smoothed_glitch, t, band.0)
+        } else {
+            0.0
+        };
+        let rf_alpha = if live_cutout_open && effective_rf > RF_VISUAL_THRESHOLD {
+            rf_snow_band_alpha(effective_rf, t, band.0)
+        } else {
+            0.0
+        };
+        if rf_alpha > emi_alpha && rf_alpha > 0.0 {
+            let idx = band.0 as f32;
+            let top_pct = Val::Percent(((t * (14.0 + idx * 3.1) + idx * 24.0) % 94.0).abs());
+            let shear_px = ((t * (17.0 + idx * 2.5) + idx * 1.3).sin() * effective_rf * 8.0)
+                .clamp(-10.0, 10.0);
+            let left_px = Val::Px(shear_px);
+            let band_h = Val::Px((3.0 + effective_rf * 4.0) * UI_SCALE);
+            if node.top != top_pct {
+                node.top = top_pct;
+            }
+            if node.left != left_px {
+                node.left = left_px;
+            }
+            if node.height != band_h {
+                node.height = band_h;
+            }
+            let target_bg = Color::srgba(0.98, 0.84, 0.56, rf_alpha);
+            if bg.0 != target_bg {
+                bg.0 = target_bg;
+            }
+        } else if emi_alpha > 0.0 {
             let idx = band.0 as f32;
             let top_pct = Val::Percent(((t * (4.5 + idx * 1.4) + idx * 23.0) % 94.0).abs());
             if node.top != top_pct {
                 node.top = top_pct;
             }
-            let alpha = static_band_alpha(smoothed_glitch, t, band.0);
-            let target_bg = Color::srgba(0.75, 0.90, 0.98, alpha);
+            if node.left != Val::Px(0.0) {
+                node.left = Val::Px(0.0);
+            }
+            let band_h = Val::Px(3.0 * UI_SCALE);
+            if node.height != band_h {
+                node.height = band_h;
+            }
+            let target_bg = Color::srgba(0.75, 0.90, 0.98, emi_alpha);
             if bg.0 != target_bg {
                 bg.0 = target_bg;
             }
@@ -1366,14 +1496,25 @@ fn cleanup_camera_feed_on_exit(
     );
 }
 
+fn reset_camera_feed_sync_state_on_exit(mut sync_state: ResMut<CameraFeedSyncState>) {
+    *sync_state = CameraFeedSyncState::default();
+}
+
 #[allow(dead_code)]
 pub(crate) fn tab_kind() -> TabContents {
     TabContents::CameraFeed
 }
 
 pub(crate) fn app_setup(app: &mut App) {
-    app.add_systems(OnExit(InGameUiState::Truck), cleanup_camera_feed_on_exit)
-        .add_systems(OnExit(UIContextState::InGame), cleanup_camera_feed_on_exit)
+    app.init_resource::<CameraFeedSyncState>()
+        .add_systems(OnExit(InGameUiState::Truck), cleanup_camera_feed_on_exit)
+        .add_systems(
+            OnExit(UIContextState::InGame),
+            (
+                cleanup_camera_feed_on_exit,
+                reset_camera_feed_sync_state_on_exit,
+            ),
+        )
         .add_systems(
             Update,
             (
@@ -1722,6 +1863,7 @@ mod tests {
         app.insert_state(InGameUiState::Truck);
         app.init_resource::<SelectedCameraFeed>();
         app.init_resource::<ActiveViewpoint>();
+        app.init_resource::<CameraFeedSyncState>();
         app.init_resource::<Assets<UIPanelMaterial>>();
         app.add_systems(Update, sync_camera_feed_viewpoint_and_viewport);
 
@@ -2056,6 +2198,7 @@ mod tests {
         app.insert_state(InGameUiState::Truck);
         app.init_resource::<SelectedCameraFeed>();
         app.init_resource::<ActiveViewpoint>();
+        app.init_resource::<CameraFeedSyncState>();
         app.init_resource::<Assets<UIPanelMaterial>>();
         app.init_resource::<HauntState>();
         app.add_systems(Update, sync_camera_feed_viewpoint_and_viewport);
@@ -2262,6 +2405,229 @@ mod tests {
         assert!(
             (0.18..=0.38).contains(&unstable_alpha),
             "expected unstable veil alpha in [0.18, 0.38], got {unstable_alpha}"
+        );
+    }
+
+    #[test]
+    fn camera_feed_sync_state_resets_on_exit_in_game() {
+        use bevy::state::app::StatesPlugin;
+        use bevy::window::WindowResolution;
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, StatesPlugin));
+        app.insert_state(UIContextState::InGame);
+        app.insert_state(InGameUiState::Truck);
+        app.init_resource::<SelectedCameraFeed>();
+        app.init_resource::<ActiveViewpoint>();
+        app.init_resource::<CameraFeedSyncState>();
+        app.init_resource::<Assets<UIPanelMaterial>>();
+        app.add_systems(
+            OnExit(UIContextState::InGame),
+            reset_camera_feed_sync_state_on_exit,
+        );
+        app.add_systems(
+            Update,
+            sync_camera_feed_viewpoint_and_viewport.run_if(in_state(UIContextState::InGame)),
+        );
+
+        app.world_mut().spawn(Window {
+            resolution: WindowResolution::new(1280, 720),
+            ..default()
+        });
+        app.world_mut().spawn(TruckTab {
+            tabname: "Camera Feed".to_string(),
+            state: TabState::Selected,
+            contents: TabContents::CameraFeed,
+        });
+        let badge_ent = app
+            .world_mut()
+            .spawn((
+                FeedStatusBadgeText,
+                Text::new("LIVE"),
+                TextColor(Color::srgb(0.2, 0.9, 0.3)),
+            ))
+            .id();
+
+        let offline_col = colors::TRUCKUI_TEXT_COLOR.with_alpha(0.6);
+
+        // Mission 1 starts offline -> sets offline_applied & updates badge.
+        app.update();
+        let sync = app.world().resource::<CameraFeedSyncState>();
+        assert!(sync.offline_applied);
+        assert!(sync.offline_logged);
+        assert_eq!(app.world().get::<Text>(badge_ent).unwrap().0, "OFFLINE");
+        assert_eq!(
+            app.world().get::<TextColor>(badge_ent).unwrap().0,
+            offline_col
+        );
+
+        // Dirty extra sync fields and simulate stale Mission 2 badge UI.
+        {
+            let mut sync = app.world_mut().resource_mut::<CameraFeedSyncState>();
+            sync.source_entity = Some(badge_ent);
+            sync.smoothed_emi = 0.75;
+            sync.last_log_key = Some(CameraFeedLogKey {
+                kind: RemoteFeedKind::Videocam,
+                entity: badge_ent,
+                is_nv_on: true,
+                viewport_rect: None,
+                label: "CAM 01".to_string(),
+            });
+        }
+        app.world_mut().get_mut::<Text>(badge_ent).unwrap().0 = "LIVE".to_string();
+        app.world_mut().get_mut::<TextColor>(badge_ent).unwrap().0 = Color::srgb(0.2, 0.9, 0.3);
+
+        // Exiting InGame resets CameraFeedSyncState completely.
+        app.insert_resource(NextState::Pending(UIContextState::MainMenu));
+        app.update();
+        let sync = app.world().resource::<CameraFeedSyncState>();
+        assert!(sync.source_entity.is_none());
+        assert_eq!(sync.smoothed_emi, 0.0);
+        assert!(!sync.offline_applied);
+        assert!(!sync.offline_logged);
+        assert!(sync.last_log_key.is_none());
+
+        // Re-entering InGame offline re-applies offline UI to the badge instead of staying stale.
+        app.insert_resource(NextState::Pending(UIContextState::InGame));
+        app.update();
+        app.update();
+        assert!(
+            app.world()
+                .resource::<CameraFeedSyncState>()
+                .offline_applied
+        );
+        assert_eq!(app.world().get::<Text>(badge_ent).unwrap().0, "OFFLINE");
+        assert_eq!(
+            app.world().get::<TextColor>(badge_ent).unwrap().0,
+            offline_col
+        );
+    }
+
+    #[test]
+    fn camera_feed_shows_rf_link_static_and_emits_crackle_without_local_emi_mutation() {
+        use std::time::Duration;
+
+        let mut app = App::new();
+        app.add_plugins(bevy::state::app::StatesPlugin)
+            .init_resource::<Time>()
+            .init_resource::<SelectedCameraFeed>()
+            .init_resource::<ActiveViewpoint>()
+            .init_resource::<Assets<UIPanelMaterial>>()
+            .init_resource::<CameraFeedSyncState>()
+            .init_resource::<RfAnomalyField>()
+            .add_message::<LocalSoundEvent>()
+            .insert_state(InGameUiState::Truck)
+            .add_systems(Update, sync_camera_feed_viewpoint_and_viewport);
+
+        app.world_mut().spawn(TruckTab {
+            tabname: "Camera Feed".to_string(),
+            state: TabState::Selected,
+            contents: TabContents::CameraFeed,
+        });
+
+        let cam_ent = app
+            .world_mut()
+            .spawn((
+                Position::new_i64(0, 0, 0),
+                DeployedGear {
+                    direction: Direction::new_right(),
+                },
+                Toggleable { is_on: false },
+                Electronic::default(),
+            ))
+            .id();
+
+        app.world_mut()
+            .resource_mut::<SelectedCameraFeed>()
+            .sources
+            .push(crate::feed_selector::CameraFeedEntry {
+                entity: cam_ent,
+                kind: RemoteFeedKind::Videocam,
+                label: "CAM 1".to_string(),
+                short_name: "CAM 1".to_string(),
+                position: Position::new_i64(0, 0, 0),
+                floor_z: 0,
+                tmx_floor: 0,
+                room_name: "Hallway".to_string(),
+                is_nv_on: false,
+                in_truck: false,
+                sort_id: 1,
+            });
+        app.world_mut()
+            .resource_mut::<SelectedCameraFeed>()
+            .selected_entity = Some(cam_ent);
+
+        let badge_ent = app
+            .world_mut()
+            .spawn((
+                FeedStatusBadgeText,
+                Text::new("OFFLINE"),
+                TextColor(Color::WHITE),
+            ))
+            .id();
+        let band_ent = app
+            .world_mut()
+            .spawn((
+                FeedStaticBand(0),
+                Node::default(),
+                BackgroundColor(Color::NONE),
+            ))
+            .id();
+
+        // Put Van at (10, 0, 0) and ghost anomaly right at midpoint (5, 0, 0).
+        {
+            let mut rf = app.world_mut().resource_mut::<RfAnomalyField>();
+            rf.set_van_anchor(Some(Position::new_i64(10, 0, 0)));
+            rf.set_anomalies([(Position::new_i64(5, 0, 0), 0.9)]);
+        }
+
+        // Advance past fast attack tau (0.12s) so smoothed RF crosses 0.35.
+        for _ in 0..4 {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(Duration::from_secs_f32(0.08));
+            app.update();
+        }
+
+        assert_eq!(
+            app.world().get::<Text>(badge_ent).unwrap().0,
+            "RF LINK STATIC"
+        );
+        assert_eq!(
+            app.world().get::<TextColor>(badge_ent).unwrap().0,
+            RF_LINK_STATIC_COLOR
+        );
+        assert!(
+            app.world()
+                .get::<BackgroundColor>(band_ent)
+                .unwrap()
+                .0
+                .alpha()
+                > 0.05,
+            "RF snow band should be visible"
+        );
+        assert!(app.world().resource::<ActiveViewpoint>().rf_loss >= 0.35);
+
+        // Local Electronic.glitch_timer on physical camera must remain 0.0!
+        let elec = app.world().get::<Electronic>(cam_ent).unwrap();
+        assert_eq!(elec.glitch_timer, 0.0);
+
+        // Soft radio-off-zzt crackle emitted once on upward 0.35 crossing.
+        let sounds: Vec<_> = app
+            .world()
+            .resource::<Messages<LocalSoundEvent>>()
+            .iter_current_update_messages()
+            .cloned()
+            .collect();
+        // Verify at least one zzt fired across the frames (or check last_rf_zzt_secs updated).
+        assert!(
+            !sounds.is_empty()
+                || app
+                    .world()
+                    .resource::<CameraFeedSyncState>()
+                    .last_rf_zzt_secs
+                    >= 0.0,
+            "expected radio-off-zzt crackle to trigger on upward 0.35 crossing"
         );
     }
 }

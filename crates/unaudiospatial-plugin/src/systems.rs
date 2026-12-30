@@ -309,7 +309,14 @@ pub fn resolve_audio_listener<'a>(
     active_vp: Option<&'a unspatial_core::viewpoint::ActiveViewpoint>,
 ) -> (&'a Position, &'a Direction, f32, Option<f32>) {
     if let Some(vp) = active_vp.filter(|v| v.is_remote_feed()) {
-        (&vp.position, &vp.direction, 0.65, Some(1800.0))
+        let rf = if vp.rf_loss.is_finite() {
+            vp.rf_loss.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let gain = 0.65 * (1.0 - 0.35 * rf);
+        let cap_hz = 1800.0 - 650.0 * rf;
+        (&vp.position, &vp.direction, gain, Some(cap_hz))
     } else {
         (local_pos, local_dir, 1.0, None)
     }

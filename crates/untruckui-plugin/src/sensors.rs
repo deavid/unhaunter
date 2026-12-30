@@ -14,6 +14,7 @@ use ungearitems_core::components::emfmeter::{EMFLevel, EMFMeter};
 use ungearitems_core::components::geigercounter::GeigerCounter;
 use ungearitems_core::components::recorder::Recorder;
 use ungearitems_core::components::thermometer::Thermometer;
+use unghost_core::resources::rf_anomaly::{RfAnomalyField, apply_rf_multipath_flutter};
 use uninput_core::states::InGameUiState;
 use uninteraction_core::interaction::Toggleable;
 use unmission_core::types::SimulationState;
@@ -33,6 +34,10 @@ pub(crate) const COLOR_FREEZING: Color = Color::srgb(0.45, 0.85, 1.0);
 pub(crate) const COLOR_EMF5: Color = Color::srgb(1.0, 0.58, 0.15);
 pub(crate) const COLOR_GEIGER_HIGH: Color = Color::srgb(1.0, 0.82, 0.20);
 pub(crate) const COLOR_EVP_CAPTURED: Color = Color::srgb(0.35, 0.95, 0.50);
+pub(crate) const COLOR_RF_STATIC: Color = Color::srgb(0.98, 0.74, 0.28);
+
+const RF_SENSOR_TAG_THRESHOLD: f32 = 0.30;
+const RF_SENSOR_REDACT_THRESHOLD: f32 = 0.70;
 
 const SENSOR_ROW_BG_NORMAL: Color = Color::srgba(0.05, 0.07, 0.09, 0.55);
 const SENSOR_ROW_BG_HIGHLIGHT: Color = Color::srgba(0.14, 0.25, 0.32, 0.92);
@@ -193,6 +198,59 @@ fn format_sensor_reading(
     (compact_status_fallback(status_text), normal)
 }
 
+/// Applies Spec 16 RF line-of-transmission interference receipt (`[~RF~]` tag, amber tint,
+/// and 1–2 char peak redaction at `>= 0.70`) to a transmitted sensor reading.
+/// Only active when local `electronic.glitch_timer <= 0.0` (never conflated with local EMI).
+fn apply_rf_sensor_receipt(
+    reading: String,
+    accent: Color,
+    rf_loss: f32,
+    local_glitching: bool,
+    time_secs: f32,
+    entity_seed: u32,
+) -> (String, Color) {
+    if local_glitching
+        || !rf_loss.is_finite()
+        || rf_loss < RF_SENSOR_TAG_THRESHOLD
+        || reading == "OFF"
+    {
+        return (reading, accent);
+    }
+
+    let mut out = reading;
+    if rf_loss >= RF_SENSOR_REDACT_THRESHOLD {
+        let mut chars: Vec<char> = out.chars().collect();
+        let candidate_indices: Vec<usize> = chars
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.is_ascii_alphanumeric())
+            .map(|(i, _)| i)
+            .collect();
+        if !candidate_indices.is_empty() {
+            let phase = ((time_secs * 4.0) as u32).wrapping_add(entity_seed);
+            let redact_count = if candidate_indices.len() >= 4 && rf_loss >= 0.85 {
+                2
+            } else {
+                1
+            };
+            for step in 0..redact_count {
+                let pick = ((phase as usize).wrapping_add(step * 3).wrapping_mul(5))
+                    % candidate_indices.len();
+                chars[candidate_indices[pick]] = '~';
+            }
+            out = chars.into_iter().collect();
+        }
+    }
+
+    let tagged = format!("{out} [~RF~]");
+    let rf_accent = if accent == colors::TRUCKUI_TEXT_COLOR {
+        COLOR_RF_STATIC
+    } else {
+        accent
+    };
+    (tagged, rf_accent)
+}
+
 pub(crate) fn setup_sensors_ui(p: &mut ChildSpawnerCommands, handles: &TruckUiAssets) {
     let title = (
         Text::new("Sensors"),
@@ -297,7 +355,7 @@ fn resolve_bodycam_name(
     entity: Entity,
     feed: Option<&SelectedCameraFeed>,
     q_players: &Query<
-        (&PlayerGear, Option<&PlayerSprite>),
+        (&PlayerGear, Option<&PlayerSprite>, Option<&Position>),
         (Without<PlayerSpectating>, Without<PlayerDisconnected>),
     >,
 ) -> String {
@@ -306,7 +364,7 @@ fn resolve_bodycam_name(
     {
         return entry.short_name.clone();
     }
-    if let Ok((_, Some(ps))) = q_players.get(entity) {
+    if let Ok((_, Some(ps), _)) = q_players.get(entity) {
         let full = generate_deterministic_name(ps.id);
         let short = short_player_display_name(&full);
         if !short.is_empty() {
@@ -448,11 +506,12 @@ fn update_sensors_ui(
     board_topology: Option<Res<BoardTopology>>,
     active_vp: Option<Res<ActiveViewpoint>>,
     feed: Option<Res<SelectedCameraFeed>>,
+    rf_field: Option<Res<RfAnomalyField>>,
     mut throttle: ResMut<SensorsUiThrottle>,
     q_container: Query<Entity, With<SensorsListContainer>>,
     q_tabs: Query<&TruckTab>,
     q_players: Query<
-        (&PlayerGear, Option<&PlayerSprite>),
+        (&PlayerGear, Option<&PlayerSprite>, Option<&Position>),
         (Without<PlayerSpectating>, Without<PlayerDisconnected>),
     >,
     q_belt_items: Query<(
@@ -507,10 +566,14 @@ fn update_sensors_ui(
         return;
     };
 
+    let elapsed_secs = time.elapsed_secs();
     let mut belt_rows: Vec<BeltSensorRow> = Vec::new();
     if let Some((teammate_entity, _)) = &bodycam_target
-        && let Ok((player_gear, _)) = q_players.get(*teammate_entity)
+        && let Ok((player_gear, _, player_pos)) = q_players.get(*teammate_entity)
     {
+        let belt_raw_rf = player_pos
+            .and_then(|p| rf_field.as_deref().map(|f| f.sample_to_van(p)))
+            .unwrap_or(0.0);
         for (slot_idx, slot_opt) in player_gear.belt.iter().enumerate() {
             let Some(item_entity) = *slot_opt else {
                 continue;
@@ -531,7 +594,7 @@ fn update_sensors_ui(
                 continue;
             };
             let tool_name = resolve_tool_name(item_name, gear_kind, recorder.is_some(), "Gear");
-            let (reading, accent) = format_belt_item_reading(
+            let (base_reading, base_accent) = format_belt_item_reading(
                 toggleable,
                 thermometer,
                 emf,
@@ -540,6 +603,20 @@ fn update_sensors_ui(
                 electronic,
                 status_text,
                 status_accent,
+            );
+            let local_glitching = electronic.is_some_and(|e| e.glitch_timer > 0.0);
+            let rf_loss = if electronic.is_some() {
+                apply_rf_multipath_flutter(belt_raw_rf, elapsed_secs, item_entity.index().index())
+            } else {
+                0.0
+            };
+            let (reading, accent) = apply_rf_sensor_receipt(
+                base_reading,
+                base_accent,
+                rf_loss,
+                local_glitching,
+                elapsed_secs,
+                item_entity.index().index(),
             );
             belt_rows.push(BeltSensorRow {
                 slot_index: slot_idx as u8,
@@ -573,13 +650,32 @@ fn update_sensors_ui(
                     resolve_tool_name(item_name, gear_kind, recorder.is_some(), "Sensor");
                 let (floor, location_label) =
                     resolve_location_label(pos, &room_topology, board_topology.as_deref());
-                let (reading, accent) = format_sensor_reading(
+                let (base_reading, base_accent) = format_sensor_reading(
                     thermometer,
                     emf,
                     geiger,
                     recorder,
                     electronic,
                     status_text,
+                );
+                let local_glitching = electronic.is_some_and(|e| e.glitch_timer > 0.0);
+                let raw_rf = if electronic.is_some() {
+                    rf_field
+                        .as_deref()
+                        .map(|f| f.sample_to_van(pos))
+                        .unwrap_or(0.0)
+                } else {
+                    0.0
+                };
+                let rf_loss =
+                    apply_rf_multipath_flutter(raw_rf, elapsed_secs, entity.index().index());
+                let (reading, accent) = apply_rf_sensor_receipt(
+                    base_reading,
+                    base_accent,
+                    rf_loss,
+                    local_glitching,
+                    elapsed_secs,
+                    entity.index().index(),
                 );
                 SensorRow {
                     entity,
@@ -1548,5 +1644,35 @@ mod tests {
         let (texts_after, rows_after) = collect_sensor_panel_snapshot(app.world(), container);
         assert!(rows_after.is_empty());
         assert!(!texts_after.iter().any(|t| t.contains("BODYCAM")));
+    }
+
+    #[test]
+    fn rf_sensor_receipt_tags_amber_and_redacts_at_peak_without_masking_local_emi() {
+        let normal = colors::TRUCKUI_TEXT_COLOR;
+
+        // Below 0.30: untouched.
+        let (r_low, c_low) =
+            apply_rf_sensor_receipt("14.2°C".to_string(), normal, 0.25, false, 1.0, 7);
+        assert_eq!(r_low, "14.2°C");
+        assert_eq!(c_low, normal);
+
+        // At 0.45: appends [~RF~] and tints radio-amber, no redaction yet.
+        let (r_mid, c_mid) =
+            apply_rf_sensor_receipt("14.2°C".to_string(), normal, 0.45, false, 1.0, 7);
+        assert_eq!(r_mid, "14.2°C [~RF~]");
+        assert_eq!(c_mid, COLOR_RF_STATIC);
+
+        // At 0.85: redacts 1–2 chars with '~' and appends [~RF~].
+        let (r_high, c_high) =
+            apply_rf_sensor_receipt("14.2°C".to_string(), normal, 0.85, false, 1.0, 7);
+        assert!(r_high.ends_with(" [~RF~]"), "got {r_high}");
+        assert!(r_high.starts_with(|_| true) && r_high.matches('~').count() >= 3); // 2 in [~RF~] + >=1 redacted
+        assert_eq!(c_high, COLOR_RF_STATIC);
+
+        // Local EMI active (glitch_timer > 0.0): RF receipt does not override local EMI fault.
+        let (r_emi, c_emi) =
+            apply_rf_sensor_receipt("EMI FAULT".to_string(), normal, 0.90, true, 1.0, 7);
+        assert_eq!(r_emi, "EMI FAULT");
+        assert_eq!(c_emi, normal);
     }
 }
