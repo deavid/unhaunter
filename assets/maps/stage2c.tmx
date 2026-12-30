@@ -14,8 +14,8 @@
   <property name="location_address" value="14 Elmwood Drive"/>
   <property name="location_name" value="The Peterson Residence"/>
   <property name="map_preview_image" value="maps/previews/stage2c.png"/>
-  <property name="mission_reward_base" type="int" value="76"/>
-  <property name="required_deposit" type="int" value="120"/>
+  <property name="mission_reward_base" type="int" value="240"/>
+  <property name="required_deposit" type="int" value="150"/>
   <property name="usable_area_m2" type="int" value="82"/>
  </properties>
  <tileset firstgid="1" source="unhaunter_custom_tileset.tsx"/>

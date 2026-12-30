@@ -15,8 +15,8 @@
   <property name="location_name" value="The Basement Unit"/>
   <property name="map_preview_image" value="maps/previews/stage3a.png"/>
   <property name="min_player_level" type="int" value="5"/>
-  <property name="mission_reward_base" type="int" value="114"/>
-  <property name="required_deposit" type="int" value="196"/>
+  <property name="mission_reward_base" type="int" value="270"/>
+  <property name="required_deposit" type="int" value="195"/>
   <property name="usable_area_m2" type="int" value="48"/>
  </properties>
  <tileset firstgid="1" source="unhaunter_custom_tileset.tsx"/>

@@ -28,10 +28,12 @@ ungearitems-core = { workspace = true }
 uninteraction-core = { workspace = true }
 unvitals-core = { workspace = true }
 unlight-core = { workspace = true }
+unghost-core = { workspace = true }
 
 bevy = { workspace = true }
 bevy_replicon = { workspace = true }
 bevy_asset_loader = { workspace = true }
+uuid = { workspace = true }
 
 [dev-dependencies]
 ndarray = { workspace = true }

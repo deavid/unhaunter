@@ -18,5 +18,6 @@ semver = { workspace = true }
 web-time = { workspace = true }
 uuid = { workspace = true }
 uncareer-core = { workspace = true }
+ungear-core = { workspace = true }
 uninvestigation-core = { workspace = true }
 undifficulty-core = { workspace = true }

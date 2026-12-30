@@ -11,6 +11,7 @@ mod reward;
 pub(crate) fn app_setup(app: &mut App) {
     // 1. Initialize resources
     app.init_resource::<reward::CurrentMissionDeposit>();
+    app.init_resource::<reward::ExposedGearValueCache>();
 
     // 2. Register events
     app.add_message::<CareerRewardCalculatedEvent>();
@@ -26,7 +27,10 @@ pub(crate) fn app_setup(app: &mut App) {
     // 4. Register systems
     app.add_systems(
         OnEnter(UIContextState::InGame),
-        reward::reset_local_player_died,
+        (
+            reward::reset_local_player_died,
+            reward::reset_exposed_gear_cache,
+        ),
     );
     app.add_systems(
         Update,
@@ -41,6 +45,12 @@ pub(crate) fn app_setup(app: &mut App) {
         Update,
         (reward::store_deposit_stake, reward::record_career_death)
             .run_if(in_state(UIContextState::InGame).and(resource_exists::<LocalPlayerRole>)),
+    );
+    // Receive MissionExposedGearReport continuously so it is never dropped during the 2.5s
+    // Concluding cinematic before OnEnter(Summary) executes.
+    app.add_systems(
+        Update,
+        reward::receive_mission_exposed_gear_report.run_if(resource_exists::<LocalPlayerRole>),
     );
 
     // Persist career outcomes to PlayerProfileData (no-op on server: profile is None)

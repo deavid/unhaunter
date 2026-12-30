@@ -9,8 +9,8 @@
   <property name="location_name" value="Tarin Library"/>
   <property name="map_preview_image" value="maps/previews/map_tarin_library.png"/>
   <property name="min_player_level" type="int" value="10"/>
-  <property name="mission_reward_base" type="int" value="1000"/>
-  <property name="required_deposit" type="int" value="0"/>
+  <property name="mission_reward_base" type="int" value="440"/>
+  <property name="required_deposit" type="int" value="400"/>
   <property name="usable_area_m2" type="int" value="887"/>
  </properties>
  <tileset firstgid="1" source="unhaunter_custom_tileset.tsx"/>

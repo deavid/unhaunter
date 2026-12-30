@@ -36,3 +36,13 @@ pub enum SummaryEnterSet {
     /// Spawn isolated summary camera, sweep lingering world visuals, and build Summary UI.
     BuildUi,
 }
+
+/// Ordering sets for `OnEnter(SimulationState::TearingDown)` so mission gear settlement
+/// reads active players and `GearMarker` entities *before* teardown despawns them.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SimulationTeardownSet {
+    /// Read player & gear state and emit settlement messages while entities are still alive.
+    Settle,
+    /// Despawn player, gear, and world entities for teardown.
+    Despawn,
+}

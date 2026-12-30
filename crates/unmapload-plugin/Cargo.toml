@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 uncommon-states-core = { workspace = true }
+uncareer-core = { workspace = true }
 bevy_replicon = { workspace = true }
 unspatial-core = { workspace = true }
 unbehavior = { workspace = true }

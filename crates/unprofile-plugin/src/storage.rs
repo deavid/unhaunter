@@ -312,9 +312,19 @@ pub fn load_native_profile_store_for_version(
 
     // SemVer-gated Career Watermark cross-channel adoption (Spec 18 v2).
     let peers = read_native_peer_candidates(base_config_dir, channel);
-    if let Some((adopted_from, adopted_data)) =
+    if let Some((adopted_from, mut adopted_data)) =
         select_better_peer(own_opt.as_ref(), my_version_str, peers)
     {
+        let migration = adopted_data.progression.migrate_legacy_insurance();
+        if migration.any_changed() {
+            info!(
+                "Profile: migrated legacy insurance on adopted {:?} save (refunded_deposit={}, cleared_debt={}, cleared_risk_tier={})",
+                adopted_from,
+                migration.refunded_deposit,
+                migration.cleared_debt,
+                migration.cleared_risk_tier,
+            );
+        }
         info!(
             "Profile: adopting {:?} career save into {:?} (watermark {:?} > {:?})",
             adopted_from,
@@ -334,9 +344,19 @@ pub fn load_native_profile_store_for_version(
         return (store, recovery_notice);
     }
 
-    if let Some(own_data) = own_opt {
+    if let Some(mut own_data) = own_opt {
+        let migration = own_data.progression.migrate_legacy_insurance();
+        if migration.any_changed() {
+            info!(
+                "Profile: migrated legacy insurance on {:?} load (refunded_deposit={}, cleared_debt={}, cleared_risk_tier={})",
+                channel,
+                migration.refunded_deposit,
+                migration.cleared_debt,
+                migration.cleared_risk_tier,
+            );
+        }
         let mut store = PlayerProfileStore::new(own_data, Box::new(backend));
-        if recovery_notice.is_some()
+        if (recovery_notice.is_some() || migration.any_changed())
             && let Err(e) = store.persist()
         {
             error!("Profile: failed to heal primary save after recovery: {e}");
@@ -536,9 +556,19 @@ fn load_wasm_profile_store(
     };
 
     let peers = read_wasm_peer_candidates(channel);
-    if let Some((adopted_from, adopted_data)) =
+    if let Some((adopted_from, mut adopted_data)) =
         select_better_peer(own_opt.as_ref(), env!("CARGO_PKG_VERSION"), peers)
     {
+        let migration = adopted_data.progression.migrate_legacy_insurance();
+        if migration.any_changed() {
+            info!(
+                "Profile(WASM): migrated legacy insurance on adopted {:?} save (refunded_deposit={}, cleared_debt={}, cleared_risk_tier={})",
+                adopted_from,
+                migration.refunded_deposit,
+                migration.cleared_debt,
+                migration.cleared_risk_tier,
+            );
+        }
         info!(
             "Profile(WASM): adopting {:?} career save into {:?}",
             adopted_from, channel
@@ -553,9 +583,19 @@ fn load_wasm_profile_store(
         return (store, recovery_notice);
     }
 
-    if let Some(own_data) = own_opt {
+    if let Some(mut own_data) = own_opt {
+        let migration = own_data.progression.migrate_legacy_insurance();
+        if migration.any_changed() {
+            info!(
+                "Profile(WASM): migrated legacy insurance on {:?} load (refunded_deposit={}, cleared_debt={}, cleared_risk_tier={})",
+                channel,
+                migration.refunded_deposit,
+                migration.cleared_debt,
+                migration.cleared_risk_tier,
+            );
+        }
         let mut store = PlayerProfileStore::new(own_data, Box::new(backend));
-        if recovery_notice.is_some()
+        if (recovery_notice.is_some() || migration.any_changed())
             && let Err(e) = store.persist()
         {
             error!("Profile(WASM): failed to heal primary save after recovery: {e}");
@@ -937,5 +977,52 @@ mod tests {
             .any(|e| e.file_name().to_string_lossy().contains(".corrupt-"));
         assert!(quarantined_b, "expected .corrupt-*.ron quarantine file");
         let _ = std::fs::remove_dir_all(&dir_b);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn spec25_legacy_profile_load_migrates_deposit_and_debt_idempotently() {
+        let dir = unique_test_dir("spec25_legacy_migration");
+        let mut legacy = PlayerProfileData {
+            schema_version: 2,
+            last_saved_by_version: "0.3.1".to_string(),
+            revision: 7,
+            last_saved_unix_secs: 1_700_000_000,
+            ..Default::default()
+        };
+        legacy.progression.bank = 400;
+        legacy.progression.insurance_deposit = 250;
+        legacy.progression.insurer_debt = 320;
+        legacy.progression.insurer_risk_tier = 2;
+        legacy.progression.player_xp = 1_500;
+        legacy.progression.player_level = 3;
+        legacy.statistics.total_missions_completed = 6;
+        legacy.statistics.total_deaths = 1;
+        write_profile(&dir, ProfileChannel::Stable, &legacy);
+
+        // First load migrates legacy deposit/debt/tier and persists once (revision 7 -> 8).
+        let (store1, notice1) =
+            load_native_profile_store_for_version(&dir, ProfileChannel::Stable, "0.4.0");
+        assert!(notice1.is_none());
+        assert_eq!(store1.progression.bank, 650);
+        assert_eq!(store1.progression.insurance_reserve, 0);
+        assert_eq!(store1.progression.insurance_deposit, 0);
+        assert_eq!(store1.progression.insurer_debt, 0);
+        assert_eq!(store1.progression.insurer_risk_tier, 0);
+        assert_eq!(store1.progression.player_xp, 1_500);
+        assert_eq!(store1.progression.player_level, 3);
+        assert_eq!(store1.statistics.total_missions_completed, 6);
+        assert_eq!(store1.statistics.total_deaths, 1);
+        assert_eq!(store1.revision, 8);
+
+        // Second load is a strict no-op (revision stays 8).
+        let (store2, notice2) =
+            load_native_profile_store_for_version(&dir, ProfileChannel::Stable, "0.4.0");
+        assert!(notice2.is_none());
+        assert_eq!(store2.revision, 8);
+        assert_eq!(store2.progression.bank, 650);
+        assert_eq!(store2.progression.insurance_reserve, 0);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

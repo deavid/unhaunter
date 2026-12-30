@@ -13,6 +13,7 @@ pub enum UIContextState {
     UserManual,
     PreplayManual,
     MissionSelect,
+    LoadoutStaging,
     Hub,
     MissionLoading,
 }

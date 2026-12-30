@@ -47,13 +47,11 @@ pub(super) fn app_setup(app: &mut App) {
             .run_if(in_state(SimulationState::TearingDown)),
     );
 
-    // Client: if the server returns to Lobby (e.g. after an abort) while we are
-    // still InGame or MissionLoading, transition back immediately.
+    // Client: track ServerGamePhase continuously and return to MissionSelect/Lobby
+    // only on a real transition *into* Lobby while InGame or MissionLoading.
     app.add_systems(
         Update,
-        on_server_phase_lobby
-            .run_if(resource_exists::<LocalPlayerRole>)
-            .run_if(in_state(UIContextState::InGame).or(in_state(UIContextState::MissionLoading))),
+        on_server_phase_lobby.run_if(resource_exists::<LocalPlayerRole>),
     );
 
     // Client: mirror ServerGamePhase into SimulationState so that systems gated
@@ -156,30 +154,39 @@ fn server_teardown_grace_period(
 pub(crate) struct MissionAbortedByLeader;
 
 fn on_server_phase_lobby(
-    q_phase: Query<
-        &ServerGamePhase,
-        (
-            Changed<ServerGamePhase>,
-            With<unreplicon_core::components::LobbyInfo>,
-        ),
-    >,
+    q_phase: Query<&ServerGamePhase, With<unreplicon_core::components::LobbyInfo>>,
+    ui_state: Res<State<UIContextState>>,
     mut next_app_state: ResMut<NextState<UIContextState>>,
     mut next_sim_state: ResMut<NextState<SimulationState>>,
     session_origin: Option<Res<SessionOrigin>>,
+    mut last_phase: Local<Option<ServerGamePhase>>,
 ) {
-    for phase in q_phase.iter() {
-        if *phase == ServerGamePhase::Lobby {
-            let target = match session_origin.as_deref() {
-                Some(SessionOrigin::MultiplayerLobby) => UIContextState::Lobby,
-                _ => UIContextState::MissionSelect,
-            };
-            info!(
-                "ServerGamePhase::Lobby observed while InGame — returning to {:?}",
-                target
-            );
-            next_sim_state.set(SimulationState::Unloaded);
-            next_app_state.set(target);
-        }
+    let Ok(phase) = q_phase.single() else {
+        *last_phase = None;
+        return;
+    };
+
+    let transitioned_to_lobby = matches!(*last_phase, Some(prev) if prev != ServerGamePhase::Lobby)
+        && *phase == ServerGamePhase::Lobby;
+    *last_phase = Some(*phase);
+
+    if transitioned_to_lobby
+        && matches!(
+            *ui_state.get(),
+            UIContextState::InGame | UIContextState::MissionLoading
+        )
+    {
+        let target = match session_origin.as_deref() {
+            Some(SessionOrigin::MultiplayerLobby) => UIContextState::Lobby,
+            _ => UIContextState::MissionSelect,
+        };
+        info!(
+            "ServerGamePhase transitioned to Lobby while {:?} — returning to {:?}",
+            ui_state.get(),
+            target
+        );
+        next_sim_state.set(SimulationState::Unloaded);
+        next_app_state.set(target);
     }
 }
 
@@ -232,6 +239,73 @@ mod tests {
             app.world()
                 .get_resource::<MissionAbortedByLeader>()
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn on_server_phase_lobby_ignores_preexisting_lobby_and_bounces_on_real_transition() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.add_plugins(bevy::state::app::StatesPlugin);
+        app.insert_state(UIContextState::MissionLoading);
+        app.insert_state(SimulationState::Unloaded);
+        app.insert_resource(SessionOrigin::Campaign);
+        app.add_systems(Update, on_server_phase_lobby);
+
+        let lobby_ent = app
+            .world_mut()
+            .spawn((
+                unreplicon_core::components::LobbyInfo::default(),
+                ServerGamePhase::Lobby,
+            ))
+            .id();
+
+        // 1. Entering MissionLoading while ServerGamePhase is already Lobby must NOT bounce.
+        app.update();
+        app.update();
+        assert_eq!(
+            *app.world().resource::<State<UIContextState>>().get(),
+            UIContextState::MissionLoading
+        );
+
+        // 2. Real transition InProgress -> Lobby while InGame/MissionLoading DOES bounce.
+        *app.world_mut()
+            .get_mut::<ServerGamePhase>(lobby_ent)
+            .unwrap() = ServerGamePhase::InProgress;
+        app.update();
+        assert_eq!(
+            *app.world().resource::<State<UIContextState>>().get(),
+            UIContextState::MissionLoading
+        );
+
+        *app.world_mut()
+            .get_mut::<ServerGamePhase>(lobby_ent)
+            .unwrap() = ServerGamePhase::Lobby;
+        app.update();
+        app.update();
+        assert_eq!(
+            *app.world().resource::<State<UIContextState>>().get(),
+            UIContextState::MissionSelect
+        );
+
+        // 3. Same transition with SessionOrigin::MultiplayerLobby bounces to Lobby.
+        app.insert_resource(SessionOrigin::MultiplayerLobby);
+        app.world_mut()
+            .resource_mut::<NextState<UIContextState>>()
+            .set(UIContextState::InGame);
+        *app.world_mut()
+            .get_mut::<ServerGamePhase>(lobby_ent)
+            .unwrap() = ServerGamePhase::InProgress;
+        app.update();
+        app.update();
+        *app.world_mut()
+            .get_mut::<ServerGamePhase>(lobby_ent)
+            .unwrap() = ServerGamePhase::Lobby;
+        app.update();
+        app.update();
+        assert_eq!(
+            *app.world().resource::<State<UIContextState>>().get(),
+            UIContextState::Lobby
         );
     }
 }

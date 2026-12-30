@@ -114,3 +114,34 @@ pub struct RepliconGhostSpawningActive;
 /// Local per-player summary state must not be attached here.
 #[derive(Component, Debug, Default, Clone, Serialize, Deserialize)]
 pub struct MissionGoalEntity;
+
+/// A single player's pre-mission gear pledge inside `LobbyVanManifest`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VanGearPledge {
+    pub owner_uuid: Uuid,
+    pub kind: ungear_core::types::gear::kind::GearKind,
+}
+
+/// Replicated pre-mission Van manifest attached to the Lobby entity (Spec 19).
+/// Stores the current difficulty's agency loaners and all players' non-escrowed pledges.
+#[derive(Component, Debug, Default, Clone, Serialize, Deserialize)]
+pub struct LobbyVanManifest {
+    pub difficulty_id: String,
+    pub loaners: Vec<ungear_core::types::gear::kind::GearKind>,
+    pub pledges: Vec<VanGearPledge>,
+}
+
+/// A single locked item entry inside `LockedVanManifest` (`None` = Agency loaner).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VanManifestEntry {
+    pub owner_uuid: Option<Uuid>,
+    pub kind: ungear_core::types::gear::kind::GearKind,
+}
+
+/// Replicated immutable manifest spawned alongside `SelectedMission` when the leader
+/// starts a mission. Authoritative Van spawning reads strictly from this list.
+#[derive(Component, Debug, Default, Clone, Serialize, Deserialize)]
+pub struct LockedVanManifest {
+    pub mission_id: Uuid,
+    pub entries: Vec<VanManifestEntry>,
+}

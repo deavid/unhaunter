@@ -210,8 +210,15 @@ fn load_level_handler(
                 .iter()
                 .find(|m| m.path == loaded_event.map_filepath)
             {
-                bf.mission_reward_base = map_entry.mission_data.mission_reward_base;
-                bf.required_deposit = map_entry.mission_data.required_deposit;
+                let (resolved_reward, resolved_deposit) =
+                    uncareer_core::economy::resolve_contract_terms(
+                        map_entry.mission_data.mission_reward_base,
+                        map_entry.mission_data.required_deposit,
+                        map_entry.mission_data.is_campaign_mission,
+                        p.difficulty.0,
+                    );
+                bf.mission_reward_base = resolved_reward;
+                bf.required_deposit = resolved_deposit;
             } else {
                 warn!(
                     "level_setup: No Maps entry found for map path '{}'; mission_reward_base and required_deposit will default to 0",

@@ -6,11 +6,12 @@ use uncareer_core::grade::Grade;
 use uncareer_core::progression::ProgressionData;
 use uncareer_core::statistics::{MapStatisticsData, StatisticsData};
 use undifficulty_core::difficulty::Difficulty;
+use ungear_core::types::gear::kind::GearKind;
 use uninvestigation_core::evidence::Evidence;
 use uuid::Uuid;
 
 /// Current player profile schema version stamped on every persist.
-pub const CURRENT_PROFILE_SCHEMA_VERSION: u32 = 1;
+pub const CURRENT_PROFILE_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -119,6 +120,40 @@ where
     deserializer.deserialize_map(EvidenceMapVisitor)
 }
 
+fn deserialize_gear_count_map_lossy<'de, D>(
+    deserializer: D,
+) -> Result<HashMap<GearKind, u32>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct GearMapVisitor;
+
+    impl<'de> serde::de::Visitor<'de> for GearMapVisitor {
+        type Value = HashMap<GearKind, u32>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+            formatter.write_str("a map of GearKind keys to owned/escrowed counts")
+        }
+
+        fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+        where
+            A: serde::de::MapAccess<'de>,
+        {
+            let mut out = HashMap::new();
+            while let Some((key, count)) = map.next_entry::<MaybeKnown<GearKind>, u32>()? {
+                if let MaybeKnown::Known(kind) = key
+                    && kind != GearKind::None
+                {
+                    out.insert(kind, count);
+                }
+            }
+            Ok(out)
+        }
+    }
+
+    deserializer.deserialize_map(GearMapVisitor)
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
 #[serde(default)]
 pub struct AchievementData {
@@ -152,6 +187,16 @@ pub struct PlayerProfileData {
     pub walkie_event_stats: HashMap<String, WalkieEventStats>,
     #[serde(deserialize_with = "deserialize_evidence_ack_lossy")]
     pub times_evidence_acknowledged_in_journal: HashMap<Evidence, u32>,
+    /// Spec 19 persistent gear owned in the player's Locker.
+    #[serde(deserialize_with = "deserialize_gear_count_map_lossy")]
+    pub gear_locker: HashMap<GearKind, u32>,
+    /// Spec 19 crash-safe escrow holding gear staked into an active mission.
+    #[serde(deserialize_with = "deserialize_gear_count_map_lossy")]
+    pub escrowed_gear: HashMap<GearKind, u32>,
+    /// Active mission ID whose gear is currently held in `escrowed_gear`.
+    pub escrowed_mission_id: Option<Uuid>,
+    /// Most recent mission ID already settled into `gear_locker` (idempotency guard).
+    pub last_settled_mission_id: Option<Uuid>,
 }
 
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]

@@ -261,7 +261,7 @@ pub(crate) fn update_quartz_skeleton(
 
         if is_authority {
             if state.energy_absorbed > 10.0 * difficulty.0.ghost_hunt_duration().sqrt()
-                && quartz.cracks <= MAX_CRACKS
+                && quartz.cracks < MAX_CRACKS
             {
                 state.energy_absorbed = 0.0;
                 state.cracked_time = 5.0;
@@ -303,7 +303,7 @@ fn aux_quartz_update(
     let distance2 = gear_pos.distance2(ghost_pos);
     let dist_adj = (distance2 + MIN_DIST2) / MIN_DIST2;
     let dist_adj_recip = dist_adj.recip() - 0.2;
-    let stone_health = (MAX_CRACKS - quartz.cracks) as f32 / MAX_CRACKS as f32;
+    let stone_health = MAX_CRACKS.saturating_sub(quartz.cracks) as f32 / MAX_CRACKS as f32;
     let strength =
         ghost.hunting * dt * dist_adj_recip.clamp(0.0, 1.0) * stone_health.clamp(0.0, 1.0).sqrt();
     if state.cracked_time > 0.0 {
@@ -562,5 +562,24 @@ mod tests {
         );
         assert!(!app.world().get::<Toggleable>(off_fl).unwrap().is_on);
         assert!(app.world().get::<Triggered>(off_fl).is_none());
+    }
+
+    #[test]
+    fn aux_quartz_update_does_not_underflow_at_or_above_max_cracks() {
+        let mut quartz = QuartzStoneData {
+            cracks: MAX_CRACKS.saturating_add(2),
+        };
+        let mut state = QuartzLogicState::default();
+        let pos = Position::new_i64(1, 1, 0);
+        let mut ghost = GhostSprite {
+            hunting: 1.0,
+            hunt_target: true,
+            ..default()
+        };
+
+        aux_quartz_update(&mut quartz, &mut state, &pos, &pos, &mut ghost, 0.1);
+        assert!(ghost.hunting.is_finite());
+        assert_eq!(ghost.hunting, 1.0);
+        assert_eq!(state.energy_absorbed, 0.0);
     }
 }

@@ -73,6 +73,17 @@ pub struct ForensicEvidenceEntry {
     pub status: ForensicEvidenceStatus,
 }
 
+/// Pure-data post-mission Spec 19 equipment settlement receipt displayed on Summary.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Reflect, PartialEq)]
+pub struct SummaryGearReceipt {
+    pub outcome: Option<ungear_core::catalog::MissionGearOutcome>,
+    pub returned: Vec<(ungear_core::types::gear::kind::GearKind, u32)>,
+    pub consumed: Vec<(ungear_core::types::gear::kind::GearKind, u32)>,
+    pub lost: Vec<(ungear_core::types::gear::kind::GearKind, u32)>,
+    pub loaners_used: Vec<(ungear_core::types::gear::kind::GearKind, u32)>,
+    pub other_players_lost_count: u32,
+}
+
 /// Pure-data post-mission forensic snapshot captured *before* map teardown on `OnExit(InGame)`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Reflect, PartialEq)]
 pub struct ForensicMissionSnapshot {
@@ -121,18 +132,37 @@ pub struct SummaryData {
     pub extra_repellent_refills: u32,
     pub repellent_miss_excess: u32,
     pub ghost_throw_impacts: u32,
-    // Itemized settlement & insurer recoupment state
+    #[serde(default)]
+    pub repellents_crafted_count: u32,
+    // Itemized settlement & insurer recoupment state (legacy fields retained for UI compat)
     pub ledger_items: Vec<SummaryLineItem>,
     pub insurer_recoup_garnish: i64,
     pub insurer_debt_added: i64,
     pub insurer_debt_remaining: i64,
     pub insurer_risk_tier: u8,
+    // Spec 25: Pre-Funded Insurance Reserve settlement fields
+    #[serde(default)]
+    pub exposed_personal_gear_value: i64,
+    #[serde(default)]
+    pub insurance_reserve_withheld: i64,
+    #[serde(default)]
+    pub take_home_bank_payout: i64,
+    #[serde(default)]
+    pub claimed_from_reserve: i64,
+    #[serde(default)]
+    pub new_insurance_reserve: i64,
+    #[serde(default)]
+    pub max_insurance_reserve: i64,
+    #[serde(default)]
+    pub insurer_absorbed_overage: i64,
     // XP / Level progression snapshot after mission settlement
     pub xp_awarded: i64,
     pub player_level_after: i32,
     pub player_level_progress_after: f32,
     // Post-mission forensic debrief snapshot
     pub forensic: ForensicMissionSnapshot,
+    // Spec 19 equipment settlement receipt
+    pub gear_receipt: SummaryGearReceipt,
 }
 
 pub trait MissionEvaluator: Send + Sync {

@@ -15,8 +15,8 @@
   <property name="location_name" value="The Majestic Theatre"/>
   <property name="map_preview_image" value="maps/previews/stage5a.png"/>
   <property name="min_player_level" type="int" value="9"/>
-  <property name="mission_reward_base" type="int" value="1297"/>
-  <property name="required_deposit" type="int" value="2563"/>
+  <property name="mission_reward_base" type="int" value="500"/>
+  <property name="required_deposit" type="int" value="585"/>
   <property name="usable_area_m2" type="int" value="330"/>
  </properties>
  <tileset firstgid="1" source="unhaunter_custom_tileset.tsx"/>

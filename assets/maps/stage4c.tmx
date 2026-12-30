@@ -15,8 +15,8 @@
   <property name="location_name" value="The Blackwood Rooms"/>
   <property name="map_preview_image" value="maps/previews/stage4c.png"/>
   <property name="min_player_level" type="int" value="7"/>
-  <property name="mission_reward_base" type="int" value="865"/>
-  <property name="required_deposit" type="int" value="1698"/>
+  <property name="mission_reward_base" type="int" value="450"/>
+  <property name="required_deposit" type="int" value="500"/>
   <property name="usable_area_m2" type="int" value="190"/>
  </properties>
  <tileset firstgid="1" source="unhaunter_custom_tileset.tsx"/>

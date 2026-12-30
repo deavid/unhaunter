@@ -8,8 +8,8 @@
   <property name="location_name" value="Unicorn Way University"/>
   <property name="map_preview_image" value="maps/previews/map_school1.png"/>
   <property name="min_player_level" type="int" value="10"/>
-  <property name="mission_reward_base" type="int" value="1500"/>
-  <property name="required_deposit" type="int" value="0"/>
+  <property name="mission_reward_base" type="int" value="550"/>
+  <property name="required_deposit" type="int" value="500"/>
   <property name="usable_area_m2" type="int" value="2475"/>
  </properties>
  <tileset firstgid="1" source="unhaunter_spritesheetA_3x3x3.tsx"/>

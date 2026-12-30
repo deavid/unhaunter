@@ -22,3 +22,4 @@ bevy_platform = { workspace = true }
 thiserror = { workspace = true }
 serde = { workspace = true }
 enum-iterator = { workspace = true }
+uuid = { workspace = true }

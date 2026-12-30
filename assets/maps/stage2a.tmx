@@ -14,8 +14,8 @@
   <property name="location_address" value="18 Willow Creek Ln"/>
   <property name="location_name" value="The Willow Creek Cottage"/>
   <property name="map_preview_image" value="maps/previews/stage2a.png"/>
-  <property name="mission_reward_base" type="int" value="34"/>
-  <property name="required_deposit" type="int" value="36"/>
+  <property name="mission_reward_base" type="int" value="190"/>
+  <property name="required_deposit" type="int" value="75"/>
   <property name="usable_area_m2" type="int" value="65"/>
  </properties>
  <tileset firstgid="1" source="unhaunter_custom_tileset.tsx"/>

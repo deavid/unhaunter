@@ -37,6 +37,7 @@ pub struct AppArgs {
     // --- fields forwarded into CliOptions ---
     pub include_draft_maps: bool,
     pub experimental_gear: bool,
+    pub free_agency_gear: bool,
     pub net_mode: CliNetMode,
     pub installation_id_file: Option<String>,
     pub dedicated: bool,
@@ -58,6 +59,7 @@ impl AppArgs {
             low_graphics: false,
             include_draft_maps: false,
             experimental_gear: false,
+            free_agency_gear: false,
             net_mode: CliNetMode::Solo,
             installation_id_file: None,
             dedicated: false,
