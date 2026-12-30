@@ -2,6 +2,7 @@ use crate::assets::TruckUiAssets;
 use crate::colors;
 use crate::feed_selector::{MapSensorHoverHighlight, SelectedCameraFeed};
 use bevy::prelude::*;
+use unaudiospatial_core::acoustics::{ActiveAudioMonitor, RoomAcousticTracker, format_vu_bars_5};
 use unboard_core::resources::board_topology::BoardTopology;
 use unboard_core::resources::roomdb::RoomTopology;
 use uncommon_app_core::platform::plt::{FONT_SCALE, UI_SCALE};
@@ -61,6 +62,7 @@ struct SensorsUiThrottle {
     accum: f32,
     force_refresh: bool,
     last_bodycam_target: Option<(Entity, String)>,
+    last_listening_entity: Option<Entity>,
     last_belt_rows: Vec<(u8, Entity, String, String, [u8; 4])>,
     last_rows: Vec<(Entity, String, String, String, [u8; 4])>,
     last_identities: Vec<(String, String)>,
@@ -326,6 +328,7 @@ fn reset_sensors_throttle(mut throttle: ResMut<SensorsUiThrottle>) {
     throttle.accum = REFRESH_INTERVAL_SECS;
     throttle.force_refresh = true;
     throttle.last_bodycam_target = None;
+    throttle.last_listening_entity = None;
     throttle.last_belt_rows.clear();
     throttle.last_rows.clear();
     throttle.last_identities.clear();
@@ -534,6 +537,64 @@ fn spawn_sensor_row(
     });
 }
 
+/// Clickable `[ Listen ]` / `[* Listening]` toggle button on a deployed `ON` `Recorder` row.
+#[derive(Component, Debug, Clone, Copy)]
+struct SensorListenButton(Entity);
+
+fn spawn_listen_button(
+    parent: &mut ChildSpawnerCommands,
+    handles: &TruckUiAssets,
+    recorder_entity: Entity,
+    listening: bool,
+) {
+    let (label, color, bg_color) = if listening {
+        (
+            "[* Listening]",
+            Color::srgb(0.45, 0.98, 0.62),
+            Color::srgba(0.06, 0.20, 0.12, 0.92),
+        )
+    } else {
+        (
+            "[ Listen ]",
+            Color::srgb(0.80, 0.90, 0.96),
+            Color::srgba(0.10, 0.16, 0.22, 0.92),
+        )
+    };
+    parent
+        .spawn((
+            SensorListenButton(recorder_entity),
+            Button,
+            Node {
+                padding: UiRect::axes(Val::Px(6.0 * UI_SCALE), Val::Px(1.0 * UI_SCALE)),
+                margin: UiRect::top(Val::Px(2.0 * UI_SCALE)),
+                border: UiRect::all(Val::Px(1.0)),
+                align_self: AlignSelf::FlexStart,
+                ..default()
+            },
+            BackgroundColor(bg_color),
+            BorderColor::all(color.with_alpha(0.88)),
+        ))
+        .with_children(|btn| {
+            btn.spawn((
+                Text::new(label),
+                TextLayout::new_with_no_wrap(),
+                TextFont {
+                    font: handles.font_chakra_light.clone(),
+                    font_size: 13.0 * FONT_SCALE,
+                    ..default()
+                },
+                TextColor(color),
+            ));
+        });
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+struct SensorTelemetryParams<'w> {
+    rf_field: Option<Res<'w, RfAnomalyField>>,
+    acoustic_tracker: Option<ResMut<'w, RoomAcousticTracker>>,
+    audio_monitor: Option<Res<'w, ActiveAudioMonitor>>,
+}
+
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn update_sensors_ui(
     mut commands: Commands,
@@ -544,7 +605,7 @@ fn update_sensors_ui(
     board_topology: Option<Res<BoardTopology>>,
     active_vp: Option<Res<ActiveViewpoint>>,
     feed: Option<Res<SelectedCameraFeed>>,
-    rf_field: Option<Res<RfAnomalyField>>,
+    mut telemetry: SensorTelemetryParams,
     mut throttle: ResMut<SensorsUiThrottle>,
     q_container: Query<Entity, With<SensorsListContainer>>,
     q_tabs: Query<&TruckTab>,
@@ -625,7 +686,7 @@ fn update_sensors_ui(
             0.0
         } else {
             player_pos
-                .and_then(|p| rf_field.as_deref().map(|f| f.sample_to_van(p)))
+                .and_then(|p| telemetry.rf_field.as_deref().map(|f| f.sample_to_van(p)))
                 .unwrap_or(0.0)
         };
         for (slot_idx, slot_opt) in player_gear.belt.iter().enumerate() {
@@ -708,19 +769,62 @@ fn update_sensors_ui(
                     resolve_tool_name(item_name, gear_kind, recorder.is_some(), "Sensor");
                 let (floor, location_label) =
                     resolve_location_label(pos, &room_topology, board_topology.as_deref());
-                let (base_reading, base_accent) = format_sensor_reading(
-                    thermometer,
-                    emf,
-                    geiger,
-                    recorder,
-                    motion_sensor,
-                    now_secs,
-                    electronic,
-                    status_text,
-                );
+                let (base_reading, base_accent) = if let Some(r) = recorder
+                    && electronic.is_none_or(|e| e.glitch_timer <= 0.0)
+                    && let Some(tracker) = telemetry.acoustic_tracker.as_deref_mut()
+                {
+                    let (sample, hold) = tracker.sample_with_peak_hold(
+                        entity,
+                        pos,
+                        |a, b| {
+                            let ra = room_topology.room_tiles.get(&a.to_board_position());
+                            let rb = room_topology.room_tiles.get(&b.to_board_position());
+                            ra.is_some() && ra == rb
+                        },
+                        0.0,
+                        0.0,
+                    );
+                    let bars = format_vu_bars_5(sample.current_db);
+                    if r.evp_recorded_count > 0 {
+                        (
+                            format!(
+                                "{bars} {:.0} dB · [EVP x{}]",
+                                sample.current_db, r.evp_recorded_count
+                            ),
+                            COLOR_EVP_CAPTURED,
+                        )
+                    } else {
+                        let color = if hold.peak_db >= 72.0 {
+                            Color::srgb(0.98, 0.76, 0.25)
+                        } else {
+                            colors::TRUCKUI_TEXT_COLOR
+                        };
+                        (
+                            format!(
+                                "{bars} {:.0} dB (pk {:.0} {})",
+                                sample.current_db,
+                                hold.peak_db,
+                                hold.peak_tag.short_label()
+                            ),
+                            color,
+                        )
+                    }
+                } else {
+                    format_sensor_reading(
+                        thermometer,
+                        emf,
+                        geiger,
+                        recorder,
+                        motion_sensor,
+                        now_secs,
+                        electronic,
+                        status_text,
+                    )
+                };
                 let local_glitching = electronic.is_some_and(|e| e.glitch_timer > 0.0);
                 let raw_rf = if electronic.is_some() {
-                    rf_field
+                    telemetry
+                        .rf_field
                         .as_deref()
                         .map(|f| f.sample_to_van(pos))
                         .unwrap_or(0.0)
@@ -796,13 +900,19 @@ fn update_sensors_ui(
             )
         })
         .collect();
+    let listening_entity = telemetry
+        .audio_monitor
+        .as_deref()
+        .and_then(|m| m.target_recorder);
     if throttle.last_bodycam_target == bodycam_target
+        && throttle.last_listening_entity == listening_entity
         && throttle.last_belt_rows == belt_snapshot
         && throttle.last_rows == snapshot
     {
         return;
     }
     throttle.last_bodycam_target = bodycam_target.clone();
+    throttle.last_listening_entity = listening_entity;
     throttle.last_belt_rows = belt_snapshot;
     throttle.last_rows = snapshot;
 
@@ -842,6 +952,10 @@ fn update_sensors_ui(
             }
         }
 
+        let listening_entity = telemetry
+            .audio_monitor
+            .as_deref()
+            .and_then(|m| m.target_recorder);
         for row in &rows {
             let highlighted = hover_state.hovered_entity == Some(row.entity);
             spawn_sensor_row(
@@ -853,6 +967,17 @@ fn update_sensors_ui(
                 row.accent,
                 highlighted,
             );
+            if q_deployed
+                .get(row.entity)
+                .is_ok_and(|(_, _, _, _, _, _, _, _, _, rec, _, _)| rec.is_some())
+            {
+                spawn_listen_button(
+                    list,
+                    &handles,
+                    row.entity,
+                    listening_entity == Some(row.entity),
+                );
+            }
         }
     });
 }
@@ -911,12 +1036,92 @@ fn sync_sensors_hover_highlight(
     }
 }
 
+fn handle_sensor_listen_buttons(
+    mut monitor: Option<ResMut<ActiveAudioMonitor>>,
+    mut throttle: ResMut<SensorsUiThrottle>,
+    rf_field: Option<Res<RfAnomalyField>>,
+    active_vp: Option<Res<ActiveViewpoint>>,
+    q_btns: Query<(&Interaction, &SensorListenButton), Changed<Interaction>>,
+    q_recorders: Query<
+        (&Position, &Toggleable, Option<&DeployedGear>),
+        (With<Recorder>, With<DeployedGear>),
+    >,
+) {
+    let Some(monitor) = monitor.as_deref_mut() else {
+        return;
+    };
+
+    // Clear and reject clicks while on Camera Feed (CCTV ActiveViewpoint owns remote audio).
+    if active_vp.as_deref().is_some_and(|v| v.is_remote_feed()) {
+        if monitor.is_active() {
+            monitor.clear();
+            throttle.force_refresh = true;
+        }
+        return;
+    }
+
+    for (interaction, btn) in &q_btns {
+        if *interaction != Interaction::Pressed {
+            continue;
+        }
+        if monitor.target_recorder == Some(btn.0) {
+            monitor.clear();
+        } else if let Ok((pos, toggle, deployed)) = q_recorders.get(btn.0)
+            && toggle.is_on
+        {
+            monitor.target_recorder = Some(btn.0);
+            monitor.position = *pos;
+            monitor.direction = deployed
+                .map(|d| d.direction)
+                .unwrap_or_else(unspatial_core::direction::Direction::new_right);
+            monitor.rf_loss = rf_field
+                .as_deref()
+                .map(|f| f.sample_to_van(pos))
+                .unwrap_or(0.0);
+        }
+        throttle.force_refresh = true;
+    }
+
+    // Keep pose/RF synced or auto-clear if recorder was turned off or picked up.
+    if let Some(target) = monitor.target_recorder {
+        if let Ok((pos, toggle, deployed)) = q_recorders.get(target)
+            && toggle.is_on
+        {
+            monitor.position = *pos;
+            if let Some(d) = deployed {
+                monitor.direction = d.direction;
+            }
+            monitor.rf_loss = rf_field
+                .as_deref()
+                .map(|f| f.sample_to_van(pos))
+                .unwrap_or(0.0);
+        } else {
+            monitor.clear();
+            throttle.force_refresh = true;
+        }
+    }
+}
+
+fn clear_audio_monitor_on_truck_exit(mut monitor: Option<ResMut<ActiveAudioMonitor>>) {
+    if let Some(m) = monitor.as_deref_mut() {
+        m.clear();
+    }
+}
+
 pub(crate) fn app_setup(app: &mut App) {
     app.init_resource::<SensorsUiThrottle>()
         .add_systems(OnEnter(InGameUiState::Truck), reset_sensors_throttle)
         .add_systems(
+            OnExit(InGameUiState::Truck),
+            clear_audio_monitor_on_truck_exit,
+        )
+        .add_systems(
             Update,
-            (update_sensors_ui, sync_sensors_hover_highlight)
+            (
+                handle_sensor_listen_buttons,
+                update_sensors_ui,
+                sync_sensors_hover_highlight,
+            )
                 .chain()
                 .after(crate::feed_selector::refresh_camera_feed_sources)
                 .run_if(in_state(InGameUiState::Truck))
@@ -1762,5 +1967,57 @@ mod tests {
             apply_rf_sensor_receipt("EMI FAULT".to_string(), normal, 0.90, true, 1.0, 7);
         assert_eq!(r_emi, "EMI FAULT");
         assert_eq!(c_emi, normal);
+    }
+
+    #[test]
+    fn sensors_ui_refreshes_when_listening_entity_changes_with_identical_readings() {
+        let (mut app, _container) = setup_sensors_test_app();
+        app.init_resource::<ActiveAudioMonitor>();
+
+        let rec = app
+            .world_mut()
+            .spawn((
+                DeployedGear {
+                    direction: unspatial_core::direction::Direction::new_right(),
+                },
+                Position::new_i64(2, 2, 0),
+                Toggleable { is_on: true },
+                GearKind::Recorder,
+                Recorder::default(),
+            ))
+            .id();
+
+        app.world_mut()
+            .resource_mut::<SensorsUiThrottle>()
+            .force_refresh = true;
+        app.update();
+
+        let btn_texts = |world: &mut World| -> Vec<String> {
+            let mut q_b = world.query_filtered::<&Children, With<SensorListenButton>>();
+            q_b.iter(world)
+                .flat_map(|c| c.iter())
+                .filter_map(|child| world.get::<Text>(child).map(|t| t.0.clone()))
+                .collect()
+        };
+        let texts_before = btn_texts(app.world_mut());
+        assert!(
+            texts_before.iter().any(|t| t.contains("[ Listen ]")),
+            "expected [ Listen ] initially, got {texts_before:?}"
+        );
+
+        // Toggle ActiveAudioMonitor to listen to `rec` with identical readings and force_refresh.
+        app.world_mut()
+            .resource_mut::<ActiveAudioMonitor>()
+            .target_recorder = Some(rec);
+        app.world_mut()
+            .resource_mut::<SensorsUiThrottle>()
+            .force_refresh = true;
+        app.update();
+
+        let texts_after = btn_texts(app.world_mut());
+        assert!(
+            texts_after.iter().any(|t| t.contains("[* Listening]")),
+            "expected [* Listening] after toggle even with identical readings, got {texts_after:?}"
+        );
     }
 }

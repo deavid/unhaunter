@@ -36,6 +36,7 @@ use unplayer_core::components::{MainPlayer, PlayerSpectating, PlayerSprite};
 use unreplicon_core::components::LobbyInfo;
 use unreplicon_core::identity::generate_deterministic_name;
 use unspatial_core::direction::Direction;
+use unspatial_core::orientation::Orientation;
 use unspatial_core::position::Position;
 use untruck_core::components::in_truck::InTruck;
 use untruck_core::types::tab::TabContents;
@@ -198,6 +199,30 @@ pub struct StaticBehaviorInput {
     pub is_breaker: bool,
     pub is_wall: bool,
     pub stair_offset: i32,
+    pub orientation: Orientation,
+}
+
+/// Returns the true 2×2 tile footprint of a stair anchor matching `adjust_elevation_on_stairs`:
+/// - `XAxis`: `x in [sx, sx + 1]`, `y` extending in the direction of `stair_offset` (`+1` up, `-1` down).
+/// - `YAxis`: `y in [sy - 1, sy]`, `x` extending opposite `stair_offset` (`-1` up, `+1` down).
+/// - `None`/`Both`: single anchor tile `(sx, sy)`.
+pub(crate) fn expand_stair_footprint(
+    sx: i64,
+    sy: i64,
+    stair_offset: i32,
+    orientation: Orientation,
+) -> Vec<(i64, i64)> {
+    match orientation {
+        Orientation::XAxis => {
+            let y_ext = if stair_offset > 0 { sy + 1 } else { sy - 1 };
+            vec![(sx, sy), (sx + 1, sy), (sx, y_ext), (sx + 1, y_ext)]
+        }
+        Orientation::YAxis => {
+            let x_ext = if stair_offset > 0 { sx - 1 } else { sx + 1 };
+            vec![(sx, sy), (sx, sy - 1), (x_ext, sy), (x_ext, sy - 1)]
+        }
+        Orientation::None | Orientation::Both => vec![(sx, sy)],
+    }
 }
 
 pub(crate) fn format_stair_dest_label(stair_offset: i32, dest_tmx_floor: i32) -> String {
@@ -236,7 +261,33 @@ pub fn build_static_blueprint_floors(
     let mut breaker_coords_by_z: HashMap<i64, BTreeSet<(i64, i64)>> = HashMap::new();
     let mut wall_flag_by_z: HashMap<i64, BTreeSet<(i64, i64)>> = HashMap::new();
     let mut stair_offsets_by_z: HashMap<i64, BTreeMap<(i64, i64), i32>> = HashMap::new();
+    let mut stair_orient_by_z: HashMap<i64, BTreeMap<(i64, i64), Orientation>> = HashMap::new();
 
+    for sb in static_behaviors {
+        if sb.is_wall {
+            wall_flag_by_z.entry(sb.z).or_default().insert((sb.x, sb.y));
+        }
+    }
+
+    let is_solid_wall_at = |x: i64, y: i64, z: i64| -> bool {
+        if wall_flag_by_z.get(&z).is_some_and(|s| s.contains(&(x, y))) {
+            return true;
+        }
+        if x >= 0
+            && y >= 0
+            && z >= 0
+            && (x as usize) < dim_x
+            && (y as usize) < dim_y
+            && (z as usize) < dim_z
+        {
+            let c = &bcf.0[[x as usize, y as usize, z as usize]];
+            return !c.ghost_free && c.stair_offset == 0;
+        }
+        false
+    };
+
+    // Pass 1: record doors, breakers, and all stair anchor tiles first so later
+    // 2x2 expansions can never clobber an adjacent stair's anchor offset.
     for sb in static_behaviors {
         if sb.is_door {
             door_coords_by_z
@@ -250,14 +301,30 @@ pub fn build_static_blueprint_floors(
                 .or_default()
                 .insert((sb.x, sb.y));
         }
-        if sb.is_wall {
-            wall_flag_by_z.entry(sb.z).or_default().insert((sb.x, sb.y));
-        }
         if sb.stair_offset != 0 {
             stair_offsets_by_z
                 .entry(sb.z)
                 .or_default()
                 .insert((sb.x, sb.y), sb.stair_offset);
+            stair_orient_by_z
+                .entry(sb.z)
+                .or_default()
+                .insert((sb.x, sb.y), sb.orientation);
+        }
+    }
+
+    // Pass 2: expand non-anchor 2x2 stair footprint tiles without overwriting anchors.
+    for sb in static_behaviors {
+        if sb.stair_offset != 0 {
+            let offset_entry = stair_offsets_by_z.entry(sb.z).or_default();
+            let orient_entry = stair_orient_by_z.entry(sb.z).or_default();
+            for (tx, ty) in expand_stair_footprint(sb.x, sb.y, sb.stair_offset, sb.orientation) {
+                let is_anchor = tx == sb.x && ty == sb.y;
+                if !is_anchor && !is_solid_wall_at(tx, ty, sb.z) {
+                    offset_entry.entry((tx, ty)).or_insert(sb.stair_offset);
+                    orient_entry.entry((tx, ty)).or_insert(sb.orientation);
+                }
+            }
         }
     }
 
@@ -453,7 +520,20 @@ pub fn build_static_blueprint_floors(
                 }
                 let span_x = max_cx - min_cx;
                 let span_y = max_cy - min_cy;
-                let horizontal_steps = span_y >= span_x;
+                let cluster_orient = stair_orient_by_z
+                    .get(&z)
+                    .and_then(|om| {
+                        cluster
+                            .iter()
+                            .filter_map(|p| om.get(p).copied())
+                            .find(|o| matches!(o, Orientation::XAxis | Orientation::YAxis))
+                    })
+                    .unwrap_or(Orientation::None);
+                let horizontal_steps = match cluster_orient {
+                    Orientation::XAxis => true,
+                    Orientation::YAxis => false,
+                    _ => span_y >= span_x,
+                };
                 for &(sx, sy) in &cluster {
                     stair_tiles.push(StaticStairTile {
                         x: sx,
@@ -1312,6 +1392,7 @@ fn ensure_static_blueprints_built(
                 is_breaker: b.p.is_breaker,
                 is_wall: b.p.is_wall,
                 stair_offset: b.p.movement.stair_offset,
+                orientation: b.orientation(),
             }
         })
         .collect();
@@ -2614,6 +2695,7 @@ mod tests {
                 is_breaker: false,
                 is_wall: false,
                 stair_offset: 0,
+                orientation: Orientation::None,
             },
             StaticBehaviorInput {
                 x: 6,
@@ -2623,6 +2705,7 @@ mod tests {
                 is_breaker: true,
                 is_wall: false,
                 stair_offset: 0,
+                orientation: Orientation::None,
             },
             StaticBehaviorInput {
                 x: 10,
@@ -2632,6 +2715,7 @@ mod tests {
                 is_breaker: false,
                 is_wall: false,
                 stair_offset: -1,
+                orientation: Orientation::XAxis,
             },
         ];
         // Surround with wall tiles except door at (8, 5).
@@ -2646,6 +2730,7 @@ mod tests {
                         is_breaker: false,
                         is_wall: true,
                         stair_offset: 0,
+                        orientation: Orientation::None,
                     });
                 }
             }
@@ -2658,6 +2743,258 @@ mod tests {
         assert_eq!(f0.stairs.len(), 1);
         assert_eq!(f0.stairs[0].dest_label, "v B1");
         assert_eq!(f0.van_pos, Some((8.0, 2.0)));
+    }
+
+    #[test]
+    fn stair_2x2_footprint_expands_for_xaxis_and_yaxis_without_overwriting_walls() {
+        let mut bt = BoardTopology {
+            map_size: (20, 20, 2),
+            origin: (0, 0, 0),
+            ambient_temp: 293.15,
+            floor_z_map: Default::default(),
+            z_floor_map: Default::default(),
+            floor_mapping: unboard_core::types::floor::FloorLevelMapping {
+                floor_to_z: Default::default(),
+                z_to_floor: Default::default(),
+                floor_display_names: Default::default(),
+                ghost_attracting_objects: Default::default(),
+                ghost_repelling_objects: Default::default(),
+            },
+            map_path: "test.tmx".to_string(),
+            level_ready_time: 0.0,
+            mission_reward_base: 0,
+            required_deposit: 0,
+        };
+        bt.floor_z_map.insert(0, 0);
+        bt.floor_z_map.insert(1, 1);
+        bt.z_floor_map.insert(0, 0);
+        bt.z_floor_map.insert(1, 1);
+
+        let bcf = BoardCollisionField::default();
+        let mut rt = RoomTopology::default();
+        for x in 1..=18 {
+            for y in 1..=18 {
+                rt.room_tiles
+                    .insert(BoardPosition { x, y, z: 0 }, "Hall".to_string());
+            }
+        }
+
+        let behaviors = vec![
+            // XAxis stair going up: expands to {(4,4), (5,4), (4,5), (5,5)}, wall blocks (5,5).
+            StaticBehaviorInput {
+                x: 4,
+                y: 4,
+                z: 0,
+                is_door: false,
+                is_breaker: false,
+                is_wall: false,
+                stair_offset: 1,
+                orientation: Orientation::XAxis,
+            },
+            StaticBehaviorInput {
+                x: 5,
+                y: 5,
+                z: 0,
+                is_door: false,
+                is_breaker: false,
+                is_wall: true,
+                stair_offset: 0,
+                orientation: Orientation::None,
+            },
+            // YAxis stair going down: expands to {(12,12), (12,11), (13,12), (13,11)}.
+            StaticBehaviorInput {
+                x: 12,
+                y: 12,
+                z: 0,
+                is_door: false,
+                is_breaker: false,
+                is_wall: false,
+                stair_offset: -1,
+                orientation: Orientation::YAxis,
+            },
+        ];
+
+        let floors = build_static_blueprint_floors(&bt, &bcf, &rt, &[], &behaviors);
+        let f0 = floors.get(&0).expect("F0 should exist");
+        let coords: BTreeSet<(i64, i64)> = f0.stair_tiles.iter().map(|t| (t.x, t.y)).collect();
+        // XAxis: 3 tiles (wall at (5,5) preserved)
+        assert!(coords.contains(&(4, 4)));
+        assert!(coords.contains(&(5, 4)));
+        assert!(coords.contains(&(4, 5)));
+        assert!(!coords.contains(&(5, 5)));
+        assert!(f0.wall_tiles.contains(&(5, 5)));
+        // YAxis: full 2x2 footprint with vertical steps
+        for p in [(12, 12), (12, 11), (13, 12), (13, 11)] {
+            assert!(coords.contains(&p), "missing YAxis stair tile {p:?}");
+        }
+        let yaxis_tile = f0
+            .stair_tiles
+            .iter()
+            .find(|t| (t.x, t.y) == (12, 12))
+            .unwrap();
+        assert!(!yaxis_tile.horizontal_steps);
+        let xaxis_tile = f0
+            .stair_tiles
+            .iter()
+            .find(|t| (t.x, t.y) == (4, 4))
+            .unwrap();
+        assert!(xaxis_tile.horizontal_steps);
+    }
+
+    #[test]
+    fn adjacent_2x2_stairs_two_tiles_apart_merge_into_single_label() {
+        let mut bt = BoardTopology {
+            map_size: (20, 20, 2),
+            origin: (0, 0, 0),
+            ambient_temp: 293.15,
+            floor_z_map: Default::default(),
+            z_floor_map: Default::default(),
+            floor_mapping: unboard_core::types::floor::FloorLevelMapping {
+                floor_to_z: Default::default(),
+                z_to_floor: Default::default(),
+                floor_display_names: Default::default(),
+                ghost_attracting_objects: Default::default(),
+                ghost_repelling_objects: Default::default(),
+            },
+            map_path: "theatre.tmx".to_string(),
+            level_ready_time: 0.0,
+            mission_reward_base: 0,
+            required_deposit: 0,
+        };
+        bt.floor_z_map.insert(0, 0);
+        bt.floor_z_map.insert(1, 1);
+        bt.z_floor_map.insert(0, 0);
+        bt.z_floor_map.insert(1, 1);
+
+        let bcf = BoardCollisionField::default();
+        let mut rt = RoomTopology::default();
+        for x in 1..=18 {
+            for y in 1..=18 {
+                rt.room_tiles
+                    .insert(BoardPosition { x, y, z: 0 }, "Lobby".to_string());
+            }
+        }
+
+        // Two XAxis stairs placed 2 tiles apart (like the Majestic Theatre grand staircase).
+        let behaviors = vec![
+            StaticBehaviorInput {
+                x: 6,
+                y: 8,
+                z: 0,
+                is_door: false,
+                is_breaker: false,
+                is_wall: false,
+                stair_offset: 1,
+                orientation: Orientation::XAxis,
+            },
+            StaticBehaviorInput {
+                x: 8,
+                y: 8,
+                z: 0,
+                is_door: false,
+                is_breaker: false,
+                is_wall: false,
+                stair_offset: 1,
+                orientation: Orientation::XAxis,
+            },
+        ];
+
+        let floors = build_static_blueprint_floors(&bt, &bcf, &rt, &[], &behaviors);
+        let f0 = floors.get(&0).expect("F0 should exist");
+        assert_eq!(f0.stair_tiles.len(), 8);
+        assert_eq!(f0.stairs.len(), 1);
+        assert_eq!(f0.stairs[0].dest_label, "^ F1");
+        assert!((f0.stairs[0].x - 7.5).abs() < 1e-4);
+        assert!((f0.stairs[0].y - 8.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn static_blueprint_renders_rgba_after_stair_expansion() {
+        let mut bt = BoardTopology {
+            map_size: (20, 20, 3),
+            origin: (0, 0, 0),
+            ambient_temp: 293.15,
+            floor_z_map: Default::default(),
+            z_floor_map: Default::default(),
+            floor_mapping: unboard_core::types::floor::FloorLevelMapping {
+                floor_to_z: Default::default(),
+                z_to_floor: Default::default(),
+                floor_display_names: Default::default(),
+                ghost_attracting_objects: Default::default(),
+                ghost_repelling_objects: Default::default(),
+            },
+            map_path: "test.tmx".to_string(),
+            level_ready_time: 0.0,
+            mission_reward_base: 0,
+            required_deposit: 0,
+        };
+        bt.floor_z_map.insert(-1, 0);
+        bt.floor_z_map.insert(0, 1);
+        bt.floor_z_map.insert(1, 2);
+        bt.z_floor_map.insert(0, -1);
+        bt.z_floor_map.insert(1, 0);
+        bt.z_floor_map.insert(2, 1);
+
+        let bcf = BoardCollisionField::default();
+        let mut rt = RoomTopology::default();
+        for x in 6..=11 {
+            for y in 6..=11 {
+                rt.room_tiles
+                    .insert(BoardPosition { x, y, z: 1 }, "Kitchen".to_string());
+            }
+        }
+        let behaviors = vec![
+            StaticBehaviorInput {
+                x: 8,
+                y: 5,
+                z: 1,
+                is_door: true,
+                is_breaker: false,
+                is_wall: false,
+                stair_offset: 0,
+                orientation: Orientation::None,
+            },
+            StaticBehaviorInput {
+                x: 6,
+                y: 11,
+                z: 1,
+                is_door: false,
+                is_breaker: true,
+                is_wall: false,
+                stair_offset: 0,
+                orientation: Orientation::None,
+            },
+            StaticBehaviorInput {
+                x: 10,
+                y: 10,
+                z: 1,
+                is_door: false,
+                is_breaker: false,
+                is_wall: false,
+                stair_offset: -1,
+                orientation: Orientation::XAxis,
+            },
+        ];
+        let mut all_behaviors = behaviors;
+        for x in 5..=12 {
+            for y in [5_i64, 12] {
+                if !(x == 8 && y == 5) {
+                    all_behaviors.push(StaticBehaviorInput {
+                        x,
+                        y,
+                        z: 1,
+                        is_door: false,
+                        is_breaker: false,
+                        is_wall: true,
+                        stair_offset: 0,
+                        orientation: Orientation::None,
+                    });
+                }
+            }
+        }
+        let floors =
+            build_static_blueprint_floors(&bt, &bcf, &rt, &[(8.0, 2.0, 1)], &all_behaviors);
+        let f0 = floors.get(&0).expect("ground floor F0 should exist");
         assert_eq!(f0.rooms.len(), 1);
         assert_eq!(f0.rooms[0].width_tiles, 6);
 
@@ -3070,5 +3407,60 @@ mod tests {
             UiRect::all(Val::Px(1.5)),
             "hovered unselected cluster pin must stay at 1.5px"
         );
+    }
+
+    #[test]
+    fn adjacent_up_and_down_stair_anchors_never_clobber_each_other() {
+        let bt = test_board_topology();
+        let mut rt = RoomTopology::default();
+        for x in 0..8 {
+            for y in 0..8 {
+                rt.room_tiles
+                    .insert(BoardPosition { x, y, z: 1 }, "Hall".to_string());
+            }
+        }
+        let bcf = BoardCollisionField::default();
+
+        let up = StaticBehaviorInput {
+            x: 3,
+            y: 3,
+            z: 1,
+            is_door: false,
+            is_breaker: false,
+            is_wall: false,
+            stair_offset: 1,
+            orientation: Orientation::XAxis,
+        };
+        let down = StaticBehaviorInput {
+            x: 4,
+            y: 3,
+            z: 1,
+            is_door: false,
+            is_breaker: false,
+            is_wall: false,
+            stair_offset: -1,
+            orientation: Orientation::XAxis,
+        };
+
+        for order in [[up, down], [down, up]] {
+            let floors = build_static_blueprint_floors(&bt, &bcf, &rt, &[], &order);
+            let f0 = floors.get(&0).expect("floor 0");
+            assert_eq!(
+                f0.stair_tiles
+                    .iter()
+                    .find(|t| t.x == 3 && t.y == 3)
+                    .map(|t| t.stair_offset),
+                Some(1),
+                "up stair anchor must stay +1"
+            );
+            assert_eq!(
+                f0.stair_tiles
+                    .iter()
+                    .find(|t| t.x == 4 && t.y == 3)
+                    .map(|t| t.stair_offset),
+                Some(-1),
+                "down stair anchor must stay -1"
+            );
+        }
     }
 }

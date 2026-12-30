@@ -5,6 +5,7 @@ use bevy_persistent::Persistent;
 use bevy_seedling::firewheel::dsp::distance_attenuation::DistanceAttenuation;
 use bevy_seedling::nodes::itd::{ItdConfig, ItdNode};
 use bevy_seedling::prelude::*;
+use unaudiospatial_core::acoustics::{ActiveAudioMonitor, RoomAcousticTracker};
 use unaudiospatial_core::components::{
     AudioCategory, FlatAudio, SpatialAudioDelayedDespawn, SpatialAudioInstance,
 };
@@ -308,12 +309,30 @@ pub fn local_spatial_audio_playback(
     measure.end_ms();
 }
 
-/// Resolves listener pose and optional CCTV mic attenuation `(gain, muffle_cap_hz)`
-/// when `ActiveViewpoint` is watching a remote camera feed.
-pub fn resolve_audio_listener<'a>(
+/// Ticks and decays client-side `RoomAcousticTracker` impulses and peak-holds.
+pub fn tick_room_acoustics(time: Res<Time>, mut tracker: ResMut<RoomAcousticTracker>) {
+    tracker.tick(time.delta_secs());
+}
+
+/// Clears `RoomAcousticTracker` and `ActiveAudioMonitor` when leaving a mission.
+pub fn clear_room_acoustics(
+    mut tracker: ResMut<RoomAcousticTracker>,
+    mut monitor: ResMut<ActiveAudioMonitor>,
+) {
+    tracker.clear();
+    monitor.clear();
+}
+
+/// Resolves listener pose and optional remote mic attenuation `(gain, muffle_cap_hz)`
+/// with precedence:
+/// 1. `ActiveViewpoint` (`is_remote_feed()`, CCTV `Camera Feed`)
+/// 2. `ActiveAudioMonitor` (deployed `Recorder` `[Listen]`)
+/// 3. Local `MainPlayer` `SpatialListener`
+pub fn resolve_audio_listener_with_monitor<'a>(
     local_pos: &'a Position,
     local_dir: &'a Direction,
     active_vp: Option<&'a unspatial_core::viewpoint::ActiveViewpoint>,
+    audio_monitor: Option<&'a ActiveAudioMonitor>,
 ) -> (&'a Position, &'a Direction, f32, Option<f32>) {
     if let Some(vp) = active_vp.filter(|v| v.is_remote_feed()) {
         let rf = if vp.rf_loss.is_finite() {
@@ -324,16 +343,38 @@ pub fn resolve_audio_listener<'a>(
         let gain = 0.65 * (1.0 - 0.35 * rf);
         let cap_hz = 1800.0 - 650.0 * rf;
         (&vp.position, &vp.direction, gain, Some(cap_hz))
+    } else if let Some(mon) = audio_monitor.filter(|m| m.is_active()) {
+        let rf = if mon.rf_loss.is_finite() {
+            mon.rf_loss.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let gain = 0.78 * (1.0 - 0.35 * rf);
+        let cap_hz = 2200.0 - 750.0 * rf;
+        (&mon.position, &mon.direction, gain, Some(cap_hz))
     } else {
         (local_pos, local_dir, 1.0, None)
     }
 }
 
+/// Resolves listener pose and optional CCTV mic attenuation `(gain, muffle_cap_hz)`
+/// when `ActiveViewpoint` is watching a remote camera feed.
+pub fn resolve_audio_listener<'a>(
+    local_pos: &'a Position,
+    local_dir: &'a Direction,
+    active_vp: Option<&'a unspatial_core::viewpoint::ActiveViewpoint>,
+) -> (&'a Position, &'a Direction, f32, Option<f32>) {
+    resolve_audio_listener_with_monitor(local_pos, local_dir, active_vp, None)
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn spatial_audio_playback(
     mut sound_events: MessageReader<SoundEvent>,
     asset_server: Res<AssetServer>,
     qp: Query<(&Position, &Direction), With<SpatialListener>>,
     active_vp: Option<Res<unspatial_core::viewpoint::ActiveViewpoint>>,
+    audio_monitor: Option<Res<ActiveAudioMonitor>>,
+    mut acoustic_tracker: Option<ResMut<RoomAcousticTracker>>,
     mut commands: Commands,
     audio_settings: Res<Persistent<AudioSettings>>,
     time: Res<Time>,
@@ -352,10 +393,19 @@ pub fn spatial_audio_playback(
         measure.end_ms();
         return;
     };
-    let (listener_pos, listener_dir, cctv_gain, cctv_cap_hz) =
-        resolve_audio_listener(player_position, player_dir, active_vp.as_deref());
+    let (listener_pos, listener_dir, cctv_gain, cctv_cap_hz) = resolve_audio_listener_with_monitor(
+        player_position,
+        player_dir,
+        active_vp.as_deref(),
+        audio_monitor.as_deref(),
+    );
 
     for sound_event in sound_events.read() {
+        if let Some(spos) = sound_event.position
+            && let Some(tracker) = acoustic_tracker.as_deref_mut()
+        {
+            tracker.push_sound_event(&sound_event.sound_file, spos, sound_event.volume);
+        }
         if !listener_pos.is_finite() && can_log {
             error!("Listener position is not finite: {listener_pos:?}");
             *last_error_log = now;
@@ -401,6 +451,8 @@ pub fn replicated_spatial_audio_playback(
         With<SpatialListener>,
     >,
     active_vp: Option<Res<unspatial_core::viewpoint::ActiveViewpoint>>,
+    audio_monitor: Option<Res<ActiveAudioMonitor>>,
+    mut acoustic_tracker: Option<ResMut<RoomAcousticTracker>>,
     mut commands: Commands,
     audio_settings: Res<Persistent<AudioSettings>>,
     time: Res<Time>,
@@ -419,12 +471,30 @@ pub fn replicated_spatial_audio_playback(
         measure.end_ms();
         return;
     };
-    let (listener_pos, listener_dir, cctv_gain, cctv_cap_hz) =
-        resolve_audio_listener(player_position, player_dir, active_vp.as_deref());
+    let (listener_pos, listener_dir, cctv_gain, cctv_cap_hz) = resolve_audio_listener_with_monitor(
+        player_position,
+        player_dir,
+        active_vp.as_deref(),
+        audio_monitor.as_deref(),
+    );
 
     let local_owner_id = local_owner.map(|o| o.0);
 
     for ev in sound_events.read() {
+        if let Some([x, y, z]) = ev.position
+            && let Some(tracker) = acoustic_tracker.as_deref_mut()
+        {
+            tracker.push_sound_event(
+                &ev.sound_file,
+                Position {
+                    x,
+                    y,
+                    z,
+                    visual_priority: 0.0,
+                },
+                ev.volume,
+            );
+        }
         if !listener_pos.is_finite() && can_log {
             error!("Listener position is not finite: {listener_pos:?}");
             *last_error_log = now;
@@ -580,6 +650,7 @@ pub(crate) fn attach_flat_audio(
 pub fn update_spatial_audio(
     qp: Query<(&Position, &Direction), With<SpatialListener>>,
     active_vp: Option<Res<unspatial_core::viewpoint::ActiveViewpoint>>,
+    audio_monitor: Option<Res<ActiveAudioMonitor>>,
     audio_settings: Res<Persistent<AudioSettings>>,
     q_audio: Query<(&SpatialAudioInstance, &SampleEffects)>,
     mut q_basic: Query<&mut SpatialBasicNode>,
@@ -588,8 +659,12 @@ pub fn update_spatial_audio(
     let Ok((player_position, player_dir)) = qp.single() else {
         return;
     };
-    let (listener_pos, listener_dir, _cctv_gain, cctv_cap_hz) =
-        resolve_audio_listener(player_position, player_dir, active_vp.as_deref());
+    let (listener_pos, listener_dir, _cctv_gain, cctv_cap_hz) = resolve_audio_listener_with_monitor(
+        player_position,
+        player_dir,
+        active_vp.as_deref(),
+        audio_monitor.as_deref(),
+    );
 
     let is_mono = audio_settings.sound_output == SoundOutput::Mono;
 
@@ -739,5 +814,53 @@ mod tests {
             basic.muffle_cutoff_hz
         );
         let _ = std::fs::remove_file(tmp_path);
+    }
+
+    #[test]
+    fn resolve_audio_listener_precedence_cctv_over_monitor_over_player() {
+        use unspatial_core::viewpoint::{ActiveViewpoint, RemoteFeedKind, ViewMode};
+
+        let local_pos = pos(0.0, 0.0, 0.0);
+        let local_dir = Direction::new_right();
+        let mon_pos = pos(4.0, 5.0, 0.0);
+        let cctv_pos = pos(8.0, 9.0, 1.0);
+        let monitor = ActiveAudioMonitor {
+            target_recorder: Some(Entity::from_bits(10)),
+            position: mon_pos,
+            direction: Direction::new_right(),
+            rf_loss: 0.0,
+        };
+        let cctv = ActiveViewpoint {
+            mode: ViewMode::RemoteFeed {
+                entity: Entity::from_bits(20),
+                kind: RemoteFeedKind::Videocam,
+            },
+            entity: Some(Entity::from_bits(20)),
+            position: cctv_pos,
+            direction: Direction::new_right(),
+            ..default()
+        };
+
+        let (p, _, gain, cap) =
+            resolve_audio_listener_with_monitor(&local_pos, &local_dir, None, None);
+        assert_eq!(*p, local_pos);
+        assert_eq!(gain, 1.0);
+        assert_eq!(cap, None);
+
+        let (p, _, gain, cap) =
+            resolve_audio_listener_with_monitor(&local_pos, &local_dir, None, Some(&monitor));
+        assert_eq!(*p, mon_pos);
+        assert!((gain - 0.78).abs() < 1e-4);
+        assert_eq!(cap, Some(2200.0));
+
+        let (p, _, gain, cap) = resolve_audio_listener_with_monitor(
+            &local_pos,
+            &local_dir,
+            Some(&cctv),
+            Some(&monitor),
+        );
+        assert_eq!(*p, cctv_pos);
+        assert!((gain - 0.65).abs() < 1e-4);
+        assert_eq!(cap, Some(1800.0));
     }
 }

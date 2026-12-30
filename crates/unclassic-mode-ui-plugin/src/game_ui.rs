@@ -991,6 +991,22 @@ fn update_nameplate_gear_icons(
     }
 }
 
+fn update_walkie_subtitle_position(
+    ui_state: Res<State<InGameUiState>>,
+    mut q_root: Query<&mut Node, With<WalkieTextUIRoot>>,
+) {
+    let target_top = if *ui_state.get() == InGameUiState::Truck {
+        Val::Px(64.0)
+    } else {
+        Val::Px(10.0)
+    };
+    for mut node in &mut q_root {
+        if node.top != target_top {
+            node.top = target_top;
+        }
+    }
+}
+
 pub(crate) fn app_setup(app: &mut App) {
     app.add_systems(OnEnter(UIContextState::InGame), setup_ui)
         .add_systems(OnExit(UIContextState::InGame), cleanup)
@@ -1024,6 +1040,7 @@ pub(crate) fn app_setup(app: &mut App) {
         )
         .add_systems(
             Update,
-            tick_mission_fade.run_if(in_state(UIContextState::InGame)),
+            (tick_mission_fade, update_walkie_subtitle_position)
+                .run_if(in_state(UIContextState::InGame)),
         );
 }

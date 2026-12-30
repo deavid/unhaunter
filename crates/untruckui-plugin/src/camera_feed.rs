@@ -106,6 +106,10 @@ pub(crate) struct FeedHeaderText;
 #[derive(Component, Debug)]
 pub(crate) struct FeedStatusBadgeText;
 
+/// Bottom-left camcorder microphone VU bar readout inside the `Camera Feed` viewport.
+#[derive(Component, Debug)]
+struct FeedMicVuText;
+
 #[derive(Component, Debug)]
 pub(crate) struct FeedNoSignalOverlay;
 
@@ -552,6 +556,32 @@ pub(crate) fn setup_camera_feed_ui(p: &mut ChildSpawnerCommands, assets: &TruckU
                         ));
                     });
                 });
+
+            // Bottom-left retro camcorder MIC VU bar HUD strip.
+            vp.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    bottom: Val::Px(10.0 * UI_SCALE),
+                    left: Val::Px(18.0 * UI_SCALE),
+                    padding: UiRect::axes(Val::Px(6.0 * UI_SCALE), Val::Px(2.0 * UI_SCALE)),
+                    border_radius: BorderRadius::all(Val::Px(2.0 * UI_SCALE)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.03, 0.05, 0.08, 0.78)),
+            ))
+            .with_children(|pill| {
+                pill.spawn((
+                    FeedMicVuText,
+                    Text::new("MIC [--------] 26 dB"),
+                    TextFont {
+                        font: assets.font_titillium_semibold.clone(),
+                        font_size: 13.0 * FONT_SCALE,
+                        ..default()
+                    },
+                    TextLayout::new_with_no_wrap(),
+                    TextColor(Color::srgba(0.45, 0.95, 0.62, 0.95)),
+                ));
+            });
 
             // Center no-signal / EMI-lost / battery-depleted overlay.
             vp.spawn((
@@ -1480,12 +1510,17 @@ fn sync_camera_feed_viewpoint_and_viewport(
     }
 }
 
+#[derive(Resource, Debug, Clone, Copy, Default)]
+pub(crate) struct CameraFeedShockTimer(pub f32);
+
 fn cleanup_camera_feed_on_exit(
     mut active_vp: ResMut<ActiveViewpoint>,
     mut materials: ResMut<Assets<UIPanelMaterial>>,
+    mut shock_timer: ResMut<CameraFeedShockTimer>,
     mut q_cam: Query<&mut Camera, With<GCameraArena>>,
     mut q_truck_ui: Query<&mut BackgroundColor, With<TruckUI>>,
     q_mid_panel: Query<&MaterialNode<UIPanelMaterial>, With<TruckMidColumnPanel>>,
+    mut q_vp_box: Query<&mut Node, With<CameraFeedViewportBox>>,
 ) {
     restore_camera_and_truck_panels(
         &mut active_vp,
@@ -1494,6 +1529,12 @@ fn cleanup_camera_feed_on_exit(
         &q_mid_panel,
         &mut materials,
     );
+    shock_timer.0 = 0.0;
+    for mut node in &mut q_vp_box {
+        if node.left != Val::Px(0.0) {
+            node.left = Val::Px(0.0);
+        }
+    }
 }
 
 fn reset_camera_feed_sync_state_on_exit(mut sync_state: ResMut<CameraFeedSyncState>) {
@@ -1505,8 +1546,89 @@ pub(crate) fn tab_kind() -> TabContents {
     TabContents::CameraFeed
 }
 
+fn update_camera_feed_mic_vu(
+    time: Res<Time>,
+    active_vp: Option<Res<ActiveViewpoint>>,
+    acoustic_tracker: Option<Res<unaudiospatial_core::acoustics::RoomAcousticTracker>>,
+    room_topology: Res<unboard_core::resources::roomdb::RoomTopology>,
+    mut q_vu: Query<(&mut Text, &mut TextColor), With<FeedMicVuText>>,
+    mut q_vp_box: Query<&mut Node, With<CameraFeedViewportBox>>,
+    mut shock_timer: ResMut<CameraFeedShockTimer>,
+) {
+    let dt = time.delta_secs();
+    let Some(vp) = active_vp.as_deref().filter(|v| v.is_remote_feed()) else {
+        if shock_timer.0 > 0.0 {
+            shock_timer.0 = 0.0;
+        }
+        for mut node in &mut q_vp_box {
+            if node.left != Val::Px(0.0) {
+                node.left = Val::Px(0.0);
+            }
+        }
+        return;
+    };
+
+    let sample = acoustic_tracker
+        .as_deref()
+        .map(|tracker| {
+            tracker.sample_spl_db(
+                &vp.position,
+                |a, b| {
+                    let ra = room_topology.room_tiles.get(&a.to_board_position());
+                    let rb = room_topology.room_tiles.get(&b.to_board_position());
+                    ra.is_some() && ra == rb
+                },
+                0.0,
+                0.0,
+            )
+        })
+        .unwrap_or_default();
+
+    let (line, color) = if vp.rf_loss >= 0.70 {
+        (
+            "MIC [~~~~~~~~] RF ERR".to_string(),
+            Color::srgba(0.95, 0.32, 0.28, 0.95),
+        )
+    } else {
+        let bars = unaudiospatial_core::acoustics::format_camcorder_vu_8(sample.current_db);
+        let c = if sample.current_db >= 76.0 {
+            Color::srgba(0.96, 0.30, 0.26, 0.95)
+        } else if sample.current_db >= 63.0 {
+            Color::srgba(0.98, 0.76, 0.28, 0.95)
+        } else {
+            Color::srgba(0.45, 0.95, 0.62, 0.95)
+        };
+        (format!("MIC {bars} {:.0} dB", sample.current_db), c)
+    };
+
+    for (mut text, mut tc) in &mut q_vu {
+        if text.0 != line {
+            text.0 = line.clone();
+        }
+        tc.0 = color;
+    }
+
+    // 140 ms CRT horizontal sync jitter on loud acoustic shocks (>= 74 dB).
+    if sample.current_db >= unaudiospatial_core::acoustics::CCTV_SHOCK_DB_THRESHOLD {
+        shock_timer.0 = 0.14;
+    } else if shock_timer.0 > 0.0 {
+        shock_timer.0 = (shock_timer.0 - dt).max(0.0);
+    }
+
+    let jitter_px = if shock_timer.0 > 0.0 {
+        let decay = shock_timer.0 / 0.14;
+        ((time.elapsed_secs() * 90.0).sin() * 6.0 * decay).round()
+    } else {
+        0.0
+    };
+    for mut node in &mut q_vp_box {
+        node.left = Val::Px(jitter_px);
+    }
+}
+
 pub(crate) fn app_setup(app: &mut App) {
     app.init_resource::<CameraFeedSyncState>()
+        .init_resource::<CameraFeedShockTimer>()
         .add_systems(OnExit(InGameUiState::Truck), cleanup_camera_feed_on_exit)
         .add_systems(
             OnExit(UIContextState::InGame),
@@ -1519,6 +1641,7 @@ pub(crate) fn app_setup(app: &mut App) {
             Update,
             (
                 handle_remote_cam_controls.run_if(in_state(InGameUiState::Truck)),
+                update_camera_feed_mic_vu.run_if(in_state(InGameUiState::Truck)),
                 sync_camera_feed_viewpoint_and_viewport.run_if(in_state(UIContextState::InGame)),
             ),
         );
@@ -2629,5 +2752,30 @@ mod tests {
                     >= 0.0,
             "expected radio-off-zzt crackle to trigger on upward 0.35 crossing"
         );
+    }
+
+    #[test]
+    fn cleanup_camera_feed_on_exit_zeroes_shock_timer_and_resets_bezel_offset() {
+        let mut app = App::new();
+        app.init_resource::<ActiveViewpoint>();
+        app.init_resource::<Assets<UIPanelMaterial>>();
+        app.insert_resource(CameraFeedShockTimer(0.12));
+
+        let vp_box = app
+            .world_mut()
+            .spawn((
+                Node {
+                    left: Val::Px(5.0),
+                    ..default()
+                },
+                CameraFeedViewportBox,
+            ))
+            .id();
+
+        app.add_systems(Update, cleanup_camera_feed_on_exit);
+        app.update();
+
+        assert_eq!(app.world().resource::<CameraFeedShockTimer>().0, 0.0);
+        assert_eq!(app.world().get::<Node>(vp_box).unwrap().left, Val::Px(0.0));
     }
 }

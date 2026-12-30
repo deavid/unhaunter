@@ -164,11 +164,11 @@ fn setup_ui(
                 Text::new(&truck_tab.tabname),
                 TextFont {
                     font: truck_ui_assets.font_londrina_light.clone(),
-                    font_size: 35.0 * FONT_SCALE,
+                    font_size: 30.0 * FONT_SCALE,
                     ..default()
                 },
                 TextColor(txt_fg),
-                TextLayout::default(),
+                TextLayout::new_with_no_wrap(),
                 Node {
                     flex_grow: 0.5,
                     ..default()
@@ -178,18 +178,19 @@ fn setup_ui(
                 MaterialNode(tab_bg),
                 Node {
                     padding: UiRect::new(
+                        Val::Px(8.0 * UI_SCALE),
                         Val::Px(10.0 * UI_SCALE),
-                        Val::Px(16.0 * UI_SCALE),
                         Val::ZERO,
                         Val::ZERO,
                     ),
                     margin: UiRect::new(
-                        Val::Percent(MARGIN_PERCENT),
-                        Val::Percent(MARGIN_PERCENT),
-                        Val::Percent(MARGIN_PERCENT),
+                        Val::Px(3.0 * UI_SCALE),
+                        Val::Px(3.0 * UI_SCALE),
+                        Val::Px(2.0 * UI_SCALE),
                         Val::ZERO,
                     ),
                     flex_direction: FlexDirection::Column,
+                    flex_shrink: 0.0,
                     ..default()
                 },
                 Interaction::None,
@@ -208,6 +209,7 @@ fn setup_ui(
         p.spawn(Node {
             margin: UiRect::all(Val::ZERO),
             padding: UiRect::all(Val::ZERO),
+            align_items: AlignItems::FlexEnd,
             ..default()
         })
         .with_children(|p| {
@@ -504,8 +506,8 @@ fn update_tab_interactions(
             TabState::Disabled => colors::INVENTORY_STATS_COLOR.with_alpha(0.05),
         };
         textfont.font_size = match tt.state {
-            TabState::Selected => 35.0 * FONT_SCALE,
-            _ => 24.0 * FONT_SCALE,
+            TabState::Selected => 30.0 * FONT_SCALE,
+            _ => 22.0 * FONT_SCALE,
         };
         if let Some(mat) = materials.get_mut(panmat) {
             mat.color = match tt.state {

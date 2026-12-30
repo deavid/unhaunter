@@ -222,6 +222,7 @@ pub(crate) fn capture_forensic_snapshot(
                         is_breaker: b.p.is_breaker,
                         is_wall: b.p.is_wall,
                         stair_offset: b.p.movement.stair_offset,
+                        orientation: b.orientation(),
                     }
                 })
                 .collect();

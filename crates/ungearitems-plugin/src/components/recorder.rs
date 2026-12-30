@@ -1,4 +1,6 @@
+use unaudiospatial_core::acoustics::RoomAcousticTracker;
 use unaudiospatial_core::emitter::LocalAudioEmitter;
+use unboard_core::resources::roomdb::RoomTopology;
 use uncommon_app_core::random_seed;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use undifficulty_core::difficulty_settings::DifficultySettings;
@@ -22,6 +24,7 @@ use unspatial_core::position::Position;
 
 use crate::metrics;
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn update_recorder(
     mut commands: Commands,
     mut q_recorder: Query<(
@@ -41,6 +44,8 @@ pub(crate) fn update_recorder(
     sg: If<Res<SoundGrid>>,
     haunt_state: Res<HauntState>,
     difficulty: Res<CurrentDifficulty>,
+    acoustic_tracker: Option<Res<RoomAcousticTracker>>,
+    room_topology: Option<Res<RoomTopology>>,
 ) {
     let measure = metrics::SOUND_UPDATE.time_measure();
     for (
@@ -60,25 +65,40 @@ pub(crate) fn update_recorder(
         let mut rng = random_seed::rng();
         recorder.frame_counter = recorder.frame_counter.wrapping_add(1);
 
-        // Update Sprite
+        let room_sample = acoustic_tracker.as_deref().map(|tracker| {
+            tracker.sample_spl_db(
+                pos,
+                |a, b| {
+                    room_topology.as_deref().is_some_and(|rt| {
+                        let ra = rt.room_tiles.get(&a.to_board_position());
+                        let rb = rt.room_tiles.get(&b.to_board_position());
+                        ra.is_some() && ra == rb
+                    })
+                },
+                0.0,
+                0.0,
+            )
+        });
+        let legacy_spl = ((recorder.sound / 2000.0).tanh() * 70.0 + 26.0).clamp(24.0, 98.0);
+        let display_db = room_sample
+            .map(|s| s.current_db.max(legacy_spl))
+            .unwrap_or(legacy_spl);
+        let display_tag = room_sample
+            .map(|s| s.dominant_tag.short_label())
+            .unwrap_or("QUIET");
+
+        // Update Sprite from max(legacy SoundGrid dB, audible RoomAcousticTracker dB)
         let mut op_sprite = {
-            // Normal operation
-            let f = rng.random_range(0.5..2.0);
-
-            // Add artificial noise during false readings
-            let mut s = recorder.sound;
+            let mut db = display_db;
             if recorder.false_reading_timer > 0.0 {
-                s = s * 2.5 + 30.0 * recorder.false_reading_timer;
+                db = (db + 28.0 * recorder.false_reading_timer).min(98.0);
             }
-            s *= f;
-
-            let s_db = (s / 2000.0).tanh() * 92.0 - 93.0;
-
-            if s_db < -50.0 {
+            let _ = rng.random_range(0.0_f32..1.0);
+            if db < 36.0 {
                 GearSpriteID::Recorder1.to_visual_key()
-            } else if s_db < -30.0 {
+            } else if db < 52.0 {
                 GearSpriteID::Recorder2.to_visual_key()
-            } else if s_db < -10.0 {
+            } else if db < 70.0 {
                 GearSpriteID::Recorder3.to_visual_key()
             } else {
                 GearSpriteID::Recorder4.to_visual_key()
@@ -225,16 +245,13 @@ pub(crate) fn update_recorder(
                         "- EVP RECORDED -"
                     };
                     format!("{banner} [CAPTURED x{}]", recorder.evp_recorded_count)
+                } else if recorder.evp_recorded_count == 0 {
+                    format!("{display_db:4.0} dB · {display_tag} [ARMED - REC]")
                 } else {
-                    let vol = (recorder.sound / 2000.0).tanh() * 92.0 - 93.0;
-                    if recorder.evp_recorded_count == 0 {
-                        format!("Volume: {:4.0}dB [ARMED - REC]", vol)
-                    } else {
-                        format!(
-                            "Volume: {:4.0}dB [CAPTURED x{}]",
-                            vol, recorder.evp_recorded_count
-                        )
-                    }
+                    format!(
+                        "{display_db:4.0} dB · {display_tag} [CAPTURED x{}]",
+                        recorder.evp_recorded_count
+                    )
                 }
             } else {
                 "".to_string()
@@ -263,4 +280,54 @@ pub(crate) fn app_setup(app: &mut App) {
         Update,
         update_recorder.run_if(resource_exists::<LocalPlayerRole>),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use unaudiospatial_core::acoustics::AcousticTag;
+
+    #[test]
+    fn loud_mundane_impact_drives_recorder_vu_without_spoofing_evp() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+        app.init_resource::<SoundGrid>();
+        app.init_resource::<HauntState>();
+        app.insert_resource(CurrentDifficulty(
+            undifficulty_core::difficulty::Difficulty::StandardChallenge,
+        ));
+        app.add_message::<unaudiospatial_core::events::LocalSoundEvent>();
+        app.add_message::<unaudiospatial_core::events::SoundEvent>();
+
+        let mut tracker = RoomAcousticTracker::default();
+        let pos = Position::new_i64(4, 4, 0);
+        // 90 dB-scale mundane door slam right next to the recorder
+        tracker.push_impulse(pos, 64.0, AcousticTag::Impact, 0.5);
+        app.insert_resource(tracker);
+        app.insert_resource(RoomTopology::default());
+
+        let rec_entity = app
+            .world_mut()
+            .spawn((
+                Recorder::default(),
+                StatusText::default(),
+                GearSprite(GearSpriteID::Recorder1.to_visual_key()),
+                Toggleable { is_on: true },
+                pos,
+                ItemName::new("Recorder"),
+                PerceivedClarity::default(),
+            ))
+            .id();
+
+        app.add_systems(Update, update_recorder);
+        app.update();
+
+        let rec = app.world().entity(rec_entity).get::<Recorder>().unwrap();
+        assert_eq!(rec.amt_recorded, 0.0, "mundane slam must never accrue EVP");
+        assert_eq!(rec.evp_recorded_count, 0);
+
+        let sprite = app.world().entity(rec_entity).get::<GearSprite>().unwrap();
+        assert_eq!(sprite.0, GearSpriteID::Recorder4.to_visual_key());
+        assert!(app.world().resource::<SoundGrid>().sound_field.is_empty());
+    }
 }
