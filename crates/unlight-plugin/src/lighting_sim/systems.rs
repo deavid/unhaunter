@@ -64,9 +64,16 @@ pub fn rebuild_lighting_field(
 
     // Identify active light sources
     let active_source_ids = identify_active_light_sources(&bf, &lg, &qt);
+    let house_powered_source_ids = identify_house_powered_source_ids(&lg, &qt);
 
     // Apply prebaked contributions from active sources
-    apply_prebaked_contributions(&active_source_ids, &bf, &lg, &mut lfs);
+    apply_prebaked_contributions(
+        &active_source_ids,
+        &house_powered_source_ids,
+        &bf,
+        &lg,
+        &mut lfs,
+    );
 
     // Initial propagation from prebaked wave edges
     propagate_from_wave_edges(&bf, &bcf, &lg, &mut lfs, &active_source_ids);

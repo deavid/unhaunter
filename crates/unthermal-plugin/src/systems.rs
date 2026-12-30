@@ -14,6 +14,7 @@ use undifficulty_core::current_difficulty::CurrentDifficulty;
 use undifficulty_core::difficulty_settings::DifficultySettings;
 use unmetrics_core::metrics::SendMetric;
 use unmission_core::events::{LevelReadyEvent, MapGeometryInitializedEvent};
+use unnoise_core::weather::WeatherState;
 use unsettings_core::video::VideoSettings;
 use unspatial_core::boardposition::BoardPosition;
 use unspatial_core::position::Position;
@@ -97,6 +98,38 @@ pub fn apply_mundane_thermal_microclimates(
     has_power: bool,
     dt_secs: f32,
 ) {
+    apply_mundane_thermal_microclimates_with_weather(
+        thermal_grid,
+        map_size,
+        bcf,
+        room_topology,
+        windows,
+        heater_positions,
+        &[],
+        has_power,
+        thermal_grid.ambient_temp,
+        1.0,
+        dt_secs,
+    );
+}
+
+/// Weather- and voltage-aware version of [`apply_mundane_thermal_microclimates`].
+/// Window drafts track exterior weather cooling down to `WINDOW_DRAFT_HARD_FLOOR_C` (`+5.0°C`)
+/// while powered heaters sag proportionally with `heater_voltage_factor`.
+#[allow(clippy::too_many_arguments)]
+pub fn apply_mundane_thermal_microclimates_with_weather(
+    thermal_grid: &mut ThermalGrid,
+    map_size: (usize, usize, usize),
+    bcf: &BoardCollisionField,
+    room_topology: &RoomTopology,
+    windows: &[BoardPosition],
+    powered_heaters: &[BoardPosition],
+    unpowered_heaters: &[BoardPosition],
+    has_power: bool,
+    ext_temp_k: f32,
+    heater_voltage_factor: f32,
+    dt_secs: f32,
+) {
     if bcf.0.dim() != map_size
         || thermal_grid.temperature_field.dim() != map_size
         || !dt_secs.is_finite()
@@ -106,7 +139,8 @@ pub fn apply_mundane_thermal_microclimates(
     }
     let dt_60 = (dt_secs * 60.0).clamp(0.0, 4.0);
     let window_floor_k = celsius_to_kelvin(WINDOW_DRAFT_HARD_FLOOR_C);
-    let window_target_k = (thermal_grid.ambient_temp + WINDOW_DRAFT_DELTA_K).max(window_floor_k);
+    let draft_base_k = ext_temp_k.min(thermal_grid.ambient_temp);
+    let window_target_k = (draft_base_k + WINDOW_DRAFT_DELTA_K).max(window_floor_k);
     let window_r2 = WINDOW_DRAFT_RADIUS * WINDOW_DRAFT_RADIUS;
 
     for wpos in windows {
@@ -137,40 +171,50 @@ pub fn apply_mundane_thermal_microclimates(
         }
     }
 
-    if !has_power {
-        return;
-    }
-
-    let heater_target_k = thermal_grid.ambient_temp + POWERED_HEATER_DELTA_K;
-    let heater_cap_k = thermal_grid.ambient_temp + POWERED_HEATER_MAX_CAP_DELTA_K;
     let heater_r2 = POWERED_HEATER_RADIUS * POWERED_HEATER_RADIUS;
+    let apply_heaters = |grid: &mut ThermalGrid, positions: &[BoardPosition], scale: f32| {
+        if scale <= 0.01 {
+            return;
+        }
+        let heater_target_k = grid.ambient_temp + POWERED_HEATER_DELTA_K * scale;
+        let heater_cap_k = grid.ambient_temp + POWERED_HEATER_MAX_CAP_DELTA_K * scale;
+        for hpos in positions {
+            if hpos.z < 0 || hpos.z >= map_size.2 as i64 {
+                continue;
+            }
+            let source_room = room_topology.room_tiles.get(hpos);
+            for npos in hpos.iter_xy_neighbors(2, map_size) {
+                let d2 = npos.distance2(hpos);
+                if d2 > heater_r2 {
+                    continue;
+                }
+                if !bcf.0[npos.ndidx()].player_free || !room_topology.room_tiles.contains_key(&npos)
+                {
+                    continue;
+                }
+                if let Some(src_room) = source_room
+                    && room_topology.room_tiles.get(&npos) != Some(src_room)
+                {
+                    continue;
+                }
+                let t = &mut grid.temperature_field[npos.ndidx()];
+                if *t >= heater_target_k {
+                    continue;
+                }
+                let pull = (0.03 * scale * dt_60) / (d2 + 1.0);
+                *t = ((*t + heater_target_k * pull) / (1.0 + pull)).min(heater_cap_k);
+            }
+        }
+    };
 
-    for hpos in heater_positions {
-        if hpos.z < 0 || hpos.z >= map_size.2 as i64 {
-            continue;
-        }
-        let source_room = room_topology.room_tiles.get(hpos);
-        for npos in hpos.iter_xy_neighbors(2, map_size) {
-            let d2 = npos.distance2(hpos);
-            if d2 > heater_r2 {
-                continue;
-            }
-            if !bcf.0[npos.ndidx()].player_free || !room_topology.room_tiles.contains_key(&npos) {
-                continue;
-            }
-            if let Some(src_room) = source_room
-                && room_topology.room_tiles.get(&npos) != Some(src_room)
-            {
-                continue;
-            }
-            let t = &mut thermal_grid.temperature_field[npos.ndidx()];
-            if *t >= heater_target_k {
-                continue;
-            }
-            let pull = (0.03 * dt_60) / (d2 + 1.0);
-            *t = ((*t + heater_target_k * pull) / (1.0 + pull)).min(heater_cap_k);
-        }
+    if has_power {
+        apply_heaters(
+            thermal_grid,
+            powered_heaters,
+            heater_voltage_factor.clamp(0.0, 1.0),
+        );
     }
+    apply_heaters(thermal_grid, unpowered_heaters, 1.0);
 }
 
 /// Computes a single-frame temperature delta (K / °C) for a [`HeatEmitter`] using Celsius
@@ -207,6 +251,7 @@ pub fn temperature_update(
     qe: Query<(&ThermalEmitter, &Position)>,
     difficulty: Res<CurrentDifficulty>,
     video_settings: Res<Persistent<VideoSettings>>,
+    weather: Option<Res<WeatherState>>,
 ) {
     let measure = metrics::TEMPERATURE_UPDATE.time_measure();
     let quality_factor = video_settings.quality.to_quality_factor3();
@@ -223,12 +268,27 @@ pub fn temperature_update(
     }
     let has_power = fixtures.has_power(&q_behavior);
     let dt = time.delta_secs();
+    let ext_temp_k = weather.as_deref().map_or(thermal_grid.ambient_temp, |w| {
+        celsius_to_kelvin(w.ext_temp_c)
+    });
+    let grid_voltage = weather.as_deref().map_or(1.0, |w| {
+        if w.grid_outage_active {
+            0.0
+        } else {
+            w.grid_voltage_factor.clamp(0.0, 1.0)
+        }
+    });
 
     for (pos, bh) in qt.iter() {
-        if bh.p.is_house_powered && !has_power {
+        if bh.p.is_house_powered && (!has_power || grid_voltage <= 0.05) {
             continue;
         }
-        let h_out: f32 = bh.temp_heat_output();
+        let voltage_scale = if bh.p.is_house_powered {
+            grid_voltage
+        } else {
+            1.0
+        };
+        let h_out: f32 = bh.temp_heat_output() * voltage_scale;
         if h_out < 0.001 {
             continue;
         }
@@ -271,28 +331,32 @@ pub fn temperature_update(
         }
     }
 
-    let heater_positions: Vec<BoardPosition> = fixtures
-        .heaters
-        .iter()
-        .filter_map(|&entity| {
-            q_behavior.get(entity).ok().and_then(|(_, pos, b)| {
-                let active = match b.p.mundane_thermal_kind {
-                    MundaneThermalKind::UnpoweredHeater => true,
-                    MundaneThermalKind::PoweredHeater => has_power,
-                    _ => false,
-                };
-                active.then_some(pos.to_board_position())
-            })
-        })
-        .collect();
-    apply_mundane_thermal_microclimates(
+    let mut powered_heaters = Vec::new();
+    let mut unpowered_heaters = Vec::new();
+    for &entity in &fixtures.heaters {
+        if let Ok((_, pos, b)) = q_behavior.get(entity) {
+            match b.p.mundane_thermal_kind {
+                MundaneThermalKind::PoweredHeater if has_power && grid_voltage > 0.05 => {
+                    powered_heaters.push(pos.to_board_position());
+                }
+                MundaneThermalKind::UnpoweredHeater => {
+                    unpowered_heaters.push(pos.to_board_position());
+                }
+                _ => {}
+            }
+        }
+    }
+    apply_mundane_thermal_microclimates_with_weather(
         &mut thermal_grid,
         bf.map_size,
         &bcf,
         &room_topology,
         &fixtures.windows,
-        &heater_positions,
-        !heater_positions.is_empty() || !fixtures.windows.is_empty(),
+        &powered_heaters,
+        &unpowered_heaters,
+        true,
+        ext_temp_k,
+        grid_voltage,
         dt,
     );
 
@@ -384,11 +448,21 @@ pub fn temperature_update(
             if nis_outside && neigh_free.0 && !is_stair_connection {
                 neigh_k = OUTSIDE_CONDUCTIVITY;
             }
-            let neigh_temp = thermal_grid
+            let raw_neigh_temp = thermal_grid
                 .temperature_field
                 .get(neigh_ndidx)
                 .copied()
-                .unwrap_or(thermal_grid.ambient_temp);
+                .unwrap_or(if nis_outside {
+                    ext_temp_k
+                } else {
+                    thermal_grid.ambient_temp
+                });
+            // Guard indoor rooms against sub-zero outdoor temperatures drifting through open doors.
+            let neigh_temp = if !is_outside && nis_outside {
+                raw_neigh_temp.max(celsius_to_kelvin(WINDOW_DRAFT_HARD_FLOOR_C))
+            } else {
+                raw_neigh_temp
+            };
 
             let neigh_energy = neigh_temp.powi(3);
 
@@ -421,7 +495,7 @@ pub fn temperature_update(
 
             let adjusted_energy1 = if is_outside && nis_outside {
                 let k: f32 = 0.02;
-                let ambient_energy = thermal_grid.ambient_temp.powi(3);
+                let ambient_energy = ext_temp_k.powi(3);
                 (new_energy1 + ambient_energy * k) / (1.00 + k)
             } else {
                 new_energy1
@@ -779,5 +853,70 @@ mod tests {
             "freezing breach must still drop below 0°C, got {}°C",
             kelvin_to_celsius(tile_k)
         );
+    }
+
+    #[test]
+    fn exterior_weather_cools_window_draft_safely_and_brownout_sags_heaters() {
+        let (mut tg, map_size, bcf, rooms) = make_room_grid(16.0);
+        let heater = BoardPosition { x: 4, y: 4, z: 0 };
+        let adjacent = BoardPosition { x: 5, y: 4, z: 0 };
+        let baseline = tg.temperature_field[adjacent.ndidx()];
+
+        // Full voltage warms more than 50% brownout.
+        let mut tg_brownout = tg.clone();
+        for _ in 0..80 {
+            apply_mundane_thermal_microclimates_with_weather(
+                &mut tg,
+                map_size,
+                &bcf,
+                &rooms,
+                &[],
+                std::slice::from_ref(&heater),
+                &[],
+                true,
+                celsius_to_kelvin(-5.0),
+                1.0,
+                1.0 / 60.0,
+            );
+            apply_mundane_thermal_microclimates_with_weather(
+                &mut tg_brownout,
+                map_size,
+                &bcf,
+                &rooms,
+                &[],
+                std::slice::from_ref(&heater),
+                &[],
+                true,
+                celsius_to_kelvin(-5.0),
+                0.5,
+                1.0 / 60.0,
+            );
+        }
+        assert!(
+            tg.temperature_field[adjacent.ndidx()]
+                > tg_brownout.temperature_field[adjacent.ndidx()]
+        );
+        assert!(tg_brownout.temperature_field[adjacent.ndidx()] > baseline);
+
+        // Sub-zero exterior weather (-8°C) still respects the +5.0°C window draft hard floor.
+        let (mut cold_ext_tg, map_size2, bcf2, rooms2) = make_room_grid(14.0);
+        let window = BoardPosition { x: 2, y: 2, z: 0 };
+        let near_win = BoardPosition { x: 3, y: 2, z: 0 };
+        for _ in 0..200 {
+            apply_mundane_thermal_microclimates_with_weather(
+                &mut cold_ext_tg,
+                map_size2,
+                &bcf2,
+                &rooms2,
+                std::slice::from_ref(&window),
+                &[],
+                &[],
+                true,
+                celsius_to_kelvin(-8.0),
+                1.0,
+                1.0 / 60.0,
+            );
+        }
+        assert!(cold_ext_tg.temperature_field[near_win.ndidx()] >= celsius_to_kelvin(5.0) - 1e-4);
     }
 }

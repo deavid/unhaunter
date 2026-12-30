@@ -414,3 +414,20 @@ pub struct MissionGearSettlement {
     pub loaners_used: Vec<(GearKind, u32)>,
     pub other_players_lost_count: u32,
 }
+
+/// Server -> Client (`SendMode::Broadcast`): replicates authoritative Spec 21 weather,
+/// grid, and Van UPS transition signals (including `RepellentUpsLockedOut`) so MP clients
+/// display matching UI toasts and callouts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Message)]
+pub struct WeatherSignalBroadcast {
+    pub signal_code: u8,
+}
+
+/// Server -> Client (`SendMode::Broadcast`): replicates authoritative Spec 21 acoustic
+/// thunder arrivals so all MP clients hear synchronized spatial thunderclaps.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Message)]
+pub struct WeatherThunderBroadcast {
+    pub distance_km: f32,
+    pub azimuth_rad: f32,
+    pub predictive: bool,
+}

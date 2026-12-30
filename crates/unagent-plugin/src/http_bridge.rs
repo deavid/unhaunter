@@ -1,5 +1,6 @@
 use crate::audio_capture::{AudioCaptureRingBuffer, export_pcm_snap};
 use crate::debug_ghost::DebugGhostSnapshot;
+use crate::debug_weather::{DebugWeatherRequest, DebugWeatherResponse};
 use crate::time_control::{clamp_advance_secs, validate_time_control_request};
 use axum::{
     Json, Router,
@@ -39,6 +40,7 @@ pub(crate) enum AgentCommand {
         reply: oneshot::Sender<TimelineResponse>,
     },
     GetDebugGhost(oneshot::Sender<DebugGhostSnapshot>),
+    DebugWeather(DebugWeatherRequest, oneshot::Sender<DebugWeatherResponse>),
 }
 
 #[derive(Resource)]
@@ -59,6 +61,8 @@ pub(crate) struct AgentCommandQueues {
     pub(crate) autopilot_set: VecDeque<(AutopilotGoal, oneshot::Sender<AutopilotStatus>)>,
     pub(crate) timeline_get: VecDeque<(u64, oneshot::Sender<TimelineResponse>)>,
     pub(crate) debug_ghost: VecDeque<oneshot::Sender<DebugGhostSnapshot>>,
+    pub(crate) debug_weather:
+        VecDeque<(DebugWeatherRequest, oneshot::Sender<DebugWeatherResponse>)>,
 }
 
 #[derive(Clone)]
@@ -102,6 +106,7 @@ pub(crate) fn spawn_http_bridge(
                     )
                     .route("/timeline", get(get_timeline_handler))
                     .route("/debug/ghost", get(debug_ghost_handler))
+                    .route("/debug/weather", post(debug_weather_handler))
                     .with_state(state);
 
                 let addr = SocketAddr::from(([127, 0, 0, 1], port));
@@ -332,6 +337,29 @@ async fn debug_ghost_handler(State(state): State<BridgeState>) -> Response {
         Ok(Ok(snapshot)) => (StatusCode::OK, Json(snapshot)).into_response(),
         Ok(Err(_)) => error_response(StatusCode::INTERNAL_SERVER_ERROR, "reply channel dropped"),
         Err(_) => error_response(StatusCode::GATEWAY_TIMEOUT, "debug ghost request timed out"),
+    }
+}
+
+async fn debug_weather_handler(
+    State(state): State<BridgeState>,
+    Json(req): Json<DebugWeatherRequest>,
+) -> Response {
+    let (reply_tx, reply_rx) = oneshot::channel();
+    if state
+        .tx
+        .send(AgentCommand::DebugWeather(req, reply_tx))
+        .is_err()
+    {
+        return error_response(StatusCode::INTERNAL_SERVER_ERROR, "agent bridge closed");
+    }
+
+    match tokio::time::timeout(Duration::from_secs(15), reply_rx).await {
+        Ok(Ok(resp)) => (StatusCode::OK, Json(resp)).into_response(),
+        Ok(Err(_)) => error_response(StatusCode::INTERNAL_SERVER_ERROR, "reply channel dropped"),
+        Err(_) => error_response(
+            StatusCode::GATEWAY_TIMEOUT,
+            "debug weather request timed out",
+        ),
     }
 }
 

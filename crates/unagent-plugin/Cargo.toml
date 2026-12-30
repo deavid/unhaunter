@@ -42,3 +42,4 @@ unreplicon-core = { workspace = true }
 unsquadradio-core = { workspace = true }
 undifficulty-core = { workspace = true }
 unghost-core = { workspace = true }
+unnoise-core = { workspace = true }

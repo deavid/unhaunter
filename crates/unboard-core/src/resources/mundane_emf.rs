@@ -1,10 +1,21 @@
 use bevy::prelude::*;
+use bevy_platform::collections::HashSet;
 use unbehavior_core::behavior::MundaneEmfSourceKind;
+use unspatial_core::boardposition::BoardPosition;
 use unspatial_core::position::Position;
 
 /// Strict upper bound on mundane building EMF contribution (mG).
 /// Guaranteed below EMF 4 (`10.0 mG`) and EMF 5 (`20.0 mG`).
 pub const MAX_MUNDANE_EMF_MG: f32 = 8.5;
+
+/// Strict upper bound on atmospheric lightning sferic EMF contribution (`< 4.6 mG`).
+pub const SFERIC_MAX_EMF_MG: f32 = 4.5;
+
+/// Duration (seconds) of the atmospheric lightning sferic EMF pulse.
+pub const SFERIC_PULSE_SECS: f32 = 0.28;
+
+/// Maximum indoor distance (tiles) from an exterior window where lightning sferics induce EMF.
+pub const SFERIC_WINDOW_RADIUS_TILES: f32 = 3.0;
 
 /// Duration (seconds) of the EMF switching transient when a main breaker flips ON.
 pub const BREAKER_TRANSIENT_SECS: f32 = 0.8;
@@ -141,18 +152,76 @@ pub struct MundaneEmfSources {
     pub has_power: bool,
     /// Tracked mundane electrical sources on the current map.
     pub sources: Vec<MundaneEmfSource>,
+    /// Remaining duration (seconds) of an active atmospheric lightning sferic pulse.
+    pub sferic_timer: f32,
+    /// Total duration (seconds) of the current sferic pulse (`0.28s`).
+    pub sferic_duration: f32,
+    /// Peak mG (`1.2..=3.8 mG`, hard-clamped `< 4.6 mG`) of the current sferic pulse.
+    pub sferic_peak_mg: f32,
+    /// Exterior window world positions used for indoor sferic attenuation (`<= 3.0` tiles).
+    pub window_positions: Vec<Position>,
+    /// Indoor `RoomTopology` tile coordinates used to distinguish outdoors from indoors.
+    pub indoor_tiles: HashSet<BoardPosition>,
 }
 
 impl MundaneEmfSources {
     pub fn clear(&mut self) {
         self.has_power = false;
         self.sources.clear();
+        self.sferic_timer = 0.0;
+        self.sferic_duration = 0.0;
+        self.sferic_peak_mg = 0.0;
+        self.window_positions.clear();
+        self.indoor_tiles.clear();
     }
 
     pub fn tick_transients(&mut self, dt: f32) {
         for source in &mut self.sources {
             source.tick(dt);
         }
+        if self.sferic_timer > 0.0 {
+            self.sferic_timer = (self.sferic_timer - dt).max(0.0);
+        }
+    }
+
+    /// Triggers a `0.28s` atmospheric lightning sferic pulse (`+1.2..3.8 mG`, hard-clamped `< 4.6 mG`).
+    pub fn trigger_sferic_pulse(&mut self, pulse_intensity: f32) {
+        let clamped = pulse_intensity.clamp(0.0, 1.0);
+        if clamped <= 0.0 {
+            return;
+        }
+        let peak = (1.2 + 2.6 * clamped).clamp(1.2, SFERIC_MAX_EMF_MG);
+        self.sferic_duration = SFERIC_PULSE_SECS;
+        self.sferic_timer = SFERIC_PULSE_SECS;
+        self.sferic_peak_mg = self.sferic_peak_mg.max(peak).min(SFERIC_MAX_EMF_MG);
+    }
+
+    /// Samples only the atmospheric lightning sferic EMF contribution (mG) at `pos`,
+    /// active outdoors and within `3.0` tiles of exterior windows, strictly `< 4.6 mG`.
+    pub fn sample_sferic_mg(&self, pos: &Position) -> f32 {
+        if self.sferic_timer <= 0.0 || self.sferic_duration <= 0.0 || self.sferic_peak_mg <= 0.0 {
+            return 0.0;
+        }
+        let decay = (self.sferic_timer / self.sferic_duration).clamp(0.0, 1.0);
+        let bpos = pos.to_board_position();
+        let spatial = if !self.indoor_tiles.contains(&bpos) {
+            1.0
+        } else {
+            let mut min_dist = f32::INFINITY;
+            for wpos in &self.window_positions {
+                let d = pos.distance_zf(wpos, FLOOR_WEIGHT);
+                if d < min_dist {
+                    min_dist = d;
+                }
+            }
+            if min_dist <= SFERIC_WINDOW_RADIUS_TILES {
+                let prox = 1.0 - (min_dist / SFERIC_WINDOW_RADIUS_TILES);
+                0.35 + 0.65 * prox
+            } else {
+                0.0
+            }
+        };
+        (self.sferic_peak_mg * decay * spatial).clamp(0.0, SFERIC_MAX_EMF_MG)
     }
 
     pub fn trigger_breaker_transients(&mut self) {
@@ -186,16 +255,16 @@ impl MundaneEmfSources {
         }
     }
 
-    /// Samples total mundane EMF (mG) at `pos`, strictly power-gated and clamped `<= MAX_MUNDANE_EMF_MG`.
+    /// Samples total mundane + sferic EMF (mG) at `pos`, strictly clamped `<= MAX_MUNDANE_EMF_MG`.
     pub fn sample_mg(&self, pos: &Position) -> f32 {
-        if !self.has_power {
-            return 0.0;
-        }
-        let mut total = 0.0_f32;
-        for source in &self.sources {
-            total += source.sample_mg(pos);
-            if total >= MAX_MUNDANE_EMF_MG {
-                return MAX_MUNDANE_EMF_MG;
+        let sferic = self.sample_sferic_mg(pos);
+        let mut total = sferic;
+        if self.has_power {
+            for source in &self.sources {
+                total += source.sample_mg(pos);
+                if total >= MAX_MUNDANE_EMF_MG {
+                    return MAX_MUNDANE_EMF_MG;
+                }
             }
         }
         total.clamp(0.0, MAX_MUNDANE_EMF_MG)
@@ -240,6 +309,7 @@ mod tests {
                     MundaneEmfSourceKind::KitchenOrLaundryAppliance,
                 ),
             ],
+            ..Default::default()
         };
         registry.trigger_breaker_transients();
         registry.trigger_compressor_transients(true);
@@ -271,6 +341,7 @@ mod tests {
                     MundaneEmfSourceKind::KitchenOrLaundryAppliance,
                 ),
             ],
+            ..Default::default()
         };
         registry.trigger_breaker_transients();
         registry.trigger_compressor_transients(true);
@@ -334,5 +405,34 @@ mod tests {
 
         fridge.tick(COMPRESSOR_TRANSIENT_SECS + 0.05);
         assert!((fridge.sample_mg(&pos) - COMPRESSOR_IDLE_MG).abs() < 1e-4);
+    }
+
+    #[test]
+    fn atmospheric_sferic_pulse_is_spatial_and_hard_clamped_below_4_6_mg() {
+        let mut registry = MundaneEmfSources::default();
+        let window_pos = Position::new_i64(4, 3, 0);
+        let near_window = Position::new_i64(4, 4, 0);
+        let deep_indoor = Position::new_i64(8, 8, 0);
+        let outdoors = Position::new_i64(0, 0, 0);
+
+        registry.window_positions.push(window_pos);
+        registry
+            .indoor_tiles
+            .insert(near_window.to_board_position());
+        registry
+            .indoor_tiles
+            .insert(deep_indoor.to_board_position());
+
+        registry.trigger_sferic_pulse(1.0);
+        let out_mg = registry.sample_mg(&outdoors);
+        let win_mg = registry.sample_mg(&near_window);
+        let deep_mg = registry.sample_mg(&deep_indoor);
+
+        assert!((1.2..4.6).contains(&out_mg), "outdoor sferic={out_mg}");
+        assert!((1.2..4.6).contains(&win_mg), "window sferic={win_mg}");
+        assert_eq!(deep_mg, 0.0, "deep indoor tile should get zero sferic");
+
+        registry.tick_transients(SFERIC_PULSE_SECS + 0.02);
+        assert_eq!(registry.sample_mg(&outdoors), 0.0);
     }
 }

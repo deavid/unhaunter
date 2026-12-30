@@ -1,10 +1,12 @@
 use bevy::prelude::*;
-use unbehavior_core::behavior::{Behavior, MundaneEmfSourceKind};
+use unbehavior_core::behavior::{Behavior, MundaneEmfSourceKind, MundaneThermalKind};
 use unbehavior_core::state::TileState;
 use unboard_core::resources::mundane_emf::{MundaneEmfSource, MundaneEmfSources};
+use unboard_core::resources::roomdb::RoomTopology;
 use uncommon_states_core::UIContextState;
 use unmission_core::events::LevelReadyEvent;
 use unmission_core::types::SimulationState;
+use unnoise_core::weather::WeatherState;
 use unspatial_core::position::Position;
 
 /// Simulation-owned state for mundane electrical EMF sources (breaker, fridge, appliances).
@@ -38,12 +40,23 @@ impl MundaneEmfSyncState {
         &mut self,
         q_behavior: &Query<(Entity, &Behavior, &Position)>,
         mundane_emf: &mut MundaneEmfSources,
+        room_topology: Option<&RoomTopology>,
     ) {
         self.cached_breakers.clear();
         mundane_emf.sources.clear();
+        mundane_emf.window_positions.clear();
+        mundane_emf.indoor_tiles.clear();
+        if let Some(rooms) = room_topology {
+            mundane_emf
+                .indoor_tiles
+                .extend(rooms.room_tiles.keys().cloned());
+        }
         for (entity, b, pos) in q_behavior.iter() {
             if b.p.is_breaker {
                 self.cached_breakers.push(entity);
+            }
+            if b.p.mundane_thermal_kind == MundaneThermalKind::ExteriorDraftWindow {
+                mundane_emf.window_positions.push(*pos);
             }
             if b.p.mundane_emf_kind != MundaneEmfSourceKind::None {
                 let mut src = MundaneEmfSource::new(entity, *pos, b.p.mundane_emf_kind);
@@ -77,8 +90,9 @@ fn populate_mundane_emf_cache(
     mut state: ResMut<MundaneEmfSyncState>,
     mut mundane_emf: ResMut<MundaneEmfSources>,
     q_behavior: Query<(Entity, &Behavior, &Position)>,
+    room_topology: Option<Res<RoomTopology>>,
 ) {
-    state.populate_cache(&q_behavior, &mut mundane_emf);
+    state.populate_cache(&q_behavior, &mut mundane_emf, room_topology.as_deref());
 }
 
 fn sync_mundane_emf_sources(
@@ -86,9 +100,12 @@ fn sync_mundane_emf_sources(
     mut state: ResMut<MundaneEmfSyncState>,
     mut mundane_emf: ResMut<MundaneEmfSources>,
     q_behavior: Query<(Entity, &Behavior, &Position)>,
+    room_topology: Option<Res<RoomTopology>>,
+    weather: Option<Res<WeatherState>>,
+    mut prev_sferic: Local<f32>,
 ) {
     if !state.cache_populated {
-        state.populate_cache(&q_behavior, &mut mundane_emf);
+        state.populate_cache(&q_behavior, &mut mundane_emf, room_topology.as_deref());
     }
 
     let dt = time.delta_secs();
@@ -104,6 +121,15 @@ fn sync_mundane_emf_sources(
     }
     state.prev_power_on = Some(power_on);
     mundane_emf.has_power = power_on;
+
+    if let Some(ws) = weather.as_deref() {
+        if ws.sferic_pulse > *prev_sferic + 0.01 {
+            mundane_emf.trigger_sferic_pulse(ws.sferic_pulse);
+        }
+        *prev_sferic = ws.sferic_pulse;
+    } else {
+        *prev_sferic = 0.0;
+    }
 
     if power_on {
         state.compressor_timer -= dt;
@@ -135,7 +161,7 @@ pub(crate) fn app_setup(app: &mut App) {
             cleanup_mundane_emf_sources,
         )
         .add_systems(
-            Update,
+            PostUpdate,
             populate_mundane_emf_cache.run_if(on_message::<LevelReadyEvent>),
         )
         .add_systems(
@@ -223,5 +249,28 @@ mod tests {
         let transient_mg = sources.sample_mg(&pos);
         assert!(transient_mg >= BREAKER_TRANSIENT_PEAK_MG - 0.1);
         assert!(transient_mg <= MAX_MUNDANE_EMF_MG);
+    }
+
+    #[test]
+    fn sync_mundane_emf_injects_sferic_pulse_under_4_6_mg_cap() {
+        let mut app = App::new();
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_secs_f32(0.016));
+        app.insert_resource(time);
+        app.init_resource::<MundaneEmfSyncState>();
+        app.init_resource::<MundaneEmfSources>();
+        app.init_resource::<RoomTopology>();
+        let mut ws = WeatherState::default();
+        ws.trigger_lightning_strike(0.25, 0.0, false);
+        app.insert_resource(ws);
+        app.add_systems(Update, sync_mundane_emf_sources);
+
+        app.update();
+        let sources = app.world().resource::<MundaneEmfSources>();
+        let outdoor_mg = sources.sample_mg(&Position::new_i64(0, 0, 0));
+        assert!(
+            (1.2..4.6).contains(&outdoor_mg),
+            "expected outdoor sferic in 1.2..4.6 mG, got {outdoor_mg}"
+        );
     }
 }

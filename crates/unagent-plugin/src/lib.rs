@@ -2,6 +2,7 @@ mod actions;
 mod audio_capture;
 mod autopilot;
 mod debug_ghost;
+mod debug_weather;
 mod http_bridge;
 mod perception;
 mod screenshot;
@@ -21,6 +22,7 @@ use actions::{
 use autopilot::AutopilotState;
 use bevy::prelude::*;
 use debug_ghost::{handle_debug_ghost_requests, record_match_telemetry};
+use debug_weather::handle_debug_weather_requests;
 use http_bridge::{AgentBridgeResource, AgentCommand, AgentCommandQueues, spawn_http_bridge};
 use perception::{RecentAudioLog, handle_perception_requests, record_audio_events};
 use screenshot::handle_screenshot_requests;
@@ -91,6 +93,7 @@ impl Plugin for UnhaunterAgentPlugin {
                         handle_perception_requests,
                         handle_timeline_requests,
                         handle_debug_ghost_requests,
+                        handle_debug_weather_requests,
                         handle_screenshot_requests,
                         handle_time_control,
                     )
@@ -152,6 +155,7 @@ fn drain_agent_commands(bridge: Res<AgentBridgeResource>, mut queues: ResMut<Age
                 queues.timeline_get.push_back((since_seq, reply))
             }
             AgentCommand::GetDebugGhost(reply) => queues.debug_ghost.push_back(reply),
+            AgentCommand::DebugWeather(req, reply) => queues.debug_weather.push_back((req, reply)),
         }
     }
 }

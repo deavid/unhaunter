@@ -18,8 +18,8 @@ use unmission_core::resources::MissionEndRequested;
 use unmission_core::types::MissionEvent;
 use unmission_core::types::SimulationState;
 use unreplicon_core::components::{
-    LobbyInfo, LobbyPlayerInfo, LobbyVanManifest, LockedVanManifest, SelectedMission,
-    ServerGamePhase, VanGearPledge, VanManifestEntry,
+    LobbyInfo, LobbyPlayerInfo, LobbyVanManifest, LockedVanManifest, ReplicatedWeatherAndPower,
+    SelectedMission, ServerGamePhase, VanGearPledge, VanManifestEntry,
 };
 use unreplicon_core::events::{PlayerNetworkDisconnected, PlayerNetworkReconnected};
 use unreplicon_core::messages::{
@@ -27,7 +27,7 @@ use unreplicon_core::messages::{
     MissionStartRejected, ReplicatedSoundEvent, ReportInsuranceReserve, ReportLockerSnapshot,
     RequestAutoPackRequired, RequestClearMyStakedGear, RequestEndMission, RequestJoinMission,
     RequestSelectDifficulty, RequestSelectMap, RequestStakeGear, RequestStartMission,
-    RequestUnstashGear,
+    RequestUnstashGear, WeatherSignalBroadcast, WeatherThunderBroadcast,
 };
 use unreplicon_core::ownership::{Owner, OwnerId};
 use unreplicon_core::resources::{AuthorityRole, DisconnectRequest, LocalPlayerRole};
@@ -69,10 +69,12 @@ pub(super) fn app_setup(app: &mut App) {
     app.add_client_message::<RequestAutoPackRequired>(Channel::Ordered);
     app.add_client_message::<AckGearEscrow>(Channel::Ordered);
 
-    // Register server → client messages (Spec 19 & Spec 25)
+    // Register server → client messages (Spec 19 & Spec 21)
     app.add_server_message::<MissionStartRejected>(Channel::Ordered);
     app.add_server_message::<MissionGearSettlement>(Channel::Ordered);
     app.add_server_message::<MissionExposedGearReport>(Channel::Ordered);
+    app.add_server_message::<WeatherSignalBroadcast>(Channel::Ordered);
+    app.add_server_message::<WeatherThunderBroadcast>(Channel::Ordered);
 
     // Register replicated components
     app.replicate::<LobbyInfo>();
@@ -80,6 +82,7 @@ pub(super) fn app_setup(app: &mut App) {
     app.replicate::<SelectedMission>();
     app.replicate::<LobbyVanManifest>();
     app.replicate::<LockedVanManifest>();
+    app.replicate::<ReplicatedWeatherAndPower>();
 
     // Register local UI messages
     app.add_message::<DisconnectRequest>();
@@ -1097,6 +1100,7 @@ fn handle_request_start_mission(
     sim_state: Res<State<SimulationState>>,
     mut next_sim_state: ResMut<NextState<SimulationState>>,
     mut current_difficulty: ResMut<CurrentDifficulty>,
+    mut current_map_seed: ResMut<CurrentMapSeed>,
     reserves: Option<Res<LobbyInsuranceReserves>>,
     free_agency_gear: Option<Res<DevFreeAgencyGear>>,
     maps: Res<Maps>,
@@ -1276,6 +1280,7 @@ fn handle_request_start_mission(
                 mission_id,
                 entries.len()
             );
+            current_map_seed.0 = msg.message.map_seed;
             ev_load.write(LoadLevelEvent {
                 map_filepath: map_filepath.clone(),
             });
@@ -1467,6 +1472,7 @@ mod tests {
         app.insert_state(UIContextState::Lobby);
         app.insert_state(SimulationState::Unloaded);
         app.insert_resource(CurrentDifficulty(difficulty));
+        app.init_resource::<CurrentMapSeed>();
         app.init_resource::<LobbyLockerSnapshots>();
         app.init_resource::<LobbyInsuranceReserves>();
 
