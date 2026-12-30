@@ -89,7 +89,10 @@ pub(crate) fn apply_lighting_to_sprites_system(
                 Option<&Emissive>,
             ),
         ),
-        Without<MapTileSprite>,
+        (
+            Without<MapTileSprite>,
+            Without<unrender_std::weather_art::WeatherWorldVisual>,
+        ),
     >,
     mut materials1: ResMut<Assets<CustomMaterial1>>,
     active_flashlights: Res<ActiveFlashlights>,
@@ -102,6 +105,8 @@ pub(crate) fn apply_lighting_to_sprites_system(
     haunting_cleared: Option<Res<HauntingClearedState>>,
     exhale_pulses: Option<Res<ExhaleLightPulses>>,
     preview_render: Option<Res<crate::plugin::PreviewFullMapRender>>,
+    room_topology: Option<Res<unboard_core::resources::roomdb::RoomTopology>>,
+    weather_exposure: Option<Res<unboard_core::resources::weather_exposure::TileWeatherExposure>>,
 ) {
     let Ok(vf) = q_vf.single() else {
         return;
@@ -134,7 +139,8 @@ pub(crate) fn apply_lighting_to_sprites_system(
     let exhale_animating = exhale_elapsed.is_some_and(|t| t < 6.0) || !pulses_slice.is_empty();
 
     let sampler = LightingSampler::new(&active_flashlights.list, bf, &lg, vf, &difficulty.0)
-        .with_exhale(exhale_env, pulses_slice);
+        .with_exhale(exhale_env, pulses_slice)
+        .with_weather(room_topology.as_deref(), weather_exposure.as_deref());
 
     let mut rng = random_seed::rng();
 

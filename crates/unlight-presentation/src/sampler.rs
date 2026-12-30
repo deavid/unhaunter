@@ -3,7 +3,9 @@ use bevy_platform::collections::HashMap;
 use ndarray::Array3;
 use std::cell::RefCell;
 use unboard_core::resources::board_topology::BoardTopology;
+use unboard_core::resources::roomdb::RoomTopology;
 use unboard_core::resources::visibility_data::VisibilityData;
+use unboard_core::resources::weather_exposure::TileWeatherExposure;
 use undifficulty_core::difficulty::Difficulty;
 use unlight_core::components::LightSensitive;
 use unlight_core::flashlight::FlashlightData;
@@ -100,13 +102,18 @@ fn evaluate_beam(
     (spot_fl, cone_fl)
 }
 
-pub(crate) struct LightingSampler<'a> {
+pub struct LightingSampler<'a> {
     pub(crate) flashlights: &'a [FlashlightData],
     pub(crate) bf: &'a BoardTopology,
     pub(crate) lf: &'a Array3<LightFieldData>,
     pub(crate) vf: &'a VisibilityData,
     pub(crate) exposure: f32,
     pub(crate) tutorial_light_factor: f32,
+    pub(crate) sky_ambient_factor: f32,
+    pub(crate) lightning_flash_lux: f32,
+    pub(crate) lightning_strike_dir: Vec2,
+    pub(crate) room_topology: Option<&'a RoomTopology>,
+    pub(crate) exposure_grid: Option<&'a TileWeatherExposure>,
     pub(crate) exhale_env: f32,
     pub(crate) exhale_pulses: &'a [ExhaleLightPulse],
     pub(crate) cache_tiles:
@@ -153,7 +160,7 @@ impl From<Option<&SpectralInfluence>> for SpectralParams {
 }
 
 impl<'a> LightingSampler<'a> {
-    pub(crate) fn new(
+    pub fn new(
         flashlights: &'a [FlashlightData],
         bf: &'a BoardTopology,
         lg: &'a LightGrid,
@@ -174,6 +181,11 @@ impl<'a> LightingSampler<'a> {
             vf,
             exposure: lg.exposure.current,
             tutorial_light_factor,
+            sky_ambient_factor: lg.sky_ambient_factor.clamp(0.5, 1.5),
+            lightning_flash_lux: lg.lightning_flash_lux.max(0.0),
+            lightning_strike_dir: lg.lightning_strike_dir.normalize_or_zero(),
+            room_topology: None,
+            exposure_grid: None,
             exhale_env: 0.0,
             exhale_pulses: &[],
             cache_tiles: RefCell::new(HashMap::new()),
@@ -182,10 +194,60 @@ impl<'a> LightingSampler<'a> {
         }
     }
 
-    pub(crate) fn with_exhale(mut self, env: f32, pulses: &'a [ExhaleLightPulse]) -> Self {
+    pub fn with_weather(
+        mut self,
+        room_topology: Option<&'a RoomTopology>,
+        exposure_grid: Option<&'a TileWeatherExposure>,
+    ) -> Self {
+        self.room_topology = room_topology;
+        self.exposure_grid = exposure_grid;
+        self
+    }
+
+    pub fn with_exhale(mut self, env: f32, pulses: &'a [ExhaleLightPulse]) -> Self {
         self.exhale_env = env.clamp(0.0, 1.0);
         self.exhale_pulses = pulses;
         self
+    }
+
+    /// Evaluates world-space lightning illumination at `bpos`:
+    /// - Exterior tiles (`!room_tiles`): full cool storm-sky flash.
+    /// - Indoor tiles within `3.5` tiles of an `exterior_windows` entry on the same floor:
+    ///   directional window-spill weighted toward windows facing `lightning_strike_dir`.
+    /// - Windowless deep interior hallways & basements: exact `0.0`.
+    fn sample_lightning_lux(&self, bpos: &BoardPosition) -> f32 {
+        if self.lightning_flash_lux <= 0.001 {
+            return 0.0;
+        }
+        let is_interior = self
+            .room_topology
+            .is_some_and(|rt| rt.room_tiles.contains_key(bpos));
+        if !is_interior {
+            return self.lightning_flash_lux * 3.0;
+        }
+        let Some(exposure) = self.exposure_grid else {
+            return 0.0;
+        };
+        let mut max_spill = 0.0_f32;
+        for (wpos, win_normal) in &exposure.exterior_windows {
+            if wpos.z != bpos.z {
+                continue;
+            }
+            let dx = (bpos.x - wpos.x) as f32;
+            let dy = (bpos.y - wpos.y) as f32;
+            let dist = (dx * dx + dy * dy).sqrt();
+            if dist > 3.5 {
+                continue;
+            }
+            let prox = (1.0 - dist / 3.5).clamp(0.0, 1.0);
+            let facing = if self.lightning_strike_dir.length_squared() > 0.01 {
+                0.35 + 0.65 * win_normal.dot(self.lightning_strike_dir).clamp(0.0, 1.0)
+            } else {
+                0.75
+            };
+            max_spill = max_spill.max(prox * prox * facing * 0.85);
+        }
+        self.lightning_flash_lux * 2.4 * max_spill
     }
 
     fn effective_exposure(&self) -> f32 {
@@ -222,7 +284,7 @@ impl<'a> LightingSampler<'a> {
 
     /// Returns ((tonemapped_r, tonemapped_g, tonemapped_b), (raw_r, raw_g, raw_b), LightData).
     /// Raw values are pre-tonemap, needed for correct averaging at corners.
-    pub(crate) fn fpos_gamma_color(
+    pub fn fpos_gamma_color(
         &self,
         target_pos: Position,
         is_light_sensitive: bool,
@@ -319,11 +381,24 @@ impl<'a> LightingSampler<'a> {
             exhale_lux_total += contrib;
         }
 
-        let ambient_light = 0.0001 + self.tutorial_light_factor * 0.0001;
+        let is_exterior = self
+            .room_topology
+            .is_none_or(|rt| !rt.room_tiles.contains_key(&bpos));
+        let sky_mult = if is_exterior {
+            self.sky_ambient_factor
+        } else {
+            1.0
+        };
+        let lightning_lux = self.sample_lightning_lux(&bpos);
+        let lt_r = lightning_lux * 0.76;
+        let lt_g = lightning_lux * 0.88;
+        let lt_b = lightning_lux;
+
+        let ambient_light = (0.0001 + self.tutorial_light_factor * 0.0001) * sky_mult;
         let exhale_ambient = 0.012 * self.exhale_env;
-        let amb_r = ambient_light + exhale_ambient * 0.94;
-        let amb_g = ambient_light + exhale_ambient * 0.98;
-        let amb_b = ambient_light + exhale_ambient * 1.04;
+        let amb_r = ambient_light + exhale_ambient * 0.94 + lt_r;
+        let amb_g = ambient_light + exhale_ambient * 0.98 + lt_g;
+        let amb_b = ambient_light + exhale_ambient * 1.04 + lt_b;
         let effective_exposure = self.effective_exposure();
         let res = self.lf.get(bpos.ndidx()).map(|lf| {
             let r = (lf.lux * lf.color.0 + lux_fl[0] + amb_r + exhale_r) / effective_exposure;
@@ -339,7 +414,7 @@ impl<'a> LightingSampler<'a> {
                 (r, g, b),
                 lightdata.add(&LightData::from_type(
                     LightType::Visible,
-                    lf.lux + ambient_light + exhale_ambient + exhale_lux_total,
+                    lf.lux + ambient_light + exhale_ambient + exhale_lux_total + lightning_lux,
                 )),
             )
         });
@@ -575,5 +650,44 @@ mod tests {
         assert!(near_g > near_r);
         assert!((far_r - base_near).abs() < 1e-6);
         assert!((other_floor_r - base_near).abs() < 1e-6);
+    }
+
+    #[test]
+    fn lightning_illuminates_exterior_and_window_spill_but_not_windowless_interior() {
+        let (bf, mut lg, vf) = test_grids((16, 16, 2), 0.0, 0.8);
+        lg.lightning_flash_lux = 1.6;
+        lg.lightning_strike_dir = Vec2::new(0.0, -1.0); // south-facing strike
+
+        let mut rt = RoomTopology::default();
+        for x in 4..=12 {
+            for y in 4..=12 {
+                rt.room_tiles
+                    .insert(BoardPosition { x, y, z: 0 }, "House".to_string());
+            }
+        }
+        let exposure = TileWeatherExposure {
+            exterior_windows: vec![(BoardPosition { x: 8, y: 4, z: 0 }, Vec2::new(0.0, -1.0))],
+            ..Default::default()
+        };
+        let diff = Difficulty::StandardChallenge;
+        let sampler = LightingSampler::new(&[], &bf, &lg, &vf, &diff)
+            .with_weather(Some(&rt), Some(&exposure));
+
+        let (_, (ext_r, ext_g, ext_b), _) = sampler
+            .fpos_gamma_color(Position::new_i64(2, 2, 0), false)
+            .unwrap();
+        let (_, (win_r, _, _), _) = sampler
+            .fpos_gamma_color(Position::new_i64(8, 5, 0), false)
+            .unwrap();
+        let (_, (deep_r, _, _), _) = sampler
+            .fpos_gamma_color(Position::new_i64(8, 11, 0), false)
+            .unwrap();
+
+        // Cool storm-sky blue-white tint outdoors.
+        assert!(ext_b > ext_g && ext_g > ext_r && ext_r > 0.5);
+        // Window-adjacent indoor tile receives muted directional spill.
+        assert!(win_r > deep_r + 0.05 && win_r < ext_r);
+        // Deep windowless interior stays dark (ambient only).
+        assert!(deep_r < 0.01);
     }
 }

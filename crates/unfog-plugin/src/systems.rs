@@ -14,6 +14,7 @@ use unboard_core::entity::GameSprite;
 use unboard_core::resources::board_topology::{BoardCollisionField, BoardTopology};
 use unboard_core::resources::roomdb::RoomTopology;
 use unboard_core::resources::visibility_data::VisibilityData;
+use unboard_core::resources::weather_exposure::TileWeatherExposure;
 use unboard_core::utils::rebuild_collision_data;
 use uncommon_app_core::random_seed;
 use unfog_core::components::{MiasmaSource, MiasmaSprite};
@@ -25,6 +26,7 @@ use unmetrics_core::metrics::SendMetric;
 use unmission_core::events::{LevelReadyEvent, MapGeometryInitializedEvent};
 use unmission_core::resources::HauntingClearedState;
 use unnoise_core::perlin::PerlinNoise;
+use unnoise_core::weather::WeatherState;
 use unplayer_core::components::MainPlayer;
 use unrender_std::components::sprite_layer::SpriteLayer;
 use unsettings_core::video::VideoSettings;
@@ -331,6 +333,20 @@ pub(crate) fn compute_localized_agitation<'a>(
     (source_agitation + sound_agitation * 0.5 + thermal_agitation * 0.5).clamp(0.0, 1.0)
 }
 
+/// Pushes a miasma target velocity along `wind_vel` without ever accelerating
+/// the component along the wind direction beyond `wind_vel.length()`.
+pub(crate) fn apply_wind_to_miasma_target(base_vel: Vec2, wind_vel: Vec2) -> Vec2 {
+    let wind_speed = wind_vel.length();
+    if wind_speed <= 1e-5 {
+        return base_vel;
+    }
+    let wind_dir = wind_vel / wind_speed;
+    let along = base_vel.dot(wind_dir);
+    let boost = (wind_speed - along).max(0.0);
+    base_vel + wind_dir * boost
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn animate_miasma_sprites(
     time: Res<Time>,
     board_data: Res<BoardTopology>,
@@ -341,6 +357,8 @@ pub(crate) fn animate_miasma_sprites(
     q_sources: Query<(&Position, &MiasmaSource), Without<MiasmaSprite>>,
     sound_grid: Option<Res<SoundGrid>>,
     thermal_grid: Option<Res<ThermalGrid>>,
+    weather: Option<Res<WeatherState>>,
+    exposure: Option<Res<TileWeatherExposure>>,
     mut query: Query<(
         &mut Position,
         &mut MiasmaSprite,
@@ -354,6 +372,15 @@ pub(crate) fn animate_miasma_sprites(
 
     let dt = time.delta_secs();
     let elapsed = time.elapsed_secs();
+    let wind_vel = weather
+        .as_deref()
+        .map(|w| {
+            let wind_speed = (1.8 * w.wind_base.clamp(0.0, 1.0)
+                + 2.6 * w.live_gust_surge.clamp(0.0, 1.0))
+            .clamp(0.0, 4.4);
+            w.wind_dir() * wind_speed
+        })
+        .unwrap_or(Vec2::ZERO);
     let agitation_alpha = if dt > 0.0 {
         1.0 - (-dt / 0.1).exp()
     } else {
@@ -475,7 +502,16 @@ pub(crate) fn animate_miasma_sprites(
                 .copied()
                 .unwrap_or_default()
         };
-        miasma_sprite.direction = blend_velocity(miasma_sprite.direction, vel, dt, 0.15);
+        let target_vel = if wind_vel.length_squared() > 1e-6
+            && exposure
+                .as_deref()
+                .is_some_and(|e| e.is_open_sky(bpos.x as i32, bpos.y as i32, bpos.z as i32))
+        {
+            apply_wind_to_miasma_target(vel, wind_vel)
+        } else {
+            vel
+        };
+        miasma_sprite.direction = blend_velocity(miasma_sprite.direction, target_vel, dt, 0.15);
 
         let vel = miasma_sprite.direction;
 

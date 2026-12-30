@@ -88,6 +88,28 @@ pub(crate) struct TileLightingExtras<'w> {
     exhale_pulses: Option<Res<'w, ExhaleLightPulses>>,
     active_vp: Option<Res<'w, unspatial_core::viewpoint::ActiveViewpoint>>,
     preview_render: Option<Res<'w, crate::plugin::PreviewFullMapRender>>,
+    weather: Option<Res<'w, unnoise_core::weather::WeatherState>>,
+    weather_exposure:
+        Option<Res<'w, unboard_core::resources::weather_exposure::TileWeatherExposure>>,
+    room_topology: Option<Res<'w, unboard_core::resources::roomdb::RoomTopology>>,
+}
+
+/// Applies subtle cyan-tinted wet-ground darkening and specular lift to exterior open-sky floors.
+pub(crate) fn apply_wet_ground_modulation(
+    dst_color: &mut Color,
+    wetness: f32,
+    direct_lux_factor: f32,
+) {
+    let w = wetness.clamp(0.0, 1.0);
+    if w <= 0.01 {
+        return;
+    }
+    let dlf = direct_lux_factor.clamp(0.0, 1.0);
+    let mut s = dst_color.to_srgba();
+    s.red = (s.red * (1.0 - 0.14 * w) + 0.02 * w * dlf).clamp(0.0, 1.0);
+    s.green = (s.green * (1.0 - 0.06 * w) + 0.06 * w * dlf).clamp(0.0, 1.0);
+    s.blue = (s.blue * (1.0 - 0.01 * w) + 0.085 * w * dlf).clamp(0.0, 1.0);
+    *dst_color = s.into();
 }
 
 #[expect(clippy::type_complexity)]
@@ -220,13 +242,27 @@ pub(crate) fn apply_lighting_to_tiles_system(
         .map(|p| p.pulses.as_slice())
         .unwrap_or(&[]);
     let exhale_animating = exhale_elapsed.is_some_and(|t| t < 6.0) || !pulses_slice.is_empty();
-    let force_full_refresh = is_preview || exhale_animating || *force_refresh_frames > 0;
+    let lightning_active = lg.lightning_flash_lux > 0.005;
+    if lightning_active {
+        *force_refresh_frames = (*force_refresh_frames).max(4);
+    }
+    let force_full_refresh =
+        is_preview || exhale_animating || lightning_active || *force_refresh_frames > 0;
     if *force_refresh_frames > 0 {
         *force_refresh_frames -= 1;
     }
 
     let sampler = LightingSampler::new(&active_flashlights.list, bf, &lg, vf, &difficulty.0)
-        .with_exhale(exhale_env, pulses_slice);
+        .with_exhale(exhale_env, pulses_slice)
+        .with_weather(
+            extras.room_topology.as_deref(),
+            extras.weather_exposure.as_deref(),
+        );
+    let wetness = extras
+        .weather
+        .as_deref()
+        .map(|w| w.surface_wetness.clamp(0.0, 1.0))
+        .unwrap_or(0.0);
 
     // --- End of Shared Lighting Sampling Logic ---
 
@@ -609,6 +645,17 @@ pub(crate) fn apply_lighting_to_tiles_system(
             // remove brightness calculation for main tile:
             let mut dst_color = src_color_base;
 
+            // Cyan-tinted wet-ground darkening & sheen on open-sky exterior floors.
+            if wetness > 0.01
+                && o_behavior.is_some_and(|b| b.p.is_floor)
+                && extras.weather_exposure.as_deref().is_some_and(|ex| {
+                    ex.is_open_sky(tile_bpos.x as i32, tile_bpos.y as i32, tile_bpos.z as i32)
+                })
+            {
+                let direct_lux_factor = (lux_c / 0.8).clamp(0.0, 1.0);
+                apply_wet_ground_modulation(&mut dst_color, wetness, direct_lux_factor);
+            }
+
             let difficulty_val = &difficulty.0;
 
             if let Some(am) = o_alpha_mod {
@@ -682,7 +729,11 @@ pub(crate) fn apply_lighting_to_tiles_system(
             };
 
             let tint_comp = (1.0 - src_color_base.luminance()).clamp(0.0, 1.0);
-            let smooth_f = prev_a + 0.3 + smooth_f;
+            let smooth_f = if is_tile && (lightning_active || *force_refresh_frames > 0) {
+                0.0
+            } else {
+                prev_a + 0.3 + smooth_f
+            };
 
             let gamma_mean = |a: f32, b: f32, tc: f32| {
                 let raw_gamma = sampler.calc_gamma(b, tc);
@@ -824,6 +875,7 @@ pub(crate) fn apply_lighting_to_tiles_system(
                 .unwrap_or_default();
             if is_preview
                 || exhale_animating
+                || force_full_refresh
                 || auto_hide
                 || delta > thr + min_threshold
                 || o_ethereal.is_some()
@@ -860,4 +912,30 @@ fn preview_soft_color(c: LinearRgba) -> LinearRgba {
     let r = c.red.max(c.blue * 0.38);
     let g = c.green.max(c.blue * 0.56);
     LinearRgba::new(r, g, c.blue, c.alpha)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wet_ground_darkens_warm_channels_and_adds_cyan_sheen_under_direct_light() {
+        let mut dry = Color::srgb(0.60, 0.60, 0.60);
+        apply_wet_ground_modulation(&mut dry, 0.0, 1.0);
+        let d = dry.to_srgba();
+        assert!((d.red - 0.60).abs() < 1e-5);
+
+        let mut wet_shadow = Color::srgb(0.60, 0.60, 0.60);
+        apply_wet_ground_modulation(&mut wet_shadow, 1.0, 0.0);
+        let ws = wet_shadow.to_srgba();
+        assert!(ws.red < ws.green && ws.green < ws.blue);
+        assert!(ws.red < 0.54);
+
+        let mut wet_lit = Color::srgb(0.60, 0.60, 0.60);
+        apply_wet_ground_modulation(&mut wet_lit, 1.0, 1.0);
+        let wl = wet_lit.to_srgba();
+        assert!(wl.blue > ws.blue + 0.07);
+        assert!(wl.green > ws.green + 0.05);
+        assert!(wl.blue > wl.green && wl.green > wl.red);
+    }
 }

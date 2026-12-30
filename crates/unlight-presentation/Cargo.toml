@@ -28,6 +28,7 @@ unfog-core = { workspace = true }
 uninput-core = { workspace = true }
 uninteraction-core = { workspace = true }
 unmapload-core = { workspace = true }
+unnoise-core = { workspace = true }
 unreplicon-core = { workspace = true }
 unsettings-core = { workspace = true }
 untmxmap-core = { workspace = true }
