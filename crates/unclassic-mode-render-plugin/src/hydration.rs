@@ -34,6 +34,7 @@ pub(crate) struct HydrationParam<'w> {
     pub video_settings: Option<Res<'w, Persistent<VideoSettings>>>,
     pub materials1: Option<ResMut<'w, Assets<unrender_std::custom_material1::CustomMaterial1>>>,
     pub meshes: Option<ResMut<'w, Assets<Mesh>>>,
+    pub images: Option<Res<'w, Assets<Image>>>,
     pub audio_settings: Option<Res<'w, Persistent<unsettings_core::audio::AudioSettings>>>,
     pub control_settings: Option<Res<'w, Persistent<unsettings_core::controls::ControlKeys>>>,
 }
@@ -64,12 +65,14 @@ pub(crate) fn hydrate_players_system(
             entity, player_sprite.id, is_local, local_player.uuid
         );
 
+        let (Some(images), Some(_meshes), Some(_materials1), Some(player_assets)) =
+            (&p.images, &p.meshes, &p.materials1, &p.player_assets)
+        else {
+            continue;
+        };
+
         // --- Resolve asset handles and resolution factor ---
-        let mut player_image = p
-            .player_assets
-            .as_ref()
-            .map(|a| a.character.clone())
-            .unwrap_or_default();
+        let mut player_image = player_assets.character.clone();
         let mut player_rf = 1.0f32;
 
         if let Some(video_settings) = &p.video_settings
@@ -80,6 +83,9 @@ pub(crate) fn hydrate_players_system(
         {
             player_image = p.asset_server.load(resolved.path);
             player_rf = resolved.factor;
+        }
+        if images.get(player_image.id()).is_none() {
+            continue;
         }
 
         // --- Compute mesh geometry ---

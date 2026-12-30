@@ -113,6 +113,7 @@ fn map_index_preload(
 fn tmxmap_preload(
     mut maps: ResMut<Maps>,
     tmx_assets: Res<Assets<TmxMap>>,
+    tsx_assets: Res<Assets<TsxSheet>>,
     mut mapsidx: ResMut<MapAssetIndexHandle>,
     tmx_config: Res<untmxmap_core::resources::config::TmxMapConfig>,
 ) {
@@ -174,7 +175,7 @@ fn tmxmap_preload(
             .sort_by(|a, b| a.mission_data.cmp_display_order(&b.mission_data));
     }
     for sheet in &mut mapsidx.sheets {
-        if !sheet.processed {
+        if !sheet.processed && tsx_assets.get(&sheet.handle).is_some() {
             maps.sheets.push(Sheet {
                 path: sheet.path.clone(),
                 handle: sheet.handle.clone(),

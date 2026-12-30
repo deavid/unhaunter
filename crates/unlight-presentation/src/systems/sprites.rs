@@ -111,7 +111,7 @@ pub(crate) fn apply_lighting_to_sprites_system(
     }
     let measure = metrics::APPLY_LIGHTING_SPRITES.time_measure();
     let bf = &grids.bf;
-    if bf.map_size.0 == 0 {
+    if bf.map_size.0 == 0 || vf.visibility_field.dim() != bf.map_size {
         return;
     }
     let miasma = &grids.miasma;
@@ -212,7 +212,7 @@ pub(crate) fn apply_lighting_to_sprites_system(
             dst_color = lerp_color(
                 dst_color,
                 css::GREEN.into(),
-                (ld.ultraviolet * uv_react).sqrt(),
+                (ld.ultraviolet * uv_react).max(0.0).sqrt(),
             );
             // Multiplier for fluorescence
             let mut srgba = dst_color.to_srgba();

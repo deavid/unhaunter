@@ -17,7 +17,12 @@ impl<'a> tiled::ResourceReader for TmxMemoryReader<'a> {
         &mut self,
         path: &std::path::Path,
     ) -> std::result::Result<Self::Resource, Self::Error> {
-        let path = path.to_str().unwrap();
+        let Some(path) = path.to_str() else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "non-UTF-8 map resource path",
+            ));
+        };
         trace!("Tiled - loading {path:?}");
         if let Some(map) = self.maps.maps.iter().find(|m| m.path == path) {
             let Some(map) = self.tmx_assets.get(&map.handle) else {
@@ -54,8 +59,9 @@ impl UnhaunterMapLoader {
         maps: &Res<Maps>,
         tmx_assets: &Res<Assets<TmxMap>>,
         tsx_assets: &Res<Assets<TsxSheet>>,
-    ) -> tiled::Map {
+    ) -> Option<tiled::Map> {
         let now = bevy_platform::time::Instant::now();
+        let path_ref = path.as_ref();
         let mut loader =
             tiled::Loader::<tiled::DefaultResourceCache, TmxMemoryReader>::with_cache_and_reader(
                 tiled::DefaultResourceCache::new(),
@@ -65,8 +71,15 @@ impl UnhaunterMapLoader {
                     tsx_assets,
                 },
             );
-        let ret = loader.load_tmx_map(path).unwrap();
-        trace!("Loaded map in {:?}", now.elapsed());
-        ret
+        match loader.load_tmx_map(path_ref) {
+            Ok(ret) => {
+                trace!("Loaded map in {:?}", now.elapsed());
+                Some(ret)
+            }
+            Err(err) => {
+                error!("Failed to load TMX map '{}': {}", path_ref.display(), err);
+                None
+            }
+        }
     }
 }

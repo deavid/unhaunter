@@ -29,6 +29,9 @@ impl ExposureModel {
     }
 
     pub fn add_sample(&mut self, sample: f32) {
+        if !sample.is_finite() {
+            return;
+        }
         self.history.push_back(sample);
         while self.history.len() > 240 {
             self.history.pop_front();
@@ -63,5 +66,25 @@ impl ExposureModel {
 impl Default for ExposureModel {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn add_sample_ignores_non_finite_values() {
+        let mut model = ExposureModel::new();
+        model.add_sample(2.0);
+        let before_lux = model.lux;
+        assert!(before_lux.is_finite());
+
+        model.add_sample(f32::NAN);
+        model.add_sample(f32::INFINITY);
+        model.add_sample(f32::NEG_INFINITY);
+
+        assert_eq!(model.lux, before_lux);
+        assert!(model.history.iter().all(|v| v.is_finite()));
     }
 }

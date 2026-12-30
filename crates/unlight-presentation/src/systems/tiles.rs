@@ -243,6 +243,12 @@ pub(crate) fn apply_lighting_to_tiles_system(
     if map_width == 0 || map_height == 0 || map_depth == 0 {
         return;
     }
+    if vf.visibility_field.dim() != bf.map_size
+        || bef.0.dim() != bf.map_size
+        || bcf.0.dim() != bf.map_size
+    {
+        return;
+    }
     let player_ndidx = (
         player_bpos.x.clamp(0, map_width as i64 - 1) as usize,
         player_bpos.y.clamp(0, map_height as i64 - 1) as usize,
@@ -318,6 +324,9 @@ pub(crate) fn apply_lighting_to_tiles_system(
         // Let's just iterate the whole valid Z plane for the flashlight
         let fl_z = c_z.clamp(0, map_depth as isize - 1) as usize;
 
+        if fl.vis_field.dim() != bf.map_size {
+            continue;
+        }
         // We use the pre-computed vis_field to just pick what is lit.
         // Note: vis_field is 3D.
         // Iterating only relevant Z slices.

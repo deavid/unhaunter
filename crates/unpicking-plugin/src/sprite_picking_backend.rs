@@ -103,7 +103,9 @@ pub(crate) fn custom_sprite_picking(
     }) {
         let mut blocked = false;
 
-        // Find the appropriate camera for this pointer's target window
+        // Find the appropriate camera for this pointer's target window.
+        // Prefer cameras marked with `CustomSpritePickingCamera` (even if `require_markers` is
+        // disabled) so an unmarked UI overlay camera (e.g. `GCameraArenaUi`) never hijacks rays.
         let Some((
             cam_entity,
             camera,
@@ -113,15 +115,14 @@ pub(crate) fn custom_sprite_picking(
             _cam_target,
         )) = cameras
             .iter()
-            .filter(|(_, camera, _, _, cam_can_pick, _)| {
+            .filter(|(_, camera, _, _, cam_can_pick, target)| {
                 let marker_requirement = !settings.require_markers || *cam_can_pick;
-                camera.is_active && marker_requirement
-            })
-            .find(|(_, _, _, _, _, target)| {
-                target
+                let target_matches = target
                     .normalize(primary_window)
-                    .is_some_and(|x| x == location.target)
+                    .is_some_and(|x| x == location.target);
+                camera.is_active && marker_requirement && target_matches
             })
+            .max_by_key(|(_, camera, _, _, cam_can_pick, _)| (*cam_can_pick, camera.order))
         else {
             continue;
         };
@@ -391,4 +392,144 @@ fn pixel_perfect_hit_test(
     }
 
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::camera::visibility::SetViewVisibility;
+    use bevy::camera::{CameraProjection, RenderTarget};
+    use bevy::window::WindowRef;
+    use bevy_picking::pointer::Location;
+
+    fn make_test_app() -> (App, Entity, Entity, Entity) {
+        let mut app = App::new();
+        app.init_resource::<CustomSpritePickingSettings>()
+            .init_resource::<Assets<CustomMaterial1>>()
+            .init_resource::<Assets<Image>>()
+            .add_message::<PointerHits>()
+            .add_systems(Update, custom_sprite_picking);
+
+        let window_entity = app.world_mut().spawn(PrimaryWindow).id();
+
+        let make_camera =
+            |order: isize, pos: Vec3| -> (Camera, GlobalTransform, Projection, RenderTarget) {
+                let mut camera = Camera {
+                    is_active: true,
+                    order,
+                    ..default()
+                };
+                camera.computed.target_info = Some(bevy::camera::RenderTargetInfo {
+                    physical_size: UVec2::new(800, 600),
+                    scale_factor: 1.0,
+                });
+                let mut ortho = OrthographicProjection::default_2d();
+                ortho.update(800.0, 600.0);
+                let projection = Projection::Orthographic(ortho);
+                camera.computed.clip_from_view = projection.get_clip_from_view();
+                (
+                    camera,
+                    GlobalTransform::from(Transform::from_translation(pos)),
+                    projection,
+                    RenderTarget::Window(WindowRef::Primary),
+                )
+            };
+
+        // Unmarked UI overlay camera (mimics `GCameraArenaUi`: order 1 at origin, no marker).
+        app.world_mut().spawn(make_camera(1, Vec3::ZERO));
+
+        // Marked world camera (mimics `GCameraArena`: order 0 at (500, 300), with marker).
+        let world_cam = app
+            .world_mut()
+            .spawn((
+                make_camera(0, Vec3::new(500.0, 300.0, 0.0)),
+                CustomSpritePickingCamera,
+            ))
+            .id();
+
+        // Pointer centered in the 800x600 window -> hits (500, 300) via world_cam, (0, 0) via UI cam.
+        let normalized_target = RenderTarget::Window(WindowRef::Primary)
+            .normalize(Some(window_entity))
+            .expect("normalized primary window target");
+        let pointer_location = PointerLocation::new(Location {
+            target: normalized_target,
+            position: Vec2::new(400.0, 300.0),
+        });
+        app.world_mut().spawn((PointerId::Mouse, pointer_location));
+
+        let mat = app
+            .world_mut()
+            .resource_mut::<Assets<CustomMaterial1>>()
+            .add(CustomMaterial1::from_texture(Handle::default()));
+        let sprite_entity = app
+            .world_mut()
+            .spawn((
+                MeshMaterial2d(mat),
+                GlobalTransform::from(Transform::from_xyz(500.0, 300.0, 1.0)),
+                Pickable::default(),
+                ViewVisibility::HIDDEN,
+            ))
+            .id();
+        // Force visible for the test without needing the full rendering visibility propagation plugin.
+        app.world_mut()
+            .entity_mut(sprite_entity)
+            .get_mut::<ViewVisibility>()
+            .unwrap()
+            .set_visible();
+
+        (app, world_cam, sprite_entity, window_entity)
+    }
+
+    #[test]
+    fn picks_sprite_via_marked_world_camera_ignoring_unmarked_ui_overlay() {
+        let (mut app, world_cam, sprite_entity, _) = make_test_app();
+        assert!(
+            app.world()
+                .resource::<CustomSpritePickingSettings>()
+                .require_markers,
+            "CustomSpritePickingSettings::default() must require markers"
+        );
+        app.world_mut()
+            .resource_mut::<CustomSpritePickingSettings>()
+            .picking_mode = CustomSpritePickingMode::BoundingBox;
+
+        app.update();
+
+        let hits: Vec<PointerHits> = app
+            .world_mut()
+            .resource_mut::<Messages<PointerHits>>()
+            .drain()
+            .collect();
+        assert_eq!(hits.len(), 1, "expected exactly one PointerHits message");
+        assert_eq!(hits[0].picks.len(), 1);
+        assert_eq!(hits[0].picks[0].0, sprite_entity);
+        assert_eq!(hits[0].picks[0].1.camera, world_cam);
+    }
+
+    #[test]
+    fn prefers_marked_camera_even_when_require_markers_is_false() {
+        let (mut app, world_cam, sprite_entity, _) = make_test_app();
+        {
+            let mut settings = app
+                .world_mut()
+                .resource_mut::<CustomSpritePickingSettings>();
+            settings.require_markers = false;
+            settings.picking_mode = CustomSpritePickingMode::BoundingBox;
+        }
+
+        app.update();
+
+        let hits: Vec<PointerHits> = app
+            .world_mut()
+            .resource_mut::<Messages<PointerHits>>()
+            .drain()
+            .collect();
+        assert_eq!(
+            hits.len(),
+            1,
+            "expected marked camera to beat unmarked UI camera"
+        );
+        assert_eq!(hits[0].picks[0].0, sprite_entity);
+        assert_eq!(hits[0].picks[0].1.camera, world_cam);
+    }
 }

@@ -97,7 +97,12 @@ pub fn calc_gamma(lux: f32, tc: f32, params: &TonemappingParams) -> f32 {
     // Compensate gamma for blue tint darkening (blue tint reduces R/G channels)
     let absolute_lux = lux * params.exposure;
     let (_blue_t, extra_t) = blue_tint_factor(absolute_lux, params);
-    let blue_comp = 1.0 + extra_t * 0.15 / params.exposure.powi(2);
+    let safe_exposure = if params.exposure.is_finite() && params.exposure > f32::EPSILON {
+        params.exposure
+    } else {
+        0.001
+    };
+    let blue_comp = 1.0 + extra_t * 0.15 / safe_exposure.powi(2);
 
     ((base_gamma + tc_boost) * blue_comp).max(0.001)
 }

@@ -564,7 +564,6 @@ fn app_build_inner_with_mode(
         UnhaunterTruckCorePlugin,
         UnhaunterLightCorePlugin,
         UnhaunterInteractionCorePlugin,
-        UnhaunterRenderCorePlugin,
     ));
 
     // == CAREER & ECONOMY ==
@@ -610,6 +609,7 @@ fn app_build_inner_with_mode(
             UnhaunterFogPlugin,
             UnhaunterFogCorePlugin,
             UnhaunterSpatialPlugin,
+            UnhaunterRenderCorePlugin,
             UnhaunterRenderPlugin,
             UnhaunterGearPlugin,
             UnhaunterGearItemsPresentationPlugin,

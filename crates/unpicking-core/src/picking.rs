@@ -29,9 +29,9 @@ pub enum CustomSpritePickingMode {
 /// Runtime settings for the custom sprite picking backend.
 #[derive(Resource)]
 pub struct CustomSpritePickingSettings {
-    /// When `true`, only cameras marked with [`CustomSpritePickingCamera`] will perform picking.
+    /// When `true` (default), only cameras marked with [`CustomSpritePickingCamera`] will perform picking.
     ///
-    /// When `false` (default), all active cameras will be considered for picking.
+    /// When `false`, all active cameras will be considered for picking (preferring marked cameras).
     /// This is useful for fine-grained control in multi-camera setups.
     pub require_markers: bool,
 
@@ -71,7 +71,7 @@ pub struct CustomSpritePickingSettings {
 impl Default for CustomSpritePickingSettings {
     fn default() -> Self {
         Self {
-            require_markers: false,
+            require_markers: true,
             picking_mode: CustomSpritePickingMode::AlphaThreshold(ALPHA_THRESHOLD),
             tile_size: Vec2::new(16.0, 16.0),
             check_neighbors: true,

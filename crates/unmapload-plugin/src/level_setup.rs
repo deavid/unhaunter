@@ -362,6 +362,113 @@ fn teardown_map_entities(
     debug!("Map entities torn down and topological resources reset.");
 }
 
+/// Late-joiner post-load stitcher: when a server-replicated `Remote` entity carrying
+/// [`unbehavior_core::components::TmxEntityId`] arrives *after* `load_level_handler` already
+/// spawned a local TMX tile entity for that coordinate, link the replicated entity to the local
+/// tile's visual/spatial components and despawn the unlinked local duplicate.
+#[allow(clippy::type_complexity)]
+pub(crate) fn stitch_late_remote_tmx_entities(
+    mut commands: Commands,
+    mut bef: ResMut<BoardEntityField>,
+    q_new_remote: Query<
+        (
+            Entity,
+            &unbehavior_core::components::TmxEntityId,
+            Option<&Position>,
+        ),
+        (
+            With<Remote>,
+            Added<unbehavior_core::components::TmxEntityId>,
+            Without<unmapload_core::components::TileVisualRef>,
+        ),
+    >,
+    q_local_tmx: Query<
+        (
+            Entity,
+            &unbehavior_core::components::TmxEntityId,
+            Option<&unmapload_core::components::TileVisualRef>,
+            Option<&unbehavior_core::components::PendingProperties>,
+            Option<&unbehavior_core::behavior::Behavior>,
+            Option<&Position>,
+            Option<&unspatial_core::boardposition::MapEntityFieldBPos>,
+        ),
+        Without<Remote>,
+    >,
+) {
+    if q_new_remote.is_empty() {
+        return;
+    }
+
+    let mut local_by_tmx: HashMap<unbehavior_core::components::TmxEntityId, Entity> =
+        HashMap::new();
+    for (local_entity, tmx_id, _, _, _, _, _) in q_local_tmx.iter() {
+        local_by_tmx.entry(tmx_id.clone()).or_insert(local_entity);
+    }
+
+    let bef_dim = bef.0.dim();
+
+    for (remote_entity, tmx_id, remote_pos) in q_new_remote.iter() {
+        let Some(&local_entity) = local_by_tmx.get(tmx_id) else {
+            continue;
+        };
+        let Ok((_, _, visual_ref, pending_props, local_beh, local_pos, local_bpos)) =
+            q_local_tmx.get(local_entity)
+        else {
+            continue;
+        };
+
+        let mut ec = commands.entity(remote_entity);
+        if let Some(vref) = visual_ref {
+            ec.insert(vref.clone());
+        }
+        if let Some(props) = pending_props {
+            ec.insert(unmapload_core::hydration::HydrationStage::<1>);
+            ec.insert(unbehavior_core::components::PendingProperties(
+                props.0.clone(),
+            ));
+        }
+        if let Some(beh) = local_beh {
+            ec.insert_if_new(beh.clone());
+        }
+        if let Some(pos) = local_pos {
+            ec.insert_if_new(*pos);
+        }
+
+        let eff_bpos = remote_pos
+            .map(|p| p.to_board_position())
+            .or_else(|| local_bpos.map(|b| b.0.clone()))
+            .or_else(|| local_pos.map(|p| p.to_board_position()));
+
+        if let Some(bpos) = eff_bpos.clone() {
+            ec.insert_if_new(unspatial_core::boardposition::MapEntityFieldBPos(bpos));
+        }
+        ec.insert_if_new(GameSprite)
+            .insert_if_new(MapTileSprite)
+            .insert_if_new(Visibility::Hidden);
+
+        // Replace local entity with remote entity in BoardEntityField.
+        if let Some(old_bpos) = local_bpos
+            .map(|b| b.0.clone())
+            .or_else(|| local_pos.map(|p| p.to_board_position()))
+            && let Some(old_idx) = old_bpos.ndidx_checked(bef_dim)
+        {
+            bef.0[old_idx].retain(|&e| e != local_entity);
+        }
+        if let Some(new_bpos) = eff_bpos
+            && let Some(new_idx) = new_bpos.ndidx_checked(bef_dim)
+            && !bef.0[new_idx].contains(&remote_entity)
+        {
+            bef.0[new_idx].push(remote_entity);
+        }
+
+        commands.entity(local_entity).despawn();
+        debug!(
+            "LATE_TMX_STITCH: stitched remote={:?} onto local={:?} for tmx_id={:?}",
+            remote_entity, local_entity, tmx_id
+        );
+    }
+}
+
 pub(crate) fn app_setup(app: &mut App) {
     app.configure_sets(
         OnExit(UIContextState::InGame),
@@ -376,4 +483,80 @@ pub(crate) fn app_setup(app: &mut App) {
         PostUpdate,
         load_level_handler.run_if(bevy::prelude::on_message::<LevelDataEvent>),
     );
+    app.add_systems(Update, stitch_late_remote_tmx_entities);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use unbehavior_core::behavior::{Behavior, SpriteConfig};
+    use unbehavior_core::components::TmxEntityId;
+    use unmapload_core::components::TileVisualRef;
+    use unspatial_core::boardposition::MapEntityFieldBPos;
+
+    #[test]
+    fn late_remote_tmx_entity_stitches_onto_local_counterpart() {
+        let mut app = App::new();
+        let mut bef = BoardEntityField(Array3::default((8, 8, 2)));
+
+        let tmx_id = TmxEntityId {
+            layer_idx: 2,
+            x: 3,
+            y: 4,
+        };
+        let local_pos = Position::new_i64(3, 4, 0);
+        let server_pos = Position::new_i64(3, 4, 1);
+        let local_beh = Behavior::from_config(SpriteConfig::from_class_str(
+            None,
+            "tiles".to_string(),
+            7,
+            Default::default(),
+        ));
+
+        let local_entity = app
+            .world_mut()
+            .spawn((
+                tmx_id.clone(),
+                TileVisualRef {
+                    tileset: "tiles".to_string(),
+                    tileuid: 7,
+                    flip_x: true,
+                },
+                local_beh.clone(),
+                local_pos,
+                MapEntityFieldBPos(local_pos.to_board_position()),
+                GameSprite,
+                MapTileSprite,
+            ))
+            .id();
+        bef.0[local_pos.to_board_position().ndidx()].push(local_entity);
+        app.insert_resource(bef);
+        app.add_systems(Update, stitch_late_remote_tmx_entities);
+
+        // First update before late remote arrives -> local stays untouched.
+        app.update();
+        assert!(app.world().get_entity(local_entity).is_ok());
+
+        // Late-arriving replicated entity with server-authoritative Position.
+        let remote_entity = app.world_mut().spawn((Remote, tmx_id, server_pos)).id();
+        app.update();
+
+        // Local duplicate is despawned; remote received visual ref + server pos preserved.
+        assert!(app.world().get_entity(local_entity).is_err());
+        let remote_ref = app.world().entity(remote_entity);
+        let vref = remote_ref
+            .get::<TileVisualRef>()
+            .expect("TileVisualRef should transfer to remote");
+        assert_eq!(vref.tileset, "tiles");
+        assert_eq!(vref.tileuid, 7);
+        assert!(vref.flip_x);
+        assert_eq!(remote_ref.get::<Position>(), Some(&server_pos));
+        assert!(remote_ref.contains::<GameSprite>());
+        assert!(remote_ref.contains::<MapTileSprite>());
+
+        // BoardEntityField swapped from local (3,4,0) to remote (3,4,1).
+        let bef = app.world().resource::<BoardEntityField>();
+        assert!(bef.0[(3, 4, 0)].is_empty());
+        assert_eq!(bef.0[(3, 4, 1)], vec![remote_entity]);
+    }
 }

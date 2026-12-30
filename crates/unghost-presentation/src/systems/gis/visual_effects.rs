@@ -29,6 +29,14 @@ pub(crate) fn app_setup(app: &mut App) {
             door_lock_indicator_system.run_if(resource_exists::<LocalPlayerRole>),
         ),
     );
+    app.add_systems(
+        bevy::prelude::PostUpdate,
+        apply_door_lock_tint_post_lighting
+            .after(unlight_core::sets::LightUpdateSet::Apply)
+            .run_if(in_state(uncommon_states_core::UIContextState::InGame))
+            .run_if(in_state(unmission_core::types::SimulationState::Ready))
+            .run_if(resource_exists::<LocalPlayerRole>),
+    );
 }
 
 fn sync_local_tweens_system(
@@ -208,35 +216,111 @@ fn update_interaction_particles_system(
     measure.end_ms();
 }
 
+#[allow(clippy::type_complexity)]
 fn door_lock_indicator_system(
     mut commands: Commands,
     time: Res<Time>,
-    _asset_server: Res<AssetServer>,
-    mut q_indicators: Query<(Entity, &mut LockIndicator, &mut Sprite)>,
-    q_locked_visual_targets: Query<Entity, (Added<Locked>, With<Sprite>)>,
-    q_locked_without_sprite: Query<Entity, (Added<Locked>, Without<Sprite>)>,
-    q_unlocked_doors: Query<Entity, (With<LockIndicator>, Without<Locked>)>,
+    mut q_indicators: Query<(Entity, &mut LockIndicator, Option<&mut Sprite>), With<Locked>>,
+    q_locked_visual_targets: Query<
+        Entity,
+        (
+            Added<Locked>,
+            Or<(With<Sprite>, With<MeshMaterial2d<CustomMaterial1>>)>,
+        ),
+    >,
+    q_locked_without_visual: Query<
+        Entity,
+        (
+            Added<Locked>,
+            Without<Sprite>,
+            Without<MeshMaterial2d<CustomMaterial1>>,
+        ),
+    >,
+    mut q_unlocked_doors: Query<
+        (
+            Entity,
+            &LockIndicator,
+            Option<&mut Sprite>,
+            Option<&MeshMaterial2d<CustomMaterial1>>,
+        ),
+        Without<Locked>,
+    >,
+    mut materials: Option<ResMut<Assets<CustomMaterial1>>>,
 ) {
     let measure = metrics::GIS_DOOR_LOCK_INDICATOR.time_measure();
-    for entity in q_locked_without_sprite.iter() {
+    for entity in q_locked_without_visual.iter() {
         debug!(
-            "door_lock_indicator_system: skipping LockIndicator for locked entity {:?} without Sprite",
+            "door_lock_indicator_system: skipping LockIndicator for locked entity {:?} without Sprite or CustomMaterial1",
             entity
         );
     }
     for door_entity in q_locked_visual_targets.iter() {
         commands.entity(door_entity).insert(LockIndicator::new());
     }
-    for door_entity in q_unlocked_doors.iter() {
+    for (door_entity, indicator, sprite, mat_handle) in q_unlocked_doors.iter_mut() {
+        if let Some(mut s) = sprite {
+            s.color = Color::WHITE;
+        }
+        if let (Some(untinted), Some(mh), Some(mats)) = (
+            indicator.last_untinted_corners,
+            mat_handle,
+            materials.as_deref_mut(),
+        ) && let Some(mat) = mats.get_mut(&mh.0)
+        {
+            mat.data.ctl = untinted[0];
+            mat.data.ctr = untinted[1];
+            mat.data.cbl = untinted[2];
+            mat.data.cbr = untinted[3];
+        }
         commands.entity(door_entity).remove::<LockIndicator>();
     }
-    for (_entity, mut indicator, mut sprite) in q_indicators.iter_mut() {
+    for (_entity, mut indicator, sprite) in q_indicators.iter_mut() {
         indicator.pulse_timer.tick(time.delta());
-        let pulse_progress = indicator.pulse_timer.fraction();
-        let pulse_alpha = (pulse_progress * std::f32::consts::PI * 2.0).sin() * 0.3 + 0.7;
-        sprite.color = Color::srgba(1.0, 0.7, 0.7, indicator.base_alpha * pulse_alpha);
+        if let Some(mut sprite) = sprite {
+            let pulse_progress = indicator.pulse_timer.fraction();
+            let pulse_alpha = (pulse_progress * std::f32::consts::PI * 2.0).sin() * 0.3 + 0.7;
+            sprite.color = Color::srgba(1.0, 0.7, 0.7, indicator.base_alpha * pulse_alpha);
+        }
     }
     measure.end_ms();
+}
+
+/// Post-lighting pass for `CustomMaterial1` doors: `custom_material1.wgsl` does not read
+/// `mat.data.color`, and `unlight-presentation`'s `tiles.rs` overwrites `ctl..cbr` each
+/// `PostUpdate` inside `LightUpdateSet::Apply`. Apply a non-compounding pulsing red tint on
+/// `ctl..cbr` directly after lighting runs so locked map doors read clearly even on skipped frames.
+fn apply_door_lock_tint_post_lighting(
+    mut q_locked: Query<(&mut LockIndicator, &MeshMaterial2d<CustomMaterial1>), With<Locked>>,
+    mut materials: Option<ResMut<Assets<CustomMaterial1>>>,
+) {
+    let Some(mats) = materials.as_deref_mut() else {
+        return;
+    };
+    for (mut indicator, mat_handle) in q_locked.iter_mut() {
+        let Some(mat) = mats.get_mut(&mat_handle.0) else {
+            continue;
+        };
+        let current = [mat.data.ctl, mat.data.ctr, mat.data.cbl, mat.data.cbr];
+        let base = if indicator.last_tinted_corners == Some(current) {
+            indicator.last_untinted_corners.unwrap_or(current)
+        } else {
+            indicator.last_untinted_corners = Some(current);
+            current
+        };
+        let pulse_progress = indicator.pulse_timer.fraction();
+        let pulse_alpha = (pulse_progress * std::f32::consts::PI * 2.0).sin() * 0.3 + 0.7;
+        let retain = (1.0 - 0.45 * pulse_alpha).clamp(0.0, 1.0);
+        let mut tinted = base;
+        for corner in &mut tinted {
+            corner.green *= retain;
+            corner.blue *= retain;
+        }
+        mat.data.ctl = tinted[0];
+        mat.data.ctr = tinted[1];
+        mat.data.cbl = tinted[2];
+        mat.data.cbr = tinted[3];
+        indicator.last_tinted_corners = Some(tinted);
+    }
 }
 
 fn spawn_trail_particle(
@@ -350,4 +434,67 @@ fn spawn_haunted_glow_particle(
             particle_type: InteractionParticleType::HauntedGlow,
         })
         .insert(Transform::from_scale(Vec3::splat(0.5)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    #[test]
+    fn door_lock_indicator_attaches_to_custom_material_door() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            100,
+        )));
+        app.init_resource::<Assets<CustomMaterial1>>();
+        app.add_systems(Update, door_lock_indicator_system);
+        app.add_systems(PostUpdate, apply_door_lock_tint_post_lighting);
+
+        let mut initial_mat = CustomMaterial1::from_texture(Handle::default());
+        initial_mat.data.ctl = LinearRgba::WHITE;
+        initial_mat.data.ctr = LinearRgba::WHITE;
+        initial_mat.data.cbl = LinearRgba::WHITE;
+        initial_mat.data.cbr = LinearRgba::WHITE;
+        let mat_handle = app
+            .world_mut()
+            .resource_mut::<Assets<CustomMaterial1>>()
+            .add(initial_mat);
+        let door = app
+            .world_mut()
+            .spawn((
+                Locked {
+                    unlock_at_secs: 10.0,
+                },
+                MeshMaterial2d(mat_handle.clone()),
+            ))
+            .id();
+        let bare = app
+            .world_mut()
+            .spawn(Locked {
+                unlock_at_secs: 10.0,
+            })
+            .id();
+
+        app.update();
+        assert!(app.world().entity(door).contains::<LockIndicator>());
+        assert!(!app.world().entity(bare).contains::<LockIndicator>());
+
+        // Next update ticks the pulse timer and tints CustomMaterial1 corners post-lighting.
+        app.update();
+        let mat = app
+            .world()
+            .resource::<Assets<CustomMaterial1>>()
+            .get(&mat_handle)
+            .expect("material present");
+        assert!(mat.data.ctl.red > mat.data.ctl.green);
+        assert!(mat.data.ctl.red > mat.data.ctl.blue);
+
+        // Removing Locked removes LockIndicator.
+        app.world_mut().entity_mut(door).remove::<Locked>();
+        app.update();
+        assert!(!app.world().entity(door).contains::<LockIndicator>());
+    }
 }

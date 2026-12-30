@@ -34,22 +34,32 @@ var base_color_sampler: sampler;
 fn fragment(
     mesh: VertexOutput,
 ) -> @location(0) vec4<f32> {
-    // Full texture size computation:
-    let tex_width = material.margin * 2.0 + material.sprite_width * f32(material.sheet_cols) + material.padding * f32(material.sheet_cols - 1u);
-    let tex_height = material.margin * 2.0 + material.sprite_height * f32(material.sheet_rows) + material.padding * f32(material.sheet_rows - 1u);
+    // Full texture size computation (guarded against zero dimensions):
+    let sheet_cols = max(material.sheet_cols, 1u);
+    let sheet_rows = max(material.sheet_rows, 1u);
+    let sprite_width = max(material.sprite_width, 1e-5);
+    let sprite_height = max(material.sprite_height, 1e-5);
+    let tex_width = max(
+        material.margin * 2.0 + sprite_width * f32(sheet_cols) + material.padding * f32(sheet_cols - 1u),
+        1e-5,
+    );
+    let tex_height = max(
+        material.margin * 2.0 + sprite_height * f32(sheet_rows) + material.padding * f32(sheet_rows - 1u),
+        1e-5,
+    );
     let tex_size = vec2<f32>(tex_width, tex_height);
 
     // Calculate sprite UVs considering the sprite sheet layout
-    let row: u32 = material.sheet_idx / material.sheet_cols;
-    let col: u32 = material.sheet_idx % material.sheet_cols;
+    let row: u32 = material.sheet_idx / sheet_cols;
+    let col: u32 = material.sheet_idx % sheet_cols;
 
     // Compute the start position of the sprite in pixel coordinates
-    let pixel_u: f32 = material.margin + f32(col) * (material.sprite_width + material.padding);
-    let pixel_v: f32 = material.margin + f32(row) * (material.sprite_height + material.padding);
+    let pixel_u: f32 = material.margin + f32(col) * (sprite_width + material.padding);
+    let pixel_v: f32 = material.margin + f32(row) * (sprite_height + material.padding);
 
     // Compute the size of each cell in the atlas (in UV space)
-    let cell_width: f32 = material.sprite_width / tex_width;
-    let cell_height: f32 = material.sprite_height / tex_height;
+    let cell_width: f32 = sprite_width / tex_width;
+    let cell_height: f32 = sprite_height / tex_height;
 
     // Compute the base UV coordinates for the sprite within the atlas
     let base_u: f32 = pixel_u / tex_width;
@@ -60,8 +70,8 @@ fn fragment(
 
     // Adding a margin to the sprite coordinates to prevent reading from neighboring sprite
     let margin = 0.5;
-    let mx = margin / material.sprite_width;
-    let my = margin / material.sprite_height;
+    let mx = margin / sprite_width;
+    let my = margin / sprite_height;
 
     // Margin protects the sprites from reading the neighboring sprite
     let margin_uv = clamp(mesh.uv, vec2<f32>(mx, my), vec2<f32>(1.0 - mx, 1.0 - my));
@@ -81,7 +91,7 @@ fn fragment(
         // -->> (Pixel perfect): This uses a neares neighbor that attempts to mitigate moiré effect by antialiasing sub-pixel movements.
         // Applying pixel-perfect sampling on the gamma corrected base color
         let uv = sprite_uv; // Using the corrected UV for sprite sheets
-        let texel_per_px = abs(dpdx(mesh.uv.x) * material.sprite_width); // 0.1 at 10x zoom. Amount of texels that fit in one screen pixel.
+        let texel_per_px = max(abs(dpdx(mesh.uv.x) * sprite_width), 1e-5); // 0.1 at 10x zoom. Amount of texels that fit in one screen pixel.
 
         // We need to account that the pixels are centered 0.5 texels to a side, so we need to apply a correction
         let d_factor = 0.5;
