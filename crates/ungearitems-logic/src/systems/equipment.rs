@@ -28,7 +28,11 @@ pub(crate) fn update_uvtorch_skeleton(
     let measure = metrics::UVTORCH_UPDATE.time_measure();
     for (mut uvtorch, mut battery, toggle) in q_uvtorch.iter_mut() {
         uvtorch.enabled = toggle.is_on;
-        battery.drain_rate = if uvtorch.enabled { 0.0001 } else { 0.0 };
+        battery.drain_rate = if uvtorch.enabled {
+            crate::systems::common::DRAIN_RATE_SPECIALTY_TORCH
+        } else {
+            0.0
+        };
     }
     measure.end_ms();
 }
@@ -39,7 +43,11 @@ pub(crate) fn update_redtorch_skeleton(
     let measure = metrics::REDTORCH_UPDATE.time_measure();
     for (mut redtorch, mut battery, toggle) in q_redtorch.iter_mut() {
         redtorch.enabled = toggle.is_on;
-        battery.drain_rate = if redtorch.enabled { 0.0001 } else { 0.0 };
+        battery.drain_rate = if redtorch.enabled {
+            crate::systems::common::DRAIN_RATE_SPECIALTY_TORCH
+        } else {
+            0.0
+        };
     }
     measure.end_ms();
 }
@@ -88,7 +96,11 @@ pub(crate) fn update_videocam_skeleton(
 ) {
     let measure = metrics::VIDEOCAM_UPDATE.time_measure();
     for (toggle, mut battery) in q_videocam.iter_mut() {
-        battery.drain_rate = if toggle.is_on { 0.0001 } else { 0.0 };
+        battery.drain_rate = if toggle.is_on {
+            crate::systems::common::DRAIN_RATE_HIGH_EMITTER
+        } else {
+            0.0
+        };
     }
     measure.end_ms();
 }

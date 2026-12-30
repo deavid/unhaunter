@@ -123,6 +123,7 @@ fn app_build_inner_with_mode(
         mute,
         low_graphics,
         include_draft_maps,
+        experimental_gear,
         net_mode,
         installation_id_file,
         dedicated,
@@ -146,6 +147,9 @@ fn app_build_inner_with_mode(
     #[cfg(not(target_arch = "wasm32"))]
     let is_preview = render_preview.is_some();
     let include_draft_maps = include_draft_maps || is_preview;
+    if experimental_gear {
+        ungear_core::difficulty_ext::set_experimental_gear_flag(true);
+    }
     let mut app = App::new();
 
     let filter = crate::log_filter::build_log_filter(verbose);
@@ -806,6 +810,7 @@ mod tests {
                     mute: true,
                     low_graphics: false,
                     include_draft_maps: false,
+                    experimental_gear: false,
                     net_mode: CliNetMode::Solo,
                     installation_id_file: None,
                     dedicated: false,
@@ -834,6 +839,7 @@ mod tests {
                     mute: true,
                     low_graphics: false,
                     include_draft_maps: false,
+                    experimental_gear: false,
                     net_mode: CliNetMode::Solo,
                     installation_id_file: None,
                     dedicated: false,
@@ -862,6 +868,7 @@ mod tests {
                     mute: true,
                     low_graphics: false,
                     include_draft_maps: false,
+                    experimental_gear: false,
                     net_mode: CliNetMode::Solo,
                     installation_id_file: None,
                     dedicated: true,

@@ -3,12 +3,15 @@ use bevy_replicon::prelude::{Replicated, SendMode, ToClients};
 use rand::prelude::*;
 use unboard_core::components::spawning::VanEntryPoint;
 use uncommon_app_core::random_seed;
-use ungear_core::components::core::{Battery, Electronic};
+use undifficulty_core::current_difficulty::CurrentDifficulty;
+use undifficulty_core::difficulty::Difficulty;
+use ungear_core::components::core::{Battery, DockedInVan, Electronic};
 use ungear_core::components::deployedgear::DeployedGear;
 use ungear_core::components::playergear::{ActiveHandSlot, BELT_SLOT_COUNT, PlayerGear};
 use ungear_core::resources::spawner::GearSpawnerRegistry;
 use ungear_core::types::gear::equipment::EquipmentPosition;
 use ungear_core::types::gear::kind::GearKind;
+use ungearitems_core::components::flashlight::{Flashlight, FlashlightStatus};
 use ungearitems_core::components::repellentflask::RepellentFlask;
 use ungearitems_core::events::RepellentUsedEvent;
 use ungearitems_core::events::RequestCraftRepellent;
@@ -106,20 +109,91 @@ pub(crate) fn update_repellentflask_skeleton(
     }
 }
 
+/// Spec 13 §3.1 active field battery drain rates (fraction of full battery per second).
+pub(crate) const DRAIN_RATE_HIGH_EMITTER: f32 = 1.0 / 360.0; // Videocam NV, SpiritBox (~6.0 min)
+pub(crate) const DRAIN_RATE_SPECIALTY_TORCH: f32 = 1.0 / 450.0; // UVTorch, RedTorch (~7.5 min)
+pub(crate) const DRAIN_RATE_CONTINUOUS_SENSOR: f32 = 1.0 / 600.0; // Sensors & meters (~10.0 min)
+pub(crate) const DRAIN_RATE_FLASHLIGHT_LOW: f32 = 1.0 / 840.0; // ~14 min
+pub(crate) const DRAIN_RATE_FLASHLIGHT_MID: f32 = 1.0 / 540.0; // ~9 min
+pub(crate) const DRAIN_RATE_FLASHLIGHT_HIGH: f32 = 1.0 / 330.0; // ~5.5 min
+
+pub(crate) fn active_battery_drain_rate(
+    kind: Option<&GearKind>,
+    flashlight: Option<&Flashlight>,
+    fallback_rate: f32,
+) -> f32 {
+    if let Some(fl) = flashlight {
+        return match fl.status {
+            FlashlightStatus::Off => 0.0,
+            FlashlightStatus::Low => DRAIN_RATE_FLASHLIGHT_LOW,
+            FlashlightStatus::Mid => DRAIN_RATE_FLASHLIGHT_MID,
+            FlashlightStatus::High => DRAIN_RATE_FLASHLIGHT_HIGH,
+        };
+    }
+    match kind {
+        Some(GearKind::Videocam | GearKind::SpiritBox) => DRAIN_RATE_HIGH_EMITTER,
+        Some(GearKind::UVTorch | GearKind::RedTorch) => DRAIN_RATE_SPECIALTY_TORCH,
+        Some(
+            GearKind::Thermometer
+            | GearKind::EMFMeter
+            | GearKind::GeigerCounter
+            | GearKind::Recorder
+            | GearKind::MotionSensor
+            | GearKind::EStaticMeter
+            | GearKind::IonMeter
+            | GearKind::ThermalImager
+            | GearKind::Photocam,
+        ) => DRAIN_RATE_CONTINUOUS_SENSOR,
+        Some(GearKind::Flashlight) => DRAIN_RATE_FLASHLIGHT_MID,
+        _ => fallback_rate,
+    }
+}
+
+#[allow(clippy::type_complexity)]
 pub(crate) fn system_battery_drain(
     time: Res<Time>,
-    mut q_battery: Query<(&mut Battery, &mut Toggleable)>,
+    difficulty: Option<Res<CurrentDifficulty>>,
+    mut q_battery: Query<
+        (
+            &mut Battery,
+            &mut Toggleable,
+            Option<&GearKind>,
+            Option<&Flashlight>,
+            Option<&Electronic>,
+        ),
+        Without<DockedInVan>,
+    >,
 ) {
     let measure = crate::metrics::BATTERY_DRAIN.time_measure();
     let dt = time.delta_secs();
+    let tutorial_mult = match difficulty.as_deref() {
+        Some(d)
+            if matches!(
+                d.0,
+                Difficulty::TutorialChapter1 | Difficulty::TutorialChapter2
+            ) =>
+        {
+            0.5
+        }
+        _ => 1.0,
+    };
 
-    for (mut battery, mut toggle) in q_battery.iter_mut() {
+    for (mut battery, mut toggle, kind, flashlight, electronic) in q_battery.iter_mut() {
         if toggle.is_on {
-            battery.level -= battery.drain_rate * dt;
+            let base_rate = active_battery_drain_rate(kind, flashlight, battery.drain_rate);
+            battery.drain_rate = base_rate;
+            let emi_mult = match electronic {
+                Some(e) if e.glitch_intensity > 0.25 => 1.0 + 2.5 * e.glitch_intensity,
+                _ => 1.0,
+            };
+            battery.level -= base_rate * emi_mult * tutorial_mult * dt;
             if battery.level <= 0.0 {
                 battery.level = 0.0;
                 toggle.is_on = false;
+                battery.drain_rate = 0.0;
             }
+        } else if battery.drain_rate != 0.0 {
+            battery.drain_rate = 0.0;
         }
     }
     measure.end_ms();
@@ -492,5 +566,67 @@ mod tests {
         assert_eq!(gear.belt[3], Some(new_flask));
         assert_eq!(gear.active_slot, Some(ActiveHandSlot::Belt(3)));
         assert_eq!(gear.right_hand, Some(new_flask));
+    }
+
+    #[test]
+    fn battery_drain_applies_emi_parasitic_multiplier_and_tutorial_mercy() {
+        let mut app = App::new();
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_secs(10));
+        app.insert_resource(time);
+        app.insert_resource(CurrentDifficulty(Difficulty::StandardChallenge));
+        app.add_systems(Update, system_battery_drain);
+
+        let calm_cam = app
+            .world_mut()
+            .spawn((
+                GearKind::Videocam,
+                Battery {
+                    level: 1.0,
+                    drain_rate: 0.0,
+                },
+                Toggleable { is_on: true },
+                Electronic {
+                    glitch_intensity: 0.1, // <= 0.25 -> no EMI penalty
+                    ..Default::default()
+                },
+            ))
+            .id();
+        let glitch_cam = app
+            .world_mut()
+            .spawn((
+                GearKind::Videocam,
+                Battery {
+                    level: 1.0,
+                    drain_rate: 0.0,
+                },
+                Toggleable { is_on: true },
+                Electronic {
+                    glitch_intensity: 0.8, // > 0.25 -> 1.0 + 2.5 * 0.8 = 3.0x drain
+                    ..Default::default()
+                },
+            ))
+            .id();
+
+        app.update();
+
+        let calm_drop = 1.0 - app.world().get::<Battery>(calm_cam).unwrap().level;
+        let glitch_drop = 1.0 - app.world().get::<Battery>(glitch_cam).unwrap().level;
+        assert!((calm_drop - 10.0 / 360.0).abs() < 1e-4);
+        assert!(
+            (glitch_drop - 3.0 * calm_drop).abs() < 1e-4,
+            "expected 3.0x EMI drain at glitch_intensity=0.8, got ratio {}",
+            glitch_drop / calm_drop
+        );
+
+        // TutorialChapter1 halves drain rate (0.5x mercy).
+        app.insert_resource(CurrentDifficulty(Difficulty::TutorialChapter1));
+        app.world_mut().get_mut::<Battery>(calm_cam).unwrap().level = 1.0;
+        app.update();
+        let tut_drop = 1.0 - app.world().get::<Battery>(calm_cam).unwrap().level;
+        assert!(
+            (tut_drop - 0.5 * (10.0 / 360.0)).abs() < 1e-4,
+            "expected 0.5x tutorial mercy on TutorialChapter1"
+        );
     }
 }

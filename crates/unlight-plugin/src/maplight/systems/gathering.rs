@@ -196,7 +196,7 @@ pub(crate) fn gather_flashlights_system(
 
     for (pos, direction, gear) in qp.iter() {
         let mut check_gear = |entity: Entity, p: EquipmentPosition| {
-            if p == EquipmentPosition::Backpacked {
+            if matches!(p, EquipmentPosition::Backpacked | EquipmentPosition::InVan) {
                 return;
             }
             if let Ok((_, fl, toggle, bounce_state)) = q_flashlight.get_mut(entity)

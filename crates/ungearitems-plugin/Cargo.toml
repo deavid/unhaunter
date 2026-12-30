@@ -32,6 +32,7 @@ unsoundfield-core = { workspace = true }
 unthermal-core = { workspace = true }
 
 uncommon-states-core = { workspace = true }
+unmission-core = { workspace = true }
 unreplicon-core = { workspace = true }
 bevy = { workspace = true }
 bevy_replicon = { workspace = true }

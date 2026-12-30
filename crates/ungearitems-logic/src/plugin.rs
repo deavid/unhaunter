@@ -26,6 +26,10 @@ pub(crate) fn app_setup(app: &mut App) {
             )
                 .chain(),
             crate::systems::equipment::update_quartz_skeleton,
+            crate::systems::instruments::update_motionsensor_authority
+                .run_if(resource_exists::<AuthorityRole>),
+            crate::systems::instruments::update_compass_authority
+                .run_if(resource_exists::<AuthorityRole>),
         )
             .run_if(in_state(uncommon_states_core::UIContextState::InGame)),
     );

@@ -24,6 +24,7 @@ use ungear_core::components::deployedgear::DeployedGear;
 use ungear_core::types::gear::kind::GearKind;
 use ungearitems_core::components::emfmeter::{EMFLevel, EMFMeter};
 use ungearitems_core::components::geigercounter::GeigerCounter;
+use ungearitems_core::components::motionsensor::MotionSensor;
 use ungearitems_core::components::recorder::Recorder;
 use ungearitems_core::components::thermometer::Thermometer;
 use unghost_core::resources::haunt_state::HauntState;
@@ -1376,6 +1377,7 @@ fn compute_occupancy_by_floor(
         Option<&EMFMeter>,
         Option<&GeigerCounter>,
         Option<&Recorder>,
+        Option<&MotionSensor>,
     )>,
 ) -> BTreeMap<i32, FloorOccupancy> {
     let tmx_for_pos = |pos: &Position| -> i32 {
@@ -1426,6 +1428,7 @@ fn update_floor_selection_and_bar(
         Option<&EMFMeter>,
         Option<&GeigerCounter>,
         Option<&Recorder>,
+        Option<&MotionSensor>,
     )>,
 ) {
     if blueprint.floors_desc.is_empty() {
@@ -1695,6 +1698,7 @@ fn update_map_canvas_and_overlays(
         Option<&EMFMeter>,
         Option<&GeigerCounter>,
         Option<&Recorder>,
+        Option<&MotionSensor>,
     )>,
 ) {
     let Some(active_floor) = ui_state.active_floor else {
@@ -1823,8 +1827,17 @@ fn update_map_canvas_and_overlays(
             .unwrap_or(bz as i32)
     };
 
+    struct MotionBeamOverlay {
+        x: f32,
+        y: f32,
+        dir: [f32; 2],
+        beam_len: f32,
+        trip_pulse_t: Option<f32>, // 0.0..=1.0 over 3.0s after trip
+    }
+    let _now_secs = time.elapsed_secs_f64();
+    let mut motion_beams: Vec<MotionBeamOverlay> = Vec::new();
     let mut gear_inputs = Vec::new();
-    for (entity, kind, pos, deployed, tog, item_name, electronic, therm, emf, geiger, rec) in
+    for (entity, kind, pos, deployed, tog, item_name, electronic, therm, emf, geiger, rec, ms) in
         &q_gear
     {
         let Some(dep) = deployed else {
@@ -1842,7 +1855,28 @@ fn update_map_canvas_and_overlays(
         } else {
             (0.0, 0.0)
         };
-        let threshold = gear_threshold_accent(therm, emf, geiger, rec, is_on);
+        let mut threshold = gear_threshold_accent(therm, emf, geiger, rec, is_on);
+        if is_on && let Some(motion) = ms {
+            let trip_pulse_t = motion.secs_since_trip.and_then(|dt| {
+                if (0.0..=3.0).contains(&dt) {
+                    Some(dt / 3.0)
+                } else {
+                    None
+                }
+            });
+            if trip_pulse_t.is_some() {
+                threshold = Some((crate::sensors::COLOR_MOTION_TRIP, "MOTION!".to_string()));
+            }
+            if !unstable && motion.effective_beam_len > 0.05 {
+                motion_beams.push(MotionBeamOverlay {
+                    x: pos.x + jx,
+                    y: pos.y + jy,
+                    dir: motion.beam_dir,
+                    beam_len: motion.effective_beam_len,
+                    trip_pulse_t,
+                });
+            }
+        }
         let accent = threshold.as_ref().map(|(c, _)| *c);
         let reading_short = threshold.map(|(_, s)| s).unwrap_or_default();
         let display_name = feed
@@ -1953,6 +1987,16 @@ fn update_map_canvas_and_overlays(
         hash_u64_pair(&mut dyn_key, u64::from(p.unstable));
     }
 
+    for mb in &motion_beams {
+        hash_u64_pair(&mut dyn_key, (mb.beam_len * 4.0).round() as u64);
+        hash_u64_pair(
+            &mut dyn_key,
+            mb.trip_pulse_t
+                .map(|t| (t * 15.0).round() as u64 + 1)
+                .unwrap_or(0),
+        );
+    }
+
     if ui_state.last_dynamic_key == Some(dyn_key) {
         return;
     }
@@ -2000,6 +2044,64 @@ fn update_map_canvas_and_overlays(
                     },
                     UiTransform::from_rotation(Rot2::radians(ang)),
                     BackgroundColor(cone_color),
+                    Pickable::IGNORE,
+                ));
+            }
+        }
+
+        // A2. MotionSensor dashed cyan IR laser lines + 3.0s expanding trip pulse ring.
+        for mb in &motion_beams {
+            let (cx, cy) = world_to_canvas(&fit, floor, mb.x, mb.y);
+            let ang = f32::atan2(-mb.dir[1], mb.dir[0]);
+            let total_px = (mb.beam_len * fit.scale_px_per_tile).max(6.0);
+            let dash_px = 6.0_f32;
+            let gap_px = 4.0_f32;
+            let step_px = dash_px + gap_px;
+            let laser_color = if let Some(t) = mb.trip_pulse_t {
+                let flash = 1.0 - t * 0.5;
+                Color::srgba(0.35, 0.98, 0.72, 0.85 * flash)
+            } else {
+                Color::srgba(0.30, 0.90, 0.95, 0.55)
+            };
+
+            let mut d = 4.0_f32;
+            while d < total_px {
+                let seg_len = dash_px.min(total_px - d);
+                let mid_d = d + seg_len * 0.5;
+                let mx = cx + ang.cos() * mid_d;
+                let my = cy + ang.sin() * mid_d;
+                layer.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(mx - seg_len * 0.5),
+                        top: Val::Px(my - 1.0),
+                        width: Val::Px(seg_len),
+                        height: Val::Px(2.0),
+                        ..default()
+                    },
+                    UiTransform::from_rotation(Rot2::radians(ang)),
+                    BackgroundColor(laser_color),
+                    Pickable::IGNORE,
+                ));
+                d += step_px;
+            }
+
+            if let Some(t) = mb.trip_pulse_t {
+                let ring_dia = 18.0 + t * 28.0;
+                let ring_alpha = (1.0 - t).clamp(0.0, 1.0) * 0.9;
+                layer.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(cx - ring_dia * 0.5),
+                        top: Val::Px(cy - ring_dia * 0.5),
+                        width: Val::Px(ring_dia),
+                        height: Val::Px(ring_dia),
+                        border: UiRect::all(Val::Px(2.0)),
+                        border_radius: BorderRadius::all(Val::Percent(50.0)),
+                        ..default()
+                    },
+                    BorderColor::all(Color::srgba(0.98, 0.82, 0.28, ring_alpha)),
+                    BackgroundColor(Color::NONE),
                     Pickable::IGNORE,
                 ));
             }

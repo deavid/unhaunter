@@ -8555,6 +8555,7 @@ dependencies = [
  "enum-iterator",
  "ndarray",
  "rand 0.10.1",
+ "unbehavior-core",
  "unboard-core",
  "uncommon-app-core",
  "uncommon-states-core",
@@ -8566,6 +8567,7 @@ dependencies = [
  "uninteraction-core",
  "unmetrics-core",
  "unmission-core",
+ "unplayer-core",
  "unreplicon-core",
  "unspatial-core",
 ]

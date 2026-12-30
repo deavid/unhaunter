@@ -79,7 +79,7 @@ pub(crate) fn update_geigercounter(
         geiger.frame_counter %= 65413;
 
         // Update Battery Drain Rate
-        battery.drain_rate = if toggle.is_on { 0.0001 } else { 0.0 };
+        battery.drain_rate = if toggle.is_on { 1.0 / 600.0 } else { 0.0 };
 
         const K: f32 = 0.5;
         let posk = Position {

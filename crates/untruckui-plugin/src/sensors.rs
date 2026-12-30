@@ -12,6 +12,7 @@ use ungear_core::components::playergear::PlayerGear;
 use ungear_core::types::gear::kind::GearKind;
 use ungearitems_core::components::emfmeter::{EMFLevel, EMFMeter};
 use ungearitems_core::components::geigercounter::GeigerCounter;
+use ungearitems_core::components::motionsensor::MotionSensor;
 use ungearitems_core::components::recorder::Recorder;
 use ungearitems_core::components::thermometer::Thermometer;
 use unghost_core::resources::rf_anomaly::{RfAnomalyField, apply_rf_multipath_flutter};
@@ -35,6 +36,7 @@ pub(crate) const COLOR_EMF5: Color = Color::srgb(1.0, 0.58, 0.15);
 pub(crate) const COLOR_GEIGER_HIGH: Color = Color::srgb(1.0, 0.82, 0.20);
 pub(crate) const COLOR_EVP_CAPTURED: Color = Color::srgb(0.35, 0.95, 0.50);
 pub(crate) const COLOR_RF_STATIC: Color = Color::srgb(0.98, 0.74, 0.28);
+pub(crate) const COLOR_MOTION_TRIP: Color = Color::srgb(0.30, 0.95, 0.85);
 
 const RF_SENSOR_TAG_THRESHOLD: f32 = 0.30;
 const RF_SENSOR_REDACT_THRESHOLD: f32 = 0.70;
@@ -143,6 +145,8 @@ fn format_sensor_reading(
     emf: Option<&EMFMeter>,
     geiger: Option<&GeigerCounter>,
     recorder: Option<&Recorder>,
+    motion_sensor: Option<&MotionSensor>,
+    _now_secs: f64,
     electronic: Option<&Electronic>,
     status_text: Option<&StatusText>,
 ) -> (String, Color) {
@@ -194,6 +198,19 @@ fn format_sensor_reading(
             return ("EMI FAULT".to_string(), normal);
         }
         return ("[ARMED - REC]".to_string(), normal);
+    }
+    if let Some(ms) = motion_sensor {
+        if glitching {
+            return ("BEAM ERR / EMI".to_string(), normal);
+        }
+        if let Some(secs_since_trip) = ms.secs_since_trip {
+            let elapsed = secs_since_trip.max(0.0);
+            if elapsed <= 5.0 {
+                return (format!("MOTION! ({elapsed:.0}s ago)"), COLOR_MOTION_TRIP);
+            }
+            return (format!("ARMED (last {elapsed:.0}s)"), normal);
+        }
+        return ("ARMED — CLEAR".to_string(), normal);
     }
     (compact_status_fallback(status_text), normal)
 }
@@ -355,7 +372,12 @@ fn resolve_bodycam_name(
     entity: Entity,
     feed: Option<&SelectedCameraFeed>,
     q_players: &Query<
-        (&PlayerGear, Option<&PlayerSprite>, Option<&Position>),
+        (
+            &PlayerGear,
+            Option<&PlayerSprite>,
+            Option<&Position>,
+            Has<untruck_core::components::in_truck::InTruck>,
+        ),
         (Without<PlayerSpectating>, Without<PlayerDisconnected>),
     >,
 ) -> String {
@@ -364,7 +386,7 @@ fn resolve_bodycam_name(
     {
         return entry.short_name.clone();
     }
-    if let Ok((_, Some(ps), _)) = q_players.get(entity) {
+    if let Ok((_, Some(ps), _, _)) = q_players.get(entity) {
         let full = generate_deterministic_name(ps.id);
         let short = short_player_display_name(&full);
         if !short.is_empty() {
@@ -398,6 +420,8 @@ fn format_belt_item_reading(
     emf: Option<&EMFMeter>,
     geiger: Option<&GeigerCounter>,
     recorder: Option<&Recorder>,
+    motion_sensor: Option<&MotionSensor>,
+    now_secs: f64,
     electronic: Option<&Electronic>,
     status_text: Option<&StatusText>,
     status_accent: Option<&StatusAccentColor>,
@@ -408,8 +432,16 @@ fn format_belt_item_reading(
             colors::TRUCKUI_TEXT_COLOR.with_alpha(0.55),
         );
     }
-    let (reading, default_accent) =
-        format_sensor_reading(thermometer, emf, geiger, recorder, electronic, status_text);
+    let (reading, default_accent) = format_sensor_reading(
+        thermometer,
+        emf,
+        geiger,
+        recorder,
+        motion_sensor,
+        now_secs,
+        electronic,
+        status_text,
+    );
     let accent = if default_accent != colors::TRUCKUI_TEXT_COLOR {
         default_accent
     } else {
@@ -511,7 +543,12 @@ fn update_sensors_ui(
     q_container: Query<Entity, With<SensorsListContainer>>,
     q_tabs: Query<&TruckTab>,
     q_players: Query<
-        (&PlayerGear, Option<&PlayerSprite>, Option<&Position>),
+        (
+            &PlayerGear,
+            Option<&PlayerSprite>,
+            Option<&Position>,
+            Has<untruck_core::components::in_truck::InTruck>,
+        ),
         (Without<PlayerSpectating>, Without<PlayerDisconnected>),
     >,
     q_belt_items: Query<(
@@ -524,6 +561,7 @@ fn update_sensors_ui(
         Option<&EMFMeter>,
         Option<&GeigerCounter>,
         Option<&Recorder>,
+        Option<&MotionSensor>,
         Option<&Electronic>,
     )>,
     q_deployed: Query<
@@ -538,6 +576,7 @@ fn update_sensors_ui(
             Option<&EMFMeter>,
             Option<&GeigerCounter>,
             Option<&Recorder>,
+            Option<&MotionSensor>,
             Option<&Electronic>,
         ),
         With<DeployedGear>,
@@ -567,13 +606,18 @@ fn update_sensors_ui(
     };
 
     let elapsed_secs = time.elapsed_secs();
+    let now_secs = time.elapsed_secs_f64();
     let mut belt_rows: Vec<BeltSensorRow> = Vec::new();
     if let Some((teammate_entity, _)) = &bodycam_target
-        && let Ok((player_gear, _, player_pos)) = q_players.get(*teammate_entity)
+        && let Ok((player_gear, _, player_pos, in_truck)) = q_players.get(*teammate_entity)
     {
-        let belt_raw_rf = player_pos
-            .and_then(|p| rf_field.as_deref().map(|f| f.sample_to_van(p)))
-            .unwrap_or(0.0);
+        let belt_raw_rf = if in_truck {
+            0.0
+        } else {
+            player_pos
+                .and_then(|p| rf_field.as_deref().map(|f| f.sample_to_van(p)))
+                .unwrap_or(0.0)
+        };
         for (slot_idx, slot_opt) in player_gear.belt.iter().enumerate() {
             let Some(item_entity) = *slot_opt else {
                 continue;
@@ -588,6 +632,7 @@ fn update_sensors_ui(
                 emf,
                 geiger,
                 recorder,
+                motion_sensor,
                 electronic,
             )) = q_belt_items.get(item_entity)
             else {
@@ -600,6 +645,8 @@ fn update_sensors_ui(
                 emf,
                 geiger,
                 recorder,
+                motion_sensor,
+                now_secs,
                 electronic,
                 status_text,
                 status_accent,
@@ -644,6 +691,7 @@ fn update_sensors_ui(
                 emf,
                 geiger,
                 recorder,
+                motion_sensor,
                 electronic,
             )| {
                 let tool_name =
@@ -655,6 +703,8 @@ fn update_sensors_ui(
                     emf,
                     geiger,
                     recorder,
+                    motion_sensor,
+                    now_secs,
                     electronic,
                     status_text,
                 );
@@ -874,9 +924,37 @@ mod tests {
             evp_recorded_count: 2,
             ..Default::default()
         };
-        let (text, color) = format_sensor_reading(None, None, None, Some(&rec), None, None);
+        let (text, color) =
+            format_sensor_reading(None, None, None, Some(&rec), None, 0.0, None, None);
         assert_eq!(text, "EVP CAPTURED (x2)");
         assert_eq!(color, COLOR_EVP_CAPTURED);
+    }
+
+    #[test]
+    fn motion_sensor_formats_tripped_armed_and_emi_states() {
+        let mut ms = MotionSensor::default();
+        let (clear_text, _) =
+            format_sensor_reading(None, None, None, None, Some(&ms), 10.0, None, None);
+        assert_eq!(clear_text, "ARMED — CLEAR");
+
+        ms.secs_since_trip = Some(2.0);
+        let (trip_text, trip_color) =
+            format_sensor_reading(None, None, None, None, Some(&ms), 10.0, None, None);
+        assert_eq!(trip_text, "MOTION! (2s ago)");
+        assert_eq!(trip_color, COLOR_MOTION_TRIP);
+
+        ms.secs_since_trip = Some(12.0);
+        let (old_text, _) =
+            format_sensor_reading(None, None, None, None, Some(&ms), 20.0, None, None);
+        assert_eq!(old_text, "ARMED (last 12s)");
+
+        let emi = Electronic {
+            glitch_timer: 0.4,
+            ..Default::default()
+        };
+        let (emi_text, _) =
+            format_sensor_reading(None, None, None, None, Some(&ms), 10.0, Some(&emi), None);
+        assert_eq!(emi_text, "BEAM ERR / EMI");
     }
 
     #[test]

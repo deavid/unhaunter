@@ -4,12 +4,16 @@ use bevy::prelude::*;
 use uncommon_app_core::platform::plt::{FONT_SCALE, UI_SCALE};
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use ungear_core::assets::GearAssets;
+use ungear_core::components::core::{Battery, DockedInVan};
 use ungear_core::components::playergear::{BELT_SLOT_COUNT, DEFAULT_BACKPACK_CAPACITY, PlayerGear};
 use ungear_core::difficulty_ext::DifficultyGearExt;
 use ungear_core::messages::{TruckLoadoutAction, TruckLoadoutMessage};
-use ungear_core::resources::spawner::GearSpawnerRegistry;
+use ungear_core::resources::spawner::{GearMarker, GearSpawnerRegistry};
 use ungear_core::types::gear::equipment::VisualKey;
 use ungear_core::types::gear::kind::GearKind;
+use ungearitems_core::components::quartz::QuartzStoneData;
+use ungearitems_core::components::sage::SageBundleData;
+use ungearitems_core::components::salt::SaltData;
 use uninput_core::states::InGameUiState;
 use uninvestigation_core::evidence::Evidence;
 use unplayer_core::components::{MainPlayer, PlayerSprite};
@@ -36,6 +40,15 @@ pub(crate) struct GearHelp;
 
 #[derive(Debug, Component, Clone)]
 pub(crate) struct GearHelpTitle;
+
+#[derive(Debug, Component, Clone, Copy)]
+pub(crate) struct VanStockBadge(pub(crate) GearKind);
+
+#[derive(Debug, Component, Clone, Copy)]
+pub(crate) struct VanStatusBadge(pub(crate) GearKind);
+
+#[derive(Debug, Component, Clone, Copy)]
+pub(crate) struct VanCardIcon(pub(crate) GearKind);
 
 pub(crate) fn setup_loadout_ui(
     p: &mut ChildSpawnerCommands,
@@ -228,7 +241,41 @@ pub(crate) fn setup_loadout_ui(
                         .insert(LoadoutButton::Van(*gear_kind))
                         .insert(VanLoadoutButton(*gear_kind))
                         .with_children(|p| {
-                            p.spawn(equipment(sprite_idx));
+                            p.spawn(equipment(sprite_idx))
+                                .insert(VanCardIcon(*gear_kind));
+                            p.spawn((
+                                Text::new(""),
+                                TextFont {
+                                    font: truck_ui_assets.font_chakra_light.clone(),
+                                    font_size: 11.5 * FONT_SCALE,
+                                    ..default()
+                                },
+                                TextColor(colors::TRUCKUI_TEXT_COLOR),
+                                Node {
+                                    position_type: PositionType::Absolute,
+                                    top: Val::Px(1.0 * UI_SCALE),
+                                    right: Val::Px(3.0 * UI_SCALE),
+                                    ..default()
+                                },
+                                VanStockBadge(*gear_kind),
+                            ));
+                            p.spawn((
+                                Text::new(""),
+                                TextFont {
+                                    font: truck_ui_assets.font_chakra_light.clone(),
+                                    font_size: 9.5 * FONT_SCALE,
+                                    ..default()
+                                },
+                                TextColor(colors::TRUCKUI_TEXT_COLOR),
+                                Node {
+                                    position_type: PositionType::Absolute,
+                                    bottom: Val::Px(1.0 * UI_SCALE),
+                                    left: Val::Px(2.0 * UI_SCALE),
+                                    right: Val::Px(2.0 * UI_SCALE),
+                                    ..default()
+                                },
+                                VanStatusBadge(*gear_kind),
+                            ));
                         });
                 }
             });
@@ -485,9 +532,178 @@ fn update_loadout_icons(
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+enum DockedCardStatus {
+    OutInField,
+    Battery { level: f32 },
+    Salt { charges: u8 },
+    Quartz { cracks: u8 },
+    Sage { consumed: bool },
+    Ready,
+}
+
+fn docked_card_priority(
+    battery: Option<&Battery>,
+    salt: Option<&SaltData>,
+    quartz: Option<&QuartzStoneData>,
+    sage: Option<&SageBundleData>,
+) -> f32 {
+    if let Some(b) = battery {
+        return b.level;
+    }
+    if let Some(s) = salt {
+        return s.charges as f32 / 4.0;
+    }
+    if let Some(q) = quartz {
+        return 4_u8.saturating_sub(q.cracks) as f32 / 4.0;
+    }
+    if let Some(sg) = sage {
+        return if sg.consumed { 0.0 } else { 1.0 };
+    }
+    1.0
+}
+
+#[allow(clippy::type_complexity)]
+fn update_van_stock_badges(
+    q_all_gear: Query<
+        (
+            &GearKind,
+            Has<DockedInVan>,
+            Option<&Battery>,
+            Option<&SaltData>,
+            Option<&QuartzStoneData>,
+            Option<&SageBundleData>,
+        ),
+        With<GearMarker>,
+    >,
+    mut q_stock: Query<(&VanStockBadge, &mut Text, &mut TextColor), Without<VanStatusBadge>>,
+    mut q_status: Query<(&VanStatusBadge, &mut Text, &mut TextColor), Without<VanStockBadge>>,
+    mut q_icons: Query<(&VanCardIcon, &mut ImageNode)>,
+) {
+    let mut totals: bevy::platform::collections::HashMap<GearKind, u32> =
+        bevy::platform::collections::HashMap::new();
+    let mut avails: bevy::platform::collections::HashMap<GearKind, u32> =
+        bevy::platform::collections::HashMap::new();
+    let mut best_status: bevy::platform::collections::HashMap<GearKind, (f32, DockedCardStatus)> =
+        bevy::platform::collections::HashMap::new();
+
+    for (kind, docked, battery, salt, quartz, sage) in q_all_gear.iter() {
+        *totals.entry(*kind).or_insert(0) += 1;
+        if docked {
+            *avails.entry(*kind).or_insert(0) += 1;
+            let prio = docked_card_priority(battery, salt, quartz, sage);
+            let status = if let Some(b) = battery {
+                DockedCardStatus::Battery { level: b.level }
+            } else if let Some(s) = salt {
+                DockedCardStatus::Salt { charges: s.charges }
+            } else if let Some(q) = quartz {
+                DockedCardStatus::Quartz { cracks: q.cracks }
+            } else if let Some(sg) = sage {
+                DockedCardStatus::Sage {
+                    consumed: sg.consumed,
+                }
+            } else {
+                DockedCardStatus::Ready
+            };
+            best_status
+                .entry(*kind)
+                .and_modify(|cur| {
+                    if prio > cur.0 {
+                        *cur = (prio, status);
+                    }
+                })
+                .or_insert((prio, status));
+        }
+    }
+
+    for (badge, mut text, mut color) in q_stock.iter_mut() {
+        let total = totals.get(&badge.0).copied().unwrap_or(0);
+        let avail = avails.get(&badge.0).copied().unwrap_or(0);
+        let label = format!("{avail}/{total}");
+        if text.0 != label {
+            text.0 = label;
+        }
+        color.0 = if avail == 0 {
+            Color::srgba(0.85, 0.35, 0.35, 0.75)
+        } else {
+            colors::TRUCKUI_TEXT_COLOR.with_alpha(0.95)
+        };
+    }
+
+    for (badge, mut text, mut color) in q_status.iter_mut() {
+        let avail = avails.get(&badge.0).copied().unwrap_or(0);
+        let status = if avail == 0 {
+            DockedCardStatus::OutInField
+        } else {
+            best_status
+                .get(&badge.0)
+                .map(|(_, s)| *s)
+                .unwrap_or(DockedCardStatus::Ready)
+        };
+        let (label, col) = match status {
+            DockedCardStatus::OutInField => (
+                "OUT IN FIELD".to_string(),
+                Color::srgba(0.85, 0.45, 0.40, 0.85),
+            ),
+            DockedCardStatus::Battery { level } => {
+                let pct = (level.clamp(0.0, 1.0) * 100.0).round();
+                if level < 0.995 {
+                    let c = if level < 0.5 {
+                        Color::srgb(0.98, 0.72, 0.25)
+                    } else {
+                        Color::srgb(0.32, 0.92, 0.62)
+                    };
+                    (format!("⚡ {pct:.0}%"), c)
+                } else {
+                    ("100%".to_string(), Color::srgba(0.55, 0.88, 0.68, 0.80))
+                }
+            }
+            DockedCardStatus::Salt { charges } => {
+                let c = if charges < 4 {
+                    Color::srgb(0.98, 0.72, 0.25)
+                } else {
+                    Color::srgba(0.75, 0.85, 0.82, 0.75)
+                };
+                (format!("{charges}/4"), c)
+            }
+            DockedCardStatus::Quartz { cracks } => {
+                let integrity = 4_u8.saturating_sub(cracks);
+                let c = if cracks > 0 {
+                    Color::srgb(0.98, 0.72, 0.25)
+                } else {
+                    Color::srgba(0.75, 0.85, 0.82, 0.75)
+                };
+                (format!("{integrity}/4"), c)
+            }
+            DockedCardStatus::Sage { consumed } => {
+                if consumed {
+                    ("USED".to_string(), Color::srgba(0.75, 0.40, 0.35, 0.75))
+                } else {
+                    ("1/1".to_string(), Color::srgba(0.75, 0.85, 0.82, 0.75))
+                }
+            }
+            DockedCardStatus::Ready => (String::new(), colors::TRUCKUI_TEXT_COLOR),
+        };
+        if text.0 != label {
+            text.0 = label;
+        }
+        color.0 = col;
+    }
+
+    for (icon, mut img) in q_icons.iter_mut() {
+        let avail = avails.get(&icon.0).copied().unwrap_or(0);
+        img.color = if avail == 0 {
+            Color::WHITE.with_alpha(0.30)
+        } else {
+            Color::WHITE
+        };
+    }
+}
+
 fn button_clicked(
     mut ev_clk: MessageReader<EventButtonClicked>,
     mut q_gear: Query<(&PlayerSprite, &mut PlayerGear, Has<MainPlayer>)>,
+    q_docked: Query<&GearKind, With<DockedInVan>>,
     mut ev_loadout: MessageWriter<TruckLoadoutMessage>,
 ) {
     let Some(ev) = ev_clk.read().next() else {
@@ -535,6 +751,13 @@ fn button_clicked(
                 warn!("Van button clicked but GearKind::None!");
                 return;
             }
+            if !q_docked.iter().any(|k| k == kind) {
+                debug!(
+                    "TRUCK_UI_CLIENT: ignoring Van({:?}) click; 0 copies docked in Van",
+                    kind
+                );
+                return;
+            }
             info!("TRUCK_UI_CLIENT: sending AddGear({:?})", kind);
             ev_loadout.write(TruckLoadoutMessage {
                 action: TruckLoadoutAction::AddGear(*kind),
@@ -546,7 +769,12 @@ fn button_clicked(
 pub(crate) fn app_setup(app: &mut App) {
     app.add_systems(
         Update,
-        (update_loadout_buttons, update_loadout_icons, button_clicked)
+        (
+            update_loadout_buttons,
+            update_loadout_icons,
+            update_van_stock_badges,
+            button_clicked,
+        )
             .run_if(in_state(InGameUiState::Truck)),
     );
 }

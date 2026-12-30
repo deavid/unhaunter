@@ -25,7 +25,7 @@ pub(crate) fn update_photocam(
     let measure = metrics::PHOTOCAM_UPDATE.time_measure();
     for (mut status, mut sprite, toggle, mut battery, electronic, name) in q_photocam.iter_mut() {
         // Update Battery Drain Rate
-        battery.drain_rate = if toggle.is_on { 0.0001 } else { 0.0 };
+        battery.drain_rate = if toggle.is_on { 1.0 / 600.0 } else { 0.0 };
 
         sprite.0 = if toggle.is_on {
             GearSpriteID::PhotocamFlash2.to_visual_key()

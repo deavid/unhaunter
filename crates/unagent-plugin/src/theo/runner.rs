@@ -17,7 +17,7 @@ use unboard_core::resources::{
 use uncommon_states_core::UIContextState;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use ungear_core::components::{
-    core::{Electronic, StatusText},
+    core::{DockedInVan, Electronic, StatusText},
     deployedgear::DeployedGear,
     playergear::{BELT_SLOT_COUNT, PlayerGear},
 };
@@ -1894,6 +1894,7 @@ pub(crate) struct DirectorUiParams<'w, 's> {
     q_tabs: Query<'w, 's, (Entity, &'static TruckTab)>,
     q_van_buttons: Query<'w, 's, (Entity, &'static VanLoadoutButton)>,
     q_ui_buttons: Query<'w, 's, (Entity, &'static TruckUIButton)>,
+    q_docked_van: Query<'w, 's, &'static GearKind, With<DockedInVan>>,
 }
 
 type DirectorPlayerQuery<'w, 's> = Query<
@@ -2882,6 +2883,20 @@ fn step_navigator_to(
     status
 }
 
+fn select_next_pack_kind(
+    allowed: &[GearKind],
+    carried: &HashSet<GearKind>,
+    van_buttons: &[GearKind],
+    docked_kinds: &HashSet<GearKind>,
+) -> Option<GearKind> {
+    KIT_PRIORITY.iter().copied().find(|k| {
+        (allowed.is_empty() || allowed.contains(k))
+            && !carried.contains(k)
+            && van_buttons.contains(k)
+            && docked_kinds.contains(k)
+    })
+}
+
 fn exec_pack_kit(ctx: &mut ExecCtx) {
     let carried = carried_kinds(ctx.gear, ctx.q_gear);
     let has_slot = ctx
@@ -2893,11 +2908,14 @@ fn exec_pack_kit(ctx: &mut ExecCtx) {
         .as_ref()
         .map(|d| d.0.truck_gear())
         .unwrap_or_default();
+    let docked_kinds: HashSet<GearKind> = ctx.ui.q_docked_van.iter().copied().collect();
 
     if !ctx.in_truck_now {
-        let missing_truck_tool = KIT_PRIORITY
-            .iter()
-            .any(|k| (allowed.is_empty() || allowed.contains(k)) && !carried.contains(k));
+        let missing_truck_tool = KIT_PRIORITY.iter().any(|k| {
+            (allowed.is_empty() || allowed.contains(k))
+                && !carried.contains(k)
+                && docked_kinds.contains(k)
+        });
         if missing_truck_tool
             && has_slot
             && !ctx.state.pack_attempted_in_truck
@@ -2925,11 +2943,8 @@ fn exec_pack_kit(ctx: &mut ExecCtx) {
     ctx.state.pack_attempted_in_truck = true;
     ctx.state.pack_cursor += ctx.dt;
 
-    let next_kind = KIT_PRIORITY.iter().copied().find(|k| {
-        (allowed.is_empty() || allowed.contains(k))
-            && !carried.contains(k)
-            && ctx.ui.q_van_buttons.iter().any(|(_, vb)| vb.0 == *k)
-    });
+    let van_button_kinds: Vec<GearKind> = ctx.ui.q_van_buttons.iter().map(|(_, vb)| vb.0).collect();
+    let next_kind = select_next_pack_kind(&allowed, &carried, &van_button_kinds, &docked_kinds);
     if next_kind.is_none() || !has_slot || ctx.state.pack_cursor >= 14.0 {
         if ctx.state.truck_exit_cooldown_secs <= 0.0 {
             click_exit_truck(ctx.ui, ctx.action_state);
@@ -6549,5 +6564,38 @@ mod tests {
             volume: Some(0.5),
         };
         assert!(!is_recent_roar_event(&footstep, 10.1));
+    }
+
+    #[test]
+    fn pack_kit_skips_exhausted_zero_stock_tools_without_looping() {
+        let allowed = vec![
+            GearKind::Flashlight,
+            GearKind::Thermometer,
+            GearKind::EMFMeter,
+            GearKind::UVTorch,
+        ];
+        let carried: HashSet<GearKind> = [GearKind::Flashlight].into_iter().collect();
+        let van_buttons = allowed.clone();
+        // Thermometer and EMFMeter have 0/1 docked in Van; only UVTorch is docked.
+        let docked: HashSet<GearKind> = [GearKind::UVTorch].into_iter().collect();
+
+        assert_eq!(
+            select_next_pack_kind(&allowed, &carried, &van_buttons, &docked),
+            Some(GearKind::UVTorch)
+        );
+
+        // Once UVTorch is carried (or 0 docked remain), PackKit finishes cleanly (None) instead of looping.
+        let carried_all: HashSet<GearKind> = [GearKind::Flashlight, GearKind::UVTorch]
+            .into_iter()
+            .collect();
+        assert_eq!(
+            select_next_pack_kind(&allowed, &carried_all, &van_buttons, &docked),
+            None
+        );
+        let empty_docked: HashSet<GearKind> = HashSet::new();
+        assert_eq!(
+            select_next_pack_kind(&allowed, &carried, &van_buttons, &empty_docked),
+            None
+        );
     }
 }

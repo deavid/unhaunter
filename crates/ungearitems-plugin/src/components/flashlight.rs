@@ -109,10 +109,10 @@ pub(crate) fn update_flashlight_skin(
         if locally_owned.is_some() {
             battery.drain_rate = match flashlight.status {
                 FlashlightStatus::Off => 0.0,
-                FlashlightStatus::Low => 4.0,
-                FlashlightStatus::Mid => 16.0,
-                FlashlightStatus::High => 64.0,
-            } / 5000.0;
+                FlashlightStatus::Low => 1.0 / 840.0,
+                FlashlightStatus::Mid => 1.0 / 540.0,
+                FlashlightStatus::High => 1.0 / 330.0,
+            };
         }
 
         if electronic.glitch_timer <= 0.0 {

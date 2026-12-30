@@ -87,7 +87,7 @@ pub(crate) fn update_spiritbox(
         let is_glitching = electronic.glitch_timer > 0.0;
 
         // Update Battery Drain Rate
-        battery.drain_rate = if toggle.is_on { 0.0001 } else { 0.0 };
+        battery.drain_rate = if toggle.is_on { 1.0 / 360.0 } else { 0.0 };
 
         if !toggle.is_on {
             spiritbox.blinking_hint_active = false;
