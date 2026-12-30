@@ -133,7 +133,8 @@ fn setup_ui(
                 margin: MARGIN,
                 justify_content: JustifyContent::FlexStart,
                 flex_direction: FlexDirection::Column,
-                min_width: Val::Px(10.0),
+                width: Val::Percent(100.0),
+                min_width: Val::Px(0.0),
                 min_height: Val::Px(10.0),
                 flex_grow: 1.0,
                 ..default()
@@ -191,7 +192,7 @@ fn setup_ui(
                 Node {
                     padding: UiRect::new(
                         Val::Px(8.0 * UI_SCALE),
-                        Val::Px(10.0 * UI_SCALE),
+                        Val::Px(16.0 * UI_SCALE),
                         Val::ZERO,
                         Val::ZERO,
                     ),
@@ -391,10 +392,15 @@ fn setup_ui(
                 border: UiRect::all(Val::Px(1.0)),
                 justify_content: JustifyContent::FlexStart,
                 flex_direction: FlexDirection::Column,
-                min_width: Val::Px(180.0 * UI_SCALE),
+                width: Val::Percent(22.5),
+                flex_basis: Val::Percent(22.5),
+                max_width: Val::Percent(22.5),
+                min_width: Val::Px(0.0),
                 min_height: Val::Px(10.0),
                 row_gap: Val::Percent(MARGIN_PERCENT),
-                flex_grow: 0.4,
+                flex_grow: 0.0,
+                flex_shrink: 0.0,
+                overflow: Overflow::clip(),
                 ..default()
             },
             colors::DEBUG_BCOLOR,

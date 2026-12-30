@@ -514,7 +514,7 @@ fn setup_ui(
                             ..default()
                         },
                         TextColor(NEAR_CHAR_DEFAULT_TEXT_COLOR),
-                        TextLayout::new_with_justify(Justify::Center),
+                        TextLayout::new_with_justify(Justify::Left),
                         Pickable::IGNORE,
                     ));
                 });
@@ -642,10 +642,9 @@ fn toggle_held_object_ui(
 
 fn format_near_char_readout(raw: &str) -> String {
     raw.lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
+        .filter(|line| !line.trim().is_empty())
         .collect::<Vec<_>>()
-        .join(" | ")
+        .join("\n")
 }
 
 fn hide_near_char_readout(mut q_root: Query<&mut Node, With<NearCharReadoutRoot>>) {

@@ -177,7 +177,7 @@ pub(crate) fn update_geigercounter(
             format!("{name}:  {on_s}\n{garbled}")
         } else {
             let msg = if toggle.is_on && electronic.glitch_timer <= 0.0 {
-                let cpm_text = format!("{:.1}", geiger.sound_display);
+                let cpm_text = format!("{:>5.1}", geiger.sound_display);
                 if geiger.blinking_hint_active {
                     let blinking_cpm_text = if geiger.frame_counter % 30 < 15 {
                         format!(">[{}]<", cpm_text)
@@ -186,7 +186,7 @@ pub(crate) fn update_geigercounter(
                     };
                     format!("Reading: {}cpm", blinking_cpm_text)
                 } else {
-                    format!("Reading: {}cpm", cpm_text)
+                    format!("Reading:   {}  cpm", cpm_text)
                 }
             } else {
                 "".to_string()

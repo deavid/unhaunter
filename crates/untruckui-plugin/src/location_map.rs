@@ -2352,11 +2352,18 @@ fn update_map_canvas_and_overlays(
             let is_selected = selected_entity == Some(p.entity);
             let can_watch = !p.is_main && !p.spectating;
             let dot_color = if p.spectating {
-                p.color.with_alpha(0.4)
+                Color::srgba(0.16, 0.05, 0.05, 0.92)
             } else if p.in_truck {
                 p.color.with_alpha(0.75)
             } else {
                 p.color
+            };
+            let border_color = if is_selected {
+                COLOR_PIN_SELECTED
+            } else if p.spectating {
+                Color::srgba(0.98, 0.42, 0.42, 0.95)
+            } else {
+                Color::srgba(0.95, 0.98, 1.0, 0.9)
             };
             let angle = f32::atan2(-p.dir.dy, p.dir.dx);
 
@@ -2382,11 +2389,7 @@ fn update_map_canvas_and_overlays(
                         ..default()
                     },
                     BackgroundColor(dot_color),
-                    BorderColor::all(if is_selected {
-                        COLOR_PIN_SELECTED
-                    } else {
-                        Color::srgba(0.95, 0.98, 1.0, if p.spectating { 0.4 } else { 0.9 })
-                    }),
+                    BorderColor::all(border_color),
                 ))
                 .with_children(|pin| {
                     // Live facing arrow/chevron aligned with Direction
@@ -2407,10 +2410,10 @@ fn update_map_canvas_and_overlays(
                             Text::new("X"),
                             TextFont {
                                 font: assets.font_titillium_semibold.clone(),
-                                font_size: 10.0 * FONT_SCALE,
+                                font_size: 12.0 * FONT_SCALE,
                                 ..default()
                             },
-                            TextColor(Color::srgba(0.95, 0.5, 0.5, 0.85)),
+                            TextColor(Color::srgba(0.98, 0.42, 0.42, 0.98)),
                             Pickable::IGNORE,
                         ));
                     }
@@ -3313,6 +3316,7 @@ mod tests {
             font_chakra_light: Handle::default(),
             font_titillium_regular: Handle::default(),
             font_titillium_semibold: Handle::default(),
+            font_victor_semibold: Handle::default(),
         });
         app.init_resource::<SelectedCameraFeed>();
         app.init_resource::<PendingTruckTabSwitch>();

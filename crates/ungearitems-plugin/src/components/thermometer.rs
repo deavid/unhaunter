@@ -156,16 +156,16 @@ pub(crate) fn update_thermometer(
         let new_status_msg = if toggle.is_on && electronic.glitch_timer > 0.0 {
             "UNSTABLE / EMI".to_string()
         } else if toggle.is_on {
+            let temp_str = format!("{:>5.1}ºC", temp_celsius);
             if thermometer.blinking_hint_active {
-                let temp_str = format!("{:>5.1}ºC", temp_celsius);
                 let blinking_temp_str = if thermometer.frame_counter % 30 < 15 {
-                    format!(">[{}]<", temp_str.trim())
+                    format!(">[{}]<", temp_str)
                 } else {
-                    format!("  {}  ", temp_str.trim())
+                    format!("  {}  ", temp_str)
                 };
                 format!("Temperature: {}", blinking_temp_str)
             } else {
-                format!("Temperature: {:>5.1}ºC", temp_celsius)
+                format!("Temperature:   {}  ", temp_str)
             }
         } else {
             "".to_string()

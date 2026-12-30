@@ -50,6 +50,49 @@ pub(crate) struct VanStatusBadge(pub(crate) GearKind);
 #[derive(Debug, Component, Clone, Copy)]
 pub(crate) struct VanCardIcon(pub(crate) GearKind);
 
+#[derive(Debug, Component, Clone, Copy)]
+pub(crate) struct SlotBatteryBadge;
+
+fn format_slot_battery_badge(level: f32, shore_power_up: bool) -> (String, Color) {
+    let pct = (level.clamp(0.0, 1.0) * 100.0).round() as i32;
+    if level >= 0.995 {
+        return ("100%".to_string(), Color::srgba(0.55, 0.88, 0.68, 0.80));
+    }
+    let color = if level < 0.20 {
+        Color::srgb(0.95, 0.34, 0.36)
+    } else if level < 0.50 {
+        Color::srgb(0.98, 0.72, 0.25)
+    } else {
+        Color::srgb(0.32, 0.92, 0.62)
+    };
+    let label = if shore_power_up {
+        format!("{pct}%+")
+    } else {
+        format!("{pct}%")
+    };
+    (label, color)
+}
+
+fn spawn_slot_battery_badge(b: &mut ChildSpawnerCommands, truck_ui_assets: &TruckUiAssets) {
+    b.spawn((
+        Text::new(""),
+        TextFont {
+            font: truck_ui_assets.font_chakra_light.clone(),
+            font_size: 9.5 * FONT_SCALE,
+            ..default()
+        },
+        TextColor(colors::TRUCKUI_TEXT_COLOR),
+        Node {
+            position_type: PositionType::Absolute,
+            bottom: Val::Px(1.0 * UI_SCALE),
+            left: Val::Px(2.0 * UI_SCALE),
+            right: Val::Px(2.0 * UI_SCALE),
+            ..default()
+        },
+        SlotBatteryBadge,
+    ));
+}
+
 pub(crate) fn setup_loadout_ui(
     p: &mut ChildSpawnerCommands,
     truck_ui_assets: &TruckUiAssets,
@@ -149,6 +192,7 @@ pub(crate) fn setup_loadout_ui(
                                 ..default()
                             },
                         ));
+                        spawn_slot_battery_badge(b, truck_ui_assets);
                     });
             }
         });
@@ -190,6 +234,7 @@ pub(crate) fn setup_loadout_ui(
                     .insert(LoadoutButton::Backpack(slot))
                     .with_children(|b| {
                         b.spawn(equipment_def());
+                        spawn_slot_battery_badge(b, truck_ui_assets);
                     });
             }
         });
@@ -483,9 +528,11 @@ fn update_loadout_buttons(
 
 fn update_loadout_icons(
     q_gear: Query<(&PlayerSprite, &PlayerGear, Has<MainPlayer>)>,
-    q_gearkind: Query<&GearKind>,
+    q_item_data: Query<(&GearKind, Option<&Battery>)>,
     q_but: Query<(&LoadoutButton, &Children)>,
     mut q_image: Query<&mut ImageNode>,
+    mut q_slot_battery: Query<(&mut Text, &mut TextColor), With<SlotBatteryBadge>>,
+    van_power: Option<Res<unnoise_core::weather::VanPowerState>>,
     gear_registry: Res<GearSpawnerRegistry>,
     sprite_registry: Res<SpriteRegistry>,
 ) {
@@ -495,26 +542,26 @@ fn update_loadout_icons(
     else {
         return;
     };
+    let shore_power_up = van_power.as_deref().is_some_and(|p| {
+        matches!(
+            p.mode,
+            unnoise_core::weather::VanPowerMode::ShoreNormal
+                | unnoise_core::weather::VanPowerMode::ShoreBrownout
+        )
+    });
 
     for (lbut, children) in q_but.iter() {
-        let kind = match lbut {
-            LoadoutButton::Belt(slot) => p_gear
-                .belt
-                .get(*slot as usize)
-                .copied()
-                .flatten()
-                .and_then(|e| q_gearkind.get(e).ok())
-                .cloned()
-                .unwrap_or(GearKind::None),
-            LoadoutButton::Backpack(slot) => p_gear
-                .backpack
-                .get(*slot as usize)
-                .copied()
-                .flatten()
-                .and_then(|e| q_gearkind.get(e).ok())
-                .cloned()
-                .unwrap_or(GearKind::None),
-            LoadoutButton::Van(kind) => *kind,
+        let slot_entity = match lbut {
+            LoadoutButton::Belt(slot) => p_gear.belt.get(*slot as usize).copied().flatten(),
+            LoadoutButton::Backpack(slot) => p_gear.backpack.get(*slot as usize).copied().flatten(),
+            LoadoutButton::Van(_) => None,
+        };
+        let (kind, battery_level) = match lbut {
+            LoadoutButton::Belt(_) | LoadoutButton::Backpack(_) => slot_entity
+                .and_then(|e| q_item_data.get(e).ok())
+                .map(|(k, b)| (*k, b.map(|bat| bat.level)))
+                .unwrap_or((GearKind::None, None)),
+            LoadoutButton::Van(kind) => (*kind, None),
         };
 
         for &child in children {
@@ -527,6 +574,16 @@ fn update_loadout_icons(
                     .map(|m| sprite_registry.get(&m.sprite_idx))
                     .unwrap_or_else(|| sprite_registry.get(&VisualKey::new(VisualKey::NONE)));
                 atlas.index = sprite_idx;
+            }
+            if let Ok((mut text, mut color)) = q_slot_battery.get_mut(child) {
+                let (label, col) = match battery_level {
+                    Some(level) => format_slot_battery_badge(level, shore_power_up),
+                    None => (String::new(), colors::TRUCKUI_TEXT_COLOR),
+                };
+                if text.0 != label {
+                    text.0 = label;
+                }
+                color.0 = col;
             }
         }
     }
@@ -777,4 +834,28 @@ pub(crate) fn app_setup(app: &mut App) {
         )
             .run_if(in_state(InGameUiState::Truck)),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slot_battery_badge_formats_thresholds_and_charging() {
+        let (full, full_col) = format_slot_battery_badge(1.0, true);
+        assert_eq!(full, "100%");
+        assert!(full_col.to_srgba().green > full_col.to_srgba().red);
+
+        let (mid_chg, mid_col) = format_slot_battery_badge(0.82, true);
+        assert_eq!(mid_chg, "82%+");
+        assert!(mid_col.to_srgba().green > mid_col.to_srgba().red);
+
+        let (low, low_col) = format_slot_battery_badge(0.35, false);
+        assert_eq!(low, "35%");
+        assert!(low_col.to_srgba().red > 0.9 && low_col.to_srgba().green > 0.6);
+
+        let (crit, crit_col) = format_slot_battery_badge(0.12, false);
+        assert_eq!(crit, "12%");
+        assert!(crit_col.to_srgba().red > 0.9 && crit_col.to_srgba().green < 0.5);
+    }
 }

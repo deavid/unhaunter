@@ -1718,6 +1718,7 @@ mod tests {
             font_chakra_light: Handle::default(),
             font_titillium_regular: Handle::default(),
             font_titillium_semibold: Handle::default(),
+            font_victor_semibold: Handle::default(),
         });
         app.init_resource::<VanActivityHistory>();
         app.init_resource::<RoomTopology>();

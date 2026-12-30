@@ -403,7 +403,7 @@ pub(crate) fn spawn_static_sparks(
             };
             let pressure = player_pressure.max(visible_peak_pressure);
             let charge = compute_spark_charge(pressure, effective_agitation);
-            let spawn_prob = (1.0 - (-dt * 6.0).exp()).clamp(0.0, 1.0);
+            let spawn_prob = (1.0 - (-dt * 3.0).exp()).clamp(0.0, 1.0);
 
             if should_spawn_sparks(pressure, effective_agitation)
                 && rng.random::<f32>() < spawn_prob

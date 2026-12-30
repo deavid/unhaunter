@@ -305,8 +305,10 @@ pub(crate) fn setup_sensors_ui(p: &mut ChildSpawnerCommands, handles: &TruckUiAs
             },
             flex_direction: FlexDirection::Column,
             row_gap: Val::Px(6.0 * UI_SCALE),
+            width: Val::Percent(100.0),
+            min_width: Val::Px(0.0),
             flex_grow: 1.0,
-            overflow: Overflow::clip_y(),
+            overflow: Overflow::clip(),
             ..default()
         },
         SensorsListContainer,
@@ -499,7 +501,9 @@ fn spawn_sensor_row(
             flex_direction: FlexDirection::Column,
             padding: UiRect::axes(Val::Px(4.0 * UI_SCALE), Val::Px(2.0 * UI_SCALE)),
             border: UiRect::left(Val::Px(3.0 * UI_SCALE)),
-            overflow: Overflow::clip_x(),
+            width: Val::Percent(100.0),
+            min_width: Val::Px(0.0),
+            overflow: Overflow::clip(),
             ..default()
         },
         BorderColor::all(if highlighted {
@@ -528,8 +532,8 @@ fn spawn_sensor_row(
             Text::new(reading),
             TextLayout::new_with_no_wrap(),
             TextFont {
-                font: handles.font_chakra_light.clone(),
-                font_size: 16.0 * FONT_SCALE,
+                font: handles.font_victor_semibold.clone(),
+                font_size: 14.5 * FONT_SCALE,
                 ..default()
             },
             TextColor(accent),
@@ -1252,6 +1256,7 @@ mod tests {
             font_chakra_light: Handle::default(),
             font_titillium_regular: Handle::default(),
             font_titillium_semibold: Handle::default(),
+            font_victor_semibold: Handle::default(),
         });
         app.init_resource::<MapSensorHoverHighlight>();
         app.init_resource::<RoomTopology>();
@@ -1323,6 +1328,7 @@ mod tests {
             font_chakra_light: Handle::default(),
             font_titillium_regular: Handle::default(),
             font_titillium_semibold: Handle::default(),
+            font_victor_semibold: Handle::default(),
         });
         app.init_resource::<MapSensorHoverHighlight>();
         app.init_resource::<RoomTopology>();

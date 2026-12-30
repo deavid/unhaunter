@@ -99,7 +99,7 @@ pub struct ManualAssets {
     pub manual_sage: Handle<Image>,
 
     // Fonts
-    #[asset(path = "fonts/londrina_solid/LondrinaSolid-Regular.ttf")]
+    #[asset(path = "fonts/londrina_solid/LondrinaSolid-Light.ttf")]
     pub font_londrina_light: Handle<Font>,
     #[asset(path = "fonts/chakra_petch/ChakraPetch-Regular.ttf")]
     pub font_chakra_regular: Handle<Font>,
