@@ -19,8 +19,16 @@ use crate::resources::{ProcManChannel, RoomAuth};
 // false = Use native Renet user_data handshake (UDP only)
 const USE_IN_BAND_AUTH: bool = true;
 
+const AUTH_TIMEOUT_SECS: f32 = 3.0;
+
 #[derive(Component)]
 struct AuthTimeout(Timer);
+
+impl Default for AuthTimeout {
+    fn default() -> Self {
+        Self(Timer::from_seconds(AUTH_TIMEOUT_SECS, TimerMode::Once))
+    }
+}
 
 pub(super) fn app_setup(app: &mut App) {
     app.add_client_event::<ConnectionTicketMessage>(Channel::Ordered);
@@ -36,6 +44,10 @@ pub(super) fn app_setup(app: &mut App) {
         // renet ClientId and map it to a UUID.
         app.add_observer(validate_new_connection_observer);
     }
+}
+
+fn is_uuid_already_connected(uuid_map: &ClientUuidMap, player_uuid: uuid::Uuid) -> bool {
+    uuid_map.0.values().any(|&existing| existing == player_uuid)
 }
 
 /// Observes each newly connected client entity (after ConnectedClient + NetworkId are
@@ -114,6 +126,15 @@ fn validate_new_connection_observer(
         return;
     }
 
+    if is_uuid_already_connected(&uuid_map, ticket.player_uuid) {
+        warn!(
+            "Rejecting client {:?}: player_uuid {} is already connected on another socket",
+            client_id, ticket.player_uuid
+        );
+        server.disconnect(client_id);
+        return;
+    }
+
     uuid_map.0.insert(owner_id, ticket.player_uuid);
 
     // NOTE: We manually insert AuthorizedClient here so the rest of your game
@@ -130,7 +151,7 @@ fn validate_new_connection_observer(
 fn on_client_connected_timeout_observer(trigger: On<Add, ConnectedClient>, mut commands: Commands) {
     commands
         .entity(trigger.entity)
-        .insert(AuthTimeout(Timer::from_seconds(10.0, TimerMode::Once)));
+        .insert(AuthTimeout::default());
 }
 
 fn enforce_auth_timeout(
@@ -159,6 +180,7 @@ fn process_bouncer_handshake(
     mut commands: Commands,
     mut server: ResMut<RenetServer>,
     q_network_ids: Query<&NetworkId>,
+    q_authorized: Query<(), With<AuthorizedClient>>,
 ) {
     let FromClient { client_id, message } = trigger.event();
     debug!("process_bouncer_handshake: event: {client_id:?}, {message:?}");
@@ -166,6 +188,14 @@ fn process_bouncer_handshake(
         return;
     };
     let client_entity = *client_entity;
+
+    if q_authorized.contains(client_entity) {
+        warn!(
+            "Ignoring duplicate ConnectionTicketMessage from already-authorized client {:?}",
+            client_entity
+        );
+        return;
+    }
 
     let ticket_str = &message.ticket;
     let req_hash = &message.protocol_hash;
@@ -258,6 +288,17 @@ fn process_bouncer_handshake(
         return;
     }
 
+    if is_uuid_already_connected(&uuid_map, ticket.player_uuid) {
+        warn!(
+            "Rejecting client {:?}: player_uuid {} is already connected on another socket",
+            client_entity, ticket.player_uuid
+        );
+        if let Ok(network_id) = q_network_ids.get(client_entity) {
+            server.disconnect(network_id.get());
+        }
+        return;
+    }
+
     let owner_id = OwnerId::Client(client_entity);
     uuid_map.0.insert(owner_id, ticket.player_uuid);
     info!(
@@ -310,5 +351,178 @@ fn on_client_disconnected_observer(
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy_replicon_renet2::renet2::ConnectionConfig;
+    use unhub_client::tickets::{ConnectionTicket, encode_ticket};
+    use uuid::Uuid;
+
+    fn setup_auth_test_app() -> (App, String, crossbeam_channel::Receiver<DedicatedToProcMan>) {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        let protocol_hash: ProtocolHash = serde_json::from_str("0").unwrap();
+        let hash_str = serde_json::to_string(&protocol_hash).unwrap();
+        app.insert_resource(protocol_hash);
+        app.insert_resource(ClientUuidMap::default());
+        app.insert_resource(RenetServer::new(ConnectionConfig::test()));
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let (_cmd_tx, cmd_rx) = crossbeam_channel::unbounded();
+        app.insert_resource(ProcManChannel { tx, rx: cmd_rx });
+        app.insert_resource(RoomAuth {
+            room_code: Some("ROOM1".to_string()),
+            ticket_hmac_secret: Some("00".repeat(32)),
+        });
+        app.add_observer(process_bouncer_handshake);
+        (app, hash_str, rx)
+    }
+
+    fn make_room_ticket_b64(room_code: &str, secret: &str, player_uuid: Uuid) -> String {
+        let ticket = ConnectionTicket {
+            room_code: room_code.to_string(),
+            installation_id: player_uuid,
+            player_uuid,
+            exp: u64::MAX,
+        };
+        let bytes = encode_ticket(&ticket, secret).expect("encode room ticket");
+        B64.encode(bytes)
+    }
+
+    #[test]
+    fn reauth_on_already_authorized_entity_is_ignored() {
+        let (mut app, hash_str, procman_rx) = setup_auth_test_app();
+        let player_a = Uuid::new_v4();
+        let player_b = Uuid::new_v4();
+        let secret = "00".repeat(32);
+
+        let entity_a = app.world_mut().spawn_empty().id();
+        app.world_mut().trigger(FromClient {
+            client_id: ClientId::Client(entity_a),
+            message: ConnectionTicketMessage {
+                ticket: make_room_ticket_b64("ROOM1", &secret, player_a),
+                protocol_hash: hash_str.clone(),
+            },
+        });
+        app.update();
+
+        assert!(app.world().entity(entity_a).contains::<AuthorizedClient>());
+        assert_eq!(
+            app.world()
+                .resource::<ClientUuidMap>()
+                .0
+                .get(&OwnerId::Client(entity_a))
+                .copied(),
+            Some(player_a)
+        );
+        assert!(matches!(
+            procman_rx.try_recv(),
+            Ok(DedicatedToProcMan::PlayerJoined { player_uuid }) if player_uuid == player_a
+        ));
+
+        // Second ConnectionTicketMessage on the same already-authorized entity must be ignored.
+        app.world_mut().trigger(FromClient {
+            client_id: ClientId::Client(entity_a),
+            message: ConnectionTicketMessage {
+                ticket: make_room_ticket_b64("ROOM1", &secret, player_b),
+                protocol_hash: hash_str,
+            },
+        });
+        app.update();
+
+        assert_eq!(
+            app.world()
+                .resource::<ClientUuidMap>()
+                .0
+                .get(&OwnerId::Client(entity_a))
+                .copied(),
+            Some(player_a),
+            "re-auth must not overwrite existing ClientUuidMap entry"
+        );
+        assert!(
+            procman_rx.try_recv().is_err(),
+            "re-auth must not emit a duplicate PlayerJoined event"
+        );
+    }
+
+    #[test]
+    fn duplicate_player_uuid_on_second_socket_is_rejected() {
+        let (mut app, hash_str, procman_rx) = setup_auth_test_app();
+        let player_a = Uuid::new_v4();
+        let secret = "00".repeat(32);
+
+        let entity_1 = app.world_mut().spawn_empty().id();
+        let entity_2 = app.world_mut().spawn_empty().id();
+
+        // First socket authenticates as player_a.
+        app.world_mut().trigger(FromClient {
+            client_id: ClientId::Client(entity_1),
+            message: ConnectionTicketMessage {
+                ticket: make_room_ticket_b64("ROOM1", &secret, player_a),
+                protocol_hash: hash_str.clone(),
+            },
+        });
+        app.update();
+        assert!(app.world().entity(entity_1).contains::<AuthorizedClient>());
+        assert!(procman_rx.try_recv().is_ok());
+
+        // Second socket tries to authenticate with the same player_uuid.
+        app.world_mut().trigger(FromClient {
+            client_id: ClientId::Client(entity_2),
+            message: ConnectionTicketMessage {
+                ticket: make_room_ticket_b64("ROOM1", &secret, player_a),
+                protocol_hash: hash_str,
+            },
+        });
+        app.update();
+
+        assert!(
+            !app.world().entity(entity_2).contains::<AuthorizedClient>(),
+            "duplicate player_uuid socket must not be authorized"
+        );
+        assert!(
+            !app.world()
+                .resource::<ClientUuidMap>()
+                .0
+                .contains_key(&OwnerId::Client(entity_2)),
+            "duplicate player_uuid socket must not be added to ClientUuidMap"
+        );
+        assert!(
+            procman_rx.try_recv().is_err(),
+            "duplicate player_uuid socket must not emit PlayerJoined"
+        );
+    }
+
+    #[test]
+    fn auth_timeout_defaults_to_three_seconds() {
+        let timeout = AuthTimeout::default();
+        assert_eq!(
+            timeout.0.duration(),
+            std::time::Duration::from_secs(3),
+            "AuthTimeout must default to 3 seconds"
+        );
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.init_resource::<bevy_replicon::shared::backend::connected_client::NetworkIdMap>();
+        app.add_observer(on_client_connected_timeout_observer);
+
+        let entity = app
+            .world_mut()
+            .spawn((
+                bevy_replicon::prelude::ConnectedClient { max_size: 1200 },
+                NetworkId::new(42),
+            ))
+            .id();
+        app.update();
+
+        let attached = app
+            .world()
+            .entity(entity)
+            .get::<AuthTimeout>()
+            .expect("ConnectedClient must receive AuthTimeout component");
+        assert_eq!(attached.0.duration(), std::time::Duration::from_secs(3));
     }
 }

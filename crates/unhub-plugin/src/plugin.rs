@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 use uncommon_states_core::UIContextState;
-use unreplicon_core::messages::HubConnectionRequested;
+use unreplicon_core::messages::{HubConnectionFailed, HubConnectionRequested};
 use unreplicon_core::resources::RoomIdentification;
 
 use crate::{hub_client, ui};
@@ -11,8 +11,9 @@ impl Plugin for UnhaunterHubCorePlugin {
     fn build(&self, app: &mut App) {
         // Unconditionally initialize RoomIdentification
         app.init_resource::<RoomIdentification>();
-        // Register the hub connection event that signals to the transport layer
+        // Register the hub connection events that signal to/from the transport layer
         app.add_message::<HubConnectionRequested>();
+        app.add_message::<HubConnectionFailed>();
     }
 }
 
@@ -59,7 +60,12 @@ impl Plugin for UnhaunterHubPlugin {
         );
         app.add_systems(
             Update,
-            (ui::await_lobby_then_transition, ui::update_hub_status_label)
+            (
+                ui::handle_hub_connection_failed,
+                ui::await_lobby_then_transition,
+                ui::update_hub_status_label,
+            )
+                .chain()
                 .run_if(in_state(UIContextState::Hub)),
         );
         app.add_systems(OnExit(UIContextState::Hub), ui::despawn_hub_ui);

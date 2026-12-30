@@ -463,7 +463,7 @@ fn app_build_inner_with_mode(
                     );
                     (
                         unreplicon_transport::resources::TransportConfig::MemoryClient {
-                            socket_id: 3,
+                            socket_id: 2,
                         },
                         unreplicon_transport::resources::SessionOrigin::MultiplayerLobby,
                         unreplicon_transport::resources::ClientConnectionMode::PeerHost,

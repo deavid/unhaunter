@@ -63,6 +63,7 @@ members = [
     "crates/unplayer-core",       # Player: state, stats, asset handles
     "crates/unplayer-plugin",
     "crates/uninput-core",        # Input bus (TIER EXCEPTION: T1b despite T2 plugin; domain state, not app logic)
+    "crates/unnpc-core",          # Helper NPC data
     "crates/unnpc-plugin",        # Helper NPCs
     "crates/unlocomotion-core",   # Locomotion state component
     "crates/unlocomotion-plugin", # Kinematics and movement integration
@@ -85,7 +86,9 @@ members = [
     "crates/undifficulty-plugin",
     "crates/untruck-core",         # Mission loadout and journal state
     "crates/untruck-plugin",
+    "crates/unwalkie-types",       # Walkie shared message types
     "crates/unwalkie-core",        # Walkie-talkie communication mechanics
+    "crates/unwalkie-logic",
     "crates/unwalkie-plugin",
     "crates/unsquadradio-core",    # Squad radio quick-callout types and state
     "crates/uncareer-core",        # Career progression state and events
@@ -362,7 +365,7 @@ unghost-presentation = { path = "crates/unghost-presentation" }
 unplayer-core = { path = "crates/unplayer-core" }               # Player: state, stats, asset handles
 unplayer-plugin = { path = "crates/unplayer-plugin" }
 uninput-core = { path = "crates/uninput-core" }                 # Input bus (TIER EXCEPTION: T1b despite T2 plugin)
-unnpc-core = { path = "crates/unnpc-core" }                     # Helper NPC data (not in workspace members)
+unnpc-core = { path = "crates/unnpc-core" }                     # Helper NPC data
 unnpc-plugin = { path = "crates/unnpc-plugin" }
 unclassic-mode-core = { path = "crates/unclassic-mode-core" }   # Classic mode shared types: camera marker, game colors
 
@@ -383,7 +386,7 @@ undifficulty-core = { path = "crates/undifficulty-core" }         # Difficulty e
 undifficulty-plugin = { path = "crates/undifficulty-plugin" }
 untruck-core = { path = "crates/untruck-core" }                   # Mission loadout and journal state
 untruck-plugin = { path = "crates/untruck-plugin" }
-unwalkie-types = { path = "crates/unwalkie-types" }               # Walkie shared message types (not in workspace members)
+unwalkie-types = { path = "crates/unwalkie-types" }               # Walkie shared message types
 unwalkie-core = { path = "crates/unwalkie-core" }                 # Walkie-talkie communication mechanics
 unwalkie-logic = { path = "crates/unwalkie-logic" }
 unwalkie-plugin = { path = "crates/unwalkie-plugin" }
@@ -597,6 +600,7 @@ path = "unhaunter/src/lib.rs"
 
 [profile.dev]
 opt-level = "s"
+debug = "line-tables-only"
 lto = false
 debug-assertions = true
 overflow-checks = true

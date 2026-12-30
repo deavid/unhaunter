@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 use unreplicon_transport::resources::{
     MemorySocketClient, MemorySocketServer, PendingMemoryClientSocket, PendingMemoryServerSocket,
-    SoloEmbeddedMode, TransportConfig, new_memory_sockets,
+    SoloEmbeddedMode, TransportConfig, has_client_transport_or_pending, new_memory_sockets,
 };
 
 use crate::app::{EmbeddedServerKind, app_build_inner};
@@ -77,6 +77,7 @@ pub fn build_embedded_solo_server(
             mute: true,
             low_graphics: false,
             include_draft_maps,
+            experimental_gear: false,
             net_mode: CliNetMode::Solo,
             installation_id_file: None,
             dedicated: true,
@@ -101,7 +102,7 @@ pub fn build_embedded_solo_server(
 }
 
 /// Spawns a background 60 Hz authoritative `ServerApp` for native `--peer-host`
-/// mode listening on UDP + WebTransport + WebSocket + `MemorySocketServer` (`socket_id=3`).
+/// mode listening on UDP + WebTransport + `MemorySocketServer` (`socket_id=2`).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn spawn_peer_host_server(
     include_draft_maps: bool,
@@ -137,6 +138,7 @@ pub fn spawn_peer_host_server(
                     mute: true,
                     low_graphics: false,
                     include_draft_maps,
+                    experimental_gear: false,
                     net_mode: CliNetMode::PeerHost {
                         port,
                         bind_addresses,
@@ -158,7 +160,7 @@ pub fn spawn_peer_host_server(
             );
             server_app.insert_resource(ShutdownFlag(shutdown_clone));
             server_app.add_systems(First, check_shutdown);
-            info!("PeerHost background ServerApp started on UDP port {port} (+ MemorySocket id=3)");
+            info!("PeerHost background ServerApp started on UDP port {port} (+ MemorySocket id=2)");
             server_app.run();
             info!("PeerHost background ServerApp stopped");
         })
@@ -215,8 +217,13 @@ fn manage_embedded_server_lifecycle_system(world: &mut World) {
         .get_resource::<TransportConfig>()
         .is_some_and(|c| matches!(c, TransportConfig::SoloMemory));
     let has_server = world.contains_non_send::<EmbeddedServer>();
+    let has_client_link = has_client_transport_or_pending(world);
 
-    if is_solo && !has_server {
+    if is_solo && (!has_server || !has_client_link) {
+        if has_server {
+            info!("Rebuilding solo EmbeddedServer after client transport teardown");
+            world.remove_non_send_resource::<EmbeddedServer>();
+        }
         let include_draft_maps = world
             .get_resource::<EmbeddedServerConfig>()
             .is_some_and(|c| c.include_draft_maps);

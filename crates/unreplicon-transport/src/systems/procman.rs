@@ -128,6 +128,7 @@ fn idle_timeout_system(
     procman: Option<Res<ProcManChannel>>,
     room_auth: Res<RoomAuth>,
     server: Option<Res<bevy_renet2::prelude::RenetServer>>,
+    q_authorized: Query<(), With<bevy_replicon::prelude::AuthorizedClient>>,
     mut idle_timer: Local<f32>,
     mut has_had_clients: Local<bool>,
     mut exit_sent: Local<bool>,
@@ -140,12 +141,14 @@ fn idle_timeout_system(
         return;
     }
 
-    let Some(server) = server else {
+    if server.is_none() {
         *idle_timer = 0.0;
         return;
-    };
+    }
 
-    let client_count = server.clients_id().len();
+    // Only count clients that completed ticket authentication so unauthenticated
+    // sockets cannot keep an empty dedicated server alive indefinitely.
+    let client_count = q_authorized.iter().count();
 
     if client_count > 0 {
         *has_had_clients = true;
@@ -161,5 +164,108 @@ fn idle_timeout_system(
             exit.write(bevy::app::AppExit::Success);
             *exit_sent = true;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::time::TimeUpdateStrategy;
+    use bevy_replicon::prelude::{AuthorizedClient, ConnectedClient};
+    use bevy_replicon_renet2::renet2::{ConnectionConfig, RenetServer};
+    use std::time::Duration;
+
+    fn setup_idle_test_app() -> App {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs(5)));
+        app.world_mut()
+            .resource_mut::<Time<Virtual>>()
+            .set_max_delta(Duration::from_secs(60));
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        let (_cmd_tx, cmd_rx) = crossbeam_channel::unbounded();
+        app.insert_resource(ProcManChannel { tx, rx: cmd_rx });
+        app.insert_resource(RoomAuth {
+            room_code: Some("ROOM1".to_string()),
+            ticket_hmac_secret: Some("00".repeat(32)),
+        });
+        app.insert_resource(RenetServer::new(ConnectionConfig::test()));
+        app.add_systems(Update, idle_timeout_system);
+        app
+    }
+
+    fn step_and_check_exit(app: &mut App, steps: usize) -> bool {
+        for _ in 0..steps {
+            app.update();
+            if !app
+                .world()
+                .resource::<Messages<bevy::app::AppExit>>()
+                .is_empty()
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn idle_timeout_ignores_unauthenticated_sockets() {
+        let mut app = setup_idle_test_app();
+
+        // Simulate a raw unauthenticated socket on RenetServer plus a ConnectedClient without AuthorizedClient.
+        app.world_mut()
+            .resource_mut::<RenetServer>()
+            .add_connection(1001, false);
+        app.world_mut().spawn(ConnectedClient { max_size: 1200 });
+        assert_eq!(
+            app.world().resource::<RenetServer>().clients_id().len(),
+            1,
+            "raw unauthenticated client must be present on RenetServer"
+        );
+
+        // Must not exit before 15s (update 1 initializes time; update 2 -> 5s, update 3 -> 10s).
+        assert!(
+            !step_and_check_exit(&mut app, 3),
+            "must not exit before 15s idle timeout"
+        );
+        assert!(
+            step_and_check_exit(&mut app, 2),
+            "idle_timeout_system must emit AppExit despite unauthenticated sockets"
+        );
+    }
+
+    #[test]
+    fn idle_timeout_waits_while_authorized_client_present_then_expires() {
+        let mut app = setup_idle_test_app();
+
+        // Keep an unauthenticated socket connected the entire time.
+        app.world_mut()
+            .resource_mut::<RenetServer>()
+            .add_connection(1002, false);
+        let auth_entity = app
+            .world_mut()
+            .spawn((ConnectedClient { max_size: 1200 }, AuthorizedClient))
+            .id();
+
+        // Advance well past 15s while AuthorizedClient is connected: must NOT exit.
+        assert!(
+            !step_and_check_exit(&mut app, 6),
+            "must not exit while an AuthorizedClient is connected"
+        );
+
+        // Disconnect the authorized client (raw unauthenticated socket still remains).
+        app.world_mut().despawn(auth_entity);
+
+        // Must not exit before 300s post-client idle timeout (59 * 5s = 295s < 300s).
+        assert!(
+            !step_and_check_exit(&mut app, 59),
+            "must not exit before 300s post-client idle timeout"
+        );
+
+        // Crossing 300s must emit AppExit even with the raw unauthenticated socket still connected.
+        assert!(
+            step_and_check_exit(&mut app, 2),
+            "must emit AppExit after 300s with only unauthenticated sockets remaining"
+        );
     }
 }

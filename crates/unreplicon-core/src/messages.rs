@@ -287,6 +287,16 @@ pub struct HubConnectionRequested {
     pub cert_hash: Option<String>,
 }
 
+/// Local-only Bevy message emitted by `unreplicon-transport` when a
+/// `HubConnectionRequested` fails during client transport construction (e.g.
+/// invalid address, DNS failure, socket bind failure, or WebTransport
+/// unavailable in browser), so the Hub UI clears `is_connecting` and surfaces
+/// the error instead of falling back into the Solo Lobby.
+#[derive(Debug, Clone, Message)]
+pub struct HubConnectionFailed {
+    pub reason: String,
+}
+
 /// Sent by a client immediately after connection to provide their Hub ticket.
 ///
 /// This is part of the post-connection handshake required because some

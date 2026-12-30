@@ -79,9 +79,8 @@ Use one playbook for everything:
 4. Fetches rolling alpha bundle from alpha-latest release.
 5. Generates VERSION and PROTOCOL_HASH files in each deployed channel directory.
 6. Applies retention cleanup for stable and beta channels.
-7. Sends SIGHUP to unprocman to rescan library without restart (if active).
-8. Templates hub/procman config and systemd services.
-9. Configures Caddy reverse proxy for TLS.
+7. Templates hub/procman config and systemd services.
+8. Configures Caddy reverse proxy for TLS.
 
 ---
 
@@ -98,7 +97,7 @@ VPS:
 
 1. Linux host with sudo-capable SSH user.
 2. Public DNS A/AAAA record for your hub domain.
-3. Ports open: 80, 443, and game port range 12000-12100/TCP.
+3. Ports open: 80, 443, and game port range 12000-12100/UDP (native Renet + WebTransport).
 
 ---
 

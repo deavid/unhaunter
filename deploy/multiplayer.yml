@@ -486,13 +486,13 @@
       environment:
         INSTALL_DIR: "{{ install_dir }}"
 
-    - name: Gather service facts for unprocman reload check
+    - name: Gather service facts for unprocman restart check
       ansible.builtin.service_facts:
 
-    - name: Signal unprocman to reload library
+    - name: Restart unprocman to pick up updated library
       ansible.builtin.systemd:
         name: unprocman
-        state: reloaded
+        state: restarted
       when: "'unprocman.service' in ansible_facts.services and ansible_facts.services['unprocman.service'].state == 'running'"
 
     # --- HMAC Secret Management ---
@@ -533,10 +533,12 @@
       ansible.builtin.slurp:
         src: "{{ install_dir }}/secrets/procman_hmac_secret"
       register: hmac_secret_slurp
+      no_log: true
 
     - name: Set procman_hmac_secret fact
       ansible.builtin.set_fact:
         procman_hmac_secret: "{{ hmac_secret_slurp.content | b64decode | trim }}"
+      no_log: true
 
     # --- Bypass the Bootstrap Dance ---
     - name: Template hub_config.ron
@@ -576,7 +578,8 @@
           )
         owner: unhaunter
         group: unhaunter
-        mode: "0640"
+        mode: "0600"
+      no_log: true
       notify: Restart Services
 
     # --- Caddy & Security ---
@@ -663,11 +666,10 @@
           User=unhaunter
           WorkingDirectory={{ install_dir }}
           ExecStart={{ install_dir }}/bin/{{ item.name }}
-          ExecReload=/bin/kill -HUP $MAINPID
           Restart=always
           RestartSec=5
+          # Intentional in production: low expected traffic, high diagnostic value.
           Environment=RUST_LOG=debug
-          Environment=BEVY_ASSET_ROOT={{ install_dir }}
 
           [Install]
           WantedBy=multi-user.target
