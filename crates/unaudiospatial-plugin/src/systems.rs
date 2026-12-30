@@ -608,11 +608,13 @@ pub(crate) fn attach_flat_audio(
             Entity,
             &FlatAudio,
             Option<&unaudiospatial_core::components::AudioPlaybackSpeed>,
+            Option<&SampleEffects>,
         ),
         Added<FlatAudio>,
     >,
+    mut q_volume: Query<&mut VolumeNode>,
 ) {
-    for (entity, flat, speed_opt) in q_flat.iter() {
+    for (entity, flat, speed_opt, effects_opt) in q_flat.iter() {
         let base_vol = audio_settings.volume_master.as_f32() * flat.volume_multiplier;
         let final_vol = match flat.category {
             AudioCategory::Effects => base_vol * audio_settings.volume_effects.as_f32(),
@@ -630,14 +632,24 @@ pub(crate) fn attach_flat_audio(
 
         let player = SamplePlayer::new(asset_server.load(&flat.sound_file));
         let mut ec = commands.entity(entity);
-        ec.try_insert((
-            player,
-            sample_effects![VolumeNode {
-                volume: Volume::Linear(final_vol),
-                ..default()
-            }],
-            DefaultPool,
-        ));
+        if let Some(effects) = effects_opt {
+            if let Ok(mut vol_node) = q_volume.get_effect_mut(effects) {
+                vol_node.volume = Volume::Linear(final_vol);
+            }
+            // Do NOT insert DefaultPool here: DefaultPool has only a VolumeNode and attaches
+            // PoolLabelContainer, which causes bevy_seedling's update_dynamic_pools to skip
+            // the entity and silently bypass custom SampleEffects DSP nodes.
+            ec.try_insert(player);
+        } else {
+            ec.try_insert((
+                player,
+                sample_effects![VolumeNode {
+                    volume: Volume::Linear(final_vol),
+                    ..default()
+                }],
+                DefaultPool,
+            ));
+        }
         if let Some(speed) = speed_opt
             && speed.0.is_finite()
             && speed.0 > 0.0
@@ -812,6 +824,71 @@ mod tests {
             basic.muffle_cutoff_hz <= 400.0,
             "expected update_spatial_audio to preserve 400 Hz muffle cap, got {}",
             basic.muffle_cutoff_hz
+        );
+        let _ = std::fs::remove_file(tmp_path);
+    }
+
+    #[test]
+    fn attach_flat_audio_preserves_preattached_sample_effects_and_updates_volume() {
+        let tmp_path = std::env::temp_dir().join(format!(
+            "unaudiospatial_flat_effects_test_{}.ron",
+            std::process::id()
+        ));
+        let persistent_audio = Persistent::<AudioSettings>::builder()
+            .name("test_flat_audio")
+            .format(bevy_persistent::StorageFormat::RonPrettyWithStructNames)
+            .path(&tmp_path)
+            .default(AudioSettings::default())
+            .build()
+            .expect("build persistent audio settings");
+
+        #[derive(Component)]
+        struct CustomDspMarker;
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()));
+        app.init_asset::<AudioSample>();
+        app.insert_resource(persistent_audio);
+        app.add_systems(Update, attach_flat_audio);
+
+        let flat_entity = app
+            .world_mut()
+            .spawn((
+                FlatAudio {
+                    sound_file: "sounds/radio-on-zzt.ogg".to_string(),
+                    volume_multiplier: 0.65,
+                    category: AudioCategory::VoiceChat,
+                },
+                sample_effects![CustomDspMarker, VolumeNode::default()],
+            ))
+            .id();
+
+        app.update();
+
+        let effects = app
+            .world()
+            .get::<SampleEffects>(flat_entity)
+            .expect("SampleEffects preserved");
+        assert_eq!(effects.len(), 2);
+        let has_custom = effects
+            .iter()
+            .any(|e| app.world().get::<CustomDspMarker>(e).is_some());
+        assert!(has_custom, "expected custom effect node to be preserved");
+        let vol = effects
+            .iter()
+            .find_map(|e| app.world().get::<VolumeNode>(e))
+            .expect("VolumeNode present");
+        let settings = app.world().resource::<Persistent<AudioSettings>>();
+        let expected_vol =
+            settings.volume_master.as_f32() * settings.volume_voice_chat.as_f32() * 0.65;
+        assert!(
+            matches!(vol.volume, Volume::Linear(v) if (v - expected_vol).abs() < 1e-5),
+            "expected VolumeNode updated to {expected_vol}, got {:?}",
+            vol.volume
+        );
+        assert!(
+            app.world().get::<DefaultPool>(flat_entity).is_none(),
+            "custom SampleEffects FlatAudio must NOT be routed into DefaultPool"
         );
         let _ = std::fs::remove_file(tmp_path);
     }
