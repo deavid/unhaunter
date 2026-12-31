@@ -2,6 +2,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use unplaytest::scenarios::autopilot_run::run_autopilot_run;
+use unplaytest::scenarios::campaign_run::{CampaignRunConfig, run_campaign_run};
 use unplaytest::scenarios::repro_b09::run_repro_b09;
 use unplaytest::scenarios::smoke_mp::run_smoke_mp;
 use unplaytest::scenarios::verify_antenna_journey::{
@@ -306,6 +307,25 @@ enum Commands {
         server_bin: PathBuf,
         #[arg(long, default_value_t = false)]
         full_graphics: bool,
+    },
+    /// Run full (or ranged) 15-mission campaign playtest in order via Theo from a fresh isolated profile.
+    CampaignRun {
+        #[arg(long, default_value = "./playtest_artifacts/campaign")]
+        artifacts_dir: PathBuf,
+        #[arg(long, default_value_t = 1)]
+        start_at: usize,
+        #[arg(long, default_value_t = 15)]
+        end_at: usize,
+        #[arg(long, default_value_t = false)]
+        resume: bool,
+        #[arg(long, default_value_t = 13095)]
+        agent_port: u16,
+        #[arg(long, default_value_t = 30)]
+        max_fps: u32,
+        #[arg(long, default_value_t = false)]
+        full_graphics: bool,
+        #[arg(long, default_value = "./target/debug/unhaunter_game")]
+        game_bin: PathBuf,
     },
 }
 
@@ -678,6 +698,34 @@ async fn main() -> Result<()> {
                 res = run_win_mission(cfg) => res,
                 _ = tokio::signal::ctrl_c() => {
                     eprintln!("unplaytest interrupted by Ctrl+C; cluster cleaned up");
+                    Ok(())
+                }
+            }
+        }
+        Commands::CampaignRun {
+            artifacts_dir,
+            start_at,
+            end_at,
+            resume,
+            agent_port,
+            max_fps,
+            full_graphics,
+            game_bin,
+        } => {
+            let cfg = CampaignRunConfig {
+                artifacts_dir,
+                start_at,
+                end_at,
+                resume,
+                agent_port,
+                max_fps,
+                full_graphics,
+                game_bin,
+            };
+            tokio::select! {
+                res = run_campaign_run(cfg) => res,
+                _ = tokio::signal::ctrl_c() => {
+                    eprintln!("unplaytest interrupted by Ctrl+C; process cleaned up");
                     Ok(())
                 }
             }
