@@ -6,11 +6,11 @@
 
 **Online Multiplayer (Co-op):**
 
-- Added full online co-op multiplayer, including browser (web) play support.
+- Added full online co-op multiplayer, including browser (web) play over WebTransport.
 - Added "Play Online" with private room codes, lobby leadership, live connection status on the main menu, and
   automatic version checks so clients know when an update is available or required.
-- Added self-hosting support with a dedicated game server, room hub, and server manager, plus automated deployment
-  scripts and hosting documentation (`HOSTING.md`).
+- Added self-hosting support with a dedicated game server, room hub (with hardened room-discovery guards and clean UDP
+  port allocation), and server manager, plus automated deployment scripts and hosting documentation (`HOSTING.md`).
 - Unified single-player ("Solo") onto the same underlying game simulation as multiplayer, keeping Solo pause and
   instant restarts while preventing single-player and multiplayer behavior from drifting apart.
 - Added **Squad Radio** (`[T]` quick-callout strip and fading top-left radio log, visible inside the Truck as well) for
@@ -18,13 +18,37 @@
 - Added player names and callsigns, colored player name tags with an icon for the active held tool (hidden when out of
   line of sight), reconnection to in-progress sessions, duplicate-session detection, and player AFK tracking.
 - Updated the Truck screens to display health and sanity for every player in the session (including `Passed Out`
-  states), alongside live **Sensors** (including selected teammate belt gear), a continuous 60-second **Roof Antenna**
-  activity trace, a multi-floor **Location Map**, and live **Camera Feeds** (deployed video cameras with remote
-  night-vision and panning, plus teammate bodycams).
+  states), alongside monospace **Sensors** (showing selected teammate belt gear and battery levels), a continuous
+  60-second **Roof Antenna** activity trace affected by nearby equipment RF interference, a multi-floor **Location
+  Map** (with high-visibility `X` pins for downed teammates, whose bodies remain visible on the floor), and live
+  **Camera Feeds** (deployed video cameras with remote night-vision, panning, and microphone VU meters, plus teammate
+  bodycams).
 - Added free-moving spectator mode after death, synchronized mission wipe/abort/end transitions, and localized mission
   summaries.
 - Synchronized doors, light switches, fuseboxes, picking up and dropping furniture or gear, salt/sage/repellent
   consumables, ghost state, audio cues, and walkie-talkie messages across all players.
+
+**Equipment, Economy & Insurance:**
+
+- **Equipment Shop & Shared Van Loadout:** Added a pre-mission Equipment Shop and Loadout Staging screen where players
+  purchase, stage, and share equipment from a finite Van gear pool, with real battery drain during use and automatic
+  recharging on the Van rack or while carried inside the Van on shore power.
+- **Pre-Funded Insurance Reserve & Hardware Preservation:** Replaced upfront mission deposits with a pre-funded Insurance
+  Reserve (capped per level, topped up automatically via 20% withholding on contract wins until full, with optional
+  voluntary contributions); coverage steps down progressively on failed runs while permanently preserving owned
+  hardware instead of wiping purchased gear.
+- **New Gear & Overhauled Case File:** Added a deployable directional Motion Sensor alongside updated investigative
+  tools, and overhauled the post-mission Summary screen into an itemized case file with contract payout and insurance
+  settlement, staggered reveals, a multi-floor forensic blueprint debrief, and 60-second inactivity auto-continue.
+
+**Weather, Power Grid & Van Backup Power:**
+
+- **Dynamic Weather & Exterior Atmosphere:** Added 3D wind-slanted rain and snow, ground splashes and wet ground sheen,
+  lightning flashes with delayed directional thunder, outdoor miasma wind drift, and a pre-mission weather forecast
+  during loadout staging.
+- **Grid Outages & Van UPS Backup:** Severe weather can cause street brownouts and grid blackouts that dim or cut house
+  lighting and Van shore power; the Van now runs on a 4-tier UPS backup battery with Van header status icons, monitor
+  voltage-sag swells, and dedicated weather and power radio callouts from Emma.
 
 **Inventory & Controls:**
 
@@ -34,18 +58,27 @@
 - Added mouse controls across the belt, overflow slot, and backpack (click to select or toggle, hold to place on the
   ground, click to swap items with a short rummage delay, `[Esc]` or `[Shift]` to cancel) alongside `[Q]` and
   scroll-wheel cycling.
+- Pressing `[1]`–`[4]` on an OFF gadget now powers it on automatically (switching the Flashlight to Low), loose
+  Overflow (`OVF`) items can clip directly into an empty belt slot, and consumables now guard against accidental
+  double-taps.
 - Enabled chest-clipped lights to shine in your aim direction under a one-active-carried-light rule (non-light tools
   and lights placed on the floor stay active independently), with tactile switch sounds and belt animations.
-- Updated the Van Loadout screen for direct 4-belt + 8-backpack setup, and made crafting repellent prefer replacing
-  non-light belt items when the belt is full.
+- Updated the Van Loadout screen for direct 4-belt + 8-backpack setup with battery charge badges, and made crafting
+  repellent prefer replacing non-light belt items when the belt is full.
 
 **Gameplay Improvements:**
 
+- **Ghost Temperaments:** Added six distinct behavioral temperaments across all 44 ghosts so hauntings vary more
+  naturally in aggression, pacing, and pressure.
 - **Environmental Tension & Mission Exhale:** Miasma now reacts dynamically to ghost agitation, sound, and temperature
   shifts with shivering wisps, branching electrical sparks, drifting miasma hazard orbs, directional door creaks and
   slams, and a synchronized post-expulsion clearing surge that lifts indoor fog and restores lighting.
 - **Ghost Interaction System:** Ghosts now have personalities and actively interact with environmental objects, doors,
   and fuseboxes, complete with new particle and audio effects.
+- **Mundane House Signals & Micro-Climates:** Added background household EMF from mains wiring and appliances, plus
+  window and radiator temperature micro-climates for more nuanced thermal and EMF sweeps.
+- **Room Acoustics & Remote Listening:** Added live room-acoustic tracking with deployed Recorder eavesdropping
+  (`[ Listen ]`) from the Van, live microphone VU levels, and cleaner 2×2 merged stairwells on multi-floor maps.
 - **Miasma & Asphyxia:** Ghosts emit and stir up miasma (intensifying during hunts) and miasma flows between floors
   via stairs; prolonged exposure to dense miasma causes cascading asphyxia, slowing movement, suppressing passive
   health recovery, and draining sanity.
@@ -57,10 +90,10 @@
 - **Tool Feedback & Torch Tuning:** Added color-coded threshold alerts on tool readouts (`EMF 5`, freezing temps,
   `500+ CPM` Geiger, captured EVP), Spirit Box ambient darkness readiness tags, doubled UV and Red Torch power,
   thermometer slope ticks, clearer interference readouts, and instant flashlight shutoff during hunt interference.
-- **Walkie-Talkie Overhaul & Hunt Static:** Walkie-talkie audio and subtitles now degrade with static during hunts
-  (clearing up inside the Van while preserving urgent warnings), personal coaching cues stay local in multiplayer while
-  team alerts stay synchronized, and outdated tutorial voice scripts and audio clips were refreshed to match current
-  gear and miasma mechanics.
+- **Walkie-Talkie Overhaul & Live Radio DSP:** Walkie-talkie voice lines now run through a real-time radio audio
+  processor using freshly regenerated dry voice recordings, degrading with static during hunts (clearing up inside the
+  Van while preserving urgent warnings); personal coaching cues stay local in multiplayer while team alerts stay
+  synchronized, and outdated tutorial voice scripts were refreshed to match current gear, miasma, and weather mechanics.
 - **Fuseboxes:** Added interactive fuseboxes across campaign maps.
 - **Lighting & Torch Mechanics:** Added red-light charging, ink-black darkroom silhouettes with afterimages for
   Red-Light Presence ghosts, and lingering glow on haunted objects after special torch illumination.
@@ -80,8 +113,10 @@
 
 **Audio:**
 
-- Replaced the audio engine with a modern spatial audio pipeline featuring per-frame positioning updates, distance
-  muffling, and room reverb.
+- Replaced the audio engine with a modern spatial audio pipeline featuring per-frame positioning updates, distance and
+  line-of-sight wall muffling, room reverb, and subtle low-pass filtering as sanity drops.
+- **Weather & Structural Acoustics:** Added multi-directional outdoor weather audio routed through binaural window and
+  door portals alongside depth-aware indoor house ambience.
 - Reworked multiplayer sound playback for ghosts, interactables, gear pickup/drop, and truck alerts so players hear
   consistent cues without overlap or echo spam, normalized the truck bell volume, and reduced sound pileups.
 - **Mundane House Soundscape & Footsteps:** Added ambient house cues (wood creaks, pipe knocks, window rattles, and
@@ -107,6 +142,11 @@
 
 **Performance:**
 
+- Added a **Very Low** graphics quality preset for low-spec CPUs and software rendering (disabling camera MSAA,
+  tightening visual draw distance, keeping miasma visible at minimal density, and using fast sprite sampling while
+  leaving Medium and High visuals untouched).
+- Reduced per-frame CPU rendering overhead by skipping redundant tile and sprite lighting updates and budgeting low-tier
+  tile updates.
 - Optimized map lighting, temperature propagation, miasma simulation, repellent updates, asset loading, and network
   bandwidth and latency.
 
@@ -114,8 +154,10 @@
 
 - Upgraded the game engine (Bevy `0.16` to `0.18`) and map loader.
 - Reorganized the codebase into a modular multi-crate architecture.
-- Added rolling alpha releases, multi-platform release packaging (including dedicated server bundles), `--headless-client`
-  and `--low-graphics` startup flags, and Flatpak release documentation.
+- Added versioned save-profile isolation across Stable, Beta, and Alpha channels with automatic recovery and
+  backward-compatible loading for `v0.3.1` profiles and settings.
+- Added rolling alpha releases, multi-platform release packaging (including dedicated server bundles),
+  `--headless-client`, `--low-graphics`, and `--max-fps` startup flags, and Flatpak release documentation.
 - Added optional automated playtesting tools for end-to-end mission and multiplayer verification.
 
 **Fixes:**
@@ -124,11 +166,11 @@
 - Fixed ghost roaming in large multi-floor maps (like Tarin Library) so ghosts stop rapidly bouncing between floors,
   and kept indoor stairs, breaches, and interactive objects as valid roaming targets.
 - Fixed frame-rate-dependent repellent damage and replacing used repellent flasks.
-- Fixed click-to-interact picking the wrong nearby target, pathfinding clipping diagonal corners, and edge-case math
-  glitches in temperature simulation.
+- Fixed click-to-interact picking the wrong nearby target, pathfinding clipping diagonal corners, Kelvin/Celsius
+  temperature conversion and sanity math bugs, and sound-direction dispersion edge cases.
 - Fixed EVP recorder readings and out-of-bounds thermometer temperature lookups.
 - Fixed walkie-talkie subtitles getting stuck on screen and interrupted walkie-talkie lines not retrying.
-- Fixed wall lighting and visibility overlap glitches.
+- Fixed wall lighting, zero-luminance dark-scene artifacts, and visibility overlap glitches.
 - Fixed deposit refunds, mission grading when no actions were taken, and asset folder detection across local runs and
   packaged builds.
 
