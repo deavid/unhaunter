@@ -6,7 +6,7 @@ _assets_dir := 'assets'
 _readme := 'README.md'
 _license := 'LICENSE'
 _changelog := 'CHANGELOG.md'
-_version := `cargo pkgid  | sed 's/.*@//'`
+_version := `cargo pkgid | sed 's/.*[@#]//'`
 
 default:
   just --list
