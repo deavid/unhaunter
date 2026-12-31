@@ -3692,7 +3692,7 @@ dependencies = [
 
 [[package]]
 name = "ghost_list"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "clap",
  "csv",
@@ -3705,7 +3705,7 @@ dependencies = [
 
 [[package]]
 name = "ghost_radio"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "rand 0.10.1",
  "rand_distr 0.6.0",
@@ -7910,14 +7910,14 @@ checksum = "214ca0b2191785cbc06209b9ca1861e048e39b5ba33574b3cedd58363d5bb5f6"
 
 [[package]]
 name = "unagent-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "unagent-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "axum",
  "bevy",
@@ -7964,14 +7964,14 @@ dependencies = [
 
 [[package]]
 name = "unaudiobg-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
 ]
 
 [[package]]
 name = "unaudiobg-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy-persistent",
@@ -7991,7 +7991,7 @@ dependencies = [
 
 [[package]]
 name = "unaudiospatial-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_asset_loader",
@@ -8001,7 +8001,7 @@ dependencies = [
 
 [[package]]
 name = "unaudiospatial-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy-persistent",
@@ -8019,7 +8019,7 @@ dependencies = [
 
 [[package]]
 name = "unbehavior"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_platform",
@@ -8029,7 +8029,7 @@ dependencies = [
 
 [[package]]
 name = "unbehavior-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "anyhow",
  "bevy",
@@ -8042,7 +8042,7 @@ dependencies = [
 
 [[package]]
 name = "unboard-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_platform",
@@ -8053,7 +8053,7 @@ dependencies = [
 
 [[package]]
 name = "unboard-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_replicon",
@@ -8074,7 +8074,7 @@ dependencies = [
 
 [[package]]
 name = "uncampaign-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_asset_loader",
@@ -8093,7 +8093,7 @@ dependencies = [
 
 [[package]]
 name = "uncareer-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "serde",
@@ -8102,7 +8102,7 @@ dependencies = [
 
 [[package]]
 name = "uncareer-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "unboard-core",
@@ -8119,14 +8119,14 @@ dependencies = [
 
 [[package]]
 name = "unclassic-mode-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
 ]
 
 [[package]]
 name = "unclassic-mode-gameplay-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_platform",
@@ -8151,7 +8151,7 @@ dependencies = [
 
 [[package]]
 name = "unclassic-mode-orchestrator-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_platform",
@@ -8172,7 +8172,7 @@ dependencies = [
 
 [[package]]
 name = "unclassic-mode-render-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy-persistent",
@@ -8199,7 +8199,7 @@ dependencies = [
 
 [[package]]
 name = "unclassic-mode-ui-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy-persistent",
@@ -8222,7 +8222,7 @@ dependencies = [
 
 [[package]]
 name = "uncommon-app-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy_platform",
  "rand 0.10.1",
@@ -8230,14 +8230,14 @@ dependencies = [
 
 [[package]]
 name = "uncommon-states-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
 ]
 
 [[package]]
 name = "undifficulty-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "enum-iterator",
@@ -8248,7 +8248,7 @@ dependencies = [
 
 [[package]]
 name = "undifficulty-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "undifficulty-core",
@@ -8256,7 +8256,7 @@ dependencies = [
 
 [[package]]
 name = "unfog-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_platform",
@@ -8266,7 +8266,7 @@ dependencies = [
 
 [[package]]
 name = "unfog-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy-persistent",
@@ -8294,7 +8294,7 @@ dependencies = [
 
 [[package]]
 name = "unfps-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "unmetrics-core",
@@ -8302,7 +8302,7 @@ dependencies = [
 
 [[package]]
 name = "ungear-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_asset_loader",
@@ -8318,7 +8318,7 @@ dependencies = [
 
 [[package]]
 name = "ungear-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_asset_loader",
@@ -8348,7 +8348,7 @@ dependencies = [
 
 [[package]]
 name = "ungearitems-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "enum-iterator",
@@ -8361,7 +8361,7 @@ dependencies = [
 
 [[package]]
 name = "ungearitems-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_replicon",
@@ -8393,7 +8393,7 @@ dependencies = [
 
 [[package]]
 name = "unghost-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_asset_loader",
@@ -8410,7 +8410,7 @@ dependencies = [
 
 [[package]]
 name = "unghost-logic"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_replicon",
@@ -8443,7 +8443,7 @@ dependencies = [
 
 [[package]]
 name = "unghost-presentation"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy-persistent",
@@ -8470,7 +8470,7 @@ dependencies = [
 
 [[package]]
 name = "unhaunter"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy-persistent",
@@ -8566,7 +8566,7 @@ dependencies = [
 
 [[package]]
 name = "unhaunter-gearitems-logic"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_replicon",
@@ -8594,7 +8594,7 @@ dependencies = [
 
 [[package]]
 name = "unhub"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "anyhow",
  "axum",
@@ -8619,7 +8619,7 @@ dependencies = [
 
 [[package]]
 name = "unhub-client"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "anyhow",
  "hmac",
@@ -8632,7 +8632,7 @@ dependencies = [
 
 [[package]]
 name = "unhub-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_renet2",
@@ -8695,7 +8695,7 @@ checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
 
 [[package]]
 name = "uninput-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "unsettings-core",
@@ -8703,7 +8703,7 @@ dependencies = [
 
 [[package]]
 name = "uninput-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy-persistent",
@@ -8721,7 +8721,7 @@ dependencies = [
 
 [[package]]
 name = "uninteraction-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "serde",
@@ -8730,7 +8730,7 @@ dependencies = [
 
 [[package]]
 name = "uninteraction-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_replicon",
@@ -8751,7 +8751,7 @@ dependencies = [
 
 [[package]]
 name = "uninventory-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "ndarray",
@@ -8773,7 +8773,7 @@ dependencies = [
 
 [[package]]
 name = "uninvestigation-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_platform",
@@ -8793,7 +8793,7 @@ dependencies = [
 
 [[package]]
 name = "unlight-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_platform",
@@ -8805,7 +8805,7 @@ dependencies = [
 
 [[package]]
 name = "unlight-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_platform",
@@ -8824,7 +8824,7 @@ dependencies = [
 
 [[package]]
 name = "unlight-presentation"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy-persistent",
@@ -8858,7 +8858,7 @@ dependencies = [
 
 [[package]]
 name = "unloadout-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "unaudiospatial-core",
@@ -8880,7 +8880,7 @@ dependencies = [
 
 [[package]]
 name = "unlobby-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "serde",
@@ -8888,7 +8888,7 @@ dependencies = [
 
 [[package]]
 name = "unlobby-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "enum-iterator",
@@ -8914,7 +8914,7 @@ dependencies = [
 
 [[package]]
 name = "unlocomotion-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "serde",
@@ -8923,7 +8923,7 @@ dependencies = [
 
 [[package]]
 name = "unlocomotion-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_replicon",
@@ -8949,7 +8949,7 @@ dependencies = [
 
 [[package]]
 name = "unmainmenu-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "uncommon-app-core",
@@ -8965,7 +8965,7 @@ dependencies = [
 
 [[package]]
 name = "unmanual-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_asset_loader",
@@ -8973,7 +8973,7 @@ dependencies = [
 
 [[package]]
 name = "unmanual-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_asset_loader",
@@ -8985,7 +8985,7 @@ dependencies = [
 
 [[package]]
 name = "unmaphub-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "serde",
@@ -8993,7 +8993,7 @@ dependencies = [
 
 [[package]]
 name = "unmaphub-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "uncommon-app-core",
@@ -9005,7 +9005,7 @@ dependencies = [
 
 [[package]]
 name = "unmapload-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_asset_loader",
@@ -9014,7 +9014,7 @@ dependencies = [
 
 [[package]]
 name = "unmapload-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_asset_loader",
@@ -9037,7 +9037,7 @@ dependencies = [
 
 [[package]]
 name = "unmenu-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_asset_loader",
@@ -9048,7 +9048,7 @@ dependencies = [
 
 [[package]]
 name = "unmenu-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_asset_loader",
@@ -9058,7 +9058,7 @@ dependencies = [
 
 [[package]]
 name = "unmenusettings-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy-persistent",
@@ -9071,7 +9071,7 @@ dependencies = [
 
 [[package]]
 name = "unmetrics-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_platform",
@@ -9079,7 +9079,7 @@ dependencies = [
 
 [[package]]
 name = "unmetrics-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "ordered-float",
@@ -9092,7 +9092,7 @@ dependencies = [
 
 [[package]]
 name = "unmission-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "serde",
@@ -9104,7 +9104,7 @@ dependencies = [
 
 [[package]]
 name = "unmission-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "uncommon-states-core",
@@ -9118,7 +9118,7 @@ dependencies = [
 
 [[package]]
 name = "unnavigation-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "unboard-core",
@@ -9127,7 +9127,7 @@ dependencies = [
 
 [[package]]
 name = "unnavigation-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "unbehavior-core",
@@ -9145,7 +9145,7 @@ dependencies = [
 
 [[package]]
 name = "unnoise-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "noise",
@@ -9154,14 +9154,14 @@ dependencies = [
 
 [[package]]
 name = "unnpc-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
 ]
 
 [[package]]
 name = "unnpc-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_asset_loader",
@@ -9180,7 +9180,7 @@ dependencies = [
 
 [[package]]
 name = "unpause-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_asset_loader",
@@ -9196,14 +9196,14 @@ dependencies = [
 
 [[package]]
 name = "unpicking-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
 ]
 
 [[package]]
 name = "unpicking-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_picking",
@@ -9213,7 +9213,7 @@ dependencies = [
 
 [[package]]
 name = "unplayer-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_asset_loader",
@@ -9225,7 +9225,7 @@ dependencies = [
 
 [[package]]
 name = "unplayer-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_asset_loader",
@@ -9251,7 +9251,7 @@ dependencies = [
 
 [[package]]
 name = "unplaytest"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "anyhow",
  "clap",
@@ -9266,7 +9266,7 @@ dependencies = [
 
 [[package]]
 name = "unprocman"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "anyhow",
  "futures",
@@ -9284,7 +9284,7 @@ dependencies = [
 
 [[package]]
 name = "unprofile-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_platform",
@@ -9300,7 +9300,7 @@ dependencies = [
 
 [[package]]
 name = "unprofile-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "dirs",
@@ -9319,7 +9319,7 @@ dependencies = [
 
 [[package]]
 name = "unrender-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_platform",
@@ -9348,7 +9348,7 @@ dependencies = [
 
 [[package]]
 name = "unrender-std"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "enum-iterator",
@@ -9358,7 +9358,7 @@ dependencies = [
 
 [[package]]
 name = "unreplicon-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_replicon",
@@ -9370,7 +9370,7 @@ dependencies = [
 
 [[package]]
 name = "unreplicon-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_renet2",
@@ -9395,7 +9395,7 @@ dependencies = [
 
 [[package]]
 name = "unreplicon-transport"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "anyhow",
  "base64",
@@ -9424,7 +9424,7 @@ checksum = "673aac59facbab8a9007c7f6108d11f63b603f7cabff99fabf650fea5c32b861"
 
 [[package]]
 name = "unsettings-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "enum-iterator",
@@ -9435,7 +9435,7 @@ dependencies = [
 
 [[package]]
 name = "unsettings-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy-persistent",
@@ -9446,7 +9446,7 @@ dependencies = [
 
 [[package]]
 name = "unsoundfield-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "unspatial-core",
@@ -9454,7 +9454,7 @@ dependencies = [
 
 [[package]]
 name = "unsoundfield-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "rand 0.10.1",
@@ -9469,7 +9469,7 @@ dependencies = [
 
 [[package]]
 name = "unspatial-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_math",
@@ -9479,7 +9479,7 @@ dependencies = [
 
 [[package]]
 name = "unspatial-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "unmetrics-core",
@@ -9489,7 +9489,7 @@ dependencies = [
 
 [[package]]
 name = "unsquadradio-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "serde",
@@ -9498,7 +9498,7 @@ dependencies = [
 
 [[package]]
 name = "unsquadradio-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_replicon",
@@ -9516,7 +9516,7 @@ dependencies = [
 
 [[package]]
 name = "unsummary-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_asset_loader",
@@ -9548,7 +9548,7 @@ dependencies = [
 
 [[package]]
 name = "unthermal-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "ndarray",
@@ -9556,7 +9556,7 @@ dependencies = [
 
 [[package]]
 name = "unthermal-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy-persistent",
@@ -9578,7 +9578,7 @@ dependencies = [
 
 [[package]]
 name = "untmxmap-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_platform",
@@ -9591,7 +9591,7 @@ dependencies = [
 
 [[package]]
 name = "untmxmap-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy-persistent",
@@ -9609,7 +9609,7 @@ dependencies = [
 
 [[package]]
 name = "untruck-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_asset_loader",
@@ -9621,7 +9621,7 @@ dependencies = [
 
 [[package]]
 name = "untruck-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_asset_loader",
@@ -9643,7 +9643,7 @@ dependencies = [
 
 [[package]]
 name = "untruckui-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_asset_loader",
@@ -9686,7 +9686,7 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
 name = "unvitals-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "serde",
@@ -9695,7 +9695,7 @@ dependencies = [
 
 [[package]]
 name = "unvitals-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_replicon",
@@ -9718,7 +9718,7 @@ dependencies = [
 
 [[package]]
 name = "unwalkie-core"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_platform",
@@ -9734,7 +9734,7 @@ dependencies = [
 
 [[package]]
 name = "unwalkie-logic"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy_platform",
@@ -9749,7 +9749,7 @@ dependencies = [
 
 [[package]]
 name = "unwalkie-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy-persistent",
@@ -9789,14 +9789,14 @@ dependencies = [
 
 [[package]]
 name = "unwalkie-types"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "unworldaudio-plugin"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "bevy",
  "bevy-persistent",
@@ -9924,7 +9924,7 @@ dependencies = [
 
 [[package]]
 name = "walkie_voice_generator"
-version = "0.4.0-dev"
+version = "0.4.0-alpha"
 dependencies = [
  "anyhow",
  "clap",
