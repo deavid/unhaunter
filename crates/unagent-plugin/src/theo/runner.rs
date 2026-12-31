@@ -1471,6 +1471,23 @@ fn process_instrument_reading(
     }
 }
 
+/// Confirms any fair player-perception evidence reading already at or above
+/// `HIGH_CLARITY_THRESHOLD` in `CurrentEvidenceReadings` (the same fair-play
+/// resource that triggers Emma's walkie confirmations), even if the active tool
+/// has since glitched, turned off, or been swapped away.
+pub(crate) fn confirm_visible_evidence_readings(
+    readings: &CurrentEvidenceReadings,
+    state: &mut TheoV3State,
+    belief: &mut WorldBelief,
+    room: Option<&str>,
+) {
+    for ev in Evidence::all() {
+        if readings.is_clearly_visible(ev, HIGH_CLARITY_THRESHOLD) {
+            confirm_fair_evidence(state, belief, ev, room);
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn sample_instruments_and_evidence(
     env: &BeliefEnvParams,
@@ -1513,6 +1530,10 @@ fn sample_instruments_and_evidence(
             }
         }
     }
+    if let Some(readings) = env.evidence_readings.as_deref() {
+        confirm_visible_evidence_readings(readings, state, belief, current_room);
+    }
+
     state.low_battery_needs_recharge = evaluate_low_battery_needs_recharge(
         &carried_batteries,
         crate::theo::planner::LOW_BATTERY_ALL_TOOLS,
@@ -4403,6 +4424,34 @@ fn exec_craft_repellent(ctx: &mut ExecCtx, ghost_name: &str) {
     }
 }
 
+/// Picks a concrete room to search during `BaitAndExpel` when no breach room has been
+/// sighted yet (`breach_room` is empty). Never returns an empty room name when any room
+/// is known, preferring rooms with higher recorded EMF, then `transit_spine`, then all
+/// blueprint rooms.
+pub(crate) fn select_bait_search_room(
+    hot_rooms: &[String],
+    transit_spine: &[String],
+    all_rooms: &[String],
+    elapsed_secs: f32,
+    step_secs: f32,
+) -> Option<String> {
+    let mut sweep = Vec::new();
+    for r in hot_rooms
+        .iter()
+        .chain(transit_spine.iter())
+        .chain(all_rooms.iter())
+    {
+        if !r.is_empty() && !sweep.contains(r) {
+            sweep.push(r.clone());
+        }
+    }
+    if sweep.is_empty() {
+        return None;
+    }
+    let idx = ((elapsed_secs.max(0.0) / step_secs.max(1.0)) as usize) % sweep.len();
+    Some(sweep[idx].clone())
+}
+
 fn exec_bait_and_expel(ctx: &mut ExecCtx, breach_room: &str) {
     if !equip_tool(ctx, GearKind::RepellentFlask) {
         return;
@@ -4593,6 +4642,39 @@ fn exec_bait_and_expel(ctx: &mut ExecCtx, breach_room: &str) {
         NavTarget::Room {
             name: pick,
             tile: None,
+        }
+    } else if breach_room.is_empty() {
+        // Ghost deduced before sighting a breach room: never stall on `NavTarget::Room { name: "" }`.
+        // Sweep rooms with recorded EMF/visits first, then transit spine, then all known rooms.
+        let mut hot: Vec<(f32, String)> = ctx
+            .belief
+            .rooms
+            .iter()
+            .filter(|(name, rb)| {
+                !name.is_empty() && (rb.max_emf_seen.unwrap_or(0.0) > 0.0 || rb.roams_sampled > 0)
+            })
+            .map(|(name, rb)| (rb.max_emf_seen.unwrap_or(0.0), name.clone()))
+            .collect();
+        hot.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        let hot_rooms: Vec<String> = hot.into_iter().map(|(_, n)| n).collect();
+        let all_rooms: Vec<String> = ctx.blueprint.rooms.keys().cloned().collect();
+        let step_secs = if flask_draining { 4.0 } else { 8.0 };
+        if let Some(pick) = select_bait_search_room(
+            &hot_rooms,
+            &ctx.blueprint.transit_spine,
+            &all_rooms,
+            ctx.state.elapsed_secs,
+            step_secs,
+        ) {
+            NavTarget::Room {
+                name: pick,
+                tile: None,
+            }
+        } else {
+            NavTarget::Room {
+                name: breach_room.to_string(),
+                tile: breach_tile.clone(),
+            }
         }
     } else {
         NavTarget::Room {
@@ -6212,6 +6294,55 @@ mod tests {
         assert!(!post_spray_van_wait_complete(10.0, 0.0));
         assert!(!post_spray_van_wait_complete(15.0, 12.0));
         assert!(post_spray_van_wait_complete(15.0, 0.0));
+    }
+
+    #[test]
+    fn select_bait_search_room_never_returns_empty_and_prioritizes_hot_rooms() {
+        let hot = vec!["Foyer".to_string(), "".to_string()];
+        let spine = vec!["Hallway".to_string(), "Foyer".to_string()];
+        let all = vec!["Kitchen".to_string(), "Hallway".to_string()];
+        assert_eq!(
+            select_bait_search_room(&hot, &spine, &all, 0.0, 8.0).as_deref(),
+            Some("Foyer")
+        );
+        assert_eq!(
+            select_bait_search_room(&hot, &spine, &all, 8.0, 8.0).as_deref(),
+            Some("Hallway")
+        );
+        assert_eq!(
+            select_bait_search_room(&hot, &spine, &all, 16.0, 8.0).as_deref(),
+            Some("Kitchen")
+        );
+        assert_eq!(
+            select_bait_search_room(&hot, &spine, &all, 24.0, 8.0).as_deref(),
+            Some("Foyer")
+        );
+        assert_eq!(select_bait_search_room(&[], &[], &[], 0.0, 8.0), None);
+    }
+
+    #[test]
+    fn confirm_visible_evidence_readings_confirms_without_active_tool_gate() {
+        let mut readings = CurrentEvidenceReadings::default();
+        readings.readings[Evidence::UVEctoplasm as usize].clarity = HIGH_CLARITY_THRESHOLD;
+        readings.readings[Evidence::FloatingOrbs as usize].clarity = HIGH_CLARITY_THRESHOLD - 0.1;
+
+        let mut state = TheoV3State::default();
+        let mut belief = WorldBelief::default();
+        confirm_visible_evidence_readings(&readings, &mut state, &mut belief, Some("Bathroom"));
+
+        assert!(
+            belief
+                .journal
+                .self_confirmed
+                .contains(&Evidence::UVEctoplasm)
+        );
+        assert!(
+            !belief
+                .journal
+                .self_confirmed
+                .contains(&Evidence::FloatingOrbs)
+        );
+        assert!(belief.rooms["Bathroom"].non_orb_evidence_seen);
     }
 
     #[test]

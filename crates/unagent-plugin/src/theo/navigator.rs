@@ -276,6 +276,10 @@ impl TheoNavigator {
                     self.active_stair_exit = Some(exit);
                 } else {
                     let p_xy = input.player_pos.truncate();
+                    let goal_xy = self
+                        .resolve_goal_tile(blueprint, &target, input.player_pos)
+                        .ok()
+                        .map(|g| tile_xy(&g));
                     let fallback = blueprint
                         .stairs
                         .iter()
@@ -288,15 +292,7 @@ impl TheoNavigator {
                                 .min(p_xy.distance(tile_xy(&b.landing_pos)));
                             da.total_cmp(&db)
                         })
-                        .map(|s| {
-                            let axis = s.axis_dir.normalize_or_zero();
-                            if matches!(target, NavTarget::ExteriorVan) && s.to_z > s.from_z {
-                                -axis
-                            } else {
-                                axis
-                            }
-                        })
-                        .filter(|d| *d != Vec2::ZERO);
+                        .and_then(|s| pick_fallback_stair_dir(s, &target, p_xy, goal_xy));
                     self.active_stair_dir = fallback;
                 }
             }
@@ -1207,6 +1203,38 @@ impl TheoNavigator {
 
         total
     }
+}
+
+/// Picks the travel sign along a stair's `axis_dir` when recovering on a fractional
+/// stair tile without an active `TakeStair` plan step.
+///
+/// Always prefers going downhill when retreating to the van; otherwise picks the sign
+/// that points toward `goal_xy` when the goal is meaningfully offset along `axis_dir`,
+/// preventing infinite ping-pong with same-floor steering at low framerates.
+fn pick_fallback_stair_dir(
+    stair: &StairEdge,
+    target: &NavTarget,
+    player_xy: Vec2,
+    goal_xy: Option<Vec2>,
+) -> Option<Vec2> {
+    let axis = stair.axis_dir.normalize_or_zero();
+    if axis == Vec2::ZERO {
+        return None;
+    }
+    if matches!(target, NavTarget::ExteriorVan) {
+        return Some(if stair.to_z > stair.from_z {
+            -axis
+        } else {
+            axis
+        });
+    }
+    if let Some(gxy) = goal_xy {
+        let dot = (gxy - player_xy).dot(axis);
+        if dot.abs() > 0.05 {
+            return Some(if dot >= 0.0 { axis } else { -axis });
+        }
+    }
+    Some(axis)
 }
 
 fn tile_xy(pos: &BoardPosition) -> Vec2 {
@@ -2626,5 +2654,46 @@ mod tests {
             matches!(status, NavStatus::Arrived),
             "expected Arrived adjacent to unwalkable final goal, got {status:?}"
         );
+    }
+
+    #[test]
+    fn fallback_stair_dir_aligns_with_goal_instead_of_ping_ponging() {
+        let stair = StairEdge {
+            id: 0,
+            entry_pos: BoardPosition { x: 25, y: 20, z: 0 },
+            landing_pos: BoardPosition { x: 26, y: 20, z: 1 },
+            from_z: 0,
+            to_z: 1,
+            room_a: Some("Foyer".into()),
+            room_b: Some("Hallway".into()),
+            axis_dir: Vec2::new(-1.0, 0.0),
+        };
+        let p_xy = Vec2::new(25.58, 20.0);
+        // Goal is to the right (+x): must exit +x even though stair.axis_dir is (-1, 0).
+        let dir_right = pick_fallback_stair_dir(
+            &stair,
+            &NavTarget::Tile(BoardPosition { x: 27, y: 20, z: 1 }),
+            p_xy,
+            Some(Vec2::new(27.0, 20.0)),
+        );
+        assert_eq!(dir_right, Some(Vec2::new(1.0, 0.0)));
+
+        // Goal is to the left (-x): must exit -x.
+        let dir_left = pick_fallback_stair_dir(
+            &stair,
+            &NavTarget::Tile(BoardPosition { x: 22, y: 20, z: 1 }),
+            p_xy,
+            Some(Vec2::new(22.0, 20.0)),
+        );
+        assert_eq!(dir_left, Some(Vec2::new(-1.0, 0.0)));
+
+        // Retreating to Van: still prefers downhill (-axis when to_z > from_z).
+        let dir_van = pick_fallback_stair_dir(
+            &stair,
+            &NavTarget::ExteriorVan,
+            p_xy,
+            Some(Vec2::new(35.0, 20.0)),
+        );
+        assert_eq!(dir_van, Some(Vec2::new(1.0, 0.0)));
     }
 }

@@ -565,15 +565,18 @@ fn decide_p1_mission(snap: &PlannerSnapshot) -> PlanDecision {
     if let Some(ref ghost_name) = snap.deduced_ghost {
         if snap.has_usable_repellent {
             let breach_room = snap.breach_room.clone().unwrap_or_default();
+            let radio_announcement = if breach_room.is_empty() {
+                format!("Repellent ready for {ghost_name} — searching house to expel.")
+            } else {
+                format!("Repellent ready for {ghost_name} — moving to {breach_room} to expel.")
+            };
             return PlanDecision {
                 priority: Priority::P1Mission,
                 skill: SkillRequest::BaitAndExpel {
                     breach_room: breach_room.clone(),
                 },
                 reason: format!("Ghost deduced ({ghost_name}) with usable repellent ready"),
-                radio_announcement: Some(format!(
-                    "Repellent ready for {ghost_name} — moving to {breach_room} to expel."
-                )),
+                radio_announcement: Some(radio_announcement),
                 opportunistic,
             };
         }
