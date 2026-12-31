@@ -8,4 +8,5 @@ pub enum LobbyScreen {
     Main,
     MapSelection,
     DifficultySelection,
+    Loadout,
 }

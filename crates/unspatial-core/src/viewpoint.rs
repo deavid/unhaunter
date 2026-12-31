@@ -42,6 +42,9 @@ pub struct ActiveViewpoint {
     /// Monotonically incremented whenever `mode` or `entity` changes so consumers can perform
     /// instant camera cuts and force a full tile-lighting radius refresh.
     pub generation: u64,
+    /// Current `[0.0, 1.0]` RF line-of-transmission interference on the active remote feed
+    /// (used to mildly duck/muffle CCTV mic audio during RF link static).
+    pub rf_loss: f32,
 }
 
 impl Default for ActiveViewpoint {
@@ -52,6 +55,7 @@ impl Default for ActiveViewpoint {
             position: Position::new_i64(0, 0, 0),
             direction: Direction::zero(),
             generation: 0,
+            rf_loss: 0.0,
         }
     }
 }
@@ -95,6 +99,7 @@ impl ActiveViewpoint {
             self.mode = ViewMode::LocalPlayer;
             self.entity = None;
         }
+        self.rf_loss = 0.0;
     }
 }
 

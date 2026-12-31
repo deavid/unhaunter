@@ -102,6 +102,7 @@ jobs:
       - name: Build and Package
         env:
           SKIP_UPSCALE: 1
+          UNHAUNTER_CHANNEL: beta
         run: just ${{ matrix.just_target }}
 
       - name: Upload release artifacts

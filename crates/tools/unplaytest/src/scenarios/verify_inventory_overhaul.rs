@@ -113,7 +113,8 @@ async fn enter_truck_ui(client: &AgentClient) -> Result<()> {
             let dy = pl.position[1] - van_entry.position[1];
             (dx * dx + dy * dy).sqrt()
         });
-        if dist_to_van.is_some_and(|d| d <= 1.6) && last_interact.elapsed() >= Duration::from_secs(1)
+        if dist_to_van.is_some_and(|d| d <= 1.6)
+            && last_interact.elapsed() >= Duration::from_secs(1)
         {
             let _ = client
                 .act(&PlayerAction::Interact { entity_bits: None })
@@ -333,11 +334,7 @@ pub async fn run_verify_inventory_overhaul(cfg: VerifyInventoryOverhaulConfig) -
         })
         .context("expected a second light emitter (e.g. UVTorch) on belt for 1-light exclusion")?
         as u8;
-    let tool_kind = pl0.belt[tool_slot as usize]
-        .as_ref()
-        .unwrap()
-        .kind
-        .clone();
+    let tool_kind = pl0.belt[tool_slot as usize].as_ref().unwrap().kind.clone();
     let uv_kind = pl0.belt[uv_slot as usize].as_ref().unwrap().kind.clone();
 
     // Ensure Flashlight is selected first, then cycle it via re-tap until both ON and OFF are observed,
@@ -419,7 +416,10 @@ pub async fn run_verify_inventory_overhaul(cfg: VerifyInventoryOverhaulConfig) -
         pl_sel.active_belt_slot
     );
     ensure!(
-        pl_sel.right_hand.as_ref().is_some_and(|g| g.kind == tool_kind),
+        pl_sel
+            .right_hand
+            .as_ref()
+            .is_some_and(|g| g.kind == tool_kind),
         "expected right_hand == {tool_kind}, got {:?}",
         pl_sel.right_hand
     );
@@ -429,7 +429,9 @@ pub async fn run_verify_inventory_overhaul(cfg: VerifyInventoryOverhaulConfig) -
             .and_then(|g| g.is_on)
             == tool_on_before,
         "tapping unselected belt[{tool_slot}] ({tool_kind}) must select without toggling power (before={tool_on_before:?}, after={:?})",
-        pl_sel.belt[tool_slot as usize].as_ref().and_then(|g| g.is_on)
+        pl_sel.belt[tool_slot as usize]
+            .as_ref()
+            .and_then(|g| g.is_on)
     );
     ensure!(
         pl_sel.belt[light_slot as usize]
@@ -642,7 +644,8 @@ pub async fn run_verify_inventory_overhaul(cfg: VerifyInventoryOverhaulConfig) -
         .await?;
     tokio::time::sleep(Duration::from_millis(1200)).await;
     let p_after_early_release = client_a.perception().await?;
-    let slot_after_cancel = &p_after_early_release.player.as_ref().unwrap().belt[drop_slot as usize];
+    let slot_after_cancel =
+        &p_after_early_release.player.as_ref().unwrap().belt[drop_slot as usize];
     ensure!(
         slot_after_cancel
             .as_ref()
@@ -838,11 +841,12 @@ pub async fn run_verify_inventory_overhaul(cfg: VerifyInventoryOverhaulConfig) -
     //     (b) short-click belt slot button (draw/toggle),
     //     (c) hold-click belt slot button (hold-drop to floor + Grab back),
     //     (d) click BAG -> B1 -> belt slot (1.1s click-to-swap forcing item OFF).
-    let (bag_btn_bits, bag_btn_label) = find_ui_button(client_a, "BAG", Duration::from_secs(5), |b| {
-        let l = b.label.to_lowercase();
-        l.contains("bag") && l.contains("[tab]")
-    })
-    .await?;
+    let (bag_btn_bits, bag_btn_label) =
+        find_ui_button(client_a, "BAG", Duration::from_secs(5), |b| {
+            let l = b.label.to_lowercase();
+            l.contains("bag") && l.contains("[tab]")
+        })
+        .await?;
     println!("[verify-inventory-overhaul] Found HUD BAG button: label={bag_btn_label:?}");
 
     // Close backpack via BAG button click.
@@ -927,11 +931,13 @@ pub async fn run_verify_inventory_overhaul(cfg: VerifyInventoryOverhaulConfig) -
         .map(|i| i as u8)
         .unwrap_or(light_slot);
     let click_light_label_target = (click_light_slot + 1).to_string();
-    let (belt_light_bits, belt_light_label) =
-        find_ui_button(client_a, &click_light_label_target, Duration::from_secs(4), |b| {
-            b.label.trim() == click_light_label_target
-        })
-        .await?;
+    let (belt_light_bits, belt_light_label) = find_ui_button(
+        client_a,
+        &click_light_label_target,
+        Duration::from_secs(4),
+        |b| b.label.trim() == click_light_label_target,
+    )
+    .await?;
     println!(
         "[verify-inventory-overhaul] Found belt light button [{click_light_slot}]: label={belt_light_label:?}"
     );
@@ -954,7 +960,11 @@ pub async fn run_verify_inventory_overhaul(cfg: VerifyInventoryOverhaulConfig) -
             hold_secs: None,
         })
         .await?;
-    ensure!(r.ok, "ClickButton short-click belt[{click_light_slot}] failed: {}", r.detail);
+    ensure!(
+        r.ok,
+        "ClickButton short-click belt[{click_light_slot}] failed: {}",
+        r.detail
+    );
     let short_deadline = Instant::now() + Duration::from_secs(4);
     let p_after_short = loop {
         let p = client_a.perception().await?;
@@ -1024,11 +1034,13 @@ pub async fn run_verify_inventory_overhaul(cfg: VerifyInventoryOverhaulConfig) -
 
     // Hold-click belt tool slot button (2.2s) -> verify hold-drop deploys to floor, then Grab back.
     let click_tool_label_target = (tool_slot + 1).to_string();
-    let (belt_tool_bits, belt_tool_label) =
-        find_ui_button(client_a, &click_tool_label_target, Duration::from_secs(4), |b| {
-            b.label.trim() == click_tool_label_target
-        })
-        .await?;
+    let (belt_tool_bits, belt_tool_label) = find_ui_button(
+        client_a,
+        &click_tool_label_target,
+        Duration::from_secs(4),
+        |b| b.label.trim() == click_tool_label_target,
+    )
+    .await?;
     println!(
         "[verify-inventory-overhaul] Found belt tool button [{tool_slot}]: label={belt_tool_label:?}"
     );
@@ -1040,7 +1052,11 @@ pub async fn run_verify_inventory_overhaul(cfg: VerifyInventoryOverhaulConfig) -
             hold_secs: Some(2.2),
         })
         .await?;
-    ensure!(r.ok, "ClickButton hold-drop belt[{tool_slot}] failed: {}", r.detail);
+    ensure!(
+        r.ok,
+        "ClickButton hold-drop belt[{tool_slot}] failed: {}",
+        r.detail
+    );
     let hold_drop_deadline = Instant::now() + Duration::from_secs(6);
     loop {
         let p = client_a.perception().await?;
@@ -1117,7 +1133,11 @@ pub async fn run_verify_inventory_overhaul(cfg: VerifyInventoryOverhaulConfig) -
             hold_secs: None,
         })
         .await?;
-    ensure!(r.ok, "ClickButton belt[{click_light_slot}] for swap failed: {}", r.detail);
+    ensure!(
+        r.ok,
+        "ClickButton belt[{click_light_slot}] for swap failed: {}",
+        r.detail
+    );
 
     let mouse_swap_deadline = Instant::now() + Duration::from_secs(4);
     let p_mouse_swapped = loop {

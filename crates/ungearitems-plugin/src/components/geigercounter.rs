@@ -1,12 +1,9 @@
-use bevy_persistent::Persistent;
 use unaudiospatial_core::emitter::LocalAudioEmitter;
 use uncommon_app_core::random_seed;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use undifficulty_core::difficulty_settings::DifficultySettings;
 use unghost_core::resources::haunt_state::HauntState;
-use uninvestigation_core::evidence::Evidence;
 use unmetrics_core::metrics::SendMetric;
-use unprofile_core::profile::PlayerProfileData;
 use unsoundfield_core::resources::SoundGrid;
 use unspatial_core::position::Position;
 
@@ -59,7 +56,6 @@ pub(crate) fn update_geigercounter(
     sg: If<Res<SoundGrid>>,
     difficulty: Res<CurrentDifficulty>,
     haunt_state: Res<HauntState>,
-    player_profile: If<Res<Persistent<PlayerProfileData>>>,
 ) {
     let measure = metrics::GEIGER_UPDATE.time_measure();
     for (
@@ -83,7 +79,7 @@ pub(crate) fn update_geigercounter(
         geiger.frame_counter %= 65413;
 
         // Update Battery Drain Rate
-        battery.drain_rate = if toggle.is_on { 0.0001 } else { 0.0 };
+        battery.drain_rate = if toggle.is_on { 1.0 / 600.0 } else { 0.0 };
 
         const K: f32 = 0.5;
         let posk = Position {
@@ -155,18 +151,9 @@ pub(crate) fn update_geigercounter(
             geiger.sound_display = geiger.output_sound; // Update the display value
 
             // Update blinking_hint_active
-            const HINT_ACKNOWLEDGE_THRESHOLD: u32 = 3;
             // Consider evidence showing if cpm is >= 500 and not glitching
-            if geiger.sound_display >= 499.9 && electronic.glitch_timer <= 0.0 {
-                let count = player_profile
-                    .times_evidence_acknowledged_on_gear
-                    .get(&Evidence::CPM500)
-                    .copied()
-                    .unwrap_or(0);
-                geiger.blinking_hint_active = count < HINT_ACKNOWLEDGE_THRESHOLD;
-            } else {
-                geiger.blinking_hint_active = false;
-            }
+            geiger.blinking_hint_active =
+                geiger.sound_display >= 499.9 && electronic.glitch_timer <= 0.0;
         } else {
             // Ensure blinking_hint_active is false if not updating display this frame,
             // or if we want it to strictly follow the evidence condition.
@@ -190,7 +177,7 @@ pub(crate) fn update_geigercounter(
             format!("{name}:  {on_s}\n{garbled}")
         } else {
             let msg = if toggle.is_on && electronic.glitch_timer <= 0.0 {
-                let cpm_text = format!("{:.1}", geiger.sound_display);
+                let cpm_text = format!("{:>5.1}", geiger.sound_display);
                 if geiger.blinking_hint_active {
                     let blinking_cpm_text = if geiger.frame_counter % 30 < 15 {
                         format!(">[{}]<", cpm_text)
@@ -199,7 +186,7 @@ pub(crate) fn update_geigercounter(
                     };
                     format!("Reading: {}cpm", blinking_cpm_text)
                 } else {
-                    format!("Reading: {}cpm", cpm_text)
+                    format!("Reading:   {}  cpm", cpm_text)
                 }
             } else {
                 "".to_string()
@@ -209,14 +196,12 @@ pub(crate) fn update_geigercounter(
         status.update(entity, &mut commands, !has_timer, new_status);
 
         // Matches blinking_hint_active threshold (>= 499.9 rounds to 500.0cpm display)
-        let accent = if toggle.is_on
-            && electronic.glitch_timer <= 0.0
-            && geiger.sound_display >= 499.9
-        {
-            Some(Color::srgb(1.0, 0.82, 0.20))
-        } else {
-            None
-        };
+        let accent =
+            if toggle.is_on && electronic.glitch_timer <= 0.0 && geiger.sound_display >= 499.9 {
+                Some(Color::srgb(1.0, 0.82, 0.20))
+            } else {
+                None
+            };
         super::update_status_accent_color(&mut commands, entity, accent_opt, accent);
 
         // Update GearSprite

@@ -109,16 +109,18 @@ pub(crate) fn update_flashlight_skin(
         if locally_owned.is_some() {
             battery.drain_rate = match flashlight.status {
                 FlashlightStatus::Off => 0.0,
-                FlashlightStatus::Low => 4.0,
-                FlashlightStatus::Mid => 16.0,
-                FlashlightStatus::High => 64.0,
-            } / 5000.0;
+                FlashlightStatus::Low => 1.0 / 840.0,
+                FlashlightStatus::Mid => 1.0 / 540.0,
+                FlashlightStatus::High => 1.0 / 330.0,
+            };
+        }
+
+        // Always clear FlashlightStatus when depleted, even during EMI glitching.
+        if battery.level <= 0.0 && locally_owned.is_some() {
+            flashlight.status = FlashlightStatus::Off;
         }
 
         if electronic.glitch_timer <= 0.0 {
-            if battery.level <= 0.0 && locally_owned.is_some() {
-                flashlight.status = FlashlightStatus::Off;
-            }
             skin.inner_temp += skin.output_power / 90000.0;
             skin.inner_temp /= 1.0004;
             if skin.heatsink_temp > 1.0 && flashlight.status != FlashlightStatus::Off {

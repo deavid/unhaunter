@@ -1,15 +1,25 @@
 //! This module defines systems related to managing the charge levels of objects
 //! that influence ghost behavior.
 use unboard_core::resources::roomdb::RoomTopology;
+use uncommon_states_core::UIContextState;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use undifficulty_core::difficulty_settings::DifficultySettings;
 use unghost_core::components::logic::ghost_influence::{GhostInfluence, InfluenceType};
 use unghost_core::components::logic::ghost_sprite::GhostSprite;
 use unghost_core::resources::object_interaction::ObjectInteractionConfig;
+use unmission_core::types::SimulationState;
+use unreplicon_core::resources::AuthorityRole;
 use unspatial_core::position::Position;
 
 use bevy::prelude::*;
 use bevy_platform::collections::HashSet;
+
+#[derive(Resource, Default, Debug)]
+pub(crate) struct RemovedAttractiveObjects(pub(crate) HashSet<Entity>);
+
+pub(crate) fn reset_removed_attractive_objects(mut removed: ResMut<RemovedAttractiveObjects>) {
+    removed.0.clear();
+}
 
 /// System to accumulate charge on objects over time.
 fn accumulate_charge(
@@ -45,8 +55,7 @@ fn check_ghost_proximity(
     mut ghost_query: Query<(&Position, &mut GhostSprite)>,
     // Query for object positions and GhostInfluence
     object_query: Query<(Entity, &Position, &GhostInfluence)>,
-    // FIXME: This parameter would not reset between missions.
-    mut removed_attractive_objects: Local<HashSet<Entity>>,
+    mut removed_attractive_objects: ResMut<RemovedAttractiveObjects>,
     // Access commands to add/remove components
     mut commands: Commands,
     // Access the room database
@@ -61,6 +70,8 @@ fn check_ghost_proximity(
         return;
     };
     let breach_position = ghost_sprite.spawn_point.to_position();
+
+    let delta_time = time.delta_secs();
 
     // Iterate through objects with GhostInfluence
     for (entity, object_position, ghost_influence) in &object_query {
@@ -81,7 +92,7 @@ fn check_ghost_proximity(
                 if distance_to_breach <= difficulty.0.hunt_provocation_radius()
                     && ghost_influence.charge_value > 0.8
                 {
-                    ghost_sprite.rage += 0.2;
+                    ghost_sprite.rage += 0.2 * (delta_time * 60.0);
                 }
             }
         } else {
@@ -89,29 +100,23 @@ fn check_ghost_proximity(
 
             // --- Check for Removed Attractive Objects ---
             if ghost_influence.influence_type == InfluenceType::Attractive {
-                // If the object was previously within range but is now outside, mark it as removed
-                if removed_attractive_objects.contains(&entity) {
-                    continue;
-                }
-
-                // Remove the object from the list of removed objects if it's back within range
+                // Remove the object from the list of removed objects if it's back inside a room
                 if room_topology
                     .room_tiles
                     .get(&object_position.to_board_position())
                     .is_some()
                 {
-                    removed_attractive_objects.remove(&entity);
+                    removed_attractive_objects.0.remove(&entity);
                 } else {
                     // Add the object to the list of removed objects
-                    removed_attractive_objects.insert(entity);
+                    removed_attractive_objects.0.insert(entity);
                 }
             }
         }
     }
 
     // --- Increase Anger for Removed Attractive Objects ---
-    let delta_time = time.delta_secs();
-    for _ in removed_attractive_objects.iter() {
+    for _ in removed_attractive_objects.0.iter() {
         ghost_sprite.rage += difficulty.0.attractive_removal_anger_rate() * delta_time;
     }
 }
@@ -142,8 +147,44 @@ fn discharge_objects(
 
 /// Adds the object charge management systems to the Bevy app.
 pub(crate) fn app_setup(app: &mut App) {
-    app.add_systems(
-        Update,
-        (accumulate_charge, check_ghost_proximity, discharge_objects).chain(),
-    );
+    app.init_resource::<RemovedAttractiveObjects>()
+        .add_systems(
+            OnExit(UIContextState::InGame),
+            reset_removed_attractive_objects,
+        )
+        .add_systems(
+            OnEnter(SimulationState::TearingDown),
+            reset_removed_attractive_objects,
+        )
+        .add_systems(
+            Update,
+            (accumulate_charge, check_ghost_proximity, discharge_objects)
+                .chain()
+                .run_if(resource_exists::<AuthorityRole>)
+                .run_if(in_state(SimulationState::Ready)),
+        );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reset_removed_attractive_objects_clears_set() {
+        let mut app = App::new();
+        let e = app.world_mut().spawn_empty().id();
+        let mut removed = RemovedAttractiveObjects::default();
+        removed.0.insert(e);
+        app.insert_resource(removed);
+        app.add_systems(Update, reset_removed_attractive_objects);
+
+        app.update();
+
+        assert!(
+            app.world()
+                .resource::<RemovedAttractiveObjects>()
+                .0
+                .is_empty()
+        );
+    }
 }

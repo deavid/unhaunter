@@ -1,15 +1,31 @@
 use dashmap::DashMap;
 use moka::sync::Cache;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use unhub_client::protocol::{LibraryEntry, RoomSummary};
 use uuid::Uuid;
+
+pub(crate) const JOIN_RATE_LIMIT_MAX_REQUESTS: usize = 10;
+pub(crate) const JOIN_RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
+pub(crate) const JOIN_MISS_COOLDOWN: Duration = Duration::from_secs(2);
+
+#[derive(Default)]
+pub(crate) struct JoinRateLimitEntry {
+    pub timestamps: VecDeque<Instant>,
+    pub cooldown_until: Option<Instant>,
+}
+
+pub(crate) struct PendingRoomCreation {
+    pub server_id: Uuid,
+    pub tx: tokio::sync::oneshot::Sender<Result<RoomSummary, String>>,
+}
 
 #[derive(Clone)]
 pub(crate) struct HubState {
     pub rooms: Arc<DashMap<String, RoomSummary>>,
+    pub pending_creations: Arc<DashMap<String, PendingRoomCreation>>,
     /// Per-room visibility flag (`is_public: bool`, default `false` / private).
     /// Hook for future public matchmaking rooms; `GET /v1/rooms` hides private rooms by default.
     pub room_is_public: Arc<DashMap<String, bool>>,
@@ -24,6 +40,7 @@ pub(crate) struct HubState {
     pub room_to_ip: Arc<DashMap<String, std::net::IpAddr>>,
     pub player_to_room: Arc<DashMap<Uuid, String>>,
     pub nonces: Arc<DashMap<String, NonceEntry>>,
+    pub join_rate_limits: Arc<DashMap<String, JoinRateLimitEntry>>,
     pub active_players: Cache<Uuid, ()>,
     pub active_sessions: Cache<Uuid, u16>,
     /// Rolling 1-hour window: installation_id → version string (never written to disk).
@@ -93,6 +110,7 @@ impl HubState {
     ) -> Self {
         Self {
             rooms: Arc::new(DashMap::new()),
+            pending_creations: Arc::new(DashMap::new()),
             room_is_public: Arc::new(DashMap::new()),
             debug_rooms_enabled,
             debug_rooms_key,
@@ -103,6 +121,7 @@ impl HubState {
             room_to_ip: Arc::new(DashMap::new()),
             player_to_room: Arc::new(DashMap::new()),
             nonces: Arc::new(DashMap::new()),
+            join_rate_limits: Arc::new(DashMap::new()),
             active_players: Cache::builder()
                 .max_capacity(100_000)
                 .time_to_live(Duration::from_secs(7200))
@@ -135,6 +154,61 @@ impl HubState {
             }
         }
         self.player_to_room.retain(|_, room_code| room_code != code);
+    }
+
+    pub(crate) fn check_join_rate_limit(
+        &self,
+        client_key: &str,
+        now: Instant,
+    ) -> Result<(), &'static str> {
+        {
+            let mut entry = self
+                .join_rate_limits
+                .entry(client_key.to_string())
+                .or_default();
+
+            if let Some(until) = entry.cooldown_until {
+                if now < until {
+                    return Err(
+                        "Too many failed join attempts. Please wait a moment and try again.",
+                    );
+                }
+                entry.cooldown_until = None;
+            }
+
+            while let Some(&front) = entry.timestamps.front() {
+                if now.saturating_duration_since(front) >= JOIN_RATE_LIMIT_WINDOW {
+                    entry.timestamps.pop_front();
+                } else {
+                    break;
+                }
+            }
+
+            if entry.timestamps.len() >= JOIN_RATE_LIMIT_MAX_REQUESTS {
+                return Err("Too many join requests. Please wait a minute and try again.");
+            }
+
+            entry.timestamps.push_back(now);
+        }
+
+        if self.join_rate_limits.len() > 10_000 {
+            self.join_rate_limits.retain(|_, v| {
+                v.cooldown_until.is_some_and(|until| now < until)
+                    || v.timestamps
+                        .back()
+                        .is_some_and(|&t| now.saturating_duration_since(t) < JOIN_RATE_LIMIT_WINDOW)
+            });
+        }
+
+        Ok(())
+    }
+
+    pub(crate) fn record_join_miss(&self, client_key: &str, now: Instant) {
+        let mut entry = self
+            .join_rate_limits
+            .entry(client_key.to_string())
+            .or_default();
+        entry.cooldown_until = Some(now + JOIN_MISS_COOLDOWN);
     }
 }
 

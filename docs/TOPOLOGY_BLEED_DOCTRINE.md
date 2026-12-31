@@ -139,6 +139,7 @@ Timer classification rule:
 - Presentation/local components:
   - `unX-logic`: no access.
   - `unX-presentation`: read + write.
+  - Cross-domain rule: no `-logic` or gameplay crate from *another* domain may read `unX-core::components::presentation::*` components either (e.g., gameplay systems must not query `GhostOrbParticle`, `SpectralClarity`, or `CustomMaterial1`).
 
 ---
 

@@ -202,8 +202,8 @@ impl TheoNavigator {
         if let Some(dir) = self.active_stair_dir {
             let commit_done = match (self.active_stair_target_z, self.active_stair_exit.as_ref()) {
                 (Some(target_z), Some(exit)) => {
-                    let at_target_z =
-                        (input.player_pos.z - target_z as f32).abs() <= 0.05 && !on_fractional_stair;
+                    let at_target_z = (input.player_pos.z - target_z as f32).abs() <= 0.05
+                        && !on_fractional_stair;
                     let p_xy = input.player_pos.truncate();
                     let exit_xy = tile_xy(exit);
                     let along = (p_xy - exit_xy).dot(dir);
@@ -214,10 +214,8 @@ impl TheoNavigator {
                         y: (p_xy.y + dir.y).round() as i64,
                         z: i64::from(target_z),
                     };
-                    let wall_ahead = at_target_z
-                        && dist <= 0.85
-                        && along >= -0.6
-                        && !(input.walkable_fn)(ahead);
+                    let wall_ahead =
+                        at_target_z && dist <= 0.85 && along >= -0.6 && !(input.walkable_fn)(ahead);
                     at_target_z && (cleared_exit || wall_ahead)
                 }
                 _ => !on_fractional_stair,
@@ -256,23 +254,32 @@ impl TheoNavigator {
         if on_fractional_stair || self.active_stair_dir.is_some() {
             if self.active_stair_dir.is_none() {
                 // Prefer the planned TakeStair step so stacked UP/DOWN stairs never tie-break backwards.
-                let planned_stair = self.room_steps.get(self.step_idx).and_then(|step| match step {
-                    RoomPathStep::TakeStair {
-                        stair, dest_floor, ..
-                    } => {
-                        let (start_pos, dest_pos, start_z, dest_z) =
-                            resolve_stair_endpoints(stair, *dest_floor, input.player_pos.z);
-                        let dir = compute_stair_dir(stair, &start_pos, &dest_pos, start_z, dest_z);
-                        (dir != Vec2::ZERO).then_some((dir, dest_z, dest_pos))
-                    }
-                    _ => None,
-                });
+                let planned_stair =
+                    self.room_steps
+                        .get(self.step_idx)
+                        .and_then(|step| match step {
+                            RoomPathStep::TakeStair {
+                                stair, dest_floor, ..
+                            } => {
+                                let (start_pos, dest_pos, start_z, dest_z) =
+                                    resolve_stair_endpoints(stair, *dest_floor, input.player_pos.z);
+                                let dir = compute_stair_dir(
+                                    stair, &start_pos, &dest_pos, start_z, dest_z,
+                                );
+                                (dir != Vec2::ZERO).then_some((dir, dest_z, dest_pos))
+                            }
+                            _ => None,
+                        });
                 if let Some((dir, target_z, exit)) = planned_stair {
                     self.active_stair_dir = Some(dir);
                     self.active_stair_target_z = Some(target_z);
                     self.active_stair_exit = Some(exit);
                 } else {
                     let p_xy = input.player_pos.truncate();
+                    let goal_xy = self
+                        .resolve_goal_tile(blueprint, &target, input.player_pos)
+                        .ok()
+                        .map(|g| tile_xy(&g));
                     let fallback = blueprint
                         .stairs
                         .iter()
@@ -285,15 +292,7 @@ impl TheoNavigator {
                                 .min(p_xy.distance(tile_xy(&b.landing_pos)));
                             da.total_cmp(&db)
                         })
-                        .map(|s| {
-                            let axis = s.axis_dir.normalize_or_zero();
-                            if matches!(target, NavTarget::ExteriorVan) && s.to_z > s.from_z {
-                                -axis
-                            } else {
-                                axis
-                            }
-                        })
-                        .filter(|d| *d != Vec2::ZERO);
+                        .and_then(|s| pick_fallback_stair_dir(s, &target, p_xy, goal_xy));
                     self.active_stair_dir = fallback;
                 }
             }
@@ -345,8 +344,8 @@ impl TheoNavigator {
                     };
                     move_dir = (dir * 0.35 + perp * side_sign * 0.94).normalize_or_zero();
                 }
-                let should_sprint =
-                    self.stair_stuck_timer < 0.6 && (input.is_emergency || input.stamina_pct > 20.0);
+                let should_sprint = self.stair_stuck_timer < 0.6
+                    && (input.is_emergency || input.stamina_pct > 20.0);
                 return NavStatus::Moving {
                     move_dir,
                     aim_dir: dir,
@@ -393,12 +392,15 @@ impl TheoNavigator {
                         door, dest_room, ..
                     } => {
                         let door_xy = tile_xy(&door.pos);
-                        let on_door_floor =
-                            (input.player_pos.z - door.floor_z as f32).abs() < 0.35;
+                        let on_door_floor = (input.player_pos.z - door.floor_z as f32).abs() < 0.35;
                         let door_not_known_closed = (input.door_is_open_fn)(door.id) != Some(false);
                         let entered_dest = match dest_room.as_deref() {
                             Some(dest) => input.current_room == Some(dest),
-                            None => on_door_floor && input.current_room.is_none() && door_not_known_closed,
+                            None => {
+                                on_door_floor
+                                    && input.current_room.is_none()
+                                    && door_not_known_closed
+                            }
                         };
                         let crossed_door = on_door_floor
                             && player_xy.distance(door_xy) <= Self::WAYPOINT_ADVANCE_RADIUS
@@ -411,13 +413,8 @@ impl TheoNavigator {
                             continue;
                         }
 
-                        return self.step_same_floor_leg(
-                            blueprint,
-                            &door.pos,
-                            &goal_tile,
-                            false,
-                            &input,
-                        );
+                        return self
+                            .step_same_floor_leg(blueprint, &door.pos, &goal_tile, false, &input);
                     }
                     RoomPathStep::WalkOpenPassage {
                         pos,
@@ -427,33 +424,6 @@ impl TheoNavigator {
                         let pass_xy = tile_xy(&pos);
                         let on_floor = (input.player_pos.z - dest_floor as f32).abs() < 0.35;
                         let entered_dest = input.current_room == Some(dest_room.as_str());
-                        let crossed =
-                            on_floor && player_xy.distance(pass_xy) <= Self::WAYPOINT_ADVANCE_RADIUS;
-
-                        if entered_dest || crossed {
-                            self.step_idx += 1;
-                            self.tile_path.clear();
-                            self.path_idx = 0;
-                            continue;
-                        }
-
-                        return self.step_same_floor_leg(
-                            blueprint,
-                            &pos,
-                            &goal_tile,
-                            false,
-                            &input,
-                        );
-                    }
-                    RoomPathStep::WalkExteriorPassage {
-                        pos,
-                        dest_room,
-                        dest_floor,
-                    } => {
-                        let pass_xy = tile_xy(&pos);
-                        let on_floor = (input.player_pos.z - dest_floor as f32).abs() < 0.35;
-                        let entered_dest =
-                            on_floor && input.current_room == dest_room.as_deref();
                         let crossed = on_floor
                             && player_xy.distance(pass_xy) <= Self::WAYPOINT_ADVANCE_RADIUS;
 
@@ -464,13 +434,29 @@ impl TheoNavigator {
                             continue;
                         }
 
-                        return self.step_same_floor_leg(
-                            blueprint,
-                            &pos,
-                            &goal_tile,
-                            false,
-                            &input,
-                        );
+                        return self
+                            .step_same_floor_leg(blueprint, &pos, &goal_tile, false, &input);
+                    }
+                    RoomPathStep::WalkExteriorPassage {
+                        pos,
+                        dest_room,
+                        dest_floor,
+                    } => {
+                        let pass_xy = tile_xy(&pos);
+                        let on_floor = (input.player_pos.z - dest_floor as f32).abs() < 0.35;
+                        let entered_dest = on_floor && input.current_room == dest_room.as_deref();
+                        let crossed = on_floor
+                            && player_xy.distance(pass_xy) <= Self::WAYPOINT_ADVANCE_RADIUS;
+
+                        if entered_dest || crossed {
+                            self.step_idx += 1;
+                            self.tile_path.clear();
+                            self.path_idx = 0;
+                            continue;
+                        }
+
+                        return self
+                            .step_same_floor_leg(blueprint, &pos, &goal_tile, false, &input);
                     }
                     RoomPathStep::TakeStair {
                         stair,
@@ -479,7 +465,8 @@ impl TheoNavigator {
                     } => {
                         let (start_pos, dest_pos, start_z, dest_z) =
                             resolve_stair_endpoints(&stair, dest_floor, input.player_pos.z);
-                        let stair_dir = compute_stair_dir(&stair, &start_pos, &dest_pos, start_z, dest_z);
+                        let stair_dir =
+                            compute_stair_dir(&stair, &start_pos, &dest_pos, start_z, dest_z);
 
                         let on_dest_floor = (input.player_pos.z - dest_z as f32).abs() <= 0.10
                             && !on_fractional_stair;
@@ -503,8 +490,8 @@ impl TheoNavigator {
                             continue;
                         }
 
-                        let on_stair_shaft = (input.player_pos.z - start_z as f32).abs() > 0.05
-                            && !on_dest_floor;
+                        let on_stair_shaft =
+                            (input.player_pos.z - start_z as f32).abs() > 0.05 && !on_dest_floor;
                         let offset_from_start = player_xy - start_xy;
                         let along_start = offset_from_start.dot(stair_dir);
                         let perp_from_axis = (offset_from_start - stair_dir * along_start).length();
@@ -513,8 +500,8 @@ impl TheoNavigator {
                         } else {
                             start_xy.distance(dest_xy) + 0.6
                         };
-                        let on_stair_ramp_xy = (-0.6..=stair_span).contains(&along_start)
-                            && perp_from_axis <= 0.25;
+                        let on_stair_ramp_xy =
+                            (-0.6..=stair_span).contains(&along_start) && perp_from_axis <= 0.25;
                         let aligned_at_entry = (input.player_pos.z - start_z as f32).abs() < 0.35
                             && on_stair_ramp_xy
                             && (along_start >= -0.05 || player_xy.distance(start_xy) <= 0.6);
@@ -525,8 +512,11 @@ impl TheoNavigator {
                             self.active_stair_dir = Some(stair_dir);
                             self.active_stair_target_z = Some(dest_z);
                             self.active_stair_exit = Some(dest_pos.clone());
-                            let remaining_dist =
-                                self.estimate_remaining_dist(input.player_pos, &goal_tile, Some(&dest_pos));
+                            let remaining_dist = self.estimate_remaining_dist(
+                                input.player_pos,
+                                &goal_tile,
+                                Some(&dest_pos),
+                            );
                             let should_sprint = Self::should_sprint(
                                 input.is_emergency,
                                 input.is_tense,
@@ -541,13 +531,8 @@ impl TheoNavigator {
                             };
                         }
 
-                        return self.step_same_floor_leg(
-                            blueprint,
-                            &start_pos,
-                            &goal_tile,
-                            false,
-                            &input,
-                        );
+                        return self
+                            .step_same_floor_leg(blueprint, &start_pos, &goal_tile, false, &input);
                     }
                 }
             }
@@ -820,8 +805,13 @@ impl TheoNavigator {
             || self.tile_path[self.path_idx].z != leg_goal.z;
 
         if path_stale {
-            let computed =
-                self.find_tile_path_astar(blueprint, &start_tile, leg_goal, input.walkable_fn, true);
+            let computed = self.find_tile_path_astar(
+                blueprint,
+                &start_tile,
+                leg_goal,
+                input.walkable_fn,
+                true,
+            );
             if let Some(path) = computed {
                 self.tile_path = path;
                 self.path_idx = 0;
@@ -833,7 +823,9 @@ impl TheoNavigator {
                     return NavStatus::Blocked {
                         reason: format!(
                             "no walkable path from {:?} to {:?} after {} retries",
-                            start_tile, leg_goal, Self::MAX_RETRIES
+                            start_tile,
+                            leg_goal,
+                            Self::MAX_RETRIES
                         ),
                     };
                 }
@@ -1168,11 +1160,14 @@ impl TheoNavigator {
             for pair in self.tile_path[self.path_idx..].windows(2) {
                 total += tile_xy(&pair[0]).distance(tile_xy(&pair[1]));
             }
-            self.tile_path.last().cloned().unwrap_or_else(|| BoardPosition {
-                x: player_pos.x.round() as i64,
-                y: player_pos.y.round() as i64,
-                z: player_pos.z.round() as i64,
-            })
+            self.tile_path
+                .last()
+                .cloned()
+                .unwrap_or_else(|| BoardPosition {
+                    x: player_pos.x.round() as i64,
+                    y: player_pos.y.round() as i64,
+                    z: player_pos.z.round() as i64,
+                })
         } else {
             BoardPosition {
                 x: player_pos.x.round() as i64,
@@ -1208,6 +1203,38 @@ impl TheoNavigator {
 
         total
     }
+}
+
+/// Picks the travel sign along a stair's `axis_dir` when recovering on a fractional
+/// stair tile without an active `TakeStair` plan step.
+///
+/// Always prefers going downhill when retreating to the van; otherwise picks the sign
+/// that points toward `goal_xy` when the goal is meaningfully offset along `axis_dir`,
+/// preventing infinite ping-pong with same-floor steering at low framerates.
+fn pick_fallback_stair_dir(
+    stair: &StairEdge,
+    target: &NavTarget,
+    player_xy: Vec2,
+    goal_xy: Option<Vec2>,
+) -> Option<Vec2> {
+    let axis = stair.axis_dir.normalize_or_zero();
+    if axis == Vec2::ZERO {
+        return None;
+    }
+    if matches!(target, NavTarget::ExteriorVan) {
+        return Some(if stair.to_z > stair.from_z {
+            -axis
+        } else {
+            axis
+        });
+    }
+    if let Some(gxy) = goal_xy {
+        let dot = (gxy - player_xy).dot(axis);
+        if dot.abs() > 0.05 {
+            return Some(if dot >= 0.0 { axis } else { -axis });
+        }
+    }
+    Some(axis)
 }
 
 fn tile_xy(pos: &BoardPosition) -> Vec2 {
@@ -1288,7 +1315,11 @@ fn nearest_safe_room_tile(
             && !is_stair_portal_tile(blueprint, t)
             && !blueprint.doors.iter().any(|d| &d.pos == t)
     })
-    .or_else(|| best_matching(&|t| !is_stair_shaft_tile(blueprint, t) && !is_stair_portal_tile(blueprint, t)))
+    .or_else(|| {
+        best_matching(&|t| {
+            !is_stair_shaft_tile(blueprint, t) && !is_stair_portal_tile(blueprint, t)
+        })
+    })
     .or_else(|| blueprint.nearest_interior_tile(room_name, from_xy))
 }
 
@@ -1831,7 +1862,9 @@ mod tests {
                 is_emergency: false,
                 dt_secs: 0.05,
                 now_secs: 0.0,
-                walkable_fn: &|p| !ring.contains(&p) && is_tile_walkable(&bp, &topo, &doors_open, &p),
+                walkable_fn: &|p| {
+                    !ring.contains(&p) && is_tile_walkable(&bp, &topo, &doors_open, &p)
+                },
                 door_is_open_fn: &|_| None,
             },
         );
@@ -1915,7 +1948,9 @@ mod tests {
         }
 
         assert!(arrived, "did not reach ExteriorVan from Bedroom");
-        assert!(player_pos.truncate().distance(Vec2::new(0.0, 3.0)) <= TheoNavigator::ARRIVE_RADIUS);
+        assert!(
+            player_pos.truncate().distance(Vec2::new(0.0, 3.0)) <= TheoNavigator::ARRIVE_RADIUS
+        );
     }
 
     #[test]
@@ -1988,7 +2023,10 @@ mod tests {
         )));
         assert!(rev.iter().any(|s| matches!(
             s,
-            RoomPathStep::WalkThroughDoor { dest_room: None, .. }
+            RoomPathStep::WalkThroughDoor {
+                dest_room: None,
+                ..
+            }
         )));
 
         // Stage1b-style (None, None) portal door is recognized by is_blueprint_portal.
@@ -2046,7 +2084,11 @@ mod tests {
             },
         );
         match status {
-            NavStatus::Moving { move_dir, should_sprint, .. } => {
+            NavStatus::Moving {
+                move_dir,
+                should_sprint,
+                ..
+            } => {
                 assert_eq!(move_dir, -down_stair.axis_dir.normalize());
                 assert!(should_sprint);
             }
@@ -2168,10 +2210,8 @@ mod tests {
     #[test]
     fn mid_stair_rail_wedge_recenters_stops_sprint_and_backs_off() {
         let mut topo = RoomTopology::default();
-        topo.room_tiles.insert(
-            BoardPosition { x: 8, y: 28, z: 1 },
-            "Workshop".to_string(),
-        );
+        topo.room_tiles
+            .insert(BoardPosition { x: 8, y: 28, z: 1 }, "Workshop".to_string());
         topo.room_tiles
             .insert(BoardPosition { x: 4, y: 28, z: 2 }, "Attic".to_string());
         let stairs = vec![StaticStairSpec {
@@ -2221,7 +2261,11 @@ mod tests {
                 should_sprint,
                 ..
             } => {
-                assert_eq!(move_dir, Vec2::NEG_X, "must stay strictly on -X axis initially");
+                assert_eq!(
+                    move_dir,
+                    Vec2::NEG_X,
+                    "must stay strictly on -X axis initially"
+                );
                 assert!(should_sprint, "initial tick can sprint");
             }
             other => panic!("expected Moving, got {other:?}"),
@@ -2234,7 +2278,10 @@ mod tests {
                 should_sprint,
                 ..
             } => {
-                assert!(move_dir.y.abs() > 0.8, "must probe perpendicular lane, got {move_dir:?}");
+                assert!(
+                    move_dir.y.abs() > 0.8,
+                    "must probe perpendicular lane, got {move_dir:?}"
+                );
                 assert!(!should_sprint, "must stop sprinting when wedged on stair");
             }
             other => panic!("expected Moving, got {other:?}"),
@@ -2583,7 +2630,8 @@ mod tests {
     fn unwalkable_final_goal_arrives_adjacent_instead_of_grinding() {
         let bp = ArchitecturalBlueprint::default();
         let desk = BoardPosition { x: 17, y: 31, z: 0 };
-        let walkable = |p: BoardPosition| p.z == 0 && p.y == 31 && (17..=20).contains(&p.x) && p != desk;
+        let walkable =
+            |p: BoardPosition| p.z == 0 && p.y == 31 && (17..=20).contains(&p.x) && p != desk;
         let mut nav = TheoNavigator::new();
 
         // Theo stops at collider boundary (17.71, 31.00) flush against unwalkable desk (17, 31).
@@ -2606,5 +2654,46 @@ mod tests {
             matches!(status, NavStatus::Arrived),
             "expected Arrived adjacent to unwalkable final goal, got {status:?}"
         );
+    }
+
+    #[test]
+    fn fallback_stair_dir_aligns_with_goal_instead_of_ping_ponging() {
+        let stair = StairEdge {
+            id: 0,
+            entry_pos: BoardPosition { x: 25, y: 20, z: 0 },
+            landing_pos: BoardPosition { x: 26, y: 20, z: 1 },
+            from_z: 0,
+            to_z: 1,
+            room_a: Some("Foyer".into()),
+            room_b: Some("Hallway".into()),
+            axis_dir: Vec2::new(-1.0, 0.0),
+        };
+        let p_xy = Vec2::new(25.58, 20.0);
+        // Goal is to the right (+x): must exit +x even though stair.axis_dir is (-1, 0).
+        let dir_right = pick_fallback_stair_dir(
+            &stair,
+            &NavTarget::Tile(BoardPosition { x: 27, y: 20, z: 1 }),
+            p_xy,
+            Some(Vec2::new(27.0, 20.0)),
+        );
+        assert_eq!(dir_right, Some(Vec2::new(1.0, 0.0)));
+
+        // Goal is to the left (-x): must exit -x.
+        let dir_left = pick_fallback_stair_dir(
+            &stair,
+            &NavTarget::Tile(BoardPosition { x: 22, y: 20, z: 1 }),
+            p_xy,
+            Some(Vec2::new(22.0, 20.0)),
+        );
+        assert_eq!(dir_left, Some(Vec2::new(-1.0, 0.0)));
+
+        // Retreating to Van: still prefers downhill (-axis when to_z > from_z).
+        let dir_van = pick_fallback_stair_dir(
+            &stair,
+            &NavTarget::ExteriorVan,
+            p_xy,
+            Some(Vec2::new(35.0, 20.0)),
+        );
+        assert_eq!(dir_van, Some(Vec2::new(1.0, 0.0)));
     }
 }

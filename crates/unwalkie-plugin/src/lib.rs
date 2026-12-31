@@ -1,3 +1,4 @@
+pub(crate) mod dsp;
 pub(crate) mod focus_ring_system;
 pub(crate) mod metrics;
 pub mod plugin;

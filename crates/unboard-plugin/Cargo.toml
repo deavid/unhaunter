@@ -17,4 +17,15 @@ unbehavior-core = { workspace = true }
 unmetrics-core = { workspace = true }
 unspatial-core = { workspace = true }
 unmission-core = { workspace = true }
+unnoise-core = { workspace = true }
+unlight-core = { workspace = true }
+unplayer-core = { workspace = true }
+undifficulty-core = { workspace = true }
+unreplicon-core = { workspace = true }
+untruck-core = { workspace = true }
 bevy = { workspace = true }
+bevy_replicon = { workspace = true }
+ndarray = { workspace = true }
+
+[dev-dependencies]
+ndarray = { workspace = true }

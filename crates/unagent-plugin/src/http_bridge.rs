@@ -1,5 +1,6 @@
 use crate::audio_capture::{AudioCaptureRingBuffer, export_pcm_snap};
 use crate::debug_ghost::DebugGhostSnapshot;
+use crate::debug_weather::{DebugWeatherRequest, DebugWeatherResponse};
 use crate::time_control::{clamp_advance_secs, validate_time_control_request};
 use axum::{
     Json, Router,
@@ -39,6 +40,7 @@ pub(crate) enum AgentCommand {
         reply: oneshot::Sender<TimelineResponse>,
     },
     GetDebugGhost(oneshot::Sender<DebugGhostSnapshot>),
+    DebugWeather(DebugWeatherRequest, oneshot::Sender<DebugWeatherResponse>),
 }
 
 #[derive(Resource)]
@@ -59,6 +61,8 @@ pub(crate) struct AgentCommandQueues {
     pub(crate) autopilot_set: VecDeque<(AutopilotGoal, oneshot::Sender<AutopilotStatus>)>,
     pub(crate) timeline_get: VecDeque<(u64, oneshot::Sender<TimelineResponse>)>,
     pub(crate) debug_ghost: VecDeque<oneshot::Sender<DebugGhostSnapshot>>,
+    pub(crate) debug_weather:
+        VecDeque<(DebugWeatherRequest, oneshot::Sender<DebugWeatherResponse>)>,
 }
 
 #[derive(Clone)]
@@ -102,6 +106,7 @@ pub(crate) fn spawn_http_bridge(
                     )
                     .route("/timeline", get(get_timeline_handler))
                     .route("/debug/ghost", get(debug_ghost_handler))
+                    .route("/debug/weather", post(debug_weather_handler))
                     .with_state(state);
 
                 let addr = SocketAddr::from(([127, 0, 0, 1], port));
@@ -128,7 +133,11 @@ async fn health_handler() -> impl IntoResponse {
 
 async fn perception_handler(State(state): State<BridgeState>) -> Response {
     let (reply_tx, reply_rx) = oneshot::channel();
-    if state.tx.send(AgentCommand::GetPerception(reply_tx)).is_err() {
+    if state
+        .tx
+        .send(AgentCommand::GetPerception(reply_tx))
+        .is_err()
+    {
         return error_response(StatusCode::INTERNAL_SERVER_ERROR, "agent bridge closed");
     }
 
@@ -144,11 +153,7 @@ async fn act_handler(
     Json(action): Json<PlayerAction>,
 ) -> Response {
     let (reply_tx, reply_rx) = oneshot::channel();
-    if state
-        .tx
-        .send(AgentCommand::Act(action, reply_tx))
-        .is_err()
-    {
+    if state.tx.send(AgentCommand::Act(action, reply_tx)).is_err() {
         return error_response(StatusCode::INTERNAL_SERVER_ERROR, "agent bridge closed");
     }
 
@@ -202,8 +207,10 @@ async fn audio_snap_handler(
         )
     };
 
-    match tokio::task::spawn_blocking(move || export_pcm_snap(&samples, sample_rate, channels, &req))
-        .await
+    match tokio::task::spawn_blocking(move || {
+        export_pcm_snap(&samples, sample_rate, channels, &req)
+    })
+    .await
     {
         Ok(Ok(resp)) => (StatusCode::OK, Json(resp)).into_response(),
         Ok(Err(err)) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &err),
@@ -242,7 +249,10 @@ async fn time_handler(
     match tokio::time::timeout(Duration::from_secs_f64(timeout_secs), reply_rx).await {
         Ok(Ok(resp)) => (StatusCode::OK, Json(resp)).into_response(),
         Ok(Err(_)) => error_response(StatusCode::INTERNAL_SERVER_ERROR, "reply channel dropped"),
-        Err(_) => error_response(StatusCode::GATEWAY_TIMEOUT, "time control request timed out"),
+        Err(_) => error_response(
+            StatusCode::GATEWAY_TIMEOUT,
+            "time control request timed out",
+        ),
     }
 }
 
@@ -255,7 +265,10 @@ async fn get_autopilot_handler(State(state): State<BridgeState>) -> Response {
     match tokio::time::timeout(Duration::from_secs(15), reply_rx).await {
         Ok(Ok(status)) => (StatusCode::OK, Json(status)).into_response(),
         Ok(Err(_)) => error_response(StatusCode::INTERNAL_SERVER_ERROR, "reply channel dropped"),
-        Err(_) => error_response(StatusCode::GATEWAY_TIMEOUT, "autopilot status request timed out"),
+        Err(_) => error_response(
+            StatusCode::GATEWAY_TIMEOUT,
+            "autopilot status request timed out",
+        ),
     }
 }
 
@@ -275,7 +288,10 @@ async fn set_autopilot_handler(
     match tokio::time::timeout(Duration::from_secs(15), reply_rx).await {
         Ok(Ok(status)) => (StatusCode::OK, Json(status)).into_response(),
         Ok(Err(_)) => error_response(StatusCode::INTERNAL_SERVER_ERROR, "reply channel dropped"),
-        Err(_) => error_response(StatusCode::GATEWAY_TIMEOUT, "set autopilot request timed out"),
+        Err(_) => error_response(
+            StatusCode::GATEWAY_TIMEOUT,
+            "set autopilot request timed out",
+        ),
     }
 }
 
@@ -309,7 +325,11 @@ async fn get_timeline_handler(
 
 async fn debug_ghost_handler(State(state): State<BridgeState>) -> Response {
     let (reply_tx, reply_rx) = oneshot::channel();
-    if state.tx.send(AgentCommand::GetDebugGhost(reply_tx)).is_err() {
+    if state
+        .tx
+        .send(AgentCommand::GetDebugGhost(reply_tx))
+        .is_err()
+    {
         return error_response(StatusCode::INTERNAL_SERVER_ERROR, "agent bridge closed");
     }
 
@@ -317,6 +337,29 @@ async fn debug_ghost_handler(State(state): State<BridgeState>) -> Response {
         Ok(Ok(snapshot)) => (StatusCode::OK, Json(snapshot)).into_response(),
         Ok(Err(_)) => error_response(StatusCode::INTERNAL_SERVER_ERROR, "reply channel dropped"),
         Err(_) => error_response(StatusCode::GATEWAY_TIMEOUT, "debug ghost request timed out"),
+    }
+}
+
+async fn debug_weather_handler(
+    State(state): State<BridgeState>,
+    Json(req): Json<DebugWeatherRequest>,
+) -> Response {
+    let (reply_tx, reply_rx) = oneshot::channel();
+    if state
+        .tx
+        .send(AgentCommand::DebugWeather(req, reply_tx))
+        .is_err()
+    {
+        return error_response(StatusCode::INTERNAL_SERVER_ERROR, "agent bridge closed");
+    }
+
+    match tokio::time::timeout(Duration::from_secs(15), reply_rx).await {
+        Ok(Ok(resp)) => (StatusCode::OK, Json(resp)).into_response(),
+        Ok(Err(_)) => error_response(StatusCode::INTERNAL_SERVER_ERROR, "reply channel dropped"),
+        Err(_) => error_response(
+            StatusCode::GATEWAY_TIMEOUT,
+            "debug weather request timed out",
+        ),
     }
 }
 
@@ -362,8 +405,10 @@ mod tests {
 
         // Huge finite Advance (1e30) clamps to MAX_ADVANCE_SECS without panicking Duration::from_secs_f64.
         let responder = std::thread::spawn(move || {
-            if let Ok(AgentCommand::TimeControl(TimeControlRequest::Advance { seconds, .. }, reply)) =
-                rx.recv()
+            if let Ok(AgentCommand::TimeControl(
+                TimeControlRequest::Advance { seconds, .. },
+                reply,
+            )) = rx.recv()
             {
                 assert_eq!(seconds, crate::time_control::MAX_ADVANCE_SECS);
                 let _ = reply.send(TimeControlResponse {

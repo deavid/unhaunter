@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 
 #[derive(Resource, Debug, Reflect)]
-pub(crate) struct FpsLimit(pub f32);
+pub struct FpsLimit(pub f32);
 
 impl Default for FpsLimit {
     fn default() -> Self {

@@ -14,9 +14,18 @@ workspace = true
 [dependencies]
 uncommon-states-core = { workspace = true }
 bevy = { workspace = true }
-bevy-persistent = { workspace = true }
 dirs = { workspace = true }
 unprofile-core = { workspace = true }
 uuid = { workspace = true }
 ron = { workspace = true }
+web-time = { workspace = true }
 unreplicon-core = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+gloo-storage = "0.3"
+
+[dev-dependencies]
+uncareer-core = { workspace = true }
+undifficulty-core = { workspace = true }
+ungear-core = { workspace = true }
+uninvestigation-core = { workspace = true }

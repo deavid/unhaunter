@@ -164,9 +164,10 @@ fn update_ghost_orb_particles(
 
                     let get_temp = |p: unspatial_core::boardposition::BoardPosition| {
                         if let Some(idx) = p.ndidx_checked(board_topology.map_size)
-                            && board_collision.0[idx].ghost_free
+                            && board_collision.0.get(idx).is_some_and(|c| c.ghost_free)
+                            && let Some(&t) = tg.temperature_field.get(idx)
                         {
-                            return tg.temperature_field[idx];
+                            return t;
                         }
                         p_center
                     };

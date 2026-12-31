@@ -20,17 +20,12 @@ use bevy::picking::Pickable;
 use bevy::prelude::*;
 use bevy::ui::ComputedNode;
 use bevy::ui::ScrollPosition;
-use bevy_persistent::Persistent;
 use uncommon_app_core::platform::plt::FONT_SCALE;
 use uncommon_states_core::UIContextState;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use undifficulty_core::difficulty_settings::DifficultySettings;
 use unmaphub_core::states::MapHubState;
 use unmenu_core::assets::MenuAssets;
-use unreplicon_core::messages::{
-    RequestSelectDifficulty, RequestSelectMap, RequestStartMission,
-};
-use unreplicon_core::resources::{MissionAutoJoinArmed, SessionOrigin};
 use unmenu_core::colors as foundation_colors;
 use unmenu_core::colors;
 use unmenu_core::components::MenuMouseTracker;
@@ -43,6 +38,8 @@ use unmenu_core::{
     events::{MenuEscapeEvent, MenuItemClicked},
     scrollbar, templates,
 };
+use unprofile_core::store::PlayerProfileStore;
+use unreplicon_core::resources::SessionOrigin;
 use untmxmap_core::resources::maps::Maps;
 
 /// Marker component for the unified Mission Select UI root node
@@ -108,11 +105,8 @@ fn cleanup_ui(
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct MissionLaunchWriters<'w> {
-    select_difficulty: MessageWriter<'w, RequestSelectDifficulty>,
-    select_map: MessageWriter<'w, RequestSelectMap>,
-    start_mission: MessageWriter<'w, RequestStartMission>,
     session_origin: ResMut<'w, SessionOrigin>,
-    auto_join_armed: ResMut<'w, MissionAutoJoinArmed>,
+    loadout_ctx: ResMut<'w, unloadout_plugin::plugin::LoadoutStagingContext>,
 }
 
 // System to handle mission selection clicks or keyboard confirmation (Enter/Escape)
@@ -126,11 +120,9 @@ fn handle_selection_input(
     mission_select_mode: Res<CurrentMissionSelectMode>,
     mut difficulty_resource: ResMut<CurrentDifficulty>,
     mut launch: MissionLaunchWriters,
-    time: Res<Time<Real>>,
     mut next_app_state: ResMut<NextState<UIContextState>>,
     mut next_map_hub_state: ResMut<NextState<MapHubState>>,
-    mut player_profile: ResMut<Persistent<unprofile_core::profile::PlayerProfileData>>,
-    mut q_desc_text: Query<&mut Text, With<MissionDescriptionText>>,
+    player_profile: Res<PlayerProfileStore>,
 ) {
     let mut selected_identifier: Option<usize> = None;
 
@@ -188,32 +180,26 @@ fn handle_selection_input(
                 };
                 *launch.session_origin = origin;
 
-                if let Err(error_msg) = player_profile
-                    .progression
-                    .update_deposit(mission_data.required_deposit)
-                {
-                    info!("{}", error_msg);
-                    if let Ok(mut text) = q_desc_text.single_mut() {
-                        text.0 = error_msg;
-                    }
-                    return;
-                }
-
-                if let Err(e) = player_profile.persist() {
-                    error!("Failed to persist PlayerProfileData: {:?}", e);
-                    panic!("Profile persistence failed!");
-                }
-
-                let map_seed = time.elapsed().as_nanos() as u64 ^ 0x9e37_79b9_7f4a_7c15;
-                launch.select_difficulty.write(RequestSelectDifficulty {
-                    difficulty_id: difficulty_resource.0.to_string(),
-                });
-                launch.select_map.write(RequestSelectMap {
+                let (_, resolved_coverage) = uncareer_core::economy::resolve_contract_terms(
+                    mission_data.mission_reward_base,
+                    mission_data.required_deposit,
+                    mission_data.is_campaign_mission,
+                    difficulty_resource.0,
+                );
+                let reserve = player_profile.progression.insurance_reserve.max(0);
+                *launch.loadout_ctx = unloadout_plugin::plugin::LoadoutStagingContext {
+                    mode: unloadout_plugin::plugin::LoadoutStagingMode::SoloPreLaunch,
                     map_filepath: mission_data.map_filepath.clone(),
-                });
-                launch.start_mission.write(RequestStartMission { map_seed });
-                launch.auto_join_armed.0 = true;
-                next_app_state.set(UIContextState::MissionLoading);
+                    map_display_name: mission_data.display_name.clone(),
+                    difficulty: difficulty_resource.0,
+                    required_deposit: resolved_coverage,
+                    return_state: UIContextState::MissionSelect,
+                };
+                info!(
+                    "Routing solo contract '{}' to LoadoutStaging (required_coverage=${}, insurance_reserve=${})",
+                    mission_data.display_name, resolved_coverage, reserve
+                );
+                next_app_state.set(UIContextState::LoadoutStaging);
                 return;
             }
             _ => {}
@@ -239,6 +225,9 @@ fn format_mission_details(
     m: &untmxmap_core::types::mission_data::TmxMissionData,
     mode: MissionSelectMode,
     dif: &CurrentDifficulty,
+    bank: i64,
+    insurance_reserve: i64,
+    max_reserve: i64,
 ) -> (String, String) {
     let (dname, dmult, prefix) = match mode {
         MissionSelectMode::Campaign => (
@@ -272,13 +261,55 @@ fn format_mission_details(
     }
     lines.push(String::new());
     lines.push(format!("{}: <{}> ({}x score)", prefix, dname, dmult));
-    lines.push(format!("Required Deposit: ${}", m.required_deposit));
-    lines.push(format!(
-        "Reward: ${} (${:.0} - ${:.0})",
+    let active_difficulty = match mode {
+        MissionSelectMode::Campaign => m.difficulty,
+        MissionSelectMode::Custom => dif.0,
+    };
+    let (resolved_reward, resolved_coverage) = uncareer_core::economy::resolve_contract_terms(
         m.mission_reward_base,
-        m.mission_reward_base as f64 * 0.5,
-        m.mission_reward_base as f64 * 5.0
+        m.required_deposit,
+        m.is_campaign_mission,
+        active_difficulty,
+    );
+    lines.push(format!(
+        "Bank: ${}  |  Insurance Reserve: ${} / ${}",
+        bank.max(0),
+        insurance_reserve.max(0),
+        max_reserve.max(0)
     ));
+    if resolved_coverage <= 0 {
+        lines.push("Required Coverage: Free ($0)".to_string());
+    } else if insurance_reserve >= resolved_coverage {
+        lines.push(format!("Required Coverage: ${resolved_coverage}"));
+    } else {
+        let shortfall = resolved_coverage - insurance_reserve.max(0);
+        lines.push(format!(
+            "Required Coverage: ${resolved_coverage} (Short ${shortfall} — fund in Loadout)"
+        ));
+    }
+    let chem_fee = uncareer_core::economy::unsubsidized_first_repellent_fee(active_difficulty);
+    if chem_fee > 0 && resolved_coverage > 0 {
+        lines.push(format!(
+            "Contract Payout: ${} (1st Repellent Unsubsidized: -${})",
+            resolved_reward, chem_fee
+        ));
+    } else {
+        lines.push(format!("Contract Payout: ${}", resolved_reward));
+    }
+    if matches!(
+        active_difficulty,
+        undifficulty_core::difficulty::Difficulty::TutorialChapter1
+            | undifficulty_core::difficulty::Difficulty::TutorialChapter2
+    ) {
+        let preview = unnoise_core::weather::WeatherForecastPreview::from_contract(
+            &m.map_filepath,
+            0,
+            active_difficulty,
+        );
+        lines.push(format!("Weather Outlook: {}", preview.summary_line()));
+    } else {
+        lines.push("Weather Outlook: Nocturnal forecast locked in Van Loadout".to_string());
+    }
     let text = lines.join("\n");
     let img = if m.preview_image_path.is_empty() {
         "img/placeholder_mission.png"
@@ -298,6 +329,7 @@ pub(crate) fn update_mission_selection(
     ui_mapping: Res<UIMissionMapping>,
     mission_select_mode: Res<CurrentMissionSelectMode>,
     difficulty_resource: Res<CurrentDifficulty>,
+    player_profile: Res<PlayerProfileStore>,
 ) {
     for ev in ev_menu_selection.read() {
         if ev.0 < ui_mapping.ui_to_map_index.len() {
@@ -306,6 +338,9 @@ pub(crate) fn update_mission_selection(
                 &map.mission_data,
                 mission_select_mode.0,
                 &difficulty_resource,
+                player_profile.progression.bank,
+                player_profile.progression.insurance_reserve,
+                player_profile.progression.max_insurance_reserve(),
             );
 
             if let Ok(mut t) = q_desc_text.single_mut() {
@@ -336,9 +371,9 @@ fn get_most_advanced_affordable_mission_idx(
         .enumerate()
         .rev()
         .find(|(_, (_, map_info))| {
-            let needed = map_info.mission_data.required_deposit
-                - player_profile.progression.insurance_deposit;
-            needed <= 0 || player_profile.progression.bank >= needed
+            let required_coverage = map_info.mission_data.required_deposit.max(0);
+            required_coverage == 0
+                || player_profile.progression.insurance_reserve >= required_coverage
         })
         .map(|(idx, _)| idx)
         .unwrap_or(0)
@@ -350,7 +385,7 @@ pub(crate) fn setup_ui(
     menu_assets: Res<MenuAssets>,
     campaign_assets: Res<CampaignAssets>,
     asset_server: Res<AssetServer>,
-    player_profile_resource: Res<Persistent<unprofile_core::profile::PlayerProfileData>>,
+    player_profile_resource: Res<PlayerProfileStore>,
     maps_resource: Res<Maps>,
     mission_select_mode: Res<CurrentMissionSelectMode>,
     difficulty_resource: Res<CurrentDifficulty>,
@@ -442,6 +477,9 @@ pub(crate) fn setup_ui(
             &available_maps[default_sel].1.mission_data,
             mission_select_mode.0,
             &difficulty_resource,
+            player_profile_resource.progression.bank,
+            player_profile_resource.progression.insurance_reserve,
+            player_profile_resource.progression.max_insurance_reserve(),
         )
     } else {
         (
@@ -537,8 +575,8 @@ pub(crate) fn setup_ui(
         });
 
         let help = match mission_select_mode.0 {
-            MissionSelectMode::Campaign => "Select a mission    |    [Up]/[Down]: Change    |    [Enter]: Start Mission    |    [ESC]: Go Back",
-            MissionSelectMode::Custom => "Select a map    |    [Up]/[Down]: Change    |    [Enter]: Start Mission    |    [ESC]: Back to Difficulty Selection",
+            MissionSelectMode::Campaign => "Select a mission    |    [Up]/[Down]: Change    |    [Enter]: Prepare Loadout    |    [ESC]: Go Back",
+            MissionSelectMode::Custom => "Select a map    |    [Up]/[Down]: Change    |    [Enter]: Prepare Loadout    |    [ESC]: Back to Difficulty Selection",
         };
         templates::create_help_text(p, &menu_assets, Some(help.to_string()));
         templates::create_player_status_bar(p, &menu_assets, &player_profile_resource);
@@ -635,5 +673,118 @@ fn trigger_initial_scroll_if_needed(
     {
         ev_keyboard_nav.write(KeyboardNavigate(target_idx));
         initial_scroll_target.0 = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use undifficulty_core::difficulty::Difficulty;
+    use unprofile_core::profile::PlayerProfileData;
+    use untmxmap_core::types::{mission_data::TmxMissionData, root::map::Map};
+
+    fn test_map(name: &str, required_deposit: i64) -> Map {
+        let path = format!("maps/{name}.tmx");
+        Map {
+            name: name.to_string(),
+            path: path.clone(),
+            handle: Handle::default(),
+            mission_data: TmxMissionData {
+                id: path.clone(),
+                map_filepath: path,
+                display_name: name.to_string(),
+                flavor_text: String::new(),
+                order: String::new(),
+                difficulty: Difficulty::StandardChallenge,
+                is_campaign_mission: true,
+                preview_image_path: String::new(),
+                location_name: String::new(),
+                location_address: String::new(),
+                mission_reward_base: 500,
+                required_deposit,
+                grade_a_score_threshold: 1000,
+                grade_b_score_threshold: 700,
+                grade_c_score_threshold: 400,
+                grade_d_score_threshold: 100,
+                min_player_level: 1,
+                usable_area_m2: None,
+            },
+        }
+    }
+
+    #[test]
+    fn mission_select_uses_insurance_reserve_for_required_coverage_default() {
+        let cheap = test_map("cheap", 100);
+        let pricey = test_map("pricey", 200);
+        let sorted = vec![(0usize, &cheap), (1usize, &pricey)];
+
+        // Reserve covers $100 but not $200, even when Bank is high ($500).
+        let mut profile = PlayerProfileData::default();
+        profile.progression.bank = 500;
+        profile.progression.insurance_reserve = 120;
+        profile.progression.player_level = 1;
+
+        assert_eq!(
+            get_most_advanced_affordable_mission_idx(&sorted, &profile),
+            0,
+            "Default campaign selection must respect Insurance Reserve coverage"
+        );
+
+        let (details, _) = format_mission_details(
+            &pricey.mission_data,
+            MissionSelectMode::Campaign,
+            &CurrentDifficulty::default(),
+            profile.progression.bank,
+            profile.progression.insurance_reserve,
+            profile.progression.max_insurance_reserve(),
+        );
+        assert!(
+            details.contains("Bank: $500  |  Insurance Reserve: $120 / $500"),
+            "Expected Bank + Reserve header in details, got:\n{details}"
+        );
+        assert!(
+            details.contains("Required Coverage: $200 (Short $80 — fund in Loadout)"),
+            "Expected Required Coverage shortfall note in details, got:\n{details}"
+        );
+    }
+
+    #[test]
+    fn custom_master_challenge_shows_resolved_terms_and_unsubsidized_repellent() {
+        let mut custom = test_map("mansion", 0);
+        custom.mission_data.is_campaign_mission = false;
+        custom.mission_data.mission_reward_base = 1000;
+        custom.mission_data.required_deposit = 0;
+
+        let dif = CurrentDifficulty(undifficulty_core::difficulty::Difficulty::MasterChallenge);
+        let (details, _) = format_mission_details(
+            &custom.mission_data,
+            MissionSelectMode::Custom,
+            &dif,
+            500,
+            3000,
+            5000,
+        );
+
+        let (resolved_reward, resolved_coverage) = uncareer_core::economy::resolve_contract_terms(
+            1000,
+            0,
+            false,
+            undifficulty_core::difficulty::Difficulty::MasterChallenge,
+        );
+        assert!(resolved_coverage > 0);
+        assert!(
+            details.contains(&format!("Required Coverage: ${resolved_coverage}")),
+            "Expected resolved Required Coverage in details, got:\n{details}"
+        );
+        assert!(
+            details.contains(&format!(
+                "Contract Payout: ${resolved_reward} (1st Repellent Unsubsidized: -$160)"
+            )),
+            "Expected resolved payout and unsubsidized repellent note in details, got:\n{details}"
+        );
+        assert!(
+            !details.contains("0.5x") && !details.contains("5.0x") && !details.contains("Reward:"),
+            "Stale 0.5x-5.0x reward range must be gone, got:\n{details}"
+        );
     }
 }

@@ -181,12 +181,7 @@ fn gear_ui_interaction_system(
                         .copied()
                         .flatten()
                         .is_some();
-                    let belt_occ = player_gear
-                        .belt
-                        .get(slot_idx)
-                        .copied()
-                        .flatten()
-                        .is_some();
+                    let belt_occ = player_gear.belt.get(slot_idx).copied().flatten().is_some();
                     if (bag_occ || belt_occ) && backpack_ui.active_channel.is_none() {
                         backpack_ui.active_channel = Some(InventoryChannel::RummageSwap {
                             bag_slot,
@@ -655,18 +650,20 @@ pub(crate) fn setup_ui_gear_inv_right(
             .insert(TextLayout::default())
             .insert(InventoryStats::right());
 
-        col.spawn(Text::new("[R] / Right-Click: Toggle · [C]: Evidence · [F]: Grab"))
-            .insert(TextFont {
-                font: ui_assets.font_chakra_light.clone(),
-                font_size: 14.0 * FONT_SCALE,
-                ..default()
-            })
-            .insert(TextColor(colors::INVENTORY_STATS_COLOR.with_alpha(0.85)))
-            .insert(Node {
-                margin: UiRect::top(Val::Px(4.0 * UI_SCALE)),
-                ..default()
-            })
-            .insert(TextLayout::default());
+        col.spawn(Text::new(
+            "[R] / Right-Click: Toggle · [C]: Evidence · [F]: Grab",
+        ))
+        .insert(TextFont {
+            font: ui_assets.font_chakra_light.clone(),
+            font_size: 14.0 * FONT_SCALE,
+            ..default()
+        })
+        .insert(TextColor(colors::INVENTORY_STATS_COLOR.with_alpha(0.85)))
+        .insert(Node {
+            margin: UiRect::top(Val::Px(4.0 * UI_SCALE)),
+            ..default()
+        })
+        .insert(TextLayout::default());
     });
 }
 

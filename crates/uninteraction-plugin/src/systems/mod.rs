@@ -171,7 +171,15 @@ fn receive_interaction_audio_broadcast(
 
 fn handle_interaction_request(
     mut reader: MessageReader<FromClient<InteractionRequestMessage>>,
-    q_interactive: Query<(Entity, &MapEntityFieldBPos, Option<&TmxEntityId>), With<Interactive>>,
+    q_interactive: Query<
+        (
+            Entity,
+            &MapEntityFieldBPos,
+            Option<&TmxEntityId>,
+            Option<&unghost_core::components::logic::interaction::Locked>,
+        ),
+        With<Interactive>,
+    >,
     mut ev_interact: MessageWriter<ExecuteInteractionEvent>,
 ) {
     for msg in reader.read() {
@@ -187,22 +195,29 @@ fn handle_interaction_request(
             .and_then(|(layer_idx, x, y)| {
                 q_interactive
                     .iter()
-                    .find(|(_, bpos, tmx_id)| {
+                    .find(|(_, bpos, tmx_id, _)| {
                         bpos.0 == target_bpos
                             && tmx_id.is_some_and(|id| {
                                 id.layer_idx == layer_idx && id.x == x && id.y == y
                             })
                     })
-                    .map(|(entity, _, _)| entity)
+                    .map(|(entity, _, _, locked)| (entity, locked))
             })
             .or_else(|| {
                 q_interactive
                     .iter()
-                    .find(|(_, bpos, _)| bpos.0 == target_bpos)
-                    .map(|(entity, _, _)| entity)
+                    .find(|(_, bpos, _, _)| bpos.0 == target_bpos)
+                    .map(|(entity, _, _, locked)| (entity, locked))
             });
 
-        if let Some(entity) = found {
+        if let Some((entity, locked)) = found {
+            if locked.is_some() {
+                debug!(
+                    "SERVER: Rejected interaction on locked entity {:?} at {:?} from client {:?}",
+                    entity, target_bpos, msg.client_id
+                );
+                continue;
+            }
             info!(
                 "SERVER: Validated door interaction at {:?} from client {:?}",
                 target_bpos, msg.client_id

@@ -14,7 +14,6 @@ workspace = true
 [dependencies]
 uncommon-states-core = { workspace = true }
 bevy = { workspace = true }
-bevy-persistent = { workspace = true }
 uncareer-core = { workspace = true }
 unmission-core = { workspace = true }
 unprofile-core = { workspace = true }
@@ -23,3 +22,6 @@ unplayer-core = { workspace = true }
 unboard-core = { workspace = true }
 unreplicon-core = { workspace = true }
 undifficulty-core = { workspace = true }
+
+[dev-dependencies]
+uninvestigation-core = { workspace = true }

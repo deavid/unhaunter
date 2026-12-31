@@ -99,7 +99,12 @@ impl HubCluster {
         let challenge_status = challenge_resp.status();
         if !challenge_status.is_success() {
             let body = challenge_resp.text().await.unwrap_or_default();
-            bail!("POST {} returned {}: {}", challenge_url, challenge_status, body);
+            bail!(
+                "POST {} returned {}: {}",
+                challenge_url,
+                challenge_status,
+                body
+            );
         }
         let challenge: ChallengeResponse = challenge_resp.json().await?;
         let solution = unhub_client::solve_pow(&challenge.nonce, challenge.difficulty);
@@ -189,7 +194,10 @@ fn query_protocol_hash(server_bin: &Path) -> Result<String> {
         String::from_utf8_lossy(&output.stderr)
     );
     let hash = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    ensure!(!hash.is_empty(), "empty protocol hash returned by server_bin");
+    ensure!(
+        !hash.is_empty(),
+        "empty protocol hash returned by server_bin"
+    );
     Ok(hash)
 }
 
@@ -404,7 +412,11 @@ async fn select_whispering_shed_and_start(client: &AgentClient) -> Result<()> {
             hold_secs: None,
         })
         .await?;
-    ensure!(open_resp.ok, "failed to click Select Map: {}", open_resp.detail);
+    ensure!(
+        open_resp.ok,
+        "failed to click Select Map: {}",
+        open_resp.detail
+    );
     tokio::time::sleep(Duration::from_millis(350)).await;
 
     let map_deadline = Instant::now() + Duration::from_secs(10);
@@ -658,7 +670,13 @@ pub async fn run_verify_b21(cfg: VerifyB21Config) -> Result<()> {
         fs::create_dir_all(d)?;
     }
 
-    create_library_bundle(&library_dir, "0.4.0-dev", &protocol_hash, &server_bin, &assets_dir)?;
+    create_library_bundle(
+        &library_dir,
+        "0.4.0-dev",
+        &protocol_hash,
+        &server_bin,
+        &assets_dir,
+    )?;
     create_library_bundle(
         &library_dir,
         "0.4.0-beta.1",
@@ -705,7 +723,10 @@ pub async fn run_verify_b21(cfg: VerifyB21Config) -> Result<()> {
         library_dir.display(),
         hmac_secret
     );
-    fs::write(procman_run_dir.join("procman_config.ron"), procman_config_ron)?;
+    fs::write(
+        procman_run_dir.join("procman_config.ron"),
+        procman_config_ron,
+    )?;
 
     let hub_log = artifacts_dir.join("unhub.log");
     let mut hub_proc = ManagedProcess::spawn_with_options(
@@ -967,8 +988,12 @@ pub async fn run_verify_b21(cfg: VerifyB21Config) -> Result<()> {
     select_whispering_shed_and_start(&cluster.clients[0].client).await?;
     let mission_timeout = Duration::from_secs(60);
     tokio::try_join!(
-        cluster.clients[0].client.wait_in_game_ready(mission_timeout),
-        cluster.clients[1].client.wait_in_game_ready(mission_timeout),
+        cluster.clients[0]
+            .client
+            .wait_in_game_ready(mission_timeout),
+        cluster.clients[1]
+            .client
+            .wait_in_game_ready(mission_timeout),
     )?;
 
     let shot_before_dc = cluster.clients[0]

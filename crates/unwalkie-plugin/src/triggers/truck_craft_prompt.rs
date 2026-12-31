@@ -6,10 +6,13 @@ use ungear_core::types::gear::kind::GearKind;
 use unghost_core::difficulty_ext::DifficultyGhostExt;
 use uninvestigation_core::components::ghost_guess::GhostGuess;
 use uninvestigation_core::ghost::GhostType;
-use unplayer_core::components::MainPlayer;
+use unmission_core::resources::HauntingClearedState;
+use unmission_core::types::SimulationState;
+use unplayer_core::components::{MainPlayer, PlayerSpectating};
 use unreplicon_core::components::MissionGoalEntity;
+use unwalkie_core::events::walkie_types::{WalkieEvent, WalkieTalkingEvent};
 use unwalkie_core::messages::ProposeWalkieEvent;
-use unwalkie_core::{events::walkie_types::WalkieEvent, resources::WalkiePlay};
+use unwalkie_core::resources::WalkiePlay;
 
 /// Returns the compatible candidate ghosts matching the player's **live** Journal state
 /// (`evidences_found`, `evidences_missing`, and `ghosts_discarded`) against the active
@@ -40,38 +43,62 @@ fn compatible_journal_ghosts(
 }
 
 fn player_has_repellent(player_gear: &PlayerGear, q_gear: &Query<&GearKind>) -> bool {
-    player_gear
-        .all_gear_entities()
-        .into_iter()
-        .any(|entity| q_gear.get(entity).is_ok_and(|kind| *kind == GearKind::RepellentFlask))
+    player_gear.all_gear_entities().into_iter().any(|entity| {
+        q_gear
+            .get(entity)
+            .is_ok_and(|kind| *kind == GearKind::RepellentFlask)
+    })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn trigger_almost_ready_to_craft_repellent_system(
-    player_query: Query<&PlayerGear, With<MainPlayer>>,
+    q_active_player: Query<(), (With<MainPlayer>, Without<PlayerSpectating>)>,
+    all_players_gear: Query<&PlayerGear>,
     q_gg: Query<&GhostGuess, With<MissionGoalEntity>>,
     app_state: Res<State<UIContextState>>,
+    sim_state: Option<Res<State<SimulationState>>>,
+    haunting_cleared: Option<Res<HauntingClearedState>>,
     difficulty: Res<CurrentDifficulty>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
+    mut ev_walkie_talking: MessageReader<WalkieTalkingEvent>,
     time: Res<Time>,
     mut repellent_crafted: Local<bool>,
     mut first_ready_time: Local<Option<f64>>,
     q_gear: Query<&GearKind>,
 ) {
-    if *app_state != UIContextState::InGame {
+    if ev_walkie_talking
+        .read()
+        .any(|e| matches!(e.event, WalkieEvent::JournalPointsToOneGhostNoCraft))
+    {
+        *first_ready_time = None;
+    }
+
+    if *app_state != UIContextState::InGame
+        || sim_state
+            .as_deref()
+            .is_some_and(|s| *s != SimulationState::Ready)
+        || haunting_cleared.as_deref().is_some_and(|s| s.cleared)
+    {
         *repellent_crafted = false;
         *first_ready_time = None;
         return;
     }
+    if q_active_player.is_empty() {
+        *first_ready_time = None;
+        return;
+    }
     let Ok(ghost_guess) = q_gg.single() else {
+        *first_ready_time = None;
         return;
     };
     if *repellent_crafted {
         *first_ready_time = None;
         return;
     }
-    // Check if player already has a repellent flask anywhere in belt, overflow, or backpack.
-    for player_gear in player_query.iter() {
+    // Squad-scoped line: suppress if *any* player already carries a repellent flask
+    // anywhere in belt, overflow, backpack, or held slot.
+    for player_gear in all_players_gear.iter() {
         if player_has_repellent(player_gear, &q_gear) {
             *repellent_crafted = true;
             *first_ready_time = None;
@@ -137,6 +164,7 @@ mod tests {
         app.insert_resource(CurrentDifficulty(difficulty));
         app.init_resource::<WalkiePlay>();
         app.add_message::<ProposeWalkieEvent>();
+        app.add_message::<WalkieTalkingEvent>();
         let gg_entity = app
             .world_mut()
             .spawn((GhostGuess::default(), MissionGoalEntity))
@@ -153,13 +181,7 @@ mod tests {
         // TutorialChapter1 has 2 ghosts; pick an evidence unique to one of them.
         let ghosts = Difficulty::TutorialChapter1.ghost_set().as_vec();
         let unique_ev = Evidence::all()
-            .find(|ev| {
-                ghosts
-                    .iter()
-                    .filter(|g| g.evidences().contains(ev))
-                    .count()
-                    == 1
-            })
+            .find(|ev| ghosts.iter().filter(|g| g.evidences().contains(ev)).count() == 1)
             .expect("expected a distinguishing evidence in TutorialChapter1");
 
         // Mark unique evidence and advance 10s (under 15s delay).
@@ -213,7 +235,10 @@ mod tests {
             .expect("expected evidence unique to second ghost");
         let mut gg_missing = GhostGuess::default();
         gg_missing.evidences_missing.insert(only_other_ev);
-        assert_eq!(compatible_journal_ghosts(&ghosts, &gg_missing), vec![target]);
+        assert_eq!(
+            compatible_journal_ghosts(&ghosts, &gg_missing),
+            vec![target]
+        );
     }
 
     #[test]
@@ -266,6 +291,83 @@ mod tests {
                 .resource::<WalkiePlay>()
                 .last_proposed_time
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn teammate_repellent_suppresses_squad_craft_prompt_and_walkie_event_resets_timer() {
+        let (mut app, gg_entity) = test_app(Difficulty::TutorialChapter1);
+        app.init_state::<SimulationState>();
+        app.insert_resource(NextState::Pending(SimulationState::Ready));
+        app.insert_resource(HauntingClearedState::default());
+
+        let ghosts = Difficulty::TutorialChapter1.ghost_set().as_vec();
+        app.world_mut()
+            .get_mut::<GhostGuess>(gg_entity)
+            .unwrap()
+            .ghosts_discarded
+            .insert(ghosts[1]);
+
+        // Local MainPlayer has NO repellent
+        app.world_mut().spawn((MainPlayer, PlayerGear::default()));
+
+        // Remote teammate (no MainPlayer marker) carries a repellent flask in backpack
+        let teammate_flask = app.world_mut().spawn(GearKind::RepellentFlask).id();
+        let mut teammate_gear = PlayerGear::default();
+        teammate_gear.backpack[0] = Some(teammate_flask);
+        teammate_gear.sync_legacy_mirrors();
+        app.world_mut().spawn(teammate_gear);
+
+        for _ in 0..20 {
+            app.update();
+        }
+        assert!(
+            app.world_mut()
+                .resource_mut::<Messages<ProposeWalkieEvent>>()
+                .drain()
+                .next()
+                .is_none(),
+            "teammate carrying repellent must suppress JournalPointsToOneGhostNoCraft"
+        );
+
+        // Separate app: WalkieTalkingEvent resets first_ready_time so prompt doesn't re-fire immediately
+        let (mut app2, gg2) = test_app(Difficulty::TutorialChapter1);
+        app2.init_state::<SimulationState>();
+        app2.insert_resource(NextState::Pending(SimulationState::Ready));
+        app2.insert_resource(HauntingClearedState::default());
+        app2.world_mut()
+            .get_mut::<GhostGuess>(gg2)
+            .unwrap()
+            .ghosts_discarded
+            .insert(ghosts[1]);
+        app2.world_mut().spawn((MainPlayer, PlayerGear::default()));
+
+        // Advance 12s (just under 15s threshold)
+        for _ in 0..12 {
+            app2.update();
+        }
+        assert!(
+            app2.world_mut()
+                .resource_mut::<Messages<ProposeWalkieEvent>>()
+                .drain()
+                .next()
+                .is_none()
+        );
+
+        // Talking event resets first_ready_time -> another 10s must still be under 15s
+        app2.world_mut().write_message(WalkieTalkingEvent {
+            event: WalkieEvent::JournalPointsToOneGhostNoCraft,
+        });
+        for _ in 0..10 {
+            app2.update();
+        }
+        assert!(
+            app2.world_mut()
+                .resource_mut::<Messages<ProposeWalkieEvent>>()
+                .drain()
+                .next()
+                .is_none(),
+            "WalkieTalkingEvent must reset first_ready_time"
         );
     }
 }

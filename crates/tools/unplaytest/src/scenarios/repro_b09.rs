@@ -174,12 +174,17 @@ pub async fn run_repro_b09(
             let dy = pl.position[1] - van_entry.position[1];
             (dx * dx + dy * dy).sqrt()
         });
-        if dist_to_van.is_some_and(|d| d <= 1.6) && last_interact.elapsed() >= Duration::from_secs(1)
+        if dist_to_van.is_some_and(|d| d <= 1.6)
+            && last_interact.elapsed() >= Duration::from_secs(1)
         {
             let resp = client_a
                 .act(&PlayerAction::Interact { entity_bits: None })
                 .await?;
-            eprintln!("[repro-b09] interact close to van (dist={:.2}) -> ok={}", dist_to_van.unwrap_or(99.0), resp.ok);
+            eprintln!(
+                "[repro-b09] interact close to van (dist={:.2}) -> ok={}",
+                dist_to_van.unwrap_or(99.0),
+                resp.ok
+            );
             last_interact = Instant::now();
         } else if last_interact.elapsed() >= Duration::from_secs(4)
             && p.player.as_ref().is_none_or(|pl| pl.waypoint_count == 0)
@@ -192,7 +197,12 @@ pub async fn run_repro_b09(
                     run: Some(false),
                 })
                 .await?;
-            eprintln!("[repro-b09] re-moving toward van_entry stand spot ({:.1}, {:.1}); cur={:?}", target_x, target_y, p.player.as_ref().map(|pl| pl.position));
+            eprintln!(
+                "[repro-b09] re-moving toward van_entry stand spot ({:.1}, {:.1}); cur={:?}",
+                target_x,
+                target_y,
+                p.player.as_ref().map(|pl| pl.position)
+            );
             last_interact = Instant::now();
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
@@ -226,8 +236,21 @@ pub async fn run_repro_b09(
             .collect::<Vec<_>>()
     );
     let known_ghosts = [
-        "bean sidhe", "dullahan", "leprechaun", "barghest", "widow", "ghoul", "afrit", "kappa",
-        "tengu", "dybbuk", "phooka", "aswang", "bugbear", "boggart", "morag",
+        "bean sidhe",
+        "dullahan",
+        "leprechaun",
+        "barghest",
+        "widow",
+        "ghoul",
+        "afrit",
+        "kappa",
+        "tengu",
+        "dybbuk",
+        "phooka",
+        "aswang",
+        "bugbear",
+        "boggart",
+        "morag",
     ];
     let ghost_btn = p_journal
         .ui_buttons
@@ -241,7 +264,9 @@ pub async fn run_repro_b09(
             p_journal
                 .ui_buttons
                 .iter()
-                .find(|b| b.kind == "truck_button" && !b.disabled && is_ghost_button_label(&b.label))
+                .find(|b| {
+                    b.kind == "truck_button" && !b.disabled && is_ghost_button_label(&b.label)
+                })
                 .cloned()
         });
 

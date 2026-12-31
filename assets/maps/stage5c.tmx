@@ -15,8 +15,8 @@
   <property name="location_name" value="Black Creek Farmstead"/>
   <property name="map_preview_image" value="maps/previews/stage5c.png"/>
   <property name="min_player_level" type="int" value="9"/>
-  <property name="mission_reward_base" type="int" value="2919"/>
-  <property name="required_deposit" type="int" value="5807"/>
+  <property name="mission_reward_base" type="int" value="650"/>
+  <property name="required_deposit" type="int" value="780"/>
   <property name="usable_area_m2" type="int" value="284"/>
  </properties>
  <tileset firstgid="1" source="unhaunter_custom_tileset.tsx"/>

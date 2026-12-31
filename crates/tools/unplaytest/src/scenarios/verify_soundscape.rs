@@ -27,20 +27,8 @@ async fn wait_for_button(client: &AgentClient, needle: &str, timeout: Duration) 
 }
 
 async fn wait_for_ingame(client: &AgentClient, timeout: Duration) -> Result<()> {
-    let deadline = Instant::now() + timeout;
-    loop {
-        if let Ok(p) = client.perception().await
-            && p.ui_context == "InGame"
-            && p.simulation_state == "Ready"
-            && p.player.is_some()
-        {
-            return Ok(());
-        }
-        if Instant::now() >= deadline {
-            bail!("timed out waiting for InGame Ready");
-        }
-        tokio::time::sleep(Duration::from_millis(300)).await;
-    }
+    client.wait_in_game_ready(timeout).await?;
+    Ok(())
 }
 
 fn count_sfx_matching(entries: &[unagent_core::TimelineEntry], needle: &str) -> u32 {
@@ -77,6 +65,7 @@ pub async fn run_verify_soundscape(
         "-s".to_string(),
         "-screen 0 1280x800x24".to_string(),
         game_bin.to_string_lossy().into_owned(),
+        "--free-agency-gear".to_string(),
         "--installation-id-file".to_string(),
         uuid_file.to_string_lossy().into_owned(),
         "--agent-port".to_string(),
@@ -221,7 +210,10 @@ pub async fn run_verify_soundscape(
         ])
         .status()
         .context("failed to run ffmpeg showspectrumpic")?;
-    ensure!(ff_status.success(), "ffmpeg showspectrumpic failed: {ff_status}");
+    ensure!(
+        ff_status.success(),
+        "ffmpeg showspectrumpic failed: {ff_status}"
+    );
     println!(
         "[verify-soundscape] Rendered spectrogram {}",
         cadence_png.display()

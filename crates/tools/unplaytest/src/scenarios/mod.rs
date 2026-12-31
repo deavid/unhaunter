@@ -1,4 +1,5 @@
 pub mod autopilot_run;
+pub mod campaign_run;
 pub mod repro_b09;
 pub mod smoke_mp;
 pub mod verify_antenna_journey;

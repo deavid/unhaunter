@@ -4,6 +4,7 @@ use bevy_replicon::prelude::AppMarkerExt;
 use bevy_replicon::prelude::AppRuleExt;
 use uncommon_states_core::UIContextState;
 use ungear_core::assets::GearAssets;
+use ungear_core::components::core::{Battery, DockedInVan, InitialVanManifest};
 use ungear_core::components::deployedgear::DeployedGear;
 use ungear_core::components::playergear::{HeldObject, PlayerGear};
 use ungear_core::events::{
@@ -22,6 +23,7 @@ pub struct UnhaunterGearCorePlugin;
 impl Plugin for UnhaunterGearCorePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<GearSpawnerRegistry>();
+        app.init_resource::<InitialVanManifest>();
         app.init_resource::<ungear_core::resources::backpack::BackpackUiState>();
         app.init_resource::<ungear_core::resources::backpack::BeltUiFeedbackState>();
 
@@ -34,6 +36,8 @@ impl Plugin for UnhaunterGearCorePlugin {
         app.replicate::<GearMarker>();
         app.replicate::<GearKind>();
         app.replicate::<DeployedGear>();
+        app.replicate::<DockedInVan>();
+        app.replicate::<Battery>();
         app.set_marker_fns::<LocallyOwned, HeldObject>(noop_write::<HeldObject>, noop_remove);
         app.set_marker_fns::<LocallyOwned, GearMarker>(noop_write::<GearMarker>, noop_remove);
         app.set_marker_fns::<LocallyOwned, GearKind>(noop_write::<GearKind>, noop_remove);

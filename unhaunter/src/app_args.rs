@@ -34,8 +34,12 @@ pub struct AppArgs {
     pub mute: bool,
     /// When `true`, applies the lowest in-memory graphics quality settings without persisting to disk.
     pub low_graphics: bool,
+    /// Overrides the existing `FpsLimit` (default 60). `Some(0.0)` disables the cap.
+    pub max_fps: Option<f32>,
     // --- fields forwarded into CliOptions ---
     pub include_draft_maps: bool,
+    pub experimental_gear: bool,
+    pub free_agency_gear: bool,
     pub net_mode: CliNetMode,
     pub installation_id_file: Option<String>,
     pub dedicated: bool,
@@ -55,7 +59,10 @@ impl AppArgs {
             verbose: 0,
             mute: false,
             low_graphics: false,
+            max_fps: None,
             include_draft_maps: false,
+            experimental_gear: false,
+            free_agency_gear: false,
             net_mode: CliNetMode::Solo,
             installation_id_file: None,
             dedicated: false,

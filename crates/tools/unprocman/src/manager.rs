@@ -228,14 +228,26 @@ impl ServerManager {
     }
 
     fn find_free_port_locked(&self, servers: &HashMap<u16, ServerProcess>) -> anyhow::Result<u16> {
+        // Each dedicated server binds port/udp (native) and port+1/udp (WebTransport),
+        // so the base port cannot exceed port_range.1 - 1.
+        let max_base_port = self
+            .config
+            .port_range
+            .1
+            .checked_sub(1)
+            .ok_or_else(|| anyhow::anyhow!("No free ports in configured range"))?;
         let mut port = self.config.port_range.0;
-        while servers.contains_key(&port) {
-            port += 1;
-            if port > self.config.port_range.1 {
-                return Err(anyhow::anyhow!("No free ports in configured range"));
+        while port <= max_base_port {
+            let overlaps = servers.keys().any(|&used| used.abs_diff(port) < 2);
+            if !overlaps {
+                return Ok(port);
             }
+            let Some(next) = port.checked_add(1) else {
+                break;
+            };
+            port = next;
         }
-        Ok(port)
+        Err(anyhow::anyhow!("No free ports in configured range"))
     }
 
     fn find_binary_for_version(&self, version: &str, library: &[BinaryInfo]) -> Option<BinaryInfo> {
@@ -504,10 +516,7 @@ impl ServerManager {
                 || std::env::var("UNPROCMAN_DEBUG_CHILDREN")
                     .ok()
                     .is_some_and(|v| {
-                        matches!(
-                            v.trim().to_ascii_lowercase().as_str(),
-                            "1" | "true" | "yes"
-                        )
+                        matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes")
                     });
 
             cmd.arg(if debug_children { "-vv" } else { "-v" })
@@ -522,6 +531,7 @@ impl ServerManager {
             } else {
                 cmd.env_remove("RUST_LOG");
             }
+            cmd.env_remove("BEVY_ASSET_ROOT");
 
             let mut child = cmd.spawn()?;
             let stdin = child
@@ -642,5 +652,104 @@ impl ServerManager {
         *in_progress = false;
 
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::ProcManConfig;
+    use std::collections::HashSet;
+    use uuid::Uuid;
+
+    fn test_manager(port_range: (u16, u16)) -> ServerManager {
+        ServerManager::new(ProcManConfig {
+            hub_addr: "127.0.0.1:11000".to_string(),
+            public_addr: "127.0.0.1".to_string(),
+            installation_id: Uuid::nil(),
+            port_range,
+            library_dir: "./library".to_string(),
+            max_total_instances: 8,
+            debug_children: false,
+            ticket_hmac_secret: "00".repeat(32),
+        })
+    }
+
+    fn dummy_process(port: u16) -> ServerProcess {
+        let (stdin_tx, _stdin_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (control_tx, _control_rx) = tokio::sync::mpsc::unbounded_channel();
+        ServerProcess {
+            port,
+            room_code: Some(format!("R{port}")),
+            secret: Some("sec".to_string()),
+            game_version: "0.4.0-dev".to_string(),
+            metadata: RoomMetadata {
+                map: String::new(),
+                difficulty: String::new(),
+            },
+            state: RoomState::Lobby,
+            player_count: 0,
+            assigned_at: None,
+            spawned_at: std::time::Instant::now(),
+            has_been_joined: false,
+            ready: true,
+            cert_hash: None,
+            stdin_tx,
+            control_tx,
+        }
+    }
+
+    #[test]
+    fn stride2_port_allocation_never_overlaps_and_respects_upper_bound() {
+        let manager = test_manager((12000, 12004));
+        let mut servers = HashMap::new();
+        let mut used_ports = HashSet::new();
+
+        // Range 12000..=12004 fits 2 rooms: [12000, 12001] and [12002, 12003].
+        // Base 12004 would need 12005 > 12004, so the 3rd allocation must fail.
+        let p1 = manager
+            .find_free_port_locked(&servers)
+            .expect("first room port");
+        assert_eq!(p1, 12000);
+        for p in p1..=p1 + 1 {
+            assert!(used_ports.insert(p), "port {p} overlapped");
+        }
+        servers.insert(p1, dummy_process(p1));
+
+        let p2 = manager
+            .find_free_port_locked(&servers)
+            .expect("second room port");
+        assert_eq!(p2, 12002);
+        for p in p2..=p2 + 1 {
+            assert!(used_ports.insert(p), "port {p} overlapped");
+        }
+        servers.insert(p2, dummy_process(p2));
+
+        assert!(
+            manager.find_free_port_locked(&servers).is_err(),
+            "third room would exceed upper bound 12004 with stride 2"
+        );
+
+        // Releasing the first room frees 12000 without overlapping 12002.
+        servers.remove(&p1);
+        let p3 = manager
+            .find_free_port_locked(&servers)
+            .expect("reclaimed first room port");
+        assert_eq!(p3, 12000);
+    }
+
+    #[test]
+    fn stride2_port_allocation_handles_tiny_and_high_bounds() {
+        let tiny = test_manager((0, 0));
+        assert!(tiny.find_free_port_locked(&HashMap::new()).is_err());
+
+        let exact = test_manager((65534, 65535));
+        let mut servers = HashMap::new();
+        let p = exact
+            .find_free_port_locked(&servers)
+            .expect("65534..=65535 fits one room");
+        assert_eq!(p, 65534);
+        servers.insert(p, dummy_process(p));
+        assert!(exact.find_free_port_locked(&servers).is_err());
     }
 }

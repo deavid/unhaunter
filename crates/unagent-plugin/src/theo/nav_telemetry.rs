@@ -153,9 +153,7 @@ impl NavAnomalyRecorder {
     /// Records a 12 Hz sample, returning any newly emitted anomaly lines (for testing/inspection).
     pub fn record(&mut self, mut sample: NavTelemetrySample) -> Vec<String> {
         let mut emitted = Vec::new();
-        let dp = self
-            .last_pos
-            .map_or(0.0, |prev| sample.pos.distance(prev));
+        let dp = self.last_pos.map_or(0.0, |prev| sample.pos.distance(prev));
         sample.actual_dp = dp;
         self.last_pos = Some(sample.pos);
         self.last_sample_t = Some(sample.t_secs);
@@ -243,11 +241,7 @@ impl NavAnomalyRecorder {
         }
         if let Some(path) = telemetry_file_path() {
             if self.sink_file.is_none() {
-                self.sink_file = OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(path)
-                    .ok();
+                self.sink_file = OpenOptions::new().create(true).append(true).open(path).ok();
             }
             if let Some(f) = &mut self.sink_file {
                 for line in lines {
@@ -298,22 +292,25 @@ mod tests {
         let mut rec = NavAnomalyRecorder::default();
         // 6 clean walking ticks fill pre-buffer.
         for i in 0..6 {
-            assert!(rec
-                .record(mk_sample(
+            assert!(
+                rec.record(mk_sample(
                     i as f64 * SAMPLE_INTERVAL_SECS,
                     Vec3::new(i as f32 * 0.3, 10.0, 0.0),
                     Vec2::X,
                 ))
-                .is_empty());
+                .is_empty()
+            );
         }
         let stuck_pos = Vec3::new(1.5, 10.0, 0.0);
         // 2 blocked ticks don't trigger yet.
-        assert!(rec
-            .record(mk_sample(6.0 * SAMPLE_INTERVAL_SECS, stuck_pos, Vec2::X))
-            .is_empty());
-        assert!(rec
-            .record(mk_sample(7.0 * SAMPLE_INTERVAL_SECS, stuck_pos, Vec2::X))
-            .is_empty());
+        assert!(
+            rec.record(mk_sample(6.0 * SAMPLE_INTERVAL_SECS, stuck_pos, Vec2::X))
+                .is_empty()
+        );
+        assert!(
+            rec.record(mk_sample(7.0 * SAMPLE_INTERVAL_SECS, stuck_pos, Vec2::X))
+                .is_empty()
+        );
         // 3rd blocked tick flushes pre-buffer + current tick.
         let dump = rec.record(mk_sample(8.0 * SAMPLE_INTERVAL_SECS, stuck_pos, Vec2::X));
         assert!(dump.iter().any(|l| l.contains("START:blocked_walk")));
@@ -355,6 +352,9 @@ mod tests {
                 break;
             }
         }
-        assert!(saw_ping_pong, "expected ping_pong trigger on 34 <-> 31.5 loop");
+        assert!(
+            saw_ping_pong,
+            "expected ping_pong trigger on 34 <-> 31.5 loop"
+        );
     }
 }

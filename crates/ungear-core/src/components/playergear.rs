@@ -342,6 +342,18 @@ impl PlayerGear {
         Some(entity)
     }
 
+    /// Clip the unclipped Overflow item directly into an empty belt slot and select that slot.
+    pub fn clip_overflow_to_belt(&mut self, slot: usize) -> Option<Entity> {
+        if slot >= BELT_SLOT_COUNT || self.belt[slot].is_some() {
+            return None;
+        }
+        let entity = self.overflow_entity()?;
+        self.belt[slot] = Some(entity);
+        self.active_slot = Some(ActiveHandSlot::Belt(slot as u8));
+        self.sync_legacy_mirrors();
+        Some(entity)
+    }
+
     /// Removes `entity` from whichever layer contains it (belt, overflow hand, backpack, or held prop).
     pub fn remove_entity(&mut self, entity: Entity) -> bool {
         let mut removed = false;

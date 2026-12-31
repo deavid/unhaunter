@@ -13,3 +13,4 @@ workspace = true
 [dependencies]
 bevy = { workspace = true }
 noise = { workspace = true }
+undifficulty-core = { workspace = true }

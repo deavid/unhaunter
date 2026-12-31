@@ -41,7 +41,7 @@ impl PlayerWellbeingConcept {
                     ogg_path: "walkie/generated/player_wellbeing/lowhealthgeneralwarning_04.ogg".to_string(),
                     subtitle_text: "That looked like it hurt. Your health will regenerate in the truck if you need a top-up.".to_string(),
                     tags: vec![WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::NeutralObservation],
-                    length_seconds: 5,
+                    length_seconds: 6,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/player_wellbeing/lowhealthgeneralwarning_05.ogg".to_string(),
@@ -71,7 +71,7 @@ impl PlayerWellbeingConcept {
                     ogg_path: "walkie/generated/player_wellbeing/lowhealthgeneralwarning_09.ogg".to_string(),
                     subtitle_text: "Don't let your health get too low. Retreat to the truck if you need to recover from any encounters.".to_string(),
                     tags: vec![WalkieTag::ConcernedWarning, WalkieTag::MediumLength, WalkieTag::ReminderMedium],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/player_wellbeing/lowhealthgeneralwarning_10.ogg".to_string(),
@@ -85,7 +85,7 @@ impl PlayerWellbeingConcept {
                     ogg_path: "walkie/generated/player_wellbeing/sanitydroppedbelowthresholddarkness_01.ogg".to_string(),
                     subtitle_text: "Feeling a bit... on edge, are we? Staring into the dark for too long can play tricks on the mind. A bit of light usually helps.".to_string(),
                     tags: vec![WalkieTag::ConcernedWarning, WalkieTag::ContextualHint, WalkieTag::FirstTimeHint, WalkieTag::Guidance, WalkieTag::MediumLength],
-                    length_seconds: 8,
+                    length_seconds: 9,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/player_wellbeing/sanitydroppedbelowthresholddarkness_02.ogg".to_string(),
@@ -109,7 +109,7 @@ impl PlayerWellbeingConcept {
                     ogg_path: "walkie/generated/player_wellbeing/sanitydroppedbelowthresholddarkness_05.ogg".to_string(),
                     subtitle_text: "That gloomy atmosphere can really do a number on your composure. A quick trip to the well-lit van can work wonders.".to_string(),
                     tags: vec![WalkieTag::FriendlyReminder, WalkieTag::Guidance, WalkieTag::MediumLength],
-                    length_seconds: 7,
+                    length_seconds: 8,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/player_wellbeing/sanitydroppedbelowthresholddarkness_06.ogg".to_string(),
@@ -159,7 +159,7 @@ impl PlayerWellbeingConcept {
                     ogg_path: "walkie/generated/player_wellbeing/sanitydroppedbelowthresholdghost_03.ogg".to_string(),
                     subtitle_text: "That last encounter seems to have rattled you a bit. Remember the truck is a safe zone to regain your composure.".to_string(),
                     tags: vec![WalkieTag::DelayedObservation, WalkieTag::Encouraging, WalkieTag::Guidance, WalkieTag::MediumLength],
-                    length_seconds: 7,
+                    length_seconds: 8,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/player_wellbeing/sanitydroppedbelowthresholdghost_04.ogg".to_string(),
@@ -195,7 +195,7 @@ impl PlayerWellbeingConcept {
                     ogg_path: "walkie/generated/player_wellbeing/sanitydroppedbelowthresholdghost_09.ogg".to_string(),
                     subtitle_text: "Direct exposure to paranormal activity like that will affect your sanity. Take a break in the truck if needed.".to_string(),
                     tags: vec![WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::ReminderMedium],
-                    length_seconds: 7,
+                    length_seconds: 8,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/player_wellbeing/sanitydroppedbelowthresholdghost_10.ogg".to_string(),

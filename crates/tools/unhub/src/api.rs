@@ -1,8 +1,8 @@
-use crate::state::HubState;
+use crate::state::{HubState, PendingRoomCreation};
 use axum::{
     Json,
-    extract::{Path, Query, State},
-    http::{HeaderMap, StatusCode},
+    extract::{FromRequestParts, Path, Query, State},
+    http::{HeaderMap, StatusCode, request::Parts},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use sha2::Digest;
@@ -12,6 +12,61 @@ use unhub_client::protocol::{
 };
 use unhub_client::tickets::{ConnectionTicket, encode_ticket};
 use unhub_client::{generate_room_code, generate_room_secret};
+
+pub(crate) struct OptionalConnectInfo(pub Option<std::net::SocketAddr>);
+
+impl<S> FromRequestParts<S> for OptionalConnectInfo
+where
+    S: Send + Sync,
+{
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let addr =
+            axum::extract::ConnectInfo::<std::net::SocketAddr>::from_request_parts(parts, state)
+                .await
+                .ok()
+                .map(|c| c.0);
+        Ok(Self(addr))
+    }
+}
+
+/// Extract the client IP address from trusted proxy headers or socket peer info.
+///
+/// Only trusts `X-Forwarded-For` when `trust_proxy_headers` is enabled and the socket
+/// peer (when present) is loopback. Uses the **rightmost** non-empty entry (the hop
+/// appended by Caddy's `reverse_proxy`) rather than the leftmost client-spoofable entry
+/// or `X-Real-IP` (which bare Caddy `reverse_proxy` does not set or strip).
+pub(crate) fn extract_client_ip_addr(
+    headers: &HeaderMap,
+    peer_ip: Option<std::net::IpAddr>,
+    trust_proxy_headers: bool,
+) -> Option<std::net::IpAddr> {
+    let allow_proxy_headers = trust_proxy_headers && peer_ip.is_none_or(|ip| ip.is_loopback());
+    if allow_proxy_headers
+        && let Some(xff_ip) = headers
+            .get("X-Forwarded-For")
+            .and_then(|h| h.to_str().ok())
+            .and_then(|s| s.rsplit(',').map(str::trim).find(|part| !part.is_empty()))
+            .and_then(|s| s.parse::<std::net::IpAddr>().ok())
+    {
+        return Some(xff_ip);
+    }
+
+    peer_ip
+}
+
+/// Extract a string key identifying the client IP, falling back to `"unknown"`
+/// when neither trusted proxy headers nor `ConnectInfo` provide an address.
+pub(crate) fn extract_client_ip(
+    headers: &HeaderMap,
+    peer_ip: Option<std::net::IpAddr>,
+    trust_proxy_headers: bool,
+) -> String {
+    extract_client_ip_addr(headers, peer_ip, trust_proxy_headers)
+        .map(|ip| ip.to_string())
+        .unwrap_or_else(|| "unknown".to_string())
+}
 
 /// Format a raw IP string and port into the `IP:port` / `[IPv6]:port` form.
 fn format_addr_with_port(ip: &str, port: u16) -> String {
@@ -303,16 +358,8 @@ pub(crate) async fn challenge(
     }
 
     // Extract IP (same logic as create_room)
-    let client_ip = if config.trust_proxy_headers && addr.ip().is_loopback() {
-        headers
-            .get("X-Forwarded-For")
-            .and_then(|h| h.to_str().ok())
-            .and_then(|s| s.split(',').next())
-            .and_then(|s| s.trim().parse::<std::net::IpAddr>().ok())
-            .unwrap_or(addr.ip())
-    } else {
-        addr.ip()
-    };
+    let client_ip = extract_client_ip_addr(&headers, Some(addr.ip()), config.trust_proxy_headers)
+        .unwrap_or(addr.ip());
 
     // Enforce max 2 outstanding nonces per UUID and IP
     let mut uuid_count = 0;
@@ -401,16 +448,8 @@ pub(crate) async fn create_room(
         ));
     }
 
-    let client_ip = if config.trust_proxy_headers && addr.ip().is_loopback() {
-        headers
-            .get("X-Forwarded-For")
-            .and_then(|h| h.to_str().ok())
-            .and_then(|s| s.split(',').next())
-            .and_then(|s| s.trim().parse::<std::net::IpAddr>().ok())
-            .unwrap_or(addr.ip())
-    } else {
-        addr.ip()
-    };
+    let client_ip = extract_client_ip_addr(&headers, Some(addr.ip()), config.trust_proxy_headers)
+        .unwrap_or(addr.ip());
 
     if let Some(rooms) = state.rooms_by_ip.get(&client_ip)
         && rooms.len() >= config.max_rooms_per_ip
@@ -570,12 +609,41 @@ pub(crate) async fn create_room(
         ))?;
     let secret = generate_room_secret();
 
+    struct PendingRoomGuard<'a> {
+        state: &'a HubState,
+        room_code: &'a str,
+        active: bool,
+    }
+
+    impl Drop for PendingRoomGuard<'_> {
+        fn drop(&mut self) {
+            if self.active {
+                self.state.pending_creations.remove(self.room_code);
+                self.state.remove_room(self.room_code);
+            }
+        }
+    }
+
     state
         .rooms_by_ip
         .entry(client_ip)
         .or_default()
         .push(room_code.clone());
     state.room_to_ip.insert(room_code.clone(), client_ip);
+
+    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+    state.pending_creations.insert(
+        room_code.clone(),
+        PendingRoomCreation {
+            server_id: pm_uuid,
+            tx: ready_tx,
+        },
+    );
+    let mut guard = PendingRoomGuard {
+        state: &state,
+        room_code: &room_code,
+        active: true,
+    };
 
     // Ask ProcMan to create the room
     if tx
@@ -586,7 +654,6 @@ pub(crate) async fn create_room(
         })
         .is_err()
     {
-        state.remove_room(&room_code);
         return Err((
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(HubError {
@@ -596,66 +663,98 @@ pub(crate) async fn create_room(
         ));
     }
 
-    // WAIT for RoomReady (timeout 5s)
-    for _ in 0..50 {
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        if let Some(room) = state.rooms.get(&room_code) {
-            let exp = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_secs()
-                + 300; // 5 mins
-
-            let ticket_data = ConnectionTicket {
-                room_code: room_code.clone(),
-                installation_id: pm_uuid,
-                player_uuid: payload.player_uuid,
-                exp,
-            };
-
-            let raw_ticket = encode_ticket(&ticket_data, &ticket_hmac_secret).map_err(|e| {
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(HubError {
-                        error: "ticket_error".to_string(),
-                        message: format!("Failed to encode connection ticket: {}", e),
-                    }),
-                )
-            })?;
-
-            let ticket = B64.encode(raw_ticket);
-            let addrs = public_addrs
-                .iter()
-                .map(|ip| format_addr_with_port(ip, room.port))
-                .collect();
-            return Ok(Json(CreateRoomResponse {
-                code: room_code,
-                addrs,
-                server_hostname: public_hostname,
-                secret: room.secret.clone(),
-                ticket,
-                cert_hash: room.cert_hash.clone(),
-            }));
+    // Wait for RoomReady or CreateRoomFailed (timeout 5s)
+    let room = match tokio::time::timeout(std::time::Duration::from_secs(5), ready_rx).await {
+        Ok(Ok(Ok(room))) => room,
+        Ok(Ok(Err(reason))) => {
+            return Err((
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(HubError {
+                    error: "create_room_failed".to_string(),
+                    message: format!("Server allocation failed: {}", reason),
+                }),
+            ));
         }
-    }
+        Ok(Err(_)) => {
+            return Err((
+                StatusCode::BAD_GATEWAY,
+                Json(HubError {
+                    error: "procman_disconnected".to_string(),
+                    message: "Process manager disconnected before room allocation completed."
+                        .to_string(),
+                }),
+            ));
+        }
+        Err(_) => {
+            return Err((
+                StatusCode::GATEWAY_TIMEOUT,
+                Json(HubError {
+                    error: "timeout".to_string(),
+                    message: "Timed out waiting for server allocation.".to_string(),
+                }),
+            ));
+        }
+    };
 
-    // Timeout cleanup
-    state.remove_room(&room_code);
+    let exp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 300; // 5 mins
 
-    Err((
-        StatusCode::GATEWAY_TIMEOUT,
-        Json(HubError {
-            error: "timeout".to_string(),
-            message: "Timed out waiting for server allocation.".to_string(),
-        }),
-    ))
+    let ticket_data = ConnectionTicket {
+        room_code: room_code.clone(),
+        installation_id: pm_uuid,
+        player_uuid: payload.player_uuid,
+        exp,
+    };
+
+    let raw_ticket = encode_ticket(&ticket_data, &ticket_hmac_secret).map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(HubError {
+                error: "ticket_error".to_string(),
+                message: format!("Failed to encode connection ticket: {}", e),
+            }),
+        )
+    })?;
+
+    guard.active = false;
+    drop(guard);
+    let ticket = B64.encode(raw_ticket);
+    let addrs = public_addrs
+        .iter()
+        .map(|ip| format_addr_with_port(ip, room.port))
+        .collect();
+    Ok(Json(CreateRoomResponse {
+        code: room_code,
+        addrs,
+        server_hostname: public_hostname,
+        secret: room.secret,
+        ticket,
+        cert_hash: room.cert_hash,
+    }))
 }
 
 pub(crate) async fn join_room(
     State(state): State<HubState>,
+    OptionalConnectInfo(peer_addr): OptionalConnectInfo,
+    headers: HeaderMap,
     Path(code): Path<String>,
     Json(payload): Json<JoinRoomRequest>,
 ) -> Result<Json<JoinRoomResponse>, (StatusCode, Json<HubError>)> {
+    let trust_proxy_headers = state.config.read().await.trust_proxy_headers;
+    let client_ip = extract_client_ip(&headers, peer_addr.map(|a| a.ip()), trust_proxy_headers);
+    if let Err(message) = state.check_join_rate_limit(&client_ip, std::time::Instant::now()) {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(HubError {
+                error: "rate_limited".to_string(),
+                message: message.to_string(),
+            }),
+        ));
+    }
+
     let config = state.config.read().await;
     if let Some(existing_code) = state
         .player_to_room
@@ -693,6 +792,7 @@ pub(crate) async fn join_room(
     let room = match state.rooms.get(&code) {
         Some(r) => r,
         None => {
+            state.record_join_miss(&client_ip, std::time::Instant::now());
             state
                 .player_to_room
                 .remove_if(&payload.player_uuid, |_, v| v == &code);
@@ -720,13 +820,19 @@ pub(crate) async fn join_room(
         if entry.version == room.game_version {
             version_found = true;
             if entry.protocol_hash != payload.protocol_hash {
+                tracing::warn!(
+                    "Protocol mismatch for room {}: client hash {}, room hash {}",
+                    code,
+                    payload.protocol_hash,
+                    entry.protocol_hash
+                );
                 return Err((
                     StatusCode::CONFLICT,
                     Json(HubError {
                         error: "protocol_mismatch".to_string(),
                         message: format!(
-                            "Protocol hash mismatch for room {}. Client has {}, but room requires {}.",
-                            code, payload.protocol_hash, entry.protocol_hash
+                            "Protocol mismatch for room {}. Your game version does not match the room's version ({}).",
+                            code, room.game_version
                         ),
                     }),
                 ));
@@ -819,7 +925,9 @@ mod tests {
 
         // Disabled state: default returns [], include_private returns 404.
         let state_off = HubState::with_debug_rooms(test_config(), false, None);
-        state_off.rooms.insert("PRIV1".to_string(), mk_room("PRIV1"));
+        state_off
+            .rooms
+            .insert("PRIV1".to_string(), mk_room("PRIV1"));
         let res_default = list_rooms(
             State(state_off.clone()),
             Query(ListRoomsQuery {
@@ -858,7 +966,11 @@ mod tests {
         .await
         .expect("default GET /v1/rooms must succeed");
         assert_eq!(
-            default_on.0.iter().map(|r| r.code.as_str()).collect::<Vec<_>>(),
+            default_on
+                .0
+                .iter()
+                .map(|r| r.code.as_str())
+                .collect::<Vec<_>>(),
             vec!["PUB01"]
         );
 
@@ -896,7 +1008,11 @@ mod tests {
         .await
         .expect("valid debug key must return private + public rooms");
         assert_eq!(
-            all_rooms.0.iter().map(|r| r.code.as_str()).collect::<Vec<_>>(),
+            all_rooms
+                .0
+                .iter()
+                .map(|r| r.code.as_str())
+                .collect::<Vec<_>>(),
             vec!["PRIV1", "PUB01"]
         );
     }
@@ -941,11 +1057,12 @@ mod tests {
         );
 
         // 1. Stale player_to_room pointing to a dead room must be auto-healed on join.
-        state
-            .player_to_room
-            .insert(player_id, "DEAD0".to_string());
+        let peer = OptionalConnectInfo(Some(std::net::SocketAddr::from(([127, 0, 0, 1], 40000))));
+        state.player_to_room.insert(player_id, "DEAD0".to_string());
         let res = join_room(
             State(state.clone()),
+            peer,
+            HeaderMap::new(),
             Path("REAL1".to_string()),
             Json(JoinRoomRequest {
                 player_uuid: player_id,
@@ -957,11 +1074,11 @@ mod tests {
         assert!(!state.player_to_room.contains_key(&player_id));
 
         // 2. Same-room rejoin must issue a fresh ticket rather than 409 already_in_room.
-        state
-            .player_to_room
-            .insert(player_id, "REAL1".to_string());
+        state.player_to_room.insert(player_id, "REAL1".to_string());
         let res2 = join_room(
             State(state.clone()),
+            OptionalConnectInfo(Some(std::net::SocketAddr::from(([127, 0, 0, 1], 40000)))),
+            HeaderMap::new(),
             Path("REAL1".to_string()),
             Json(JoinRoomRequest {
                 player_uuid: player_id,
@@ -970,5 +1087,391 @@ mod tests {
         )
         .await;
         assert!(res2.is_ok(), "same-room rejoin should succeed");
+    }
+
+    #[tokio::test]
+    async fn test_protocol_mismatch_does_not_echo_required_hash() {
+        let state = HubState::new(test_config());
+        let pm_id = Uuid::new_v4();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let secret_hash = "super-secret-room-protocol-hash-999";
+
+        state.procmans.insert(
+            pm_id,
+            ProcManSession {
+                tx,
+                library: vec![LibraryEntry {
+                    version: "0.4.1".to_string(),
+                    protocol_hash: secret_hash.to_string(),
+                }],
+                public_hostname: "127.0.0.1".to_string(),
+                public_addrs: vec!["127.0.0.1".to_string()],
+                last_heartbeat: std::time::Instant::now(),
+                ticket_hmac_secret: "00112233445566778899aabbccddeeff".to_string(),
+            },
+        );
+        state.rooms.insert(
+            "HASH1".to_string(),
+            RoomSummary {
+                code: "HASH1".to_string(),
+                port: 12000,
+                game_version: "0.4.1".to_string(),
+                secret: "sec".to_string(),
+                state: RoomState::Lobby,
+                player_count: 1,
+                metadata: RoomMetadata {
+                    map: "".into(),
+                    difficulty: "".into(),
+                },
+                server_id: pm_id,
+                cert_hash: None,
+            },
+        );
+
+        let err = join_room(
+            State(state),
+            OptionalConnectInfo(Some(std::net::SocketAddr::from(([127, 0, 0, 1], 40000)))),
+            HeaderMap::new(),
+            Path("HASH1".to_string()),
+            Json(JoinRoomRequest {
+                player_uuid: Uuid::new_v4(),
+                protocol_hash: "wrong-hash".to_string(),
+            }),
+        )
+        .await
+        .expect_err("mismatched hash should fail with 409");
+
+        assert_eq!(err.0, StatusCode::CONFLICT);
+        assert_eq!(err.1.0.error, "protocol_mismatch");
+        assert!(
+            !err.1.0.message.contains(secret_hash),
+            "409 message must not echo required protocol hash: {}",
+            err.1.0.message
+        );
+    }
+
+    #[tokio::test]
+    async fn test_create_room_fails_immediately_on_create_room_failed() {
+        let state = HubState::new(test_config());
+        let pm_id = Uuid::new_v4();
+        let player_id = Uuid::new_v4();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+
+        state.procmans.insert(
+            pm_id,
+            ProcManSession {
+                tx,
+                library: vec![LibraryEntry {
+                    version: "0.4.1".to_string(),
+                    protocol_hash: "hash1".to_string(),
+                }],
+                public_hostname: "127.0.0.1".to_string(),
+                public_addrs: vec!["127.0.0.1".to_string()],
+                last_heartbeat: std::time::Instant::now(),
+                ticket_hmac_secret: "00112233445566778899aabbccddeeff".to_string(),
+            },
+        );
+
+        let nonce = "test-nonce".to_string();
+        state.nonces.insert(
+            nonce.clone(),
+            crate::state::NonceEntry {
+                player_uuid: player_id,
+                client_ip: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+                issued_at: std::time::Instant::now(),
+            },
+        );
+
+        let state_clone = state.clone();
+        tokio::spawn(async move {
+            if let Some(ProcManMessage::CreateRoom { room_code, .. }) = rx.recv().await {
+                let _ = crate::procman::handle_message(
+                    &state_clone,
+                    pm_id,
+                    ProcManMessage::CreateRoomFailed {
+                        room_code,
+                        reason: "Spawn already in progress".to_string(),
+                    },
+                )
+                .await;
+            }
+        });
+
+        let started = std::time::Instant::now();
+        let err = create_room(
+            State(state.clone()),
+            axum::extract::ConnectInfo(std::net::SocketAddr::from(([127, 0, 0, 1], 40000))),
+            HeaderMap::new(),
+            Json(CreateRoomRequest {
+                player_uuid: player_id,
+                game_version: "0.4.1".to_string(),
+                protocol_hash: "hash1".to_string(),
+                nonce,
+                solution: "0".to_string(),
+            }),
+        )
+        .await
+        .expect_err("create_room should fail when procman sends CreateRoomFailed");
+
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(1),
+            "create_room waited too long ({:?}) instead of failing immediately",
+            started.elapsed()
+        );
+        assert_eq!(err.0, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(err.1.0.error, "create_room_failed");
+        assert!(state.rooms.is_empty());
+        assert!(state.pending_creations.is_empty());
+    }
+
+    fn setup_join_test_state(trust_proxy_headers: bool) -> HubState {
+        let mut cfg = test_config();
+        cfg.trust_proxy_headers = trust_proxy_headers;
+        let state = HubState::new(cfg);
+        let pm_id = Uuid::new_v4();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+
+        state.procmans.insert(
+            pm_id,
+            ProcManSession {
+                tx,
+                library: vec![LibraryEntry {
+                    version: "0.4.1".to_string(),
+                    protocol_hash: "hash1".to_string(),
+                }],
+                public_hostname: "127.0.0.1".to_string(),
+                public_addrs: vec!["127.0.0.1".to_string()],
+                last_heartbeat: std::time::Instant::now(),
+                ticket_hmac_secret: "00112233445566778899aabbccddeeff".to_string(),
+            },
+        );
+        state.rooms.insert(
+            "REAL1".to_string(),
+            RoomSummary {
+                code: "REAL1".to_string(),
+                port: 12000,
+                game_version: "0.4.1".to_string(),
+                secret: "sec-real".to_string(),
+                state: RoomState::Lobby,
+                player_count: 1,
+                metadata: RoomMetadata {
+                    map: "".into(),
+                    difficulty: "".into(),
+                },
+                server_id: pm_id,
+                cert_hash: None,
+            },
+        );
+        state
+    }
+
+    #[test]
+    fn test_extract_client_ip_xff_rightmost_and_ignores_x_real_ip() {
+        let loopback = Some(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
+        let public_peer = Some("198.51.100.99".parse().unwrap());
+
+        // 1. Spoofed leftmost IP in X-Forwarded-For is ignored; rightmost proxy-appended IP wins.
+        let mut hdrs = HeaderMap::new();
+        hdrs.insert("X-Forwarded-For", "1.2.3.4, 198.51.100.42".parse().unwrap());
+        assert_eq!(extract_client_ip(&hdrs, loopback, true), "198.51.100.42");
+
+        // 2. Multi-hop XFF picks rightmost hop.
+        let mut multi_hdrs = HeaderMap::new();
+        multi_hdrs.insert(
+            "X-Forwarded-For",
+            "1.2.3.4, 10.0.0.2, 203.0.113.17".parse().unwrap(),
+        );
+        assert_eq!(
+            extract_client_ip(&multi_hdrs, loopback, true),
+            "203.0.113.17"
+        );
+
+        // 3. Client-spoofable X-Real-IP is ignored even when proxy headers are trusted.
+        let mut real_hdrs = HeaderMap::new();
+        real_hdrs.insert("X-Real-IP", " 203.0.113.5 ".parse().unwrap());
+        real_hdrs.insert("X-Forwarded-For", "1.2.3.4, 198.51.100.42".parse().unwrap());
+        assert_eq!(
+            extract_client_ip(&real_hdrs, loopback, true),
+            "198.51.100.42"
+        );
+
+        let mut real_only_hdrs = HeaderMap::new();
+        real_only_hdrs.insert("X-Real-IP", "203.0.113.5".parse().unwrap());
+        assert_eq!(
+            extract_client_ip(&real_only_hdrs, loopback, true),
+            "127.0.0.1"
+        );
+
+        // 4. Whitespace / trailing comma / empty / malformed XFF handled safely.
+        let mut trailing_comma = HeaderMap::new();
+        trailing_comma.insert("X-Forwarded-For", "  198.51.100.7 ,  ".parse().unwrap());
+        assert_eq!(
+            extract_client_ip(&trailing_comma, loopback, true),
+            "198.51.100.7"
+        );
+
+        let mut empty_hdrs = HeaderMap::new();
+        empty_hdrs.insert("X-Real-IP", "   ".parse().unwrap());
+        empty_hdrs.insert("X-Forwarded-For", " , , ".parse().unwrap());
+        assert_eq!(extract_client_ip(&empty_hdrs, loopback, true), "127.0.0.1");
+        assert_eq!(extract_client_ip(&empty_hdrs, None, true), "unknown");
+
+        // Malformed rightmost entry must not fall back to client-supplied leftmost entry.
+        let mut bad_rightmost = HeaderMap::new();
+        bad_rightmost.insert("X-Forwarded-For", "1.2.3.4, not-an-ip".parse().unwrap());
+        assert_eq!(
+            extract_client_ip(&bad_rightmost, loopback, true),
+            "127.0.0.1"
+        );
+        assert_eq!(extract_client_ip(&bad_rightmost, None, true), "unknown");
+
+        // 5. Proxy headers ignored when trust_proxy_headers=false or peer is non-loopback.
+        assert_eq!(extract_client_ip(&hdrs, loopback, false), "127.0.0.1");
+        assert_eq!(extract_client_ip(&hdrs, None, false), "unknown");
+        assert_eq!(extract_client_ip(&hdrs, public_peer, true), "198.51.100.99");
+    }
+
+    #[tokio::test]
+    async fn test_join_room_rate_limit_10_per_min() {
+        let state = setup_join_test_state(true);
+        let loopback = std::net::SocketAddr::from(([127, 0, 0, 1], 40000));
+
+        // 10 requests from IP A (with varying spoofed leftmost XFF values) should all succeed.
+        for i in 0..crate::state::JOIN_RATE_LIMIT_MAX_REQUESTS {
+            let mut hdrs = HeaderMap::new();
+            hdrs.insert(
+                "X-Forwarded-For",
+                format!("10.0.0.{i}, 198.51.100.10").parse().unwrap(),
+            );
+            let res = join_room(
+                State(state.clone()),
+                OptionalConnectInfo(Some(loopback)),
+                hdrs,
+                Path("REAL1".to_string()),
+                Json(JoinRoomRequest {
+                    player_uuid: Uuid::new_v4(),
+                    protocol_hash: "hash1".to_string(),
+                }),
+            )
+            .await;
+            assert!(res.is_ok(), "request {i} within 10/min should succeed");
+        }
+
+        // 11th request from the same rightmost IP must return 429 even with a different spoofed leftmost IP.
+        let mut hdrs_11 = HeaderMap::new();
+        hdrs_11.insert("X-Forwarded-For", "9.9.9.9, 198.51.100.10".parse().unwrap());
+        let err = join_room(
+            State(state.clone()),
+            OptionalConnectInfo(Some(loopback)),
+            hdrs_11,
+            Path("REAL1".to_string()),
+            Json(JoinRoomRequest {
+                player_uuid: Uuid::new_v4(),
+                protocol_hash: "hash1".to_string(),
+            }),
+        )
+        .await
+        .expect_err("11th request within 1 minute must be rate limited");
+        assert_eq!(err.0, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(err.1.0.error, "rate_limited");
+
+        // Separate IP B must remain unaffected.
+        let mut hdrs_b = HeaderMap::new();
+        hdrs_b.insert("X-Forwarded-For", "198.51.100.11".parse().unwrap());
+        let res_b = join_room(
+            State(state),
+            OptionalConnectInfo(Some(loopback)),
+            hdrs_b,
+            Path("REAL1".to_string()),
+            Json(JoinRoomRequest {
+                player_uuid: Uuid::new_v4(),
+                protocol_hash: "hash1".to_string(),
+            }),
+        )
+        .await;
+        assert!(res_b.is_ok(), "separate IP should not be rate limited");
+    }
+
+    #[tokio::test]
+    async fn test_join_room_miss_cooldown() {
+        let state = setup_join_test_state(true);
+        let loopback = std::net::SocketAddr::from(([127, 0, 0, 1], 40000));
+
+        // 1. Missing room from IP A returns 404 and arms short cooldown.
+        let mut hdrs_a = HeaderMap::new();
+        hdrs_a.insert("X-Forwarded-For", "1.1.1.1, 198.51.100.20".parse().unwrap());
+        let miss_err = join_room(
+            State(state.clone()),
+            OptionalConnectInfo(Some(loopback)),
+            hdrs_a,
+            Path("NOPE1".to_string()),
+            Json(JoinRoomRequest {
+                player_uuid: Uuid::new_v4(),
+                protocol_hash: "hash1".to_string(),
+            }),
+        )
+        .await
+        .expect_err("unknown room should return 404");
+        assert_eq!(miss_err.0, StatusCode::NOT_FOUND);
+        assert_eq!(miss_err.1.0.error, "code_not_found");
+
+        // 2. Immediate follow-up from IP A (even with a different spoofed leftmost IP and valid room)
+        // must return 429 during cooldown.
+        let mut hdrs_a2 = HeaderMap::new();
+        hdrs_a2.insert("X-Forwarded-For", "8.8.8.8, 198.51.100.20".parse().unwrap());
+        let cooldown_err = join_room(
+            State(state.clone()),
+            OptionalConnectInfo(Some(loopback)),
+            hdrs_a2,
+            Path("REAL1".to_string()),
+            Json(JoinRoomRequest {
+                player_uuid: Uuid::new_v4(),
+                protocol_hash: "hash1".to_string(),
+            }),
+        )
+        .await
+        .expect_err("follow-up during miss cooldown must return 429");
+        assert_eq!(cooldown_err.0, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(cooldown_err.1.0.error, "rate_limited");
+
+        // 3. Separate IP B is unaffected by IP A's miss cooldown.
+        let mut hdrs_b = HeaderMap::new();
+        hdrs_b.insert("X-Forwarded-For", "198.51.100.21".parse().unwrap());
+        let res_b = join_room(
+            State(state.clone()),
+            OptionalConnectInfo(Some(loopback)),
+            hdrs_b,
+            Path("REAL1".to_string()),
+            Json(JoinRoomRequest {
+                player_uuid: Uuid::new_v4(),
+                protocol_hash: "hash1".to_string(),
+            }),
+        )
+        .await;
+        assert!(
+            res_b.is_ok(),
+            "separate IP must not be affected by cooldown"
+        );
+
+        // 4. Once cooldown expires, IP A can join normally again.
+        state
+            .join_rate_limits
+            .get_mut("198.51.100.20")
+            .expect("cooldown entry exists")
+            .cooldown_until = Some(std::time::Instant::now() - std::time::Duration::from_millis(1));
+        let mut hdrs_a3 = HeaderMap::new();
+        hdrs_a3.insert("X-Forwarded-For", "198.51.100.20".parse().unwrap());
+        let res_a3 = join_room(
+            State(state),
+            OptionalConnectInfo(Some(loopback)),
+            hdrs_a3,
+            Path("REAL1".to_string()),
+            Json(JoinRoomRequest {
+                player_uuid: Uuid::new_v4(),
+                protocol_hash: "hash1".to_string(),
+            }),
+        )
+        .await;
+        assert!(res_a3.is_ok(), "IP A should succeed after cooldown expires");
     }
 }

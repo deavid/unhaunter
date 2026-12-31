@@ -278,3 +278,110 @@ All encoded with `-map_metadata -1 -ar 44100 -ac 2 -c:a libvorbis -b:a 128k`.
     -ar 44100 -ac 2 -c:a libvorbis -b:a 128k sounds/spark_arc.ogg
   ```
 - **Output `ffprobe` & `volumedetect`**: `vorbis`, `44100 Hz`, `2 ch`, `0.600000 s`, `12,192 B`, `162,560 bps`, `mean_volume: -22.7 dB`, `max_volume: -3.4 dB`
+
+## Weather v3 Audio Assets (CC0 1.0 / Public Domain Mark 1.0 — Auditioned & Approved by David)
+
+| Target Path | Intended In-Game Use | Verified License | Format | Duration | Size | Mean / Peak dB |
+| :--- | :--- | :--- | :--- | :---: | :---: | :---: |
+| `sounds/weather_wind_steady_loop.ogg` | Steady exterior night wind bed (71s coprime seamless loop) | PDM 1.0 | vorbis, 44100 Hz, 2 ch | 71.0 s | 997,899 B | -23.2 / -7.2 dB |
+| `sounds/weather_wind_gust_loop.ogg` | Clean cold open-air gust and structural corner draft loop (53s coprime seamless loop) | PDM 1.0 | vorbis, 44100 Hz, 2 ch | 53.0 s | 759,433 B | -22.8 / -5.2 dB |
+| `sounds/weather_storm_wind_wet_loop.ogg` | Oppressive stormy wet wind and skittering leaves loop (61s coprime seamless loop) | PDM 1.0 | vorbis, 44100 Hz, 2 ch | 61.0 s | 797,181 B | -23.5 / -4.8 dB |
+| `sounds/weather_rain_steady_loop.ogg` | Clean steady exterior rainfall bed from voice-free 305-387s window (79s coprime seamless loop) | PDM 1.0 | vorbis, 44100 Hz, 2 ch | 79.0 s | 1,243,238 B | -22.7 / -4.9 dB |
+| `sounds/weather_rain_runoff_impacts_loop.ogg` | Isolated roof-to-sidewalk water drop impact definition layer (67s coprime seamless loop) | CC0 1.0 | vorbis, 44100 Hz, 2 ch | 67.0 s | 1,133,380 B | -24.9 / -4.7 dB |
+| `sounds/weather_rain_ground_drops_mono_loop.ogg` | Mono-summed discrete ground raindrops for gentle rain onset and post-rain wetness drip (37s coprime seamless loop) | PDM 1.0 | vorbis, 44100 Hz, 1 ch | 37.0 s | 391,983 B | -28.7 / -4.7 dB |
+| `sounds/weather_rain_heavy_yard_loop.ogg` | Wide open-yard heavy downpour roar bed (43s coprime seamless loop) | CC0 1.0 | vorbis, 44100 Hz, 2 ch | 43.0 s | 649,661 B | -22.2 / -6.2 dB |
+| `sounds/weather_rain_window_glass_loop.ogg` | Tactile raindrops on glass windowpane spatial accent loop (47s coprime seamless loop) | PDM 1.0 | vorbis, 44100 Hz, 2 ch | 47.0 s | 754,585 B | -25.8 / -5.3 dB |
+| `sounds/weather_thunder_strike_1.ogg` | Dry close thunderstrike pre-compressed with warm atan body lift (9.0s one-shot) | CC0 1.0 | vorbis, 44100 Hz, 2 ch | 9.0 s | 123,488 B | -10.7 / -0.8 dB |
+| `sounds/weather_thunder_strike_2.ogg` | Sharp electric crackle and double thunder boom pre-compressed with warm atan body lift (8.2s one-shot) | CC0 1.0 | vorbis, 44100 Hz, 2 ch | 8.2 s | 141,188 B | -14.4 / -1.1 dB |
+
+### Detailed Provenance Records
+
+#### `sounds/weather_wind_steady_loop.ogg` (+ `reverbs/weather_wind_steady_loop.ogg`)
+- **Intended in-game use**: Steady exterior night wind bed (71s coprime seamless loop)
+- **Source page URL**: https://archive.org/details/aporee_59162_67890
+- **Direct download URL**: https://archive.org/download/aporee_59162_67890/Windmaster.wav
+- **Author / creator**: Øivind Weingaarde (Radio Aporee)
+- **Verified license**: Public Domain Mark 1.0 (https://creativecommons.org/publicdomain/mark/1.0/)
+- **Download date**: `2026-12-30`
+- **Processing**: Trimmed `10.0s + 71.0s` (+ `2.5s` equal-power `qsin` wrap for loops; source-stage peaking body EQ + `atan` soft-knee compression for thunder), `44100 Hz` Vorbis, metadata stripped.
+
+#### `sounds/weather_wind_gust_loop.ogg` (+ `reverbs/weather_wind_gust_loop.ogg`)
+- **Intended in-game use**: Clean cold open-air gust and structural corner draft loop (53s coprime seamless loop)
+- **Source page URL**: https://archive.org/details/aporee_72710_84889
+- **Direct download URL**: https://archive.org/download/aporee_72710_84889/Ovisilighthouse202607091230.wav
+- **Author / creator**: alas23/sala (Radio Aporee)
+- **Verified license**: Public Domain Mark 1.0 (https://creativecommons.org/publicdomain/mark/1.0/)
+- **Download date**: `2026-12-30`
+- **Processing**: Trimmed `18.0s + 53.0s` (+ `2.5s` equal-power `qsin` wrap for loops; source-stage peaking body EQ + `atan` soft-knee compression for thunder), `44100 Hz` Vorbis, metadata stripped.
+
+#### `sounds/weather_storm_wind_wet_loop.ogg` (+ `reverbs/weather_storm_wind_wet_loop.ogg`)
+- **Intended in-game use**: Oppressive stormy wet wind and skittering leaves loop (61s coprime seamless loop)
+- **Source page URL**: https://archive.org/details/aporee_15574_18126
+- **Direct download URL**: https://archive.org/download/aporee_15574_18126/immerathchurchwindleaves.mp3
+- **Author / creator**: Peter Cusack (Radio Aporee)
+- **Verified license**: Public Domain Mark 1.0 (https://creativecommons.org/publicdomain/mark/1.0/)
+- **Download date**: `2026-12-30`
+- **Processing**: Trimmed `18.0s + 61.0s` (+ `2.5s` equal-power `qsin` wrap for loops; source-stage peaking body EQ + `atan` soft-knee compression for thunder), `44100 Hz` Vorbis, metadata stripped.
+
+#### `sounds/weather_rain_steady_loop.ogg` (+ `reverbs/weather_rain_steady_loop.ogg`)
+- **Intended in-game use**: Clean steady exterior rainfall bed from voice-free 305-387s window (79s coprime seamless loop)
+- **Source page URL**: https://archive.org/details/aporee_29518_33970
+- **Direct download URL**: https://archive.org/download/aporee_29518_33970/Rain02092015BCN02.mp3
+- **Author / creator**: _blank (Radio Aporee)
+- **Verified license**: Public Domain Mark 1.0 (https://creativecommons.org/publicdomain/mark/1.0/)
+- **Download date**: `2026-12-30`
+- **Processing**: Trimmed `305.0s + 79.0s` (+ `2.5s` equal-power `qsin` wrap for loops; source-stage peaking body EQ + `atan` soft-knee compression for thunder), `44100 Hz` Vorbis, metadata stripped.
+
+#### `sounds/weather_rain_runoff_impacts_loop.ogg` (+ `reverbs/weather_rain_runoff_impacts_loop.ogg`)
+- **Intended in-game use**: Isolated roof-to-sidewalk water drop impact definition layer (67s coprime seamless loop)
+- **Source page URL**: https://archive.org/details/lluviaenriumors
+- **Direct download URL**: https://archive.org/download/lluviaenriumors/Lluvia%20en%20Riumors.wav
+- **Author / creator**: Albert Murillo
+- **Verified license**: CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/)
+- **Download date**: `2026-12-30`
+- **Processing**: Trimmed `230.0s + 67.0s` (+ `2.5s` equal-power `qsin` wrap for loops; source-stage peaking body EQ + `atan` soft-knee compression for thunder), `44100 Hz` Vorbis, metadata stripped.
+
+#### `sounds/weather_rain_ground_drops_mono_loop.ogg` (+ `reverbs/weather_rain_ground_drops_mono_loop.ogg`)
+- **Intended in-game use**: Mono-summed discrete ground raindrops for gentle rain onset and post-rain wetness drip (37s coprime seamless loop)
+- **Source page URL**: https://archive.org/details/aporee_34498_39659
+- **Direct download URL**: https://archive.org/download/aporee_34498_39659/Fallingdropsofrainfromoaktreepunnettstownuk.mp3
+- **Author / creator**: rubicana (Radio Aporee)
+- **Verified license**: Public Domain Mark 1.0 (https://creativecommons.org/publicdomain/mark/1.0/)
+- **Download date**: `2026-12-30`
+- **Processing**: Trimmed `16.0s + 37.0s` (+ `2.5s` equal-power `qsin` wrap for loops; source-stage peaking body EQ + `atan` soft-knee compression for thunder), `44100 Hz` Vorbis, metadata stripped.
+
+#### `sounds/weather_rain_heavy_yard_loop.ogg` (+ `reverbs/weather_rain_heavy_yard_loop.ogg`)
+- **Intended in-game use**: Wide open-yard heavy downpour roar bed (43s coprime seamless loop)
+- **Source page URL**: https://archive.org/details/Designers-Choice-Collection-Rain
+- **Direct download URL**: https://archive.org/download/Designers-Choice-Collection-Rain/RAIN/GENERAL/RAIN-Samsung%20Galaxy%20Smartphone%2C%20Distant_Heavy_Nicholas%20Judy_TDC.wav
+- **Author / creator**: Nicholas A. Judy (The Designer's Choice UCS)
+- **Verified license**: CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/)
+- **Download date**: `2026-12-30`
+- **Processing**: Trimmed `2.0s + 43.0s` (+ `2.5s` equal-power `qsin` wrap for loops; source-stage peaking body EQ + `atan` soft-knee compression for thunder), `44100 Hz` Vorbis, metadata stripped.
+
+#### `sounds/weather_rain_window_glass_loop.ogg` (+ `reverbs/weather_rain_window_glass_loop.ogg`)
+- **Intended in-game use**: Tactile raindrops on glass windowpane spatial accent loop (47s coprime seamless loop)
+- **Source page URL**: https://archive.org/details/aporee_51783_60423
+- **Direct download URL**: https://archive.org/download/aporee_51783_60423/739UNIKRAKOWDekertaraindropsontheroofwindowglass2104030063.wav
+- **Author / creator**: Piotrek Zyla (Radio Aporee)
+- **Verified license**: Public Domain Mark 1.0 (https://creativecommons.org/publicdomain/mark/1.0/)
+- **Download date**: `2026-12-30`
+- **Processing**: Trimmed `18.0s + 47.0s` (+ `2.5s` equal-power `qsin` wrap for loops; source-stage peaking body EQ + `atan` soft-knee compression for thunder), `44100 Hz` Vorbis, metadata stripped.
+
+#### `sounds/weather_thunder_strike_1.ogg` (+ `reverbs/weather_thunder_strike_1.ogg`)
+- **Intended in-game use**: Dry close thunderstrike pre-compressed with warm atan body lift (9.0s one-shot)
+- **Source page URL**: https://archive.org/details/446753-bluedelta-heavy-thunder-strike-no-rain-quadro
+- **Direct download URL**: https://archive.org/download/446753-bluedelta-heavy-thunder-strike-no-rain-quadro/446753__bluedelta__heavy-thunder-strike-no-rain-quadro.wav
+- **Author / creator**: BlueDelta (Freesound #446753 / IA)
+- **Verified license**: CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/)
+- **Download date**: `2026-12-30`
+- **Processing**: Trimmed `0.9s + 9.0s` (+ `2.5s` equal-power `qsin` wrap for loops; source-stage peaking body EQ + `atan` soft-knee compression for thunder), `44100 Hz` Vorbis, metadata stripped.
+
+#### `sounds/weather_thunder_strike_2.ogg` (+ `reverbs/weather_thunder_strike_2.ogg`)
+- **Intended in-game use**: Sharp electric crackle and double thunder boom pre-compressed with warm atan body lift (8.2s one-shot)
+- **Source page URL**: https://archive.org/details/Designers-Choice-Collection-Weather
+- **Direct download URL**: https://archive.org/download/Designers-Choice-Collection-Weather/WEATHER/THUNDER/THUN-Samsung%20Galaxy%20Smartphone%2C%20CU_Thunder%2C%20Sharp%2C%20Crackle_Nicholas%20Judy_TDC.wav
+- **Author / creator**: Nicholas A. Judy (The Designer's Choice UCS)
+- **Verified license**: CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/)
+- **Download date**: `2026-12-30`
+- **Processing**: Trimmed `1.0s + 8.2s` (+ `2.5s` equal-power `qsin` wrap for loops; source-stage peaking body EQ + `atan` soft-knee compression for thunder), `44100 Hz` Vorbis, metadata stripped.

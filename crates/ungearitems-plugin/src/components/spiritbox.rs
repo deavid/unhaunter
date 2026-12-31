@@ -15,7 +15,6 @@ pub(crate) struct SpiritBoxInternal {
 use uninteraction_core::interaction::Toggleable;
 
 use bevy::prelude::*;
-use bevy_persistent::Persistent;
 use rand::RngExt;
 use uncommon_app_core::utils::temperature::kelvin_to_celsius;
 use ungear_core::types::gear::sprite_id::GearSpriteID;
@@ -25,7 +24,6 @@ use unghost_core::components::logic::ghost_sprite::{GhostBehaviorDynamics, Ghost
 use uninvestigation_core::evidence::Evidence;
 use unlight_core::resources::light_grid::LightGrid;
 use unmetrics_core::metrics::SendMetric;
-use unprofile_core::profile::PlayerProfileData;
 use unreplicon_core::resources::LocalPlayerRole;
 use unspatial_core::position::Position;
 
@@ -60,7 +58,6 @@ pub(crate) fn update_spiritbox(
     sg: If<Res<SoundGrid>>,
     q_ghost: Query<(&GhostSprite, &Position, &GhostBehaviorDynamics)>,
     lg: If<Res<LightGrid>>,
-    player_profile: If<Res<Persistent<PlayerProfileData>>>,
     mut commands: Commands,
 ) {
     let measure = metrics::SPIRITBOX_UPDATE.time_measure();
@@ -90,7 +87,7 @@ pub(crate) fn update_spiritbox(
         let is_glitching = electronic.glitch_timer > 0.0;
 
         // Update Battery Drain Rate
-        battery.drain_rate = if toggle.is_on { 0.0001 } else { 0.0 };
+        battery.drain_rate = if toggle.is_on { 1.0 / 360.0 } else { 0.0 };
 
         if !toggle.is_on {
             spiritbox.blinking_hint_active = false;
@@ -125,7 +122,10 @@ pub(crate) fn update_spiritbox(
                 // In Scanning Mode
                 spiritbox.mode_frame = spiritbox.mode_frame.wrapping_add(1);
 
-                let temperature = tg.temperature_field[bpos.ndidx()];
+                let temperature = bpos
+                    .ndidx_checked(tg.temperature_field.dim())
+                    .map(|idx| tg.temperature_field[idx])
+                    .unwrap_or(tg.ambient_temp);
                 let temp_c = kelvin_to_celsius(temperature);
 
                 let mut ghost_near = false;
@@ -180,13 +180,7 @@ pub(crate) fn update_spiritbox(
                     }
 
                     // Update blinking_hint_active
-                    const HINT_ACKNOWLEDGE_THRESHOLD: u32 = 3;
-                    let count = player_profile
-                        .times_evidence_acknowledged_on_gear
-                        .get(&Evidence::SpiritBox)
-                        .copied()
-                        .unwrap_or(0);
-                    spiritbox.blinking_hint_active = count < HINT_ACKNOWLEDGE_THRESHOLD;
+                    spiritbox.blinking_hint_active = true;
                 } else {
                     // Play regular scan sound (every tick, 4 times per sec)
                     gs_audio.play_audio("sounds/effects-radio-scan.ogg".into(), 0.2, pos);

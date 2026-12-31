@@ -301,7 +301,10 @@ pub(crate) fn app_setup(app: &mut App) {
             .run_if(in_state(UIContextState::InGame)),
     )
     .add_systems(OnExit(UIContextState::InGame), cleanup_rl_afterimages)
-    .add_systems(OnEnter(SimulationState::TearingDown), cleanup_rl_afterimages);
+    .add_systems(
+        OnEnter(SimulationState::TearingDown),
+        cleanup_rl_afterimages,
+    );
 }
 
 #[cfg(test)]
@@ -502,7 +505,10 @@ mod tests {
         }));
     }
 
-    fn setup_afterimage_app(src_alpha: f32, los_vis: f32) -> (App, Entity, Handle<CustomMaterial1>) {
+    fn setup_afterimage_app(
+        src_alpha: f32,
+        los_vis: f32,
+    ) -> (App, Entity, Handle<CustomMaterial1>) {
         use bevy::time::TimeUpdateStrategy;
         use std::time::Duration;
 
@@ -523,10 +529,8 @@ mod tests {
             .resource::<LightGrid>()
             .light_field
             .map(|_| los_vis);
-        app.world_mut().spawn((
-            MainPlayer,
-            VisibilityData { visibility_field },
-        ));
+        app.world_mut()
+            .spawn((MainPlayer, VisibilityData { visibility_field }));
 
         let mut src_mat = CustomMaterial1::from_texture(Handle::default());
         let visible_tint = LinearRgba::new(1.0, 1.0, 1.0, src_alpha);
@@ -566,7 +570,10 @@ mod tests {
         // Frame 1: inserts RlAfterimageTracker without spawning.
         app.update();
         assert_eq!(
-            app.world_mut().query::<&RlAfterimage>().iter(app.world()).count(),
+            app.world_mut()
+                .query::<&RlAfterimage>()
+                .iter(app.world())
+                .count(),
             0
         );
 
@@ -574,14 +581,15 @@ mod tests {
         app.world_mut().get_mut::<Position>(ghost).unwrap().x = 0.35;
         app.update();
         assert_eq!(
-            app.world_mut().query::<&RlAfterimage>().iter(app.world()).count(),
+            app.world_mut()
+                .query::<&RlAfterimage>()
+                .iter(app.world())
+                .count(),
             0
         );
 
         // (b) Moving under a neutral white flashlight or UV beam must spawn ZERO afterimages.
-        app.world_mut()
-            .resource_mut::<LightGrid>()
-            .light_field[(0, 0, 0)] = LightFieldData {
+        app.world_mut().resource_mut::<LightGrid>().light_field[(0, 0, 0)] = LightFieldData {
             lux: 0.0,
             color: (1.0, 1.0, 1.0),
             transmissivity: 1.0,
@@ -594,14 +602,15 @@ mod tests {
         app.world_mut().get_mut::<Position>(ghost).unwrap().x = 0.0;
         app.update();
         assert_eq!(
-            app.world_mut().query::<&RlAfterimage>().iter(app.world()).count(),
+            app.world_mut()
+                .query::<&RlAfterimage>()
+                .iter(app.world())
+                .count(),
             0
         );
 
         // (c) Moving under a dominant Red Torch beam spawns an afterimage with boosted visibility.
-        app.world_mut()
-            .resource_mut::<LightGrid>()
-            .light_field[(0, 0, 0)] = LightFieldData {
+        app.world_mut().resource_mut::<LightGrid>().light_field[(0, 0, 0)] = LightFieldData {
             lux: 0.0,
             color: (1.0, 1.0, 1.0),
             transmissivity: 1.0,
@@ -662,10 +671,16 @@ mod tests {
 
         // Low-alpha source material (<= 0.05) with full LoS must NOT spawn.
         let (mut app_low_alpha, ghost_a, _mat_a) = setup_afterimage_app(0.02, 1.0);
-        app_low_alpha.world_mut().resource_mut::<LightGrid>().light_field[(0, 0, 0)] =
-            red_beam.clone();
+        app_low_alpha
+            .world_mut()
+            .resource_mut::<LightGrid>()
+            .light_field[(0, 0, 0)] = red_beam.clone();
         app_low_alpha.update();
-        app_low_alpha.world_mut().get_mut::<Position>(ghost_a).unwrap().x = 0.35;
+        app_low_alpha
+            .world_mut()
+            .get_mut::<Position>(ghost_a)
+            .unwrap()
+            .x = 0.35;
         app_low_alpha.update();
         assert_eq!(
             app_low_alpha
@@ -678,9 +693,16 @@ mod tests {
 
         // Full alpha source material behind a wall (LoS == 0.0) must NOT spawn.
         let (mut app_occluded, ghost_b, _mat_b) = setup_afterimage_app(1.0, 0.0);
-        app_occluded.world_mut().resource_mut::<LightGrid>().light_field[(0, 0, 0)] = red_beam;
+        app_occluded
+            .world_mut()
+            .resource_mut::<LightGrid>()
+            .light_field[(0, 0, 0)] = red_beam;
         app_occluded.update();
-        app_occluded.world_mut().get_mut::<Position>(ghost_b).unwrap().x = 0.35;
+        app_occluded
+            .world_mut()
+            .get_mut::<Position>(ghost_b)
+            .unwrap()
+            .x = 0.35;
         app_occluded.update();
         assert_eq!(
             app_occluded

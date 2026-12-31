@@ -8,6 +8,12 @@ struct Args {
     #[clap(long, action)]
     draft_maps: bool,
 
+    #[clap(long, action)]
+    experimental_gear: bool,
+
+    #[clap(long, action)]
+    free_agency_gear: bool,
+
     #[clap(long, default_value_t = 5000)]
     host: u16,
 
@@ -56,7 +62,10 @@ fn main() {
             verbose: args.verbose,
             mute: true,
             low_graphics: false,
+            max_fps: None,
             include_draft_maps: args.draft_maps,
+            experimental_gear: args.experimental_gear,
+            free_agency_gear: args.free_agency_gear,
             net_mode,
             installation_id_file: args.installation_id_file,
             dedicated: true,
@@ -96,7 +105,10 @@ fn main() {
         verbose: args.verbose,
         mute: true,
         low_graphics: false,
+        max_fps: None,
         include_draft_maps: args.draft_maps,
+        experimental_gear: args.experimental_gear,
+        free_agency_gear: args.free_agency_gear,
         net_mode,
         installation_id_file: args.installation_id_file,
         dedicated: true,

@@ -5,11 +5,11 @@ use unagent_core::AutopilotGoal;
 use uninvestigation_core::evidence::Evidence;
 use uninvestigation_core::ghost::GhostType;
 use unplayer_core::components::MainPlayer;
+use unreplicon_core::resources::LocalPlayer;
+use unspatial_core::position::Position;
 use unsquadradio_core::{
     ClientRadioMessage, RadioCallout, ServerRadioBroadcast, sanitize_radio_text,
 };
-use unreplicon_core::resources::LocalPlayer;
-use unspatial_core::position::Position;
 
 const NORMAL_COOLDOWN_SECS: f64 = 7.0;
 const URGENT_COOLDOWN_SECS: f64 = 2.0;
@@ -123,11 +123,7 @@ pub(crate) fn apply_teammate_callout(
     let Some(callout) = msg.callout else {
         return false;
     };
-    let room = msg
-        .room
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
+    let room = msg.room.as_deref().map(str::trim).filter(|s| !s.is_empty());
 
     match callout {
         RadioCallout::BreachHere => {
@@ -237,10 +233,7 @@ pub(crate) fn select_radio_voice_line(
         }
         if matches!(
             reflex_lower.as_str(),
-            "ghost_roar_hunt"
-                | "walkie_hunt_warning"
-                | "electronic_glitch"
-                | "hunt_damage_evasion"
+            "ghost_roar_hunt" | "walkie_hunt_warning" | "electronic_glitch" | "hunt_damage_evasion"
         ) {
             return Some((
                 RadioPriority::Urgent,
@@ -544,14 +537,28 @@ mod tests {
         });
         let prev_note = ap.last_note.clone();
 
-        let msg = make_broadcast(my_uuid_str, Some(RadioCallout::BreachHere), Some("Basement"));
+        let msg = make_broadcast(
+            my_uuid_str,
+            Some(RadioCallout::BreachHere),
+            Some("Basement"),
+        );
         let my_player = LocalPlayer::new(msg.sender_uuid);
-        assert!(!apply_teammate_callout(&msg, Some(&my_player), &mut ap, 50.0));
+        assert!(!apply_teammate_callout(
+            &msg,
+            Some(&my_player),
+            &mut ap,
+            50.0
+        ));
         assert!(ap.radio_reported_breach_room.is_none());
         assert_eq!(ap.last_note, prev_note);
 
         let hunt_msg = make_broadcast(my_uuid_str, Some(RadioCallout::HuntTakeCover), None);
-        assert!(!apply_teammate_callout(&hunt_msg, Some(&my_player), &mut ap, 50.0));
+        assert!(!apply_teammate_callout(
+            &hunt_msg,
+            Some(&my_player),
+            &mut ap,
+            50.0
+        ));
         assert_eq!(ap.radio_hunt_warning_until_secs, -100.0);
         assert_eq!(ap.last_danger_secs, -100.0);
     }
@@ -570,18 +577,36 @@ mod tests {
         ap.failed_breach_rooms.insert("Garage".to_string());
 
         // 1. BreachHere respects failed_breach_rooms and otherwise sets radio_reported_breach_room
-        let failed_breach = make_broadcast(partner_id, Some(RadioCallout::BreachHere), Some("Garage"));
-        assert!(!apply_teammate_callout(&failed_breach, Some(&my_id), &mut ap, 10.0));
+        let failed_breach =
+            make_broadcast(partner_id, Some(RadioCallout::BreachHere), Some("Garage"));
+        assert!(!apply_teammate_callout(
+            &failed_breach,
+            Some(&my_id),
+            &mut ap,
+            10.0
+        ));
         assert!(ap.radio_reported_breach_room.is_none());
 
-        let breach_msg = make_broadcast(partner_id, Some(RadioCallout::BreachHere), Some("Kitchen"));
-        assert!(apply_teammate_callout(&breach_msg, Some(&my_id), &mut ap, 10.0));
+        let breach_msg =
+            make_broadcast(partner_id, Some(RadioCallout::BreachHere), Some("Kitchen"));
+        assert!(apply_teammate_callout(
+            &breach_msg,
+            Some(&my_id),
+            &mut ap,
+            10.0
+        ));
         assert_eq!(ap.radio_reported_breach_room.as_deref(), Some("Kitchen"));
         assert_eq!(ap.goal, expected_goal);
 
         // 2. LightsOffHere suppresses room switches for 60s and expires cleanly
-        let lights_msg = make_broadcast(partner_id, Some(RadioCallout::LightsOffHere), Some("Study"));
-        assert!(apply_teammate_callout(&lights_msg, Some(&my_id), &mut ap, 10.0));
+        let lights_msg =
+            make_broadcast(partner_id, Some(RadioCallout::LightsOffHere), Some("Study"));
+        assert!(apply_teammate_callout(
+            &lights_msg,
+            Some(&my_id),
+            &mut ap,
+            10.0
+        ));
         assert_eq!(ap.radio_lights_off_rooms.get("Study"), Some(&70.0));
         expire_radio_hints(&mut ap, 69.9);
         assert!(ap.radio_lights_off_rooms.contains_key("Study"));
@@ -591,20 +616,39 @@ mod tests {
 
         // 3. HuntTakeCover sets 10s hunt warning + last_danger_secs
         let hunt_msg = make_broadcast(partner_id, Some(RadioCallout::HuntTakeCover), None);
-        assert!(apply_teammate_callout(&hunt_msg, Some(&my_id), &mut ap, 20.0));
+        assert!(apply_teammate_callout(
+            &hunt_msg,
+            Some(&my_id),
+            &mut ap,
+            20.0
+        ));
         assert_eq!(ap.radio_hunt_warning_until_secs, 30.0);
         assert_eq!(ap.last_danger_secs, 20.0);
         assert_eq!(ap.goal, expected_goal);
 
         // 4. RegroupAtVan sets post_hunt_recovery_pending
         let regroup_msg = make_broadcast(partner_id, Some(RadioCallout::RegroupAtVan), None);
-        assert!(apply_teammate_callout(&regroup_msg, Some(&my_id), &mut ap, 25.0));
+        assert!(apply_teammate_callout(
+            &regroup_msg,
+            Some(&my_id),
+            &mut ap,
+            25.0
+        ));
         assert!(ap.post_hunt_recovery_pending);
         assert_eq!(ap.goal, expected_goal);
 
         // 5. NeedHelpHere sets 20s help hint and expires cleanly
-        let help_msg = make_broadcast(partner_id, Some(RadioCallout::NeedHelpHere), Some("Basement"));
-        assert!(apply_teammate_callout(&help_msg, Some(&my_id), &mut ap, 30.0));
+        let help_msg = make_broadcast(
+            partner_id,
+            Some(RadioCallout::NeedHelpHere),
+            Some("Basement"),
+        );
+        assert!(apply_teammate_callout(
+            &help_msg,
+            Some(&my_id),
+            &mut ap,
+            30.0
+        ));
         assert_eq!(ap.radio_help_hint, Some(("Basement".to_string(), 50.0)));
         expire_radio_hints(&mut ap, 49.9);
         assert!(ap.radio_help_hint.is_some());
@@ -615,7 +659,12 @@ mod tests {
         // 6. ReadyToExpel records note only without hijacking phase or goal
         let phase_before = ap.phase.clone();
         let expel_msg = make_broadcast(partner_id, Some(RadioCallout::ReadyToExpel), None);
-        assert!(apply_teammate_callout(&expel_msg, Some(&my_id), &mut ap, 55.0));
+        assert!(apply_teammate_callout(
+            &expel_msg,
+            Some(&my_id),
+            &mut ap,
+            55.0
+        ));
         assert_eq!(ap.last_note, "radio: Partner says ready to expel");
         assert_eq!(ap.phase, phase_before);
         assert_eq!(ap.goal, expected_goal);
@@ -666,12 +715,17 @@ mod tests {
         ap.phase = "gather_evidence".to_string();
         let line = select_radio_voice_line(&rs, &ap, None).expect("cold lock line");
         assert_eq!(line.0, RadioPriority::Normal);
-        assert_eq!(line.3, "Found cold spot in Basement (3.4C), testing evidence.");
+        assert_eq!(
+            line.3,
+            "Found cold spot in Basement (3.4C), testing evidence."
+        );
         rs.sync_snapshot(&ap);
 
         // 4. Self-confirmed evidence
         ap.last_room = Some("Basement".to_string());
-        ap.memory.self_confirmed_evidences.insert(Evidence::EMFLevel5);
+        ap.memory
+            .self_confirmed_evidences
+            .insert(Evidence::EMFLevel5);
         let line = select_radio_voice_line(&rs, &ap, None).expect("self evidence line");
         assert_eq!(line.0, RadioPriority::Urgent);
         assert_eq!(line.3, "Got EMFLevel5 in Basement — marked it.");

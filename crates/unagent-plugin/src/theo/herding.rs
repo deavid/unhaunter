@@ -295,7 +295,12 @@ pub fn reorder_remaining_sweep(
                 })
                 .fold(f32::INFINITY, f32::min);
             let near_any_clue = best_clue_dist < 25.0;
-            (!near_any_clue, best_clue_dist, node.floor_z != breach_floor_z, std::cmp::Reverse(node.area))
+            (
+                !near_any_clue,
+                best_clue_dist,
+                node.floor_z != breach_floor_z,
+                std::cmp::Reverse(node.area),
+            )
         };
         let sa = score(a);
         let sb = score(b);
@@ -322,10 +327,7 @@ pub enum HerdingAction {
         should_sprint: bool,
     },
     /// Sweep `room` with `UVTorch` ON to reveal `Attractive` objects fairly.
-    SweepRoom {
-        room: String,
-        should_sprint: bool,
-    },
+    SweepRoom { room: String, should_sprint: bool },
     /// Termination cap or sweep exhaustion reached; caller sets `haunted_herding_done = true`.
     Finish,
 }
@@ -444,11 +446,7 @@ pub fn next_attractive_target(
 
 /// Returns `true` when `candidate` is **`3.0..=8.0` tiles** from `breach_pos`
 /// and **`3.0..=8.0` tiles** from every previously placed haunted object.
-pub fn is_valid_herd_spacing(
-    candidate: Vec2,
-    breach: Vec2,
-    existing_placed: &[Vec2],
-) -> bool {
+pub fn is_valid_herd_spacing(candidate: Vec2, breach: Vec2, existing_placed: &[Vec2]) -> bool {
     let breach_dist = candidate.distance(breach);
     if !(HERD_DROP_MIN_BREACH_DIST..=HERD_DROP_MAX_BREACH_DIST).contains(&breach_dist) {
         return false;
@@ -560,9 +558,7 @@ pub fn pick_herd_drop_spot(
         }
     }
 
-    best_los
-        .or(best_fallback)
-        .map(|(_, _, p)| p)
+    best_los.or(best_fallback).map(|(_, _, p)| p)
 }
 
 /// Picks a fallback placement tile inside an adjacent room if the breach room is full/blocked.
@@ -660,9 +656,11 @@ pub fn plan_herding_step(
         };
     }
 
-    if let Some((entity_bits, target_tile)) =
-        next_attractive_target(&belief.haunted_objects, &state.skipped_entities, &breach_pos)
-    {
+    if let Some((entity_bits, target_tile)) = next_attractive_target(
+        &belief.haunted_objects,
+        &state.skipped_entities,
+        &breach_pos,
+    ) {
         let dist = player_xy.distance(Vec2::new(target_tile.x as f32, target_tile.y as f32));
         return HerdingAction::FetchAttractive {
             entity_bits,
@@ -774,11 +772,21 @@ mod tests {
     #[test]
     fn sweep_order_prioritizes_same_floor_then_other_floors_largest_first_excluding_breach() {
         let mut blueprint = ArchitecturalBlueprint::default();
-        blueprint.rooms.insert("BreachRoom".into(), make_room("BreachRoom", 0, 100));
-        blueprint.rooms.insert("SmallGround".into(), make_room("SmallGround", 0, 20));
-        blueprint.rooms.insert("LargeGround".into(), make_room("LargeGround", 0, 80));
-        blueprint.rooms.insert("SmallUpper".into(), make_room("SmallUpper", 1, 15));
-        blueprint.rooms.insert("LargeUpper".into(), make_room("LargeUpper", 1, 60));
+        blueprint
+            .rooms
+            .insert("BreachRoom".into(), make_room("BreachRoom", 0, 100));
+        blueprint
+            .rooms
+            .insert("SmallGround".into(), make_room("SmallGround", 0, 20));
+        blueprint
+            .rooms
+            .insert("LargeGround".into(), make_room("LargeGround", 0, 80));
+        blueprint
+            .rooms
+            .insert("SmallUpper".into(), make_room("SmallUpper", 1, 15));
+        blueprint
+            .rooms
+            .insert("LargeUpper".into(), make_room("LargeUpper", 1, 60));
 
         let order = build_sweep_order(&blueprint, "BreachRoom", 0);
         assert_eq!(
@@ -804,7 +812,15 @@ mod tests {
         state.relocated_count = MAX_RELOCATED_ATTRACTIVE;
         assert!(should_finish_herding(&state, false));
         assert_eq!(
-            plan_herding_step(&state, &belief, Vec2::ZERO, 100.0, bp(0, 0, 0), None, |_| None),
+            plan_herding_step(
+                &state,
+                &belief,
+                Vec2::ZERO,
+                100.0,
+                bp(0, 0, 0),
+                None,
+                |_| None
+            ),
             HerdingAction::Finish
         );
 
@@ -813,7 +829,15 @@ mod tests {
         state.elapsed_secs = MAX_HERDING_DURATION_SECS;
         assert!(should_finish_herding(&state, false));
         assert_eq!(
-            plan_herding_step(&state, &belief, Vec2::ZERO, 100.0, bp(0, 0, 0), None, |_| None),
+            plan_herding_step(
+                &state,
+                &belief,
+                Vec2::ZERO,
+                100.0,
+                bp(0, 0, 0),
+                None,
+                |_| None
+            ),
             HerdingAction::Finish
         );
 
@@ -821,7 +845,15 @@ mod tests {
         state.elapsed_secs = 5.0;
         state.sweep_cursor = 1;
         assert_eq!(
-            plan_herding_step(&state, &belief, Vec2::ZERO, 100.0, bp(0, 0, 0), None, |_| None),
+            plan_herding_step(
+                &state,
+                &belief,
+                Vec2::ZERO,
+                100.0,
+                bp(0, 0, 0),
+                None,
+                |_| None
+            ),
             HerdingAction::Finish
         );
     }
@@ -838,7 +870,10 @@ mod tests {
             "uv_attractive",
         );
         assert_eq!(belief.haunted_objects.len(), 1);
-        assert_eq!(belief.haunted_objects[0].exact_xy, Some(Vec2::new(116.3, 109.1)));
+        assert_eq!(
+            belief.haunted_objects[0].exact_xy,
+            Some(Vec2::new(116.3, 109.1))
+        );
 
         // Re-perceiving updates exact_xy when the object shifts slightly.
         record_perceived_haunted_object_with_xy(
@@ -848,7 +883,10 @@ mod tests {
             Some(Vec2::new(115.2, 109.4)),
             "uv_attractive",
         );
-        assert_eq!(belief.haunted_objects[0].exact_xy, Some(Vec2::new(115.2, 109.4)));
+        assert_eq!(
+            belief.haunted_objects[0].exact_xy,
+            Some(Vec2::new(115.2, 109.4))
+        );
     }
 
     #[test]
@@ -970,13 +1008,9 @@ mod tests {
 
         // If only a 4-tile spot has LoS, prefer it over a closer-to-8 non-LoS spot.
         let los_only = bp(14, 10, 0);
-        let picked_los = pick_herd_drop_spot(
-            breach.clone(),
-            &[],
-            |_| true,
-            |cand, _| *cand == los_only,
-        )
-        .expect("should pick LoS spot");
+        let picked_los =
+            pick_herd_drop_spot(breach.clone(), &[], |_| true, |cand, _| *cand == los_only)
+                .expect("should pick LoS spot");
         assert_eq!(picked_los, los_only);
 
         // With zero LoS spots available, fall back cleanly to non-LoS biased toward 8.0.
@@ -1079,10 +1113,7 @@ mod tests {
         );
         reorder_remaining_sweep(&mut state, &bp_map, 0);
         // Visited prefix untouched; EastWing moved ahead of FarWest!
-        assert_eq!(
-            state.sweep_rooms,
-            vec!["Visited", "EastWing", "FarWest"]
-        );
+        assert_eq!(state.sweep_rooms, vec!["Visited", "EastWing", "FarWest"]);
     }
 
     #[test]
@@ -1142,7 +1173,15 @@ mod tests {
 
         // Missing validated drop tile must NOT fabricate (breach_x + 4, breach_y).
         assert_eq!(
-            plan_herding_step(&state, &belief, Vec2::ZERO, 100.0, bp(10, 10, 0), None, |_| None),
+            plan_herding_step(
+                &state,
+                &belief,
+                Vec2::ZERO,
+                100.0,
+                bp(10, 10, 0),
+                None,
+                |_| None
+            ),
             HerdingAction::Finish
         );
 

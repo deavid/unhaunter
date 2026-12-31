@@ -14,8 +14,8 @@
   <property name="location_address" value="102 Main Street"/>
   <property name="location_name" value="Crimson Comb"/>
   <property name="map_preview_image" value="maps/previews/stage1c.png"/>
-  <property name="mission_reward_base" type="int" value="23"/>
-  <property name="required_deposit" type="int" value="13"/>
+  <property name="mission_reward_base" type="int" value="165"/>
+  <property name="required_deposit" type="int" value="45"/>
   <property name="usable_area_m2" type="int" value="91"/>
  </properties>
  <tileset firstgid="1" source="unhaunter_custom_tileset.tsx"/>

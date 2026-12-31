@@ -224,11 +224,6 @@ WalkiePhraseFile(
           tags: [FirstTimeHint, Guidance, ContextualHint, MediumLength],
         ),
         WalkieLineEntry(
-          tts_text: "Trying to use the [UV torch / Video Cam] with all the lights on? You might be missing some of the more subtle details that way.",
-          subtitle_text: "Trying to use the [UV torch / Video Cam] with all the lights on? You might be missing some of the more subtle details that way.",
-          tags: [ReminderLow, Guidance, ContextualHint, MediumLength],
-        ),
-        WalkieLineEntry(
           tts_text: "For the best results with that piece of gear, you will probably want to kill the main lights in the room.",
           subtitle_text: "For the best results with that piece of gear, you'll probably want to kill the main lights in the room.",
           tags: [Guidance, DirectHint, MediumLength],
@@ -247,11 +242,6 @@ WalkiePhraseFile(
           tts_text: "Certain phenomena only show up properly in the dark. Might be worth hitting that light switch before you rely too much on that reading.",
           subtitle_text: "Certain phenomena only show up properly in the dark. Might be worth hitting that light switch before you rely too much on that reading.",
           tags: [Guidance, ContextualHint, MediumLength],
-        ),
-        WalkieLineEntry(
-          tts_text: "The room lights could be interfering with what that [UV torch / Video Cam] can pick up. Try it in the pitch black.",
-          subtitle_text: "The room lights could be interfering with what that [UV torch / Video Cam] can pick up. Try it in the pitch black.",
-          tags: [ReminderMedium, Guidance, MediumLength],
         ),
         WalkieLineEntry(
           tts_text: "Just a heads up, that gear is much more effective in total darkness. Room lights off, please.",

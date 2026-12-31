@@ -14,8 +14,8 @@
   <property name="location_address" value="11 Oakwood Ave"/>
   <property name="location_name" value="Apartment 4A"/>
   <property name="map_preview_image" value="maps/previews/stage1b.png"/>
-  <property name="mission_reward_base" type="int" value="15"/>
-  <property name="required_deposit" type="int" value="2"/>
+  <property name="mission_reward_base" type="int" value="140"/>
+  <property name="required_deposit" type="int" value="0"/>
   <property name="usable_area_m2" type="int" value="42"/>
  </properties>
  <tileset firstgid="1" source="unhaunter_custom_tileset.tsx"/>

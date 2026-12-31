@@ -12,14 +12,171 @@ use undifficulty_core::difficulty_settings::DifficultySettings;
 use unghost_core::components::logic::ghost_sprite::GhostSprite;
 use unghost_core::components::logic::interaction::Locked;
 use unghost_core::events::{GhostInteractionEvent, GhostInteractionType};
-use unghost_core::types::ghost::personality::GhostTypePersonalityExt;
+use unghost_core::types::ghost::personality::GhostPersonality;
 use unmetrics_core::metrics::SendMetric;
+use unplayer_core::components::{
+    PlayerDisconnected, PlayerInactive, PlayerLeftMission, PlayerSpectating, PlayerTag,
+};
 use unspatial_core::position::Position;
+use untruck_core::components::in_truck::InTruck;
+use unvitals_core::components::PlayerVitals;
 
 use crate::metrics;
 
 // Simple debug toggle to make GIS interactions more frequent and verbose during development
 const GIS_DEBUG: bool = false;
+const CROWD_RADIUS: f32 = 5.5;
+const THRESHOLD_DOOR_RADIUS: f32 = 5.5;
+const THRESHOLD_PLAYER_PROXIMITY_RADIUS: f32 = 2.2;
+
+type ActivePlayerFilter = (
+    With<PlayerTag>,
+    Without<PlayerSpectating>,
+    Without<PlayerDisconnected>,
+    Without<PlayerInactive>,
+    Without<PlayerLeftMission>,
+    Without<InTruck>,
+);
+
+/// Server-only per-ghost state for the "door that won't stay shut" habit
+/// (`threshold_guardian` temperament).
+#[derive(Component, Debug, Default)]
+pub(crate) struct GhostThresholdHabit {
+    pub favorite_door: Option<Entity>,
+    pub reopen_timer: f32,
+    pub cooldown: f32,
+}
+
+/// Scales per-frame GIS probability based on nearby living indoor investigators.
+pub(crate) fn scale_gis_chance_by_crowd(
+    base_chance: f32,
+    nearby_players: usize,
+    personality: &GhostPersonality,
+) -> f32 {
+    if nearby_players >= 2 {
+        base_chance * personality.crowd_activity_mul
+    } else if nearby_players == 0 && personality.crowd_activity_mul < 0.5 {
+        base_chance * 1.45
+    } else {
+        base_chance
+    }
+}
+
+/// Selects a `Toggle` target from `(entity, destination, is_on)` candidates.
+/// When `prefer_douse_on` is true, `TileState::On` switches/lights are weighted `4x`
+/// higher than `OFF` targets.
+pub(crate) fn pick_weighted_toggle_target(
+    targets: &[(Entity, Option<Position>, bool)],
+    prefer_douse_on: bool,
+    rng: &mut impl Rng,
+) -> Option<(Entity, Option<Position>)> {
+    if targets.is_empty() {
+        return None;
+    }
+    if !prefer_douse_on {
+        let (entity, dest, _) = targets[rng.random_range(0..targets.len())];
+        return Some((entity, dest));
+    }
+
+    let total_weight: u32 = targets
+        .iter()
+        .map(|(_, _, is_on)| if *is_on { 4 } else { 1 })
+        .sum();
+    let mut roll = rng.random_range(0..total_weight);
+    for &(entity, dest, is_on) in targets {
+        let w = if is_on { 4 } else { 1 };
+        if roll < w {
+            return Some((entity, dest));
+        }
+        roll -= w;
+    }
+    let (entity, dest, _) = targets[0];
+    Some((entity, dest))
+}
+
+/// Advances a `GhostThresholdHabit` by `dt` seconds and returns `Some(door)` when the
+/// ghost decides to ease its closed favorite threshold door back ajar (`DoorCreak`).
+pub(crate) fn tick_stubborn_threshold_habit<'a>(
+    habit: &mut GhostThresholdHabit,
+    breach_pos: &Position,
+    personality: &GhostPersonality,
+    doors: impl IntoIterator<Item = (Entity, &'a Position, &'a Behavior, bool)>,
+    living_players: &[Position],
+    dt: f32,
+    rng: &mut impl Rng,
+) -> Option<Entity> {
+    if personality.stubborn_threshold_affinity <= 0.5 || !dt.is_finite() || dt < 0.0 {
+        return None;
+    }
+
+    habit.cooldown = (habit.cooldown - dt).max(0.0);
+
+    let door_list: Vec<(Entity, &Position, &Behavior, bool)> = doors.into_iter().collect();
+
+    // Validate existing favorite_door (must still exist and remain unlocked).
+    let current_valid = habit.favorite_door.and_then(|fav| {
+        door_list
+            .iter()
+            .find(|(e, _, _, is_locked)| *e == fav && !*is_locked)
+            .copied()
+    });
+
+    let chosen = match current_valid {
+        Some(door) => door,
+        None => {
+            habit.favorite_door = None;
+            habit.reopen_timer = 0.0;
+            let max_dist_sq = THRESHOLD_DOOR_RADIUS * THRESHOLD_DOOR_RADIUS;
+            let closest = door_list
+                .iter()
+                .filter(|(_, pos, _, is_locked)| {
+                    !*is_locked && breach_pos.distance2(pos) <= max_dist_sq
+                })
+                .min_by(|(_, a, _, _), (_, b, _, _)| {
+                    breach_pos.distance2(a).total_cmp(&breach_pos.distance2(b))
+                })
+                .copied()?;
+            habit.favorite_door = Some(closest.0);
+            closest
+        }
+    };
+
+    let (door_entity, door_pos, door_behavior, _) = chosen;
+
+    if habit.cooldown > 0.0 {
+        return None;
+    }
+
+    let is_closed = door_behavior.state() == TileState::Closed;
+    let player_near_door = living_players.iter().any(|p| {
+        door_pos.distance2(p)
+            <= THRESHOLD_PLAYER_PROXIMITY_RADIUS * THRESHOLD_PLAYER_PROXIMITY_RADIUS
+    });
+
+    if !is_closed || player_near_door {
+        habit.reopen_timer = 0.0;
+        return None;
+    }
+
+    if habit.reopen_timer <= 0.0 {
+        habit.reopen_timer = rng.random_range(10.0..=22.0);
+        return None;
+    }
+
+    habit.reopen_timer -= dt;
+    if habit.reopen_timer > 0.0 {
+        return None;
+    }
+
+    habit.reopen_timer = 0.0;
+    if rng.random_bool(personality.stubborn_threshold_affinity.clamp(0.0, 1.0) as f64) {
+        habit.cooldown = rng.random_range(25.0..=45.0);
+        Some(door_entity)
+    } else {
+        habit.cooldown = 30.0;
+        None
+    }
+}
 
 /// Registers selection systems with the Bevy app
 pub(crate) fn app_setup(app: &mut App) {
@@ -34,14 +191,22 @@ pub(crate) fn app_setup(app: &mut App) {
 ///
 /// This system replaces the old distance-based probability system with a personality-driven
 /// approach that considers ghost rage state, player visibility, and object-specific rules.
+#[allow(clippy::too_many_arguments)]
 fn ghost_interaction_selection_system(
+    mut commands: Commands,
     time: Res<Time>,
     difficulty: Res<CurrentDifficulty>,
     board_topology: Res<BoardTopology>,
     board_collision: Res<BoardCollisionField>,
     q_visibility: Query<&VisibilityData>,
     q_player: Query<&Position>,
-    q_ghost: Query<(&GhostSprite, &Position)>,
+    q_living_players: Query<(&Position, &PlayerVitals), ActivePlayerFilter>,
+    mut q_ghost: Query<(
+        Entity,
+        &GhostSprite,
+        &Position,
+        Option<&mut GhostThresholdHabit>,
+    )>,
     q_interactables: Query<(
         Entity,
         &Position,
@@ -54,10 +219,66 @@ fn ghost_interaction_selection_system(
 ) {
     let measure = metrics::GIS_SELECTION.time_measure();
     let mut rng = random_seed::rng();
+    let dt = time.delta().as_secs_f32();
+    let living_player_positions: Vec<Position> = q_living_players
+        .iter()
+        .filter(|(_, vitals)| vitals.health > 0.0)
+        .map(|(pos, _)| *pos)
+        .collect();
 
-    for (ghost_sprite, ghost_pos) in q_ghost.iter() {
-        // Get ghost personality for this ghost type
-        let personality = ghost_sprite.class.personality();
+    for (ghost_entity, ghost_sprite, ghost_pos, habit_opt) in q_ghost.iter_mut() {
+        // Get ghost's mission-jittered personality
+        let personality = ghost_sprite.effective_personality();
+
+        // Stubborn threshold door habit ("a door that won't stay shut")
+        if personality.stubborn_threshold_affinity > 0.5 {
+            let breach_pos = ghost_sprite.spawn_point.to_position();
+            let doors_iter = q_interactables.iter().filter_map(
+                |(entity, pos, behavior, door_comp, locked_comp, ghost_marker)| {
+                    if door_comp.is_some() && (GIS_DEBUG || ghost_marker.is_some()) {
+                        Some((entity, pos, behavior, locked_comp.is_some()))
+                    } else {
+                        None
+                    }
+                },
+            );
+            let triggered_door = if let Some(mut habit) = habit_opt {
+                tick_stubborn_threshold_habit(
+                    &mut habit,
+                    &breach_pos,
+                    &personality,
+                    doors_iter,
+                    &living_player_positions,
+                    dt,
+                    &mut rng,
+                )
+            } else {
+                let mut habit = GhostThresholdHabit::default();
+                let res = tick_stubborn_threshold_habit(
+                    &mut habit,
+                    &breach_pos,
+                    &personality,
+                    doors_iter,
+                    &living_player_positions,
+                    dt,
+                    &mut rng,
+                );
+                commands.entity(ghost_entity).insert(habit);
+                res
+            };
+            if let Some(door_target) = triggered_door {
+                ev_ghost_interaction.write(GhostInteractionEvent {
+                    target: door_target,
+                    interaction_type: GhostInteractionType::DoorCreak,
+                    destination: None,
+                });
+            }
+        }
+
+        let nearby_players = living_player_positions
+            .iter()
+            .filter(|p| ghost_pos.distance2(p) <= CROWD_RADIUS * CROWD_RADIUS)
+            .count();
 
         // Calculate current rage ratio (0.0 = calm, 1.0 = max rage)
         let rage_ratio = (ghost_sprite.rage / ghost_sprite.rage_limit).clamp(0.0, 1.0);
@@ -90,8 +311,10 @@ fn ghost_interaction_selection_system(
             // Apply difficulty multiplier
             let adjusted_rate = current_rate * difficulty_multiplier;
 
-            // Convert from per-hour to per-frame probability
-            let mut chance_this_frame = (adjusted_rate / 3600.0) * time.delta().as_secs_f32();
+            // Convert from per-hour to per-frame probability and apply crowd scaling
+            let base_chance = (adjusted_rate / 3600.0) * dt;
+            let mut chance_this_frame =
+                scale_gis_chance_by_crowd(base_chance, nearby_players, &personality);
 
             // When debugging, scale up the frequency aggressively to observe interactions
             if GIS_DEBUG {
@@ -105,6 +328,7 @@ fn ghost_interaction_selection_system(
                 if let Some((target, destination)) = find_interaction_target(
                     interaction_type,
                     ghost_pos,
+                    personality.darkness_preference,
                     &q_interactables,
                     &q_player,
                     &board_topology,
@@ -148,9 +372,11 @@ fn ghost_interaction_selection_system(
 /// Finds a suitable target entity for the given interaction type.
 ///
 /// Returns (target_entity, optional_destination) if a valid target is found.
+#[allow(clippy::too_many_arguments)]
 fn find_interaction_target(
     interaction_type: GhostInteractionType,
     ghost_pos: &Position,
+    darkness_preference: f32,
     q_interactables: &Query<(
         Entity,
         &Position,
@@ -215,7 +441,7 @@ fn find_interaction_target(
                             if GIS_DEBUG {
                                 can_emit_light_count += 1;
                             }
-                            Some((entity, pos, None))
+                            Some((entity, pos, None, behavior.state() == TileState::On))
                         } else {
                             None
                         }
@@ -235,7 +461,7 @@ fn find_interaction_target(
                             && (interaction_type == GhostInteractionType::DoorCreak
                                 || behavior.state() == TileState::Open)
                         {
-                            Some((entity, pos, None))
+                            Some((entity, pos, None, false))
                         } else {
                             None
                         }
@@ -254,7 +480,7 @@ fn find_interaction_target(
                             && locked_comp.is_none()
                             && behavior.state() == TileState::Closed
                         {
-                            Some((entity, pos, None))
+                            Some((entity, pos, None, false))
                         } else {
                             None
                         }
@@ -269,7 +495,7 @@ fn find_interaction_target(
                             }
                         }
                         if behavior.p.is_breaker && behavior.state() == TileState::On {
-                            Some((entity, pos, None))
+                            Some((entity, pos, None, false))
                         } else {
                             None
                         }
@@ -292,7 +518,7 @@ fn find_interaction_target(
                                 if GIS_DEBUG {
                                     throwable_with_dest += 1;
                                 }
-                                Some((entity, pos, Some(destination)))
+                                Some((entity, pos, Some(destination), false))
                             } else {
                                 None
                             }
@@ -315,7 +541,7 @@ fn find_interaction_target(
                                 board_collision,
                                 rng,
                             ) {
-                                Some((entity, pos, Some(destination)))
+                                Some((entity, pos, Some(destination), false))
                             } else {
                                 None
                             }
@@ -340,7 +566,7 @@ fn find_interaction_target(
                                 if GIS_DEBUG {
                                     haunt_with_dest += 1;
                                 }
-                                Some((entity, pos, Some(destination)))
+                                Some((entity, pos, Some(destination), false))
                             } else {
                                 None
                             }
@@ -407,7 +633,7 @@ fn find_interaction_target(
     let mut visible_targets = Vec::new();
     let mut hidden_targets = Vec::new();
 
-    for (entity, pos, destination) in suitable_targets {
+    for (entity, pos, destination, is_on) in suitable_targets {
         let target_board_pos = pos.to_board_position();
 
         // Check if the target is visible to ANY player using the visibility data
@@ -420,9 +646,9 @@ fn find_interaction_target(
         });
 
         if is_visible_to_player {
-            visible_targets.push((entity, destination));
+            visible_targets.push((entity, destination, is_on));
         } else {
-            hidden_targets.push((entity, destination));
+            hidden_targets.push((entity, destination, is_on));
         }
     }
 
@@ -441,8 +667,14 @@ fn find_interaction_target(
         return None;
     }
 
+    if interaction_type == GhostInteractionType::Toggle {
+        let prefer_douse_on = darkness_preference > 0.0
+            && rng.random_bool(darkness_preference.clamp(0.0, 1.0) as f64);
+        return pick_weighted_toggle_target(chosen_targets, prefer_douse_on, rng);
+    }
+
     // Select a random target from the chosen category
-    let (entity, destination) = chosen_targets[rng.random_range(0..chosen_targets.len())];
+    let (entity, destination, _) = chosen_targets[rng.random_range(0..chosen_targets.len())];
     Some((entity, destination))
 }
 
@@ -591,4 +823,211 @@ fn find_nudge_destination(
     }
 
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rand::SeedableRng;
+    use unbehavior_core::behavior::{BehaviorProperties, SpriteConfig};
+    use unghost_core::types::ghost::personality::GhostTypePersonalityExt;
+    use uninvestigation_core::ghost::GhostType;
+
+    fn make_behavior(class_name: &str, state: TileState) -> Behavior {
+        let mut beh = Behavior::from_config(SpriteConfig::from_class_str(
+            Some(class_name),
+            "A6x6x10".to_string(),
+            0,
+            BehaviorProperties::from_map(Default::default()),
+        ));
+        beh.set_state(state);
+        beh
+    }
+
+    #[test]
+    fn darkness_keeper_toggle_selection_prefers_on_switches_over_off() {
+        let mut world = World::new();
+        let on_switch = world.spawn_empty().id();
+        let off_switch = world.spawn_empty().id();
+
+        let targets = vec![(on_switch, None, true), (off_switch, None, false)];
+        let mut rng = rand::rngs::StdRng::seed_from_u64(42);
+        let mut on_picks = 0usize;
+        let trials = 400;
+        for _ in 0..trials {
+            let (chosen, _) =
+                pick_weighted_toggle_target(&targets, true, &mut rng).expect("target");
+            if chosen == on_switch {
+                on_picks += 1;
+            }
+        }
+        // Expected 4 / 5 = 80% ON picks (320 / 400); verify strongly > 65%.
+        assert!(
+            on_picks > (trials * 65) / 100,
+            "expected ON switch preference (~80%), got {on_picks}/{trials}"
+        );
+
+        // Integration check via find_interaction_target with DarknessKeeper (BaobhanSith).
+        let mut app = App::new();
+        app.init_resource::<BoardTopology>();
+        app.world_mut().resource_mut::<BoardTopology>().map_size = (16, 16, 2);
+        app.insert_resource(BoardCollisionField::default());
+
+        let ghost_pos = Position::new_i64(5, 5, 0);
+        let on_ent = app
+            .world_mut()
+            .spawn((
+                Position::new_i64(6, 5, 0),
+                make_behavior("Switch", TileState::On),
+                InteractableByGhost,
+            ))
+            .id();
+        let off_ent = app
+            .world_mut()
+            .spawn((
+                Position::new_i64(5, 6, 0),
+                make_behavior("Switch", TileState::Off),
+                InteractableByGhost,
+            ))
+            .id();
+
+        use bevy::ecs::system::SystemState;
+        type TargetQueryState<'w, 's> = SystemState<(
+            Query<
+                'w,
+                's,
+                (
+                    Entity,
+                    &'static Position,
+                    &'static Behavior,
+                    Option<&'static Door>,
+                    Option<&'static Locked>,
+                    Option<&'static InteractableByGhost>,
+                ),
+            >,
+            Query<'w, 's, &'static Position>,
+            Res<'w, BoardTopology>,
+            Res<'w, BoardCollisionField>,
+            Query<'w, 's, &'static VisibilityData>,
+        )>;
+        let mut state: TargetQueryState<'_, '_> = SystemState::new(app.world_mut());
+        let (q_inter, q_player, topo, coll, q_vis) = state.get(app.world());
+
+        let dk = GhostType::BaobhanSith.personality();
+        let mut on_count = 0usize;
+        let mut off_count = 0usize;
+        for _ in 0..250 {
+            let (chosen, _) = find_interaction_target(
+                GhostInteractionType::Toggle,
+                &ghost_pos,
+                dk.darkness_preference,
+                &q_inter,
+                &q_player,
+                &topo,
+                &coll,
+                &q_vis,
+                &mut rng,
+            )
+            .expect("toggle target");
+            if chosen == on_ent {
+                on_count += 1;
+            } else if chosen == off_ent {
+                off_count += 1;
+            }
+        }
+        assert!(
+            on_count > off_count * 2,
+            "expected darkness_keeper Toggle to pick ON switches much more often than OFF (on={on_count}, off={off_count})"
+        );
+    }
+
+    #[test]
+    fn threshold_guardian_reopens_closed_favorite_door_behind_players_and_respects_cooldown() {
+        let mut world = World::new();
+        let near_door = world.spawn_empty().id();
+        let far_door = world.spawn_empty().id();
+        let breach_pos = Position::new_i64(5, 5, 0);
+        let near_door_pos = Position::new_i64(6, 5, 0);
+        let far_door_pos = Position::new_i64(9, 5, 0);
+        let closed_door = make_behavior("Door", TileState::Closed);
+        let open_door = make_behavior("Door", TileState::Open);
+
+        let personality = GhostType::Domovoy.personality();
+        assert!(personality.stubborn_threshold_affinity > 0.5);
+
+        let mut habit = GhostThresholdHabit::default();
+        let mut rng = rand::rngs::StdRng::seed_from_u64(7);
+
+        // 1. Player standing within 2.2 tiles of the door cancels/prevents reopen timer.
+        let close_player = [Position::new_i64(7, 5, 0)];
+        let doors = vec![
+            (far_door, &far_door_pos, &open_door, false),
+            (near_door, &near_door_pos, &closed_door, false),
+        ];
+        assert_eq!(
+            tick_stubborn_threshold_habit(
+                &mut habit,
+                &breach_pos,
+                &personality,
+                doors.clone(),
+                &close_player,
+                1.0,
+                &mut rng
+            ),
+            None
+        );
+        assert_eq!(habit.favorite_door, Some(near_door));
+        assert_eq!(habit.reopen_timer, 0.0);
+
+        // 2. Once players step > 2.2 tiles away, timer arms in [10, 22]s and triggers DoorCreak.
+        let far_player = [Position::new_i64(12, 5, 0)];
+        let mut triggered = None;
+        for _ in 0..30 {
+            if let Some(target) = tick_stubborn_threshold_habit(
+                &mut habit,
+                &breach_pos,
+                &personality,
+                doors.clone(),
+                &far_player,
+                1.0,
+                &mut rng,
+            ) {
+                triggered = Some(target);
+                break;
+            }
+        }
+        assert_eq!(triggered, Some(near_door));
+        assert!(habit.cooldown >= 25.0 && habit.cooldown <= 45.0);
+
+        // 3. During cooldown, even if door stays closed and players stay far, it does not re-trigger.
+        for _ in 0..20 {
+            assert_eq!(
+                tick_stubborn_threshold_habit(
+                    &mut habit,
+                    &breach_pos,
+                    &personality,
+                    doors.clone(),
+                    &far_player,
+                    1.0,
+                    &mut rng
+                ),
+                None
+            );
+        }
+        assert!(habit.cooldown > 0.0);
+    }
+
+    #[test]
+    fn crowd_activity_scaling_modulates_shy_and_poltergeist_ghosts() {
+        let shy = GhostType::Orla.personality();
+        let poltergeist = GhostType::Leprechaun.personality();
+        let base = 0.01;
+
+        assert!((scale_gis_chance_by_crowd(base, 0, &shy) - base * 1.45).abs() < 1e-6);
+        assert!((scale_gis_chance_by_crowd(base, 1, &shy) - base).abs() < 1e-6);
+        assert!(
+            (scale_gis_chance_by_crowd(base, 2, &shy) - base * shy.crowd_activity_mul).abs() < 1e-6
+        );
+        assert!(scale_gis_chance_by_crowd(base, 2, &poltergeist) > base);
+    }
 }

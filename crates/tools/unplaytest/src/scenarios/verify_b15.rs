@@ -102,7 +102,9 @@ async fn enter_truck_and_craft_wrong_repellent(
         p_journal
             .ui_buttons
             .iter()
-            .find(|b| b.kind == "truck_button" && !b.disabled && b.label.to_lowercase().contains(&pref_l))
+            .find(|b| {
+                b.kind == "truck_button" && !b.disabled && b.label.to_lowercase().contains(&pref_l)
+            })
             .cloned()
     } else {
         None
@@ -192,9 +194,7 @@ async fn enter_truck_and_craft_wrong_repellent(
             break;
         }
         if Instant::now() >= flask_deadline {
-            bail!(
-                "timed out waiting for crafted RepellentFlask to replicate into client_a gear"
-            );
+            bail!("timed out waiting for crafted RepellentFlask to replicate into client_a gear");
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
@@ -264,7 +264,10 @@ async fn equip_repellent_in_right_hand(client_a: &crate::client::AgentClient) ->
     Ok(false)
 }
 
-fn find_walkie_started(entries: &[TimelineEntry], needle: &str) -> Option<(String, String, String)> {
+fn find_walkie_started(
+    entries: &[TimelineEntry],
+    needle: &str,
+) -> Option<(String, String, String)> {
     entries.iter().find_map(|entry| {
         if let TimelineEvent::WalkieStarted {
             event,
@@ -360,7 +363,9 @@ pub async fn run_verify_b15(
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     };
-    let _ = client_a.set_autopilot(&AutopilotGoal::ReturnToTruck).await?;
+    let _ = client_a
+        .set_autopilot(&AutopilotGoal::ReturnToTruck)
+        .await?;
     let return_deadline = Instant::now() + Duration::from_secs(20);
     loop {
         let p = client_a.perception().await?;
@@ -408,8 +413,12 @@ pub async fn run_verify_b15(
 
     // Phase 2: Client A crafts Bean Sidhe (wrong) repellent via real Truck UI and exits truck.
     // Client B stays outside near the van so it remains alive to receive all walkie broadcasts.
-    let selected_ghost = enter_truck_and_craft_wrong_repellent(client_a, Some("Bean Sidhe")).await?;
-    eprintln!("[verify-b15] client_a crafted repellent for '{}'", selected_ghost);
+    let selected_ghost =
+        enter_truck_and_craft_wrong_repellent(client_a, Some("Bean Sidhe")).await?;
+    eprintln!(
+        "[verify-b15] client_a crafted repellent for '{}'",
+        selected_ghost
+    );
 
     // Phase 3: Navigate Client A into the top ghost room candidate with Flashlight OFF (so
     // survival_flee cannot bounce it back to the truck), equip RepellentFlask, locate the ghost,
@@ -441,9 +450,10 @@ pub async fn run_verify_b15(
     let mut last_door_interact = Instant::now() - Duration::from_secs(5);
     while Instant::now() < nav_deadline {
         let p = client_a.perception().await?;
-        in_target_room = p.player.as_ref().is_some_and(|pl| {
-            !pl.in_truck && pl.room.as_deref() == Some(candidate.name.as_str())
-        });
+        in_target_room = p
+            .player
+            .as_ref()
+            .is_some_and(|pl| !pl.in_truck && pl.room.as_deref() == Some(candidate.name.as_str()));
         if in_target_room {
             break;
         }
@@ -530,11 +540,8 @@ pub async fn run_verify_b15(
     let mut seek_idx = 0usize;
     while Instant::now() < seek_deadline {
         let p = client_a.perception().await?;
-        let in_room = p
-            .player
-            .as_ref()
-            .and_then(|pl| pl.room.as_deref())
-            == Some(candidate.name.as_str());
+        let in_room =
+            p.player.as_ref().and_then(|pl| pl.room.as_deref()) == Some(candidate.name.as_str());
         let hp = p
             .player
             .as_ref()
@@ -607,7 +614,10 @@ pub async fn run_verify_b15(
             .map(|v| v.health)
             .unwrap_or(100.0);
         if rh_empty || hp < 62.0 {
-            eprintln!("[verify-b15] client_a stopping spray safely (empty={}, hp={:.1})", rh_empty, hp);
+            eprintln!(
+                "[verify-b15] client_a stopping spray safely (empty={}, hp={:.1})",
+                rh_empty, hp
+            );
             break;
         }
         if p.player.as_ref().is_none_or(|pl| pl.waypoint_count == 0) {
@@ -638,10 +648,7 @@ pub async fn run_verify_b15(
         let exit_deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < exit_deadline {
             let p = client_a.perception().await?;
-            if p.player
-                .as_ref()
-                .and_then(|pl| pl.room.as_deref())
-                != Some(candidate.name.as_str())
+            if p.player.as_ref().and_then(|pl| pl.room.as_deref()) != Some(candidate.name.as_str())
             {
                 break;
             }
@@ -659,7 +666,9 @@ pub async fn run_verify_b15(
             tokio::time::sleep(Duration::from_millis(150)).await;
         }
     }
-    let _ = client_a.set_autopilot(&AutopilotGoal::ReturnToTruck).await?;
+    let _ = client_a
+        .set_autopilot(&AutopilotGoal::ReturnToTruck)
+        .await?;
     let retreat_deadline = Instant::now() + Duration::from_secs(25);
     while Instant::now() < retreat_deadline {
         let p = client_a.perception().await?;
@@ -833,7 +842,12 @@ pub async fn run_verify_b15(
         "Client A walkie subtitle was empty/missing: {:?}",
         a_sub
     );
-    let a_dur = a_ended.with_context(|| format!("Client A walkie '{}' did not complete with walkie_ended", a_ev))?;
+    let a_dur = a_ended.with_context(|| {
+        format!(
+            "Client A walkie '{}' did not complete with walkie_ended",
+            a_ev
+        )
+    })?;
     ensure!(
         a_dur >= 3.0,
         "Client A walkie '{}' duration {:.2}s collapsed prematurely (< 3.0s)",
@@ -848,7 +862,12 @@ pub async fn run_verify_b15(
         "Client B walkie subtitle was empty/missing: {:?}",
         b_sub
     );
-    let b_dur = b_ended.with_context(|| format!("Client B walkie '{}' did not complete with walkie_ended", b_ev))?;
+    let b_dur = b_ended.with_context(|| {
+        format!(
+            "Client B walkie '{}' did not complete with walkie_ended",
+            b_ev
+        )
+    })?;
     ensure!(
         b_dur >= 3.0,
         "Client B walkie '{}' duration {:.2}s collapsed prematurely (< 3.0s)",

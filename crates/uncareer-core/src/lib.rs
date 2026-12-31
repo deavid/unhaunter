@@ -1,3 +1,4 @@
+pub mod economy;
 pub mod events;
 pub mod grade;
 pub mod progression;

@@ -114,3 +114,56 @@ pub struct RepliconGhostSpawningActive;
 /// Local per-player summary state must not be attached here.
 #[derive(Component, Debug, Default, Clone, Serialize, Deserialize)]
 pub struct MissionGoalEntity;
+
+/// Replicated singleton carrying authoritative Spec 21 weather & Van shore/UPS state
+/// so all MP clients and late-joiners remain strictly synchronized with the Authority.
+#[derive(Component, Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReplicatedWeatherAndPower {
+    pub weather_seed: u64,
+    pub elapsed_secs: f32,
+    pub surface_wetness: f32,
+    pub grid_voltage_factor: f32,
+    pub grid_outage_active: bool,
+    pub lightning_flash_lux: f32,
+    pub lightning_strike_dir: [f32; 2],
+    pub sferic_pulse: f32,
+    pub thunder_bed_duck: f32,
+    pub van_mode: u8,
+    pub van_tier: u8,
+    pub van_ups_charge: f32,
+    pub van_signal_sag_intensity: f32,
+    pub van_digital_monitor_active: bool,
+    pub van_active_charging_items: u32,
+    pub seq: u64,
+}
+
+/// A single player's pre-mission gear pledge inside `LobbyVanManifest`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VanGearPledge {
+    pub owner_uuid: Uuid,
+    pub kind: ungear_core::types::gear::kind::GearKind,
+}
+
+/// Replicated pre-mission Van manifest attached to the Lobby entity (Spec 19).
+/// Stores the current difficulty's agency loaners and all players' non-escrowed pledges.
+#[derive(Component, Debug, Default, Clone, Serialize, Deserialize)]
+pub struct LobbyVanManifest {
+    pub difficulty_id: String,
+    pub loaners: Vec<ungear_core::types::gear::kind::GearKind>,
+    pub pledges: Vec<VanGearPledge>,
+}
+
+/// A single locked item entry inside `LockedVanManifest` (`None` = Agency loaner).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VanManifestEntry {
+    pub owner_uuid: Option<Uuid>,
+    pub kind: ungear_core::types::gear::kind::GearKind,
+}
+
+/// Replicated immutable manifest spawned alongside `SelectedMission` when the leader
+/// starts a mission. Authoritative Van spawning reads strictly from this list.
+#[derive(Component, Debug, Default, Clone, Serialize, Deserialize)]
+pub struct LockedVanManifest {
+    pub mission_id: Uuid,
+    pub entries: Vec<VanManifestEntry>,
+}

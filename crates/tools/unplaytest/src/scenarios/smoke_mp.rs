@@ -74,8 +74,7 @@ pub async fn run_smoke_mp(
     game_bin: &Path,
     server_bin: &Path,
 ) -> Result<()> {
-    let mut cluster =
-        MatchCluster::start_dedicated(server_bin, server_port, artifacts_dir).await?;
+    let mut cluster = MatchCluster::start_dedicated(server_bin, server_port, artifacts_dir).await?;
     cluster
         .spawn_client(game_bin, "client_a", agent_base_port, true)
         .await?;
@@ -90,9 +89,17 @@ pub async fn run_smoke_mp(
 
     // Step 3: Toggle flashlight ON on both clients and let visibility settle.
     let flash_a = client_a.act(&PlayerAction::UseLeftHand).await?;
-    ensure!(flash_a.ok, "client_a UseLeftHand failed: {}", flash_a.detail);
+    ensure!(
+        flash_a.ok,
+        "client_a UseLeftHand failed: {}",
+        flash_a.detail
+    );
     let flash_b = client_b.act(&PlayerAction::UseLeftHand).await?;
-    ensure!(flash_b.ok, "client_b UseLeftHand failed: {}", flash_b.detail);
+    ensure!(
+        flash_b.ok,
+        "client_b UseLeftHand failed: {}",
+        flash_b.detail
+    );
     tokio::time::sleep(Duration::from_secs(1)).await;
 
     // Step 4: Mutual visibility check.
@@ -181,7 +188,11 @@ pub async fn run_smoke_mp(
             .player
             .as_ref()
             .map(|la| (la.position[0], la.position[1], Some(la.position[2])))
-            .unwrap_or((target.position[0], target.position[1] - 2.0, Some(target.position[2])));
+            .unwrap_or((
+                target.position[0],
+                target.position[1] - 2.0,
+                Some(target.position[2]),
+            ));
         let _ = client_b
             .act(&PlayerAction::MoveTo {
                 x: dest.0,

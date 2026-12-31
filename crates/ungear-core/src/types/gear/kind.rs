@@ -70,6 +70,32 @@ impl GearKind {
             crate::types::gear::equipment::Hand::Right
         }
     }
+
+    /// Human-readable display name for UI and server rejection messages.
+    pub fn human_name(&self) -> &'static str {
+        match self {
+            GearKind::None => "None",
+            GearKind::Flashlight => "Flashlight",
+            GearKind::Thermometer => "Thermometer",
+            GearKind::EMFMeter => "EMF Meter",
+            GearKind::UVTorch => "UV Torch",
+            GearKind::Videocam => "Video Camera",
+            GearKind::Recorder => "Recorder",
+            GearKind::GeigerCounter => "Geiger Counter",
+            GearKind::RedTorch => "Red Torch",
+            GearKind::ThermalImager => "Thermal Imager",
+            GearKind::Photocam => "Photo Camera",
+            GearKind::SpiritBox => "Spirit Box",
+            GearKind::MotionSensor => "Motion Sensor",
+            GearKind::Salt => "Salt",
+            GearKind::SageBundle => "Sage Bundle",
+            GearKind::QuartzStone => "Quartz Stone",
+            GearKind::Compass => "Compass",
+            GearKind::EStaticMeter => "E-Static Meter",
+            GearKind::IonMeter => "Ion Meter",
+            GearKind::RepellentFlask => "Repellent Flask",
+        }
+    }
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq, Hash, Reflect)]

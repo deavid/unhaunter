@@ -9,6 +9,12 @@ struct Args {
     #[clap(long, action)]
     draft_maps: bool,
 
+    #[clap(long, action)]
+    experimental_gear: bool,
+
+    #[clap(long, action)]
+    free_agency_gear: bool,
+
     #[clap(long)]
     peer_host: Option<u16>,
 
@@ -35,6 +41,10 @@ struct Args {
 
     #[clap(long, action)]
     low_graphics: bool,
+
+    /// Frame-rate cap for the main loop (default 60). 0 disables the cap.
+    #[clap(long)]
+    max_fps: Option<f32>,
 
     #[clap(long)]
     hub_url: Option<String>,
@@ -98,7 +108,10 @@ fn main() {
         verbose: args.verbose,
         mute: args.mute,
         low_graphics: args.low_graphics,
+        max_fps: args.max_fps,
         include_draft_maps: args.draft_maps,
+        experimental_gear: args.experimental_gear,
+        free_agency_gear: args.free_agency_gear,
         net_mode,
         installation_id_file: args.installation_id_file,
         dedicated: false,

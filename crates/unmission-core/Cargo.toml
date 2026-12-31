@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 uncareer-core = { workspace = true }
+ungear-core = { workspace = true }
 uninvestigation-core = { workspace = true }
 undifficulty-core = { workspace = true }
 

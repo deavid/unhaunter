@@ -1,3 +1,4 @@
+use crate::types::ghost::personality::{GhostPersonality, GhostTypePersonalityExt};
 use bevy::prelude::*;
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
@@ -214,6 +215,8 @@ pub struct GhostSprite {
     pub hunt_count: u32,
     /// Timer in seconds tracking how long the ghost has been on its current floor.
     pub floor_stay_timer: f32,
+    /// Per-mission jittered behavioral personality (populated at spawn; falls back to `class.personality()`).
+    pub effective_personality: Option<GhostPersonality>,
 }
 
 impl Default for GhostSprite {
@@ -246,6 +249,7 @@ impl Default for GhostSprite {
             times_hunted_this_mission: 0,
             hunt_count: 0,
             floor_stay_timer: 0.0,
+            effective_personality: None,
         }
     }
 }
@@ -256,12 +260,21 @@ impl GhostSprite {
         let mut rng = random_seed::rng();
         let idx = rng.random_range(0..ghost_types.len());
         let class = ghost_types[idx];
+        let personality_seed: u64 = rng.random();
+        let effective_personality = Some(class.personality().with_jitter(personality_seed));
         debug!("Ghost type: {:?} - {:?}", class, class.evidences());
         GhostSprite {
             class,
             spawn_point,
+            effective_personality,
             ..Default::default()
         }
+    }
+
+    /// Returns the ghost's jittered mission personality, falling back to `self.class.personality()`.
+    pub fn effective_personality(&self) -> GhostPersonality {
+        self.effective_personality
+            .unwrap_or_else(|| self.class.personality())
     }
 
     /// Sets the `breach_id` field, associating the ghost with its breach entity.

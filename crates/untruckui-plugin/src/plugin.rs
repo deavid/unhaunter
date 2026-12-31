@@ -17,6 +17,7 @@ impl Plugin for UnhaunterTruckUIPlugin {
         app.init_resource::<unspatial_core::viewpoint::ActiveViewpoint>();
 
         super::ui::app_setup(app);
+        super::weather_power::app_setup(app);
         super::feed_selector::app_setup(app);
         super::location_map::app_setup(app);
         super::camera_feed::app_setup(app);

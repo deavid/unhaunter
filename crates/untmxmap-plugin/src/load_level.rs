@@ -40,7 +40,10 @@ fn load_level_handler(
     }
 
     info!("Load Level: {map_filepath}");
-    let tiled_map = UnhaunterMapLoader::load(&map_filepath, &maps, &tmx_assets, &tsx_assets);
+    let Some(tiled_map) = UnhaunterMapLoader::load(&map_filepath, &maps, &tmx_assets, &tsx_assets)
+    else {
+        return;
+    };
 
     let (layers, floor_mapping) = bevy_load_map(
         tiled_map,

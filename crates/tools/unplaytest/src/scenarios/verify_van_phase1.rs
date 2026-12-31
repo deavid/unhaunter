@@ -44,7 +44,8 @@ async fn enter_truck_ui(client: &AgentClient, label: &str) -> Result<()> {
             let dy = pl.position[1] - van_entry.position[1];
             (dx * dx + dy * dy).sqrt()
         });
-        if dist_to_van.is_some_and(|d| d <= 1.8) && last_interact.elapsed() >= Duration::from_secs(1)
+        if dist_to_van.is_some_and(|d| d <= 1.8)
+            && last_interact.elapsed() >= Duration::from_secs(1)
         {
             let _ = client
                 .act(&PlayerAction::Interact { entity_bits: None })
@@ -105,7 +106,10 @@ async fn walk_into_named_room(client: &AgentClient) -> Result<String> {
     }
 }
 
-async fn cycle_right_hand_to_preferred(client: &AgentClient, needles: &[&str]) -> Result<Option<String>> {
+async fn cycle_right_hand_to_preferred(
+    client: &AgentClient,
+    needles: &[&str],
+) -> Result<Option<String>> {
     for _ in 0..8 {
         let p = client.perception().await?;
         if let Some(rh) = p.player.as_ref().and_then(|pl| pl.right_hand.as_ref()) {
@@ -130,9 +134,7 @@ fn carried_item_count(p: &unagent_core::PlayerPerception) -> usize {
     let Some(pl) = p.player.as_ref() else {
         return 0;
     };
-    usize::from(pl.left_hand.is_some())
-        + usize::from(pl.right_hand.is_some())
-        + pl.inventory.len()
+    usize::from(pl.left_hand.is_some()) + usize::from(pl.right_hand.is_some()) + pl.inventory.len()
 }
 
 async fn ensure_right_hand_on_and_drop(client: &AgentClient) -> Result<(String, Option<String>)> {
@@ -240,8 +242,7 @@ pub async fn run_verify_van_phase1(
     server_bin: &Path,
 ) -> Result<()> {
     std::fs::create_dir_all(artifacts_dir)?;
-    let mut cluster =
-        MatchCluster::start_dedicated(server_bin, server_port, artifacts_dir).await?;
+    let mut cluster = MatchCluster::start_dedicated(server_bin, server_port, artifacts_dir).await?;
     cluster
         .spawn_client(game_bin, "client_a", agent_base_port, true)
         .await?;
@@ -288,7 +289,8 @@ pub async fn run_verify_van_phase1(
         .await?;
     tokio::time::sleep(Duration::from_millis(850)).await;
 
-    let preferred_2 = cycle_right_hand_to_preferred(client_a, &["emf", "geiger", "recorder"]).await?;
+    let preferred_2 =
+        cycle_right_hand_to_preferred(client_a, &["emf", "geiger", "recorder"]).await?;
     println!("[verify-van-phase1] Tool 2 selected: {preferred_2:?}");
     let (tool2, room2) = ensure_right_hand_on_and_drop(client_a).await?;
     println!("[verify-van-phase1] Dropped tool 2: {tool2} in {room2:?}");
@@ -324,7 +326,11 @@ pub async fn run_verify_van_phase1(
             hold_secs: None,
         })
         .await?;
-    ensure!(exit_res.ok, "client_b Exit Truck failed: {}", exit_res.detail);
+    ensure!(
+        exit_res.ok,
+        "client_b Exit Truck failed: {}",
+        exit_res.detail
+    );
     tokio::time::sleep(Duration::from_millis(600)).await;
     enter_truck_ui(client_b, "client_b (reopen)").await?;
     let reopen_deadline = Instant::now() + Duration::from_secs(6);
@@ -349,7 +355,10 @@ pub async fn run_verify_van_phase1(
 
     // 5. Client A picks up one dropped tool; verify Client B drops back to count=1.
     let grab_res = client_a.act(&PlayerAction::Grab).await?;
-    println!("[verify-van-phase1] Client A Grab result: ok={} detail={}", grab_res.ok, grab_res.detail);
+    println!(
+        "[verify-van-phase1] Client A Grab result: ok={} detail={}",
+        grab_res.ok, grab_res.detail
+    );
     let line_1 = wait_for_van_sensors_count(&client_b_log, 1, Duration::from_secs(10)).await?;
     println!("[verify-van-phase1] After pickup, Client B log: {line_1}");
 

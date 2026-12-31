@@ -196,7 +196,7 @@ pub(crate) fn gather_flashlights_system(
 
     for (pos, direction, gear) in qp.iter() {
         let mut check_gear = |entity: Entity, p: EquipmentPosition| {
-            if p == EquipmentPosition::Backpacked {
+            if matches!(p, EquipmentPosition::Backpacked | EquipmentPosition::InVan) {
                 return;
             }
             if let Ok((_, fl, toggle, bounce_state)) = q_flashlight.get_mut(entity)
@@ -281,6 +281,13 @@ pub(crate) fn update_exposure_system(
     };
 
     let board_dim = lg.light_field.dim();
+    if board_dim.0 == 0
+        || board_dim.1 == 0
+        || board_dim.2 == 0
+        || vf.visibility_field.dim() != board_dim
+    {
+        return;
+    }
     let mut cursor_exp: f32 = 0.0;
     let mut exp_count: f32 = 0.0001;
 
@@ -289,9 +296,15 @@ pub(crate) fn update_exposure_system(
     const CORRECTION_FACTOR: f32 = 0.7;
 
     let cursor_pos = pos.to_board_position();
+    if !cursor_pos.is_valid(board_dim) {
+        return;
+    }
     for npos in cursor_pos.iter_xy_neighbors(10, board_dim) {
-        let lf = &lg.light_field[npos.ndidx()];
-        let vis = vf.visibility_field[npos.ndidx()].max(0.00001);
+        let Some(idx) = npos.ndidx_checked(board_dim) else {
+            continue;
+        };
+        let lf = &lg.light_field[idx];
+        let vis = vf.visibility_field[idx].max(0.00001);
 
         // Power average to prioritize highlights in the field of view.
         cursor_exp += lf.lux.powf(HIGHLIGHT_PRIORITY_POWER) * vis;

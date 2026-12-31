@@ -66,7 +66,12 @@ pub(crate) fn ghost_dying_logic_system(
 /// Updates the ghost warning field based on the intensity of nearby ghosts.
 pub(crate) fn update_ghost_warning_field(
     mut haunt_state: ResMut<HauntState>,
-    q_ghost: Query<(&GhostSprite, &Position, &GhostBehaviorDynamics, Has<GhostDeathSignal>)>,
+    q_ghost: Query<(
+        &GhostSprite,
+        &Position,
+        &GhostBehaviorDynamics,
+        Has<GhostDeathSignal>,
+    )>,
     time: Res<Time>,
 ) {
     haunt_state.ghost_warning_intensity = 0.0;
@@ -195,10 +200,10 @@ fn reset_haunting_cleared_state(
     mut cleared: ResMut<HauntingClearedState>,
     mut haunt_state: Option<ResMut<HauntState>>,
 ) {
-    *cleared = HauntingClearedState::default();
     if let Some(ref mut hs) = haunt_state {
-        hs.ghost_rage_ratio = 0.0;
+        **hs = HauntState::default();
     }
+    *cleared = HauntingClearedState::default();
 }
 
 pub(crate) fn app_setup(app: &mut App) {
@@ -221,10 +226,7 @@ pub(crate) fn app_setup(app: &mut App) {
         OnEnter(SimulationState::TearingDown),
         reset_haunting_cleared_state,
     );
-    app.add_systems(
-        OnExit(UIContextState::InGame),
-        reset_haunting_cleared_state,
-    );
+    app.add_systems(OnExit(UIContextState::InGame), reset_haunting_cleared_state);
 
     app.add_systems(
         Update,
@@ -241,3 +243,95 @@ pub(crate) fn app_setup(app: &mut App) {
 }
 #[cfg(test)]
 mod reproduction_test;
+
+#[cfg(test)]
+mod reset_tests {
+    use super::*;
+    use bevy::state::app::StatesPlugin;
+    use uninvestigation_core::evidence::Evidence;
+    use unmission_core::types::SimulationState;
+
+    fn build_haunt_reset_app() -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, StatesPlugin));
+        app.init_state::<UIContextState>();
+        app.init_state::<SimulationState>();
+        app.init_resource::<HauntingClearedState>();
+        app.init_resource::<HauntState>();
+        app.add_systems(
+            OnEnter(SimulationState::TearingDown),
+            reset_haunting_cleared_state,
+        );
+        app.add_systems(OnExit(UIContextState::InGame), reset_haunting_cleared_state);
+        app
+    }
+
+    fn seed_dirty_haunt_state(app: &mut App) {
+        let mut hs = app.world_mut().resource_mut::<HauntState>();
+        hs.evidences.insert(Evidence::EMFLevel5);
+        hs.evidences.insert(Evidence::UVEctoplasm);
+        hs.ghost_warning_intensity = 0.85;
+        hs.ghost_rage_ratio = 0.72;
+        hs.ghost_warning_position = Some(Position::new_i64(10, 12, 1));
+        hs.breach_pos = Position::new_i64(7, 8, 2);
+        hs.ghost_dynamics.visual_alpha_multiplier = 0.25;
+        hs.ghost_dynamics.uv_ectoplasm_clarity = 0.33;
+
+        let mut cleared = app.world_mut().resource_mut::<HauntingClearedState>();
+        cleared.cleared = true;
+        cleared.exhale_elapsed_secs = 2.5;
+        cleared.exhale_origins.push([1.0, 2.0, 3.0]);
+    }
+
+    fn assert_haunt_state_clean(app: &App) {
+        let hs = app.world().resource::<HauntState>();
+        assert!(hs.evidences.is_empty());
+        assert_eq!(hs.ghost_warning_intensity, 0.0);
+        assert_eq!(hs.ghost_rage_ratio, 0.0);
+        assert_eq!(hs.ghost_warning_position, None);
+        assert_eq!(hs.breach_pos, Position::new_i64(0, 0, 0));
+        assert_eq!(hs.ghost_dynamics.visual_alpha_multiplier, 1.0);
+        assert_eq!(hs.ghost_dynamics.uv_ectoplasm_clarity, 1.0);
+
+        let cleared = app.world().resource::<HauntingClearedState>();
+        assert!(!cleared.cleared);
+        assert_eq!(cleared.exhale_elapsed_secs, 0.0);
+        assert!(cleared.exhale_origins.is_empty());
+    }
+
+    #[test]
+    fn haunt_state_resets_completely_on_exit_in_game() {
+        let mut app = build_haunt_reset_app();
+        app.world_mut()
+            .resource_mut::<NextState<UIContextState>>()
+            .set(UIContextState::InGame);
+        app.update();
+
+        seed_dirty_haunt_state(&mut app);
+
+        app.world_mut()
+            .resource_mut::<NextState<UIContextState>>()
+            .set(UIContextState::MainMenu);
+        app.update();
+
+        assert_haunt_state_clean(&app);
+    }
+
+    #[test]
+    fn haunt_state_resets_completely_on_tearing_down() {
+        let mut app = build_haunt_reset_app();
+        app.world_mut()
+            .resource_mut::<NextState<SimulationState>>()
+            .set(SimulationState::Ready);
+        app.update();
+
+        seed_dirty_haunt_state(&mut app);
+
+        app.world_mut()
+            .resource_mut::<NextState<SimulationState>>()
+            .set(SimulationState::TearingDown);
+        app.update();
+
+        assert_haunt_state_clean(&app);
+    }
+}

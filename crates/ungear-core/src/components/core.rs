@@ -1,5 +1,8 @@
 use crate::types::gear::equipment::VisualKey;
+use crate::types::gear::kind::GearKind;
 use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use uninvestigation_core::evidence::Evidence;
 
 /// The display name of an item.
@@ -42,13 +45,31 @@ pub struct Electronic {
 }
 
 /// Battery functionality for powered items.
-#[derive(Component, Debug, Clone, Reflect, Default)]
+#[derive(Component, Debug, Clone, PartialEq, Serialize, Deserialize, Reflect, Default)]
 #[reflect(Component)]
 pub struct Battery {
     /// 0.0 to 1.0
     pub level: f32,
     /// Drain rate per second when active
     pub drain_rate: f32,
+}
+
+/// Replicated marker attached to gear entities currently docked on the Van equipment rack.
+/// While docked, items are forced OFF and electronic items automatically recharge on the Van wall.
+#[derive(
+    Component, Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Reflect,
+)]
+#[reflect(Component, Default)]
+pub struct DockedInVan;
+
+/// Authority snapshot of the finite per-mission Van gear manifest spawned at mission start.
+/// Maps each `GearKind` to its initial mission stock count (including starting player gear
+/// drawn from the pool) for post-mission abandoned-gear accounting.
+#[derive(Resource, Debug, Clone, Default, Reflect)]
+#[reflect(Resource, Default)]
+pub struct InitialVanManifest {
+    pub counts: HashMap<GearKind, u32>,
+    pub hydrated: bool,
 }
 
 /// Evidence sensor functionality (EMF, Thermometer, etc.)

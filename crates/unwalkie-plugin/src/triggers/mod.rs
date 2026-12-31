@@ -16,3 +16,4 @@ pub(crate) mod truck_craft_prompt;
 pub(crate) mod tutorial_gear_explanations;
 pub(crate) mod tutorial_introductions;
 pub(crate) mod tutorial_specific;
+pub(crate) mod weather_and_grid;

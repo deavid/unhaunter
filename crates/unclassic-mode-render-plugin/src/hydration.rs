@@ -34,6 +34,7 @@ pub(crate) struct HydrationParam<'w> {
     pub video_settings: Option<Res<'w, Persistent<VideoSettings>>>,
     pub materials1: Option<ResMut<'w, Assets<unrender_std::custom_material1::CustomMaterial1>>>,
     pub meshes: Option<ResMut<'w, Assets<Mesh>>>,
+    pub images: Option<Res<'w, Assets<Image>>>,
     pub audio_settings: Option<Res<'w, Persistent<unsettings_core::audio::AudioSettings>>>,
     pub control_settings: Option<Res<'w, Persistent<unsettings_core::controls::ControlKeys>>>,
 }
@@ -64,12 +65,14 @@ pub(crate) fn hydrate_players_system(
             entity, player_sprite.id, is_local, local_player.uuid
         );
 
+        let (Some(images), Some(_meshes), Some(_materials1), Some(player_assets)) =
+            (&p.images, &p.meshes, &p.materials1, &p.player_assets)
+        else {
+            continue;
+        };
+
         // --- Resolve asset handles and resolution factor ---
-        let mut player_image = p
-            .player_assets
-            .as_ref()
-            .map(|a| a.character.clone())
-            .unwrap_or_default();
+        let mut player_image = player_assets.character.clone();
         let mut player_rf = 1.0f32;
 
         if let Some(video_settings) = &p.video_settings
@@ -80,6 +83,9 @@ pub(crate) fn hydrate_players_system(
         {
             player_image = p.asset_server.load(resolved.path);
             player_rf = resolved.factor;
+        }
+        if images.get(player_image.id()).is_none() {
+            continue;
         }
 
         // --- Compute mesh geometry ---
@@ -145,7 +151,8 @@ pub(crate) fn hydrate_players_system(
                     )
                     .insert(ResolutionFactor(player_rf))
                     .insert(MapTileSprite)
-                    .insert(SpriteLayer(0.00001));
+                    .insert(SpriteLayer(0.00001))
+                    .insert(Visibility::Inherited);
             }
         }
 
@@ -207,9 +214,26 @@ pub(crate) fn hydrate_players_system(
     }
 }
 
+fn cleanup_player_hydration_on_exit(
+    mut commands: Commands,
+    q_hydrated: Query<Entity, With<PlayerHydrated>>,
+    q_focus_rings: Query<Entity, With<FocusRing>>,
+) {
+    for entity in q_hydrated.iter() {
+        commands.entity(entity).remove::<PlayerHydrated>();
+    }
+    for entity in q_focus_rings.iter() {
+        commands.entity(entity).despawn();
+    }
+}
+
 pub(crate) fn app_setup(app: &mut App) {
     app.add_systems(
         Update,
         hydrate_players_system.run_if(in_state(uncommon_states_core::UIContextState::InGame)),
+    );
+    app.add_systems(
+        OnExit(uncommon_states_core::UIContextState::InGame),
+        cleanup_player_hydration_on_exit,
     );
 }

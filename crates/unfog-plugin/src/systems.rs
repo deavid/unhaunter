@@ -14,6 +14,7 @@ use unboard_core::entity::GameSprite;
 use unboard_core::resources::board_topology::{BoardCollisionField, BoardTopology};
 use unboard_core::resources::roomdb::RoomTopology;
 use unboard_core::resources::visibility_data::VisibilityData;
+use unboard_core::resources::weather_exposure::TileWeatherExposure;
 use unboard_core::utils::rebuild_collision_data;
 use uncommon_app_core::random_seed;
 use unfog_core::components::{MiasmaSource, MiasmaSprite};
@@ -25,6 +26,7 @@ use unmetrics_core::metrics::SendMetric;
 use unmission_core::events::{LevelReadyEvent, MapGeometryInitializedEvent};
 use unmission_core::resources::HauntingClearedState;
 use unnoise_core::perlin::PerlinNoise;
+use unnoise_core::weather::WeatherState;
 use unplayer_core::components::MainPlayer;
 use unrender_std::components::sprite_layer::SpriteLayer;
 use unsettings_core::video::VideoSettings;
@@ -117,11 +119,12 @@ pub(crate) fn spawn_miasma(
     let Ok(vf) = q_vf.single() else {
         return;
     };
+    let is_very_low = video_settings.quality == unsettings_core::video::VideoQuality::VeryLow;
     let count_quality = video_settings.quality.to_quality_factor2();
     let area_quality = video_settings.quality.to_quality_factor1();
     const THRESHOLD: f32 = 0.000001;
     const DIST_FACTOR: f32 = 0.00001;
-    const MIASMA_TARGET_SPRITE_COUNT: usize = 3;
+    let target_sprite_count: usize = if is_very_low { 1 } else { 3 };
     let mut rng = random_seed::rng();
     let dt = time.delta_secs();
 
@@ -165,13 +168,13 @@ pub(crate) fn spawn_miasma(
         let player_dst2 = player_pos.distance2(&miasma_sprite.base_position);
 
         let vis = vf.visibility_field[bpos.ndidx()] + DIST_FACTOR / player_dst2;
-        let target_f =
-            (f32::cbrt(*pressure) / 3.1 + 0.1).min(1.0) * MIASMA_TARGET_SPRITE_COUNT as f32;
+        let target_f = (f32::cbrt(*pressure) / 3.1 + 0.1).min(1.0) * target_sprite_count as f32;
         let target_count = (target_f * count_quality).ceil() as usize;
 
         let pos_count = count.entry(bpos).or_default();
 
-        if vis < THRESHOLD || *pos_count > target_count * 3 {
+        let max_per_cell = if is_very_low { 1 } else { target_count * 3 };
+        if vis < THRESHOLD || *pos_count > max_per_cell {
             miasma_sprite.despawn = true;
         } else {
             *pos_count += 1;
@@ -180,11 +183,24 @@ pub(crate) fn spawn_miasma(
     // Limit the number of cells to check to 15x15 around the player
     let max_radius = (15.0 * area_quality).max(4.0) as i64;
     let visibility_boost = (1.0 / count_quality).sqrt();
-    let min_x = (player_bpos.x - max_radius).max(0) as usize;
-    let max_x = (player_bpos.x + max_radius).min(board_data.map_size.0 as i64 - 1) as usize;
-    let min_y = (player_bpos.y - max_radius).max(0) as usize;
-    let max_y = (player_bpos.y + max_radius).min(board_data.map_size.1 as i64 - 1) as usize;
-    let z = player_bpos.z as usize;
+    if board_data.map_size.0 == 0 || board_data.map_size.1 == 0 || board_data.map_size.2 == 0 {
+        return;
+    }
+    let max_x_bound = board_data.map_size.0 as i64 - 1;
+    let max_y_bound = board_data.map_size.1 as i64 - 1;
+    let max_z_bound = board_data.map_size.2 as i64 - 1;
+    if player_bpos.x + max_radius < 0
+        || player_bpos.x - max_radius > max_x_bound
+        || player_bpos.y + max_radius < 0
+        || player_bpos.y - max_radius > max_y_bound
+    {
+        return;
+    }
+    let min_x = (player_bpos.x - max_radius).clamp(0, max_x_bound) as usize;
+    let max_x = (player_bpos.x + max_radius).clamp(0, max_x_bound) as usize;
+    let min_y = (player_bpos.y - max_radius).clamp(0, max_y_bound) as usize;
+    let max_y = (player_bpos.y + max_radius).clamp(0, max_y_bound) as usize;
+    let z = player_bpos.z.clamp(0, max_z_bound) as usize;
 
     for (bp, vis) in vf
         .visibility_field
@@ -204,7 +220,7 @@ pub(crate) fn spawn_miasma(
         }
         let target9_f = (miasma.pressure_field[bpos.ndidx()] / 1.1 + 0.1).min(1.0)
             * 9.0
-            * MIASMA_TARGET_SPRITE_COUNT as f32;
+            * target_sprite_count as f32;
         let target9_count = (target9_f * count_quality).ceil() as usize;
 
         let pos9_count = bpos
@@ -318,6 +334,20 @@ pub(crate) fn compute_localized_agitation<'a>(
     (source_agitation + sound_agitation * 0.5 + thermal_agitation * 0.5).clamp(0.0, 1.0)
 }
 
+/// Pushes a miasma target velocity along `wind_vel` without ever accelerating
+/// the component along the wind direction beyond `wind_vel.length()`.
+pub(crate) fn apply_wind_to_miasma_target(base_vel: Vec2, wind_vel: Vec2) -> Vec2 {
+    let wind_speed = wind_vel.length();
+    if wind_speed <= 1e-5 {
+        return base_vel;
+    }
+    let wind_dir = wind_vel / wind_speed;
+    let along = base_vel.dot(wind_dir);
+    let boost = (wind_speed - along).max(0.0);
+    base_vel + wind_dir * boost
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn animate_miasma_sprites(
     time: Res<Time>,
     board_data: Res<BoardTopology>,
@@ -328,6 +358,8 @@ pub(crate) fn animate_miasma_sprites(
     q_sources: Query<(&Position, &MiasmaSource), Without<MiasmaSprite>>,
     sound_grid: Option<Res<SoundGrid>>,
     thermal_grid: Option<Res<ThermalGrid>>,
+    weather: Option<Res<WeatherState>>,
+    exposure: Option<Res<TileWeatherExposure>>,
     mut query: Query<(
         &mut Position,
         &mut MiasmaSprite,
@@ -341,6 +373,15 @@ pub(crate) fn animate_miasma_sprites(
 
     let dt = time.delta_secs();
     let elapsed = time.elapsed_secs();
+    let wind_vel = weather
+        .as_deref()
+        .map(|w| {
+            let wind_speed = (1.8 * w.wind_base.clamp(0.0, 1.0)
+                + 2.6 * w.live_gust_surge.clamp(0.0, 1.0))
+            .clamp(0.0, 4.4);
+            w.wind_dir() * wind_speed
+        })
+        .unwrap_or(Vec2::ZERO);
     let agitation_alpha = if dt > 0.0 {
         1.0 - (-dt / 0.1).exp()
     } else {
@@ -428,9 +469,7 @@ pub(crate) fn animate_miasma_sprites(
 
             let scale = miasma_sprite.base_scale
                 * (1.0
-                    + 0.05
-                        * miasma_sprite.agitation
-                        * (elapsed * 9.0 + miasma_sprite.phase).sin());
+                    + 0.05 * miasma_sprite.agitation * (elapsed * 9.0 + miasma_sprite.phase).sin());
             transform.scale = Vec3::new(scale, scale, 1.0);
         }
         let vel = if quality_factor > 0.4 {
@@ -464,7 +503,16 @@ pub(crate) fn animate_miasma_sprites(
                 .copied()
                 .unwrap_or_default()
         };
-        miasma_sprite.direction = blend_velocity(miasma_sprite.direction, vel, dt, 0.15);
+        let target_vel = if wind_vel.length_squared() > 1e-6
+            && exposure
+                .as_deref()
+                .is_some_and(|e| e.is_open_sky(bpos.x as i32, bpos.y as i32, bpos.z as i32))
+        {
+            apply_wind_to_miasma_target(vel, wind_vel)
+        } else {
+            vel
+        };
+        miasma_sprite.direction = blend_velocity(miasma_sprite.direction, target_vel, dt, 0.15);
 
         let vel = miasma_sprite.direction;
 
@@ -721,6 +769,8 @@ pub(crate) fn update_miasma(
     q_sources: Query<(&Position, &MiasmaSource)>,
     fluid_emitter_query: Query<&FluidEmitter>,
     mut room_present: Local<Array3<bool>>,
+    mut ev_level_ready: MessageReader<unmission_core::events::LevelReadyEvent>,
+    mut ev_geom_init: MessageReader<unmission_core::events::MapGeometryInitializedEvent>,
     video_settings: Res<Persistent<VideoSettings>>,
     haunting_cleared: Option<Res<HauntingClearedState>>,
 ) {
@@ -740,12 +790,16 @@ pub(crate) fn update_miasma(
     let mut pressure_changes = Array3::from_elem(board_data.map_size, 0.0);
     let mut velocity_changes = Array3::from_elem(board_data.map_size, Vec2::ZERO);
 
-    if room_present.dim() != board_data.map_size {
-        // FIXME: This will introduce a bug, if the player loads a new map with exact same size, it will not update.
+    let level_reloaded = !ev_level_ready.is_empty() || !ev_geom_init.is_empty();
+    for _ in ev_level_ready.read() {}
+    for _ in ev_geom_init.read() {}
+
+    if room_present.dim() != board_data.map_size || level_reloaded {
         *room_present = Array3::from_elem(board_data.map_size, false);
         for bpos in room_topology.room_tiles.keys() {
-            let p = bpos.ndidx();
-            room_present[p] = true;
+            if let Some(p) = bpos.ndidx_checked(board_data.map_size) {
+                room_present[p] = true;
+            }
         }
     }
 
@@ -957,16 +1011,20 @@ pub(crate) fn update_miasma(
             // }
 
             let get_pressure = |pos: &BoardPosition| -> f32 {
-                let gp = pos.ndidx();
+                let Some(gp) = pos.ndidx_checked(room_present.dim()) else {
+                    return 0.0;
+                };
                 let is_room = room_present[gp];
                 if !is_room {
                     // Consider outside to be zero pressure always.
                     return 0.0;
                 }
-                let collision = &bcf.0.0[gp];
+                let Some(collision) = bcf.0.0.get(gp) else {
+                    return 0.0;
+                };
                 if collision.player_free || collision.see_through {
                     // Allow pressure reading from half-walls (like repellent particles)
-                    miasma.pressure_field[gp]
+                    miasma.pressure_field.get(gp).copied().unwrap_or(p_center)
                 } else {
                     p_center
                 }
@@ -1086,11 +1144,7 @@ pub(crate) fn update_miasma(
 
     if let Some(cleared) = haunting_cleared.as_deref().filter(|h| h.cleared) {
         let dim = miasma.velocity_field.dim();
-        let fallback = [[
-            dim.0 as f32 * 0.5,
-            dim.1 as f32 * 0.5,
-            player_bpos.z as f32,
-        ]];
+        let fallback = [[dim.0 as f32 * 0.5, dim.1 as f32 * 0.5, player_bpos.z as f32]];
         let origins = if cleared.exhale_origins.is_empty() {
             &fallback[..]
         } else {

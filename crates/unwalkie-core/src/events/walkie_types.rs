@@ -173,6 +173,18 @@ pub enum WalkieEvent {
     PlayerLeavesTruckWithoutChangingLoadout,
     /// Player is using the wrong repellent, hint to discard a specific evidence.
     IncorrectRepellentHint(Evidence),
+
+    // --- Weather and Grid Power Events (Spec 21 v3) ---
+    /// Radar/horizon indicates a heavy storm front is approaching the site.
+    WeatherStormApproaching,
+    /// External utility street grid voltage is sagging (brownout).
+    WeatherGridBrownout,
+    /// External street grid dropped out (house breaker still ON, Van on UPS).
+    WeatherStreetBlackout,
+    /// Van UPS backup battery dropped below 15% critical threshold.
+    WeatherVanUpsCritical,
+    /// External street utility power has been restored.
+    WeatherGridRestored,
 }
 
 impl WalkieEvent {
@@ -183,7 +195,12 @@ impl WalkieEvent {
             WalkieEvent::IncorrectRepellentHint(_)
             | WalkieEvent::AllObjectivesMetReminderToEndMission
             | WalkieEvent::JournalPointsToOneGhostNoCraft
-            | WalkieEvent::JournalConflictingEvidence => WalkieScope::Squad,
+            | WalkieEvent::JournalConflictingEvidence
+            | WalkieEvent::WeatherStormApproaching
+            | WalkieEvent::WeatherGridBrownout
+            | WalkieEvent::WeatherStreetBlackout
+            | WalkieEvent::WeatherVanUpsCritical
+            | WalkieEvent::WeatherGridRestored => WalkieScope::Squad,
             _ => WalkieScope::Local,
         }
     }

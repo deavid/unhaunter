@@ -40,9 +40,11 @@ const RAGE_FIR_SIGMA_TAPS: f32 = 4.0;
 /// Covers `pre_warning_timer = 3.0s` (where rage drops while warning is still 0.0) plus margin.
 const RAGE_PEAK_HOLD_SECS: f32 = 4.5;
 const RAGE_DECAY_TAU_SECS: f32 = 3.5;
-/// Positive-only linear lead gain over a 5s window (`3.0 * Δ5s` = 15s ahead projection)
-/// and over a 15s window (`3.0 * Δ15s` = 45s ahead projection).
+/// Positive-only linear lead gains:
+/// - short 5s window (`3.0 * Δ5s` = 15s ahead projection for sudden spikes)
+/// - long 15s window (`1.0 * Δ15s` = 15s ahead projection for sustained ramps)
 const RAGE_PREDICTOR_GAIN: f32 = 3.0;
+const RAGE_LONG_PREDICTOR_GAIN: f32 = 1.0;
 const RAGE_LONG_LAG_TAPS: usize = 60; // 15.0s @ 4 Hz
 /// 5s slope threshold over which the +45s lead fades smoothly from `0.0 -> 1.0`.
 const RAGE_LONG_LEAD_FADE_DELTA: f32 = 0.02;
@@ -53,14 +55,14 @@ const WARNING_SMOOTH_TAPS: usize = 4; // 1.0s @ 4 Hz
 /// Upper bound for color overdrive (`red -> dark red -> dark purple`).
 const MAX_ACTIVITY_OVERDRIVE: f32 = 2.0;
 /// Soft-compresses unclamped composite activity into `0.0..=1.0` display height via
-/// `(2/π) · atan(v³)` — keeps calm quiet near the floor, anchors `1.0` at `0.50`,
-/// and rockets hunts (`1.5 -> 3.0`) cleanly into the top of the graph (`0.82 -> 0.98`).
+/// `(2/π) · atan(v²)` — keeps calm quiet without crushing stirring ripples, anchors `1.0`
+/// at `0.50`, and lifts hunts (`1.5 -> 3.0`) smoothly into the top (`0.73 -> 0.93`).
 pub(crate) fn compress_activity_height(v: f32) -> f32 {
     if !v.is_finite() || v <= 0.0 {
         return 0.0;
     }
-    let v3 = v * v * v;
-    ((2.0 / std::f32::consts::PI) * v3.atan()).clamp(0.0, 1.0)
+    let v2 = v * v;
+    ((2.0 / std::f32::consts::PI) * v2.atan()).clamp(0.0, 1.0)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -157,8 +159,15 @@ pub(crate) fn combine_floor_activity(
     if is_cleared {
         return CLEARED_BASELINE;
     }
-    let clean = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
-    let raw = clean(p90_disturbance) * 0.90 + clean(sensor_ema) * 0.45 + clean(warning_intensity) * 0.70;
+    let clean = |v: f32| {
+        if v.is_finite() {
+            v.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    };
+    let raw =
+        clean(p90_disturbance) * 0.90 + clean(sensor_ema) * 0.45 + clean(warning_intensity) * 0.70;
     raw.clamp(CALM_BASELINE_FLOOR, 1.0)
 }
 
@@ -246,11 +255,11 @@ fn compute_rage_lead_terms(
     // Smoothly fade out the stale 15s valley projection as the 5s trend flattens toward 0.0,
     // avoiding both post-hunt phantom bounces and vertical cliffs at delta_5s == 0.
     let long_gate = delta_5s.map_or(1.0, |d| (d / RAGE_LONG_LEAD_FADE_DELTA).clamp(0.0, 1.0));
-    let raw_lead_45s = prev_15s
-        .filter(|v| v.is_finite())
-        .map_or(0.0, |p| ((clean_curr - p.clamp(0.0, 1.0)) * RAGE_PREDICTOR_GAIN).max(0.0));
-    let lead_45s = raw_lead_45s * long_gate;
-    (clean_curr, lead_15s + lead_45s)
+    let raw_lead_long = prev_15s.filter(|v| v.is_finite()).map_or(0.0, |p| {
+        ((clean_curr - p.clamp(0.0, 1.0)) * RAGE_LONG_PREDICTOR_GAIN).max(0.0)
+    });
+    let lead_long = raw_lead_long * long_gate;
+    (clean_curr, lead_15s + lead_long)
 }
 
 /// Projects the smoothed rage envelope ahead using joined positive-only linear leads:
@@ -273,11 +282,7 @@ pub(crate) fn predict_rage_lead_pair(
 }
 
 #[cfg(test)]
-pub(crate) fn predict_rage_lead(
-    current: f32,
-    prev_5s: Option<f32>,
-    prev_15s: Option<f32>,
-) -> f32 {
+pub(crate) fn predict_rage_lead(current: f32, prev_5s: Option<f32>, prev_15s: Option<f32>) -> f32 {
     predict_rage_lead_pair(current, prev_5s, prev_15s).0
 }
 
@@ -420,9 +425,10 @@ impl VanActivityHistory {
         }
         let current_envelope = self.held_rage.clamp(0.0, 1.0);
         let len = self.rage_envelope_history.len();
-        let prev_5s = (len >= RAGE_FIR_TAPS).then(|| self.rage_envelope_history[len - RAGE_FIR_TAPS]);
-        let prev_15s =
-            (len >= RAGE_LONG_LAG_TAPS).then(|| self.rage_envelope_history[len - RAGE_LONG_LAG_TAPS]);
+        let prev_5s =
+            (len >= RAGE_FIR_TAPS).then(|| self.rage_envelope_history[len - RAGE_FIR_TAPS]);
+        let prev_15s = (len >= RAGE_LONG_LAG_TAPS)
+            .then(|| self.rage_envelope_history[len - RAGE_LONG_LAG_TAPS]);
         self.rage_envelope_history.push_back(current_envelope);
         while self.rage_envelope_history.len() > RAGE_LONG_LAG_TAPS {
             self.rage_envelope_history.pop_front();
@@ -702,7 +708,11 @@ fn sample_van_activity(
     accum.accumulate_frame_warning(instant_warning);
 
     let raw_dt = time.delta_secs();
-    let dt = if raw_dt.is_finite() { raw_dt.max(0.0) } else { 0.0 };
+    let dt = if raw_dt.is_finite() {
+        raw_dt.max(0.0)
+    } else {
+        0.0
+    };
     accum.sample_accum += dt;
     accum.tile_scan_accum += dt;
     let first_sample = history.samples.is_empty();
@@ -714,7 +724,8 @@ fn sample_van_activity(
     } else {
         accum.sample_accum.min(SAMPLE_INTERVAL_SECS * 4.0)
     };
-    accum.sample_accum = (accum.sample_accum - SAMPLE_INTERVAL_SECS).clamp(0.0, SAMPLE_INTERVAL_SECS);
+    accum.sample_accum =
+        (accum.sample_accum - SAMPLE_INTERVAL_SECS).clamp(0.0, SAMPLE_INTERVAL_SECS);
 
     let raw_peak_warning = accum.take_bucket_peak_warning();
     let peak_warning = if is_cleared { 0.0 } else { raw_peak_warning };
@@ -737,8 +748,9 @@ fn sample_van_activity(
         history.push_and_filter_rage_pair(raw_rage_ratio, sample_dt);
 
     // Run heavy per-floor indoor tile p90 scans at 1 Hz; reuse cached floor levels on 4 Hz sub-ticks.
-    let should_scan_tiles =
-        first_sample || history.floor_levels.is_empty() || accum.tile_scan_accum >= TILE_SCAN_INTERVAL_SECS;
+    let should_scan_tiles = first_sample
+        || history.floor_levels.is_empty()
+        || accum.tile_scan_accum >= TILE_SCAN_INTERVAL_SECS;
     if should_scan_tiles {
         accum.tile_scan_accum = 0.0;
 
@@ -928,15 +940,18 @@ fn sample_van_activity(
     } else {
         history.cached_max_floor_activity
     };
+    // Feed cleared zeros through the existing rage/warning decay filters (is_cleared = false here)
+    // so expelling the ghost glides smoothly down into the flat green baseline instead of
+    // snapping down in a vertical cliff.
     let composite = combine_composite_activity(
-        is_cleared,
+        false,
         max_floor_activity,
         smoothed_warning,
         filtered_rage_ratio,
     );
 
     let color_composite = combine_composite_activity(
-        is_cleared,
+        false,
         max_floor_activity,
         smoothed_warning,
         color_rage_ratio,
@@ -959,7 +974,7 @@ fn sample_van_activity(
         );
         history.last_logged_status = Some(status_key);
     } else {
-        debug!(
+        trace!(
             "VAN_ACTIVITY_UI: status={:?} label='{}' composite={:.3} peak_warning={:.3} raw_rage={:.3} filtered_rage={:.3} floors={:?}",
             history.status,
             history.status.label(),
@@ -1238,7 +1253,10 @@ fn update_activity_ui(
 pub(crate) fn app_setup(app: &mut App) {
     app.init_resource::<VanActivityHistory>()
         .add_systems(OnExit(UIContextState::InGame), reset_van_activity)
-        .add_systems(OnEnter(InGameUiState::Truck), mark_activity_dirty_on_truck_enter)
+        .add_systems(
+            OnEnter(InGameUiState::Truck),
+            mark_activity_dirty_on_truck_enter,
+        )
         .add_systems(
             Update,
             sample_van_activity.run_if(in_state(SimulationState::Ready)),
@@ -1369,7 +1387,10 @@ mod tests {
         // Calm arrival: stays well below 25% and reads Calm.
         let calm = combine_composite_activity(false, 0.08, 0.0, 0.20);
         assert!(calm <= 0.25, "calm composite should be <= 0.25, got {calm}");
-        assert_eq!(classify_activity_status(false, calm, 0.0), ActivityStatus::Calm);
+        assert_eq!(
+            classify_activity_status(false, calm, 0.0),
+            ActivityStatus::Calm
+        );
 
         // Rising pre-hunt rage: lifts trace into Agitated before a hunt erupts.
         let pre_hunt = combine_composite_activity(false, 0.10, 0.0, 0.90);
@@ -1417,18 +1438,21 @@ mod tests {
         assert!((predict_rage_15s(f32::NAN, Some(0.20)) - 0.0).abs() < 1e-6);
         assert!((predict_rage_15s(0.30, Some(f32::INFINITY)) - 0.30).abs() < 1e-6);
 
-        // Joined +15s (5s lookback) and +45s (15s lookback) via addition:
-        // Slow sustained ramp (+0.05 over 5s -> +0.15, +0.15 over 15s -> +0.45) => 0.35 + 0.60 = 0.95.
-        assert!((predict_rage_lead(0.35, Some(0.30), Some(0.20)) - 0.95).abs() < 1e-5);
-        // Sudden burst (+0.15 over 5s -> +0.45, +0.10 over 15s -> +0.30) => 0.35 + 0.75 = 1.10.
-        assert!((predict_rage_lead(0.35, Some(0.20), Some(0.25)) - 1.10).abs() < 1e-5);
+        // Joined short (k=3, 5s lookback) and long (k=1, 15s lookback) via addition:
+        // Slow sustained ramp (+0.05 over 5s -> +0.15, +0.15 over 15s -> +0.15) => 0.35 + 0.30 = 0.65.
+        assert!((predict_rage_lead(0.35, Some(0.30), Some(0.20)) - 0.65).abs() < 1e-5);
+        // Sudden burst (+0.15 over 5s -> +0.45, +0.10 over 15s -> +0.10) => 0.35 + 0.55 = 0.90.
+        assert!((predict_rage_lead(0.35, Some(0.20), Some(0.25)) - 0.90).abs() < 1e-5);
 
         // Color uses 0x lead (real smoothed envelope only), while height carries the lead:
-        // +0.05 over 5s (+0.15) + +0.05 over 15s (+0.15) => total_lead = 0.30
-        // height = 0.25 + 0.30 = 0.55, color = 0.25.
+        // +0.05 over 5s (+0.15) + +0.05 over 15s (+0.05) => total_lead = 0.20
+        // height = 0.25 + 0.20 = 0.45, color = 0.25.
         let (h, c) = predict_rage_lead_pair(0.25, Some(0.20), Some(0.20));
-        assert!((h - 0.55).abs() < 1e-5, "expected height 0.55, got {h}");
-        assert!((c - 0.25).abs() < 1e-5, "expected 0x-lead color 0.25, got {c}");
+        assert!((h - 0.45).abs() < 1e-5, "expected height 0.45, got {h}");
+        assert!(
+            (c - 0.25).abs() < 1e-5,
+            "expected 0x-lead color 0.25, got {c}"
+        );
         // Flat or falling -> color matches height cleanly.
         let (hf, cf) = predict_rage_lead_pair(0.35, Some(0.40), Some(0.10));
         assert!((hf - 0.35).abs() < 1e-6 && (cf - 0.35).abs() < 1e-6);
@@ -1439,12 +1463,12 @@ mod tests {
         // Warmup before 15s still uses the 15s short lead cleanly.
         assert!((predict_rage_lead(0.35, Some(0.25), None) - 0.65).abs() < 1e-5);
         // Smooth fade around delta_5s == 0 (no vertical step cliff on zero-crossing):
-        // delta_5s = 0.01 -> gate = 0.50 -> lead_45s = 0.5 * 3.0 * (0.35 - 0.15) = 0.30
-        // height = 0.35 + 0.03 + 0.30 = 0.68
+        // delta_5s = 0.01 -> gate = 0.50 -> lead_long = 0.5 * 1.0 * (0.35 - 0.15) = 0.10
+        // height = 0.35 + 0.03 + 0.10 = 0.48
         let mid_fade = predict_rage_lead(0.35, Some(0.34), Some(0.15));
         assert!(
-            (mid_fade - 0.68).abs() < 1e-5,
-            "expected half-faded lead 0.68, got {mid_fade}"
+            (mid_fade - 0.48).abs() < 1e-5,
+            "expected half-faded lead 0.48, got {mid_fade}"
         );
         let near_zero = predict_rage_lead(0.35, Some(0.3499), Some(0.15));
         let just_below = predict_rage_lead(0.35, Some(0.3501), Some(0.15));
@@ -1551,7 +1575,10 @@ mod tests {
         // Leftmost unpopulated column remains pure background away from horizontal guide lines.
         let bg = [8_u8, 13, 18, 204];
         let y_clear = 5_usize;
-        assert_eq!(&rgba[(y_clear * GRAPH_WIDTH) * 4..(y_clear * GRAPH_WIDTH) * 4 + 4], &bg);
+        assert_eq!(
+            &rgba[(y_clear * GRAPH_WIDTH) * 4..(y_clear * GRAPH_WIDTH) * 4 + 4],
+            &bg
+        );
 
         // Jump column (x = GRAPH_WIDTH - 2: 0.10 -> 0.95) must have zero background holes along the segment.
         let x_jump = GRAPH_WIDTH - 2;
@@ -1569,7 +1596,8 @@ mod tests {
         // Rightmost column shows the orange/amber peak (~0.55) warmer than the calm teal baseline.
         let x_last = GRAPH_WIDTH - 1;
         let y_last = value_to_graph_y(compress_activity_height(0.55)).round() as usize;
-        let px = &rgba[(y_last * GRAPH_WIDTH + x_last) * 4..(y_last * GRAPH_WIDTH + x_last) * 4 + 4];
+        let px =
+            &rgba[(y_last * GRAPH_WIDTH + x_last) * 4..(y_last * GRAPH_WIDTH + x_last) * 4 + 4];
         assert!(
             px[0] > px[2],
             "expected warm orange/yellow stroke at v=0.55, got rgba={px:?}"
@@ -1577,7 +1605,7 @@ mod tests {
     }
 
     #[test]
-    fn atan_cubed_height_compression_gives_strong_hunt_headroom() {
+    fn atan_squared_height_compression_gives_balanced_headroom() {
         assert!((compress_activity_height(0.0) - 0.0).abs() < 1e-6);
         assert!((compress_activity_height(-0.5) - 0.0).abs() < 1e-6);
         assert!((compress_activity_height(f32::NAN) - 0.0).abs() < 1e-6);
@@ -1590,9 +1618,15 @@ mod tests {
         let h_max = compress_activity_height(3.0);
 
         assert!(h_calm <= 0.01, "calm should sit near floor, got {h_calm}");
-        assert!((h_mid - 0.079).abs() < 0.005, "x=0.50 expected ~0.079, got {h_mid}");
-        assert!((h_full - 0.50).abs() < 0.001, "x=1.0 expected 0.50, got {h_full}");
-        assert!(h_lead >= 0.81 && h_over >= 0.91 && (0.97..1.0).contains(&h_max));
+        assert!(
+            (h_mid - 0.156).abs() < 0.005,
+            "x=0.50 expected ~0.156, got {h_mid}"
+        );
+        assert!(
+            (h_full - 0.50).abs() < 0.001,
+            "x=1.0 expected 0.50, got {h_full}"
+        );
+        assert!(h_lead >= 0.73 && h_over >= 0.84 && (0.92..1.0).contains(&h_max));
     }
 
     #[test]
@@ -1646,7 +1680,10 @@ mod tests {
         // High warning overdrives past 1.0 (for dark red / dark purple coloring) with zero jitter.
         let sat_a = combine_composite_activity(false, CALM_BASELINE_FLOOR, 0.85, 0.0);
         let sat_b = combine_composite_activity(false, CALM_BASELINE_FLOOR, 0.85, 0.0);
-        assert!(sat_a > 1.0, "expected overdrive > 1.0 at 0.85 warning, got {sat_a}");
+        assert!(
+            sat_a > 1.0,
+            "expected overdrive > 1.0 at 0.85 warning, got {sat_a}"
+        );
         assert_eq!(sat_a.to_bits(), sat_b.to_bits());
 
         // Overdrive color ramp shifts bright red -> dark red -> dark purple above 1.0.
@@ -1681,6 +1718,7 @@ mod tests {
             font_chakra_light: Handle::default(),
             font_titillium_regular: Handle::default(),
             font_titillium_semibold: Handle::default(),
+            font_victor_semibold: Handle::default(),
         });
         app.init_resource::<VanActivityHistory>();
         app.init_resource::<RoomTopology>();
@@ -1781,7 +1819,8 @@ mod tests {
         app.insert_resource(rt);
 
         let mut sg = SoundGrid::default();
-        sg.sound_field.insert(bp.clone(), vec![Vec2::splat(f32::NAN)]);
+        sg.sound_field
+            .insert(bp.clone(), vec![Vec2::splat(f32::NAN)]);
         app.insert_resource(sg);
 
         app.insert_resource(HauntState {

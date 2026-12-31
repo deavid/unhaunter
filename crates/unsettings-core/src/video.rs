@@ -3,13 +3,13 @@ use enum_iterator::Sequence;
 use serde::{Deserialize, Serialize};
 
 #[derive(Component, Resource, Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(default)]
 pub struct VideoSettings {
     pub window_size: WindowSize,
     pub aspect_ratio: AspectRatio,
     pub ui_scale: Scale,
     pub font_scale: Scale,
     pub max_upscale_factor: UpscaleFactorChoice,
-    #[serde(default)]
     pub quality: VideoQuality,
 }
 
@@ -40,6 +40,8 @@ pub enum VideoSettingsValue {
     strum::EnumIter,
 )]
 pub enum VideoQuality {
+    #[strum(to_string = "Very Low")]
+    VeryLow,
     Low,
     Medium,
     #[default]
@@ -52,6 +54,7 @@ impl VideoQuality {
             VideoQuality::High => 1.0,
             VideoQuality::Medium => 0.3,
             VideoQuality::Low => 0.1,
+            VideoQuality::VeryLow => 0.05,
         }
     }
     pub fn to_quality_factor2(&self) -> f32 {
@@ -59,6 +62,7 @@ impl VideoQuality {
             VideoQuality::High => 1.0,
             VideoQuality::Medium => 0.5,
             VideoQuality::Low => 0.25,
+            VideoQuality::VeryLow => 0.1,
         }
     }
     pub fn to_quality_factor1(&self) -> f32 {
@@ -66,6 +70,7 @@ impl VideoQuality {
             VideoQuality::High => 1.0,
             VideoQuality::Medium => 0.707,
             VideoQuality::Low => 0.5,
+            VideoQuality::VeryLow => 0.3,
         }
     }
 }
@@ -128,7 +133,7 @@ impl VideoSettings {
     /// Applies the lowest in-memory graphics quality settings (suitable for
     /// software-rendered captures like Mesa `lavapipe`).
     pub fn apply_low_graphics(&mut self) {
-        self.quality = VideoQuality::Low;
+        self.quality = VideoQuality::VeryLow;
         self.max_upscale_factor = UpscaleFactorChoice::Native;
     }
 }
@@ -181,11 +186,31 @@ mod tests {
 
         settings.apply_low_graphics();
 
-        assert_eq!(settings.quality, VideoQuality::Low);
+        assert_eq!(settings.quality, VideoQuality::VeryLow);
         assert_eq!(settings.max_upscale_factor, UpscaleFactorChoice::Native);
         assert_eq!(settings.window_size, WindowSize::Big);
         assert_eq!(settings.aspect_ratio, AspectRatio::Ar16_10);
         assert_eq!(settings.ui_scale, Scale::Scale120);
         assert_eq!(settings.font_scale, Scale::Scale090);
+    }
+
+    #[test]
+    fn v0_3_1_video_settings_ron_deserializes_with_defaults() {
+        let v031_ron = r#"VideoSettings(
+    window_size: Big,
+    aspect_ratio: Ar16_9,
+    ui_scale: Scale110,
+    font_scale: Scale090,
+)"#;
+
+        let parsed: VideoSettings =
+            ron::from_str(v031_ron).expect("v0.3.1 VideoSettings RON must deserialize");
+
+        assert_eq!(parsed.window_size, WindowSize::Big);
+        assert_eq!(parsed.aspect_ratio, AspectRatio::Ar16_9);
+        assert_eq!(parsed.ui_scale, Scale::Scale110);
+        assert_eq!(parsed.font_scale, Scale::Scale090);
+        assert_eq!(parsed.max_upscale_factor, UpscaleFactorChoice::Upscale6x);
+        assert_eq!(parsed.quality, VideoQuality::High);
     }
 }

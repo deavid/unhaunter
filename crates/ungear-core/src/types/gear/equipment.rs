@@ -8,7 +8,7 @@ pub enum EquipmentPosition {
     Hand(Hand),
     Stowed,
     Backpacked,
-    // Van,
+    InVan,
     Deployed,
 }
 

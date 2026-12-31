@@ -60,38 +60,44 @@ pub(crate) fn bevy_load_map(
                 factor = f;
 
                 let texture: Handle<Image> = asset_server.load(loading_src);
-                let rows = tileset.tilecount / tileset.columns;
-                let atlas1 = TextureAtlasLayout::from_grid(
-                    UVec2::new(
-                        (tileset.tile_width as f32 * factor) as u32,
-                        (tileset.tile_height as f32 * factor) as u32,
-                    ),
-                    tileset.columns,
-                    rows,
-                    Some(UVec2::new(
-                        (tileset.spacing as f32 * factor) as u32,
-                        (tileset.spacing as f32 * factor) as u32,
-                    )),
-                    Some(UVec2::new(
-                        (tileset.margin as f32 * factor) as u32,
-                        (tileset.margin as f32 * factor) as u32,
-                    )),
-                );
-                let mut cmat = CustomMaterial1::from_texture(texture);
-                cmat.data.sheet_rows = rows;
-                cmat.data.sheet_cols = tileset.columns;
-                cmat.data.sheet_idx = 0;
-                cmat.data.sprite_width = tileset.tile_width as f32 * factor;
-                cmat.data.sprite_height = tileset.tile_height as f32 * factor;
-                cmat.data.padding = tileset.spacing as f32 * factor;
-                cmat.data.margin = tileset.margin as f32 * factor;
-                cmat.data.upscale_factor = factor;
-                let atlas1_handle = texture_atlases.add(atlas1);
-                AtlasData::Sheet((atlas1_handle.clone(), cmat))
+                if let Some(rows) = tileset.tilecount.checked_div(tileset.columns) {
+                    let atlas1 = TextureAtlasLayout::from_grid(
+                        UVec2::new(
+                            (tileset.tile_width as f32 * factor) as u32,
+                            (tileset.tile_height as f32 * factor) as u32,
+                        ),
+                        tileset.columns,
+                        rows,
+                        Some(UVec2::new(
+                            (tileset.spacing as f32 * factor) as u32,
+                            (tileset.spacing as f32 * factor) as u32,
+                        )),
+                        Some(UVec2::new(
+                            (tileset.margin as f32 * factor) as u32,
+                            (tileset.margin as f32 * factor) as u32,
+                        )),
+                    );
+                    let mut cmat = CustomMaterial1::from_texture(texture);
+                    cmat.data.sheet_rows = rows;
+                    cmat.data.sheet_cols = tileset.columns;
+                    cmat.data.sheet_idx = 0;
+                    cmat.data.sprite_width = tileset.tile_width as f32 * factor;
+                    cmat.data.sprite_height = tileset.tile_height as f32 * factor;
+                    cmat.data.padding = tileset.spacing as f32 * factor;
+                    cmat.data.margin = tileset.margin as f32 * factor;
+                    cmat.data.upscale_factor = factor;
+                    let atlas1_handle = texture_atlases.add(atlas1);
+                    AtlasData::Sheet((atlas1_handle.clone(), cmat))
+                } else {
+                    warn!(
+                        "Tileset '{}' has columns == 0; skipping sheet atlas",
+                        tileset.name
+                    );
+                    AtlasData::Headless
+                }
             } else {
                 let mut images: Vec<(Handle<Image>, CustomMaterial1)> = vec![];
-                for (_tileid, tile) in tileset.tiles() {
-                    // tile.collision
+                for (tileid, tile) in tileset.tiles() {
                     if let Some(image) = &tile.image {
                         let img_src = resolve_tiled_image_path(&image.source);
                         let img_src_str = img_src.to_string_lossy();
@@ -103,13 +109,21 @@ pub(crate) fn bevy_load_map(
                         } else {
                             (img_src, 1.0)
                         };
-                        factor = f;
                         let img_handle: Handle<Image> = asset_server.load(loading_src);
                         let mut cmat = CustomMaterial1::from_texture(img_handle.clone());
-                        cmat.data.sprite_width = (image.width as f32) * factor;
-                        cmat.data.sprite_height = (image.height as f32) * factor;
-                        cmat.data.upscale_factor = factor;
-                        images.push((img_handle, cmat));
+                        cmat.data.sprite_width = (image.width as f32) * f;
+                        cmat.data.sprite_height = (image.height as f32) * f;
+                        cmat.data.upscale_factor = f;
+                        let idx = tileid as usize;
+                        if images.len() <= idx {
+                            images.resize_with(idx + 1, || {
+                                (
+                                    Handle::default(),
+                                    CustomMaterial1::from_texture(Handle::default()),
+                                )
+                            });
+                        }
+                        images[idx] = (img_handle, cmat);
                     }
                 }
                 AtlasData::Tiles(images)

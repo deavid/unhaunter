@@ -11,6 +11,7 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
+uncommon-app-core = { workspace = true }
 uncommon-states-core = { workspace = true }
 bevy = { workspace = true }
 bevy_replicon = { workspace = true }

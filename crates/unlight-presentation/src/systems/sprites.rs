@@ -24,7 +24,7 @@ use unplayer_core::components::MainPlayer;
 use unrender_std::components::visuals::{
     AlphaModulator, EctoplasmVisuals, Emissive, Ethereal, ShadowCaster,
 };
-use unrender_std::custom_material1::CustomMaterial1;
+use unrender_std::custom_material1::{CustomMaterial1, linear_nearly_eq};
 use unsettings_core::video::VideoSettings;
 use unspatial_core::position::Position;
 
@@ -89,7 +89,10 @@ pub(crate) fn apply_lighting_to_sprites_system(
                 Option<&Emissive>,
             ),
         ),
-        Without<MapTileSprite>,
+        (
+            Without<MapTileSprite>,
+            Without<unrender_std::weather_art::WeatherWorldVisual>,
+        ),
     >,
     mut materials1: ResMut<Assets<CustomMaterial1>>,
     active_flashlights: Res<ActiveFlashlights>,
@@ -102,6 +105,8 @@ pub(crate) fn apply_lighting_to_sprites_system(
     haunting_cleared: Option<Res<HauntingClearedState>>,
     exhale_pulses: Option<Res<ExhaleLightPulses>>,
     preview_render: Option<Res<crate::plugin::PreviewFullMapRender>>,
+    room_topology: Option<Res<unboard_core::resources::roomdb::RoomTopology>>,
+    weather_exposure: Option<Res<unboard_core::resources::weather_exposure::TileWeatherExposure>>,
 ) {
     let Ok(vf) = q_vf.single() else {
         return;
@@ -111,7 +116,7 @@ pub(crate) fn apply_lighting_to_sprites_system(
     }
     let measure = metrics::APPLY_LIGHTING_SPRITES.time_measure();
     let bf = &grids.bf;
-    if bf.map_size.0 == 0 {
+    if bf.map_size.0 == 0 || vf.visibility_field.dim() != bf.map_size {
         return;
     }
     let miasma = &grids.miasma;
@@ -134,7 +139,8 @@ pub(crate) fn apply_lighting_to_sprites_system(
     let exhale_animating = exhale_elapsed.is_some_and(|t| t < 6.0) || !pulses_slice.is_empty();
 
     let sampler = LightingSampler::new(&active_flashlights.list, bf, &lg, vf, &difficulty.0)
-        .with_exhale(exhale_env, pulses_slice);
+        .with_exhale(exhale_env, pulses_slice)
+        .with_weather(room_topology.as_deref(), weather_exposure.as_deref());
 
     let mut rng = random_seed::rng();
 
@@ -212,7 +218,7 @@ pub(crate) fn apply_lighting_to_sprites_system(
             dst_color = lerp_color(
                 dst_color,
                 css::GREEN.into(),
-                (ld.ultraviolet * uv_react).sqrt(),
+                (ld.ultraviolet * uv_react).max(0.0).sqrt(),
             );
             // Multiplier for fluorescence
             let mut srgba = dst_color.to_srgba();
@@ -313,6 +319,15 @@ pub(crate) fn apply_lighting_to_sprites_system(
             (src_linear.to_vec4() * (1.0 - f) + dst_linear.to_vec4() * f)
                 .clamp(Vec4::ZERO, Vec4::ONE),
         );
+        // Skip no-op writes: touching the sprite/material marks it changed, and
+        // for `CustomMaterial1` that forces a full GPU re-prepare every frame.
+        // Compare against the (clamped) target, not the smoothed step, so slow
+        // easing (f = 0.01) still converges fully instead of freezing early.
+        let target_linear =
+            LinearRgba::from_vec4(dst_linear.to_vec4().clamp(Vec4::ZERO, Vec4::ONE));
+        if linear_nearly_eq(src_linear, target_linear) {
+            continue;
+        }
         if let Some(mut sprite) = o_sprite {
             sprite.color = smooth_color.into();
         } else if let Some(mat_handle) = o_mat

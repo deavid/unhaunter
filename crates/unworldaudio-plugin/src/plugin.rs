@@ -20,5 +20,7 @@ impl Plugin for UnhaunterWorldAudioPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, create_world_audio_pool);
         super::mundane_house::app_setup(app);
+        super::weather_bus::app_setup(app);
+        super::debug_mixer_hud::app_setup(app);
     }
 }

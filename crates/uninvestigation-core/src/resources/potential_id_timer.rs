@@ -15,8 +15,6 @@ pub struct PotentialIDData {
     pub evidence: Evidence,
     /// The single potential ghost identified.
     pub ghost_type: GhostType,
-    /// Initial acknowledgement count for this evidence on gear.
-    pub ack_count: u32,
     /// Time when this potential ID was first detected.
     pub detection_time: f32,
 }

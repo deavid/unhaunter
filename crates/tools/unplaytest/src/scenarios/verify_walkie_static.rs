@@ -6,9 +6,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
 use std::path::Path;
 use std::time::{Duration, Instant};
-use unagent_core::{
-    AudioSnapRequest, AutopilotGoal, PlayerAction, TimelineEntry, TimelineEvent,
-};
+use unagent_core::{AudioSnapRequest, AutopilotGoal, PlayerAction, TimelineEntry, TimelineEvent};
 
 fn has_static_redaction(subtitle: &str) -> bool {
     subtitle.contains("...ksshh...") || subtitle.contains("---")
@@ -242,7 +240,9 @@ async fn select_difficulty_and_start_two_clients(
     );
     tokio::time::sleep(Duration::from_millis(400)).await;
 
-    cluster.select_map_and_start_mission(Some(map_filter)).await?;
+    cluster
+        .select_map_and_start_mission(Some(map_filter))
+        .await?;
     let timeout = Duration::from_secs(60);
     tokio::try_join!(
         client_a.wait_in_game_ready(timeout),
@@ -352,7 +352,11 @@ async fn craft_repellent_and_exit_truck(client: &AgentClient) -> Result<()> {
                 hold_secs: None,
             })
             .await?;
-        ensure!(pick_resp.ok, "failed to pick ghost button: {}", pick_resp.detail);
+        ensure!(
+            pick_resp.ok,
+            "failed to pick ghost button: {}",
+            pick_resp.detail
+        );
     }
 
     let craft_deadline = Instant::now() + Duration::from_secs(4);
@@ -365,7 +369,10 @@ async fn craft_repellent_and_exit_truck(client: &AgentClient) -> Result<()> {
             break btn.clone();
         }
         if Instant::now() >= craft_deadline {
-            bail!("Craft button stayed disabled after selecting '{}'", ghost_btn.label);
+            bail!(
+                "Craft button stayed disabled after selecting '{}'",
+                ghost_btn.label
+            );
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     };
@@ -377,14 +384,23 @@ async fn craft_repellent_and_exit_truck(client: &AgentClient) -> Result<()> {
             hold_secs: Some(1.3),
         })
         .await?;
-    ensure!(craft_resp.ok, "failed to hold Craft Repellent: {}", craft_resp.detail);
+    ensure!(
+        craft_resp.ok,
+        "failed to hold Craft Repellent: {}",
+        craft_resp.detail
+    );
 
     let flask_deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let p = client.perception().await?;
         let has_flask = p.player.as_ref().is_some_and(|pl| {
-            pl.left_hand.as_ref().is_some_and(|g| g.kind == "RepellentFlask")
-                || pl.right_hand.as_ref().is_some_and(|g| g.kind == "RepellentFlask")
+            pl.left_hand
+                .as_ref()
+                .is_some_and(|g| g.kind == "RepellentFlask")
+                || pl
+                    .right_hand
+                    .as_ref()
+                    .is_some_and(|g| g.kind == "RepellentFlask")
                 || pl.inventory.iter().any(|g| g.kind == "RepellentFlask")
         });
         if has_flask {
@@ -403,7 +419,11 @@ async fn craft_repellent_and_exit_truck(client: &AgentClient) -> Result<()> {
             hold_secs: None,
         })
         .await?;
-    ensure!(exit_resp.ok, "failed to click Exit Truck: {}", exit_resp.detail);
+    ensure!(
+        exit_resp.ok,
+        "failed to click Exit Truck: {}",
+        exit_resp.detail
+    );
 
     let exit_deadline = Instant::now() + Duration::from_secs(10);
     loop {
@@ -442,7 +462,9 @@ pub async fn run_verify_walkie_static(
     // --- Phase A: Calm baseline (Solo Campaign Tutorial Chapter 1 -> crystal clear) ---
     let calm_dir = artifacts_dir.join("calm");
     std::fs::create_dir_all(&calm_dir)?;
-    println!("[verify-walkie-static] Phase A (calm): launching Solo Tutorial Chapter 1 on port {agent_base_port}");
+    println!(
+        "[verify-walkie-static] Phase A (calm): launching Solo Tutorial Chapter 1 on port {agent_base_port}"
+    );
     let (calm_event, calm_subtitle, calm_snap, calm_zzt_bursts) = {
         let log_path = calm_dir.join("calm_client.log");
         let uuid_file = calm_dir.join("calm_id.txt");
@@ -454,6 +476,7 @@ pub async fn run_verify_walkie_static(
             "-s".to_string(),
             "-screen 0 1280x800x24".to_string(),
             game_bin.to_string_lossy().into_owned(),
+            "--free-agency-gear".to_string(),
             "--installation-id-file".to_string(),
             uuid_file.to_string_lossy().into_owned(),
             "--agent-port".to_string(),
@@ -622,7 +645,9 @@ pub async fn run_verify_walkie_static(
             break found;
         }
         if Instant::now() >= truck_deadline {
-            bail!("Phase B: timed out waiting for client_b InTruck WalkieStarted for {indoor_ev_a}");
+            bail!(
+                "Phase B: timed out waiting for client_b InTruck WalkieStarted for {indoor_ev_a}"
+            );
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     };

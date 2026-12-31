@@ -44,32 +44,22 @@ async fn spawn_low_graphics_client(
         "--agent-audio-capture".to_string(),
     ];
     let envs = [("RUST_LOG", "warn,untruckui_plugin=info")];
-    let mut process = ManagedProcess::spawn_with_options(
-        name,
-        "xvfb-run",
-        &xvfb_args,
-        &log_path,
-        None,
-        &envs,
-    )?;
+    let mut process =
+        ManagedProcess::spawn_with_options(name, "xvfb-run", &xvfb_args, &log_path, None, &envs)?;
     let client = AgentClient::new(agent_port);
 
     let health_deadline = Instant::now() + Duration::from_secs(60);
     loop {
         if let Some(status) = process.try_wait()? {
             let tail = read_log_tail(&log_path, 40);
-            bail!(
-                "client '{name}' exited before /health became ready (status {status}):\n{tail}"
-            );
+            bail!("client '{name}' exited before /health became ready (status {status}):\n{tail}");
         }
         if client.probe_health().await {
             break;
         }
         if Instant::now() >= health_deadline {
             let tail = read_log_tail(&log_path, 40);
-            bail!(
-                "timed out waiting for client '{name}' /health on port {agent_port}:\n{tail}"
-            );
+            bail!("timed out waiting for client '{name}' /health on port {agent_port}:\n{tail}");
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
@@ -79,9 +69,7 @@ async fn spawn_low_graphics_client(
     loop {
         if let Some(status) = process.try_wait()? {
             let tail = read_log_tail(&log_path, 40);
-            bail!(
-                "client '{name}' exited while waiting for MainMenu (status {status}):\n{tail}"
-            );
+            bail!("client '{name}' exited while waiting for MainMenu (status {status}):\n{tail}");
         }
         let last_ctx = match client.perception().await {
             Ok(p) if p.ui_context == "MainMenu" => break,
@@ -90,9 +78,7 @@ async fn spawn_low_graphics_client(
         };
         if Instant::now() >= menu_deadline {
             let tail = read_log_tail(&log_path, 40);
-            bail!(
-                "timed out waiting for client '{name}' MainMenu (last={last_ctx}):\n{tail}"
-            );
+            bail!("timed out waiting for client '{name}' MainMenu (last={last_ctx}):\n{tail}");
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
@@ -165,7 +151,11 @@ async fn exit_truck_ui(client: &AgentClient) -> Result<()> {
             hold_secs: None,
         })
         .await?;
-    ensure!(exit_resp.ok, "failed to click Exit Truck: {}", exit_resp.detail);
+    ensure!(
+        exit_resp.ok,
+        "failed to click Exit Truck: {}",
+        exit_resp.detail
+    );
 
     let deadline = Instant::now() + Duration::from_secs(12);
     loop {
@@ -211,18 +201,22 @@ async fn open_truck_tab(client: &AgentClient, tab_label: &str) -> Result<()> {
             hold_secs: None,
         })
         .await?;
-    ensure!(resp.ok, "failed to click tab '{tab_label}': {}", resp.detail);
+    ensure!(
+        resp.ok,
+        "failed to click tab '{tab_label}': {}",
+        resp.detail
+    );
     tokio::time::sleep(Duration::from_millis(500)).await;
     Ok(())
 }
 
 async fn pack_and_select_videocam_slot(client: &AgentClient) -> Result<u8> {
     let p0 = client.perception().await?;
-    if let Some(slot) = p0
-        .player
-        .as_ref()
-        .and_then(|pl| pl.belt.iter().position(|s| s.as_ref().is_some_and(|g| g.kind == "Videocam")))
-    {
+    if let Some(slot) = p0.player.as_ref().and_then(|pl| {
+        pl.belt
+            .iter()
+            .position(|s| s.as_ref().is_some_and(|g| g.kind == "Videocam"))
+    }) {
         return Ok(slot as u8);
     }
 
@@ -277,10 +271,16 @@ async fn plant_videocam(client: &AgentClient, slot: u8) -> Result<()> {
     tokio::time::sleep(Duration::from_millis(900)).await;
 
     let tap_resp = client.act(&PlayerAction::TapBeltSlot { slot }).await?;
-    ensure!(tap_resp.ok, "TapBeltSlot({slot}) failed: {}", tap_resp.detail);
+    ensure!(
+        tap_resp.ok,
+        "TapBeltSlot({slot}) failed: {}",
+        tap_resp.detail
+    );
     tokio::time::sleep(Duration::from_millis(400)).await;
 
-    let _ = client.act(&PlayerAction::AimAt { dx: 1.0, dy: 0.35 }).await?;
+    let _ = client
+        .act(&PlayerAction::AimAt { dx: 1.0, dy: 0.35 })
+        .await?;
     tokio::time::sleep(Duration::from_millis(150)).await;
 
     let nudges: [(f32, f32); 4] = [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)];
@@ -338,7 +338,8 @@ pub async fn run_verify_location_map(cfg: VerifyLocationMapConfig) -> Result<()>
 
     let mut cluster =
         MatchCluster::start_dedicated(&cfg.server_bin, cfg.server_port, &cfg.artifacts_dir).await?;
-    let idx = spawn_low_graphics_client(&mut cluster, &cfg.game_bin, "client_a", cfg.agent_port).await?;
+    let idx =
+        spawn_low_graphics_client(&mut cluster, &cfg.game_bin, "client_a", cfg.agent_port).await?;
     cluster.start_single_client_mission(Some("willow")).await?;
 
     let client = &cluster.clients[idx].client;
@@ -349,28 +350,42 @@ pub async fn run_verify_location_map(cfg: VerifyLocationMapConfig) -> Result<()>
     enter_truck_ui(client).await?;
     open_truck_tab(client, "Location Map").await?;
 
-    let bp_line =
-        wait_for_log_line(&client_log, "LOCATION_MAP_BLUEPRINT_READY:", Duration::from_secs(15))
-            .await?;
+    let bp_line = wait_for_log_line(
+        &client_log,
+        "LOCATION_MAP_BLUEPRINT_READY:",
+        Duration::from_secs(15),
+    )
+    .await?;
     println!("[verify-location-map] {bp_line}");
 
-    let sync_line_1 =
-        wait_for_log_line(&client_log, "LOCATION_MAP_FEED_SYNC:", Duration::from_secs(15)).await?;
+    let sync_line_1 = wait_for_log_line(
+        &client_log,
+        "LOCATION_MAP_FEED_SYNC:",
+        Duration::from_secs(15),
+    )
+    .await?;
     println!("[verify-location-map] Initial feed sync: {sync_line_1}");
 
     // Verify floor badge and feed switcher buttons are visible in UI.
     let p_map1 = client.perception().await?;
-    let has_floor_btn = p_map1
-        .ui_buttons
-        .iter()
-        .any(|b| b.label.contains("0P 0G") && (b.label.contains("F0") || b.label.contains("F1") || b.label.contains("B1")));
+    let has_floor_btn = p_map1.ui_buttons.iter().any(|b| {
+        b.label.contains("0P 0G")
+            && (b.label.contains("F0") || b.label.contains("F1") || b.label.contains("B1"))
+    });
     ensure!(
         has_floor_btn,
         "expected floor occupancy button in Location Map, buttons={:?}",
-        p_map1.ui_buttons.iter().map(|b| &b.label).collect::<Vec<_>>()
+        p_map1
+            .ui_buttons
+            .iter()
+            .map(|b| &b.label)
+            .collect::<Vec<_>>()
     );
     ensure!(
-        p_map1.ui_buttons.iter().any(|b| b.label.contains("Watch Feed")),
+        p_map1
+            .ui_buttons
+            .iter()
+            .any(|b| b.label.contains("Watch Feed")),
         "expected Watch Feed button in Location Map"
     );
 
@@ -419,7 +434,11 @@ pub async fn run_verify_location_map(cfg: VerifyLocationMapConfig) -> Result<()>
     ensure!(
         has_1g_badge,
         "expected floor badge with '1G' after planting Videocam, buttons={:?}",
-        p_map2.ui_buttons.iter().map(|b| &b.label).collect::<Vec<_>>()
+        p_map2
+            .ui_buttons
+            .iter()
+            .map(|b| &b.label)
+            .collect::<Vec<_>>()
     );
 
     tokio::time::sleep(Duration::from_millis(700)).await;

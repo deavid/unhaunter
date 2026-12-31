@@ -85,8 +85,7 @@ pub async fn run_verify_door_slams(
     std::fs::create_dir_all(&calm_dir)?;
     println!("[verify-door-slams] Phase A (calm): starting dedicated server on port {server_port}");
     {
-        let mut cluster =
-            MatchCluster::start_dedicated(server_bin, server_port, &calm_dir).await?;
+        let mut cluster = MatchCluster::start_dedicated(server_bin, server_port, &calm_dir).await?;
         let server_log = cluster.server_log.clone();
         cluster
             .spawn_client(game_bin, "client_a", agent_base_port, true)
@@ -176,7 +175,9 @@ pub async fn run_verify_door_slams(
     let tl_b = client_b.timeline(Some(0)).await?;
     let sfx_a = find_door_close_replicated_sfx(&tl_a.entries);
     let sfx_b = find_door_close_replicated_sfx(&tl_b.entries);
-    println!("[verify-door-slams] Replicated door-close SFX: client_a={sfx_a:?} client_b={sfx_b:?}");
+    println!(
+        "[verify-door-slams] Replicated door-close SFX: client_a={sfx_a:?} client_b={sfx_b:?}"
+    );
     ensure!(
         sfx_a.is_some() || sfx_b.is_some(),
         "expected at least one client to receive replicated door-close SFX"

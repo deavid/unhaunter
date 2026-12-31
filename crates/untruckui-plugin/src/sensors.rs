@@ -2,6 +2,7 @@ use crate::assets::TruckUiAssets;
 use crate::colors;
 use crate::feed_selector::{MapSensorHoverHighlight, SelectedCameraFeed};
 use bevy::prelude::*;
+use unaudiospatial_core::acoustics::{ActiveAudioMonitor, RoomAcousticTracker, format_vu_bars_5};
 use unboard_core::resources::board_topology::BoardTopology;
 use unboard_core::resources::roomdb::RoomTopology;
 use uncommon_app_core::platform::plt::{FONT_SCALE, UI_SCALE};
@@ -12,12 +13,16 @@ use ungear_core::components::playergear::PlayerGear;
 use ungear_core::types::gear::kind::GearKind;
 use ungearitems_core::components::emfmeter::{EMFLevel, EMFMeter};
 use ungearitems_core::components::geigercounter::GeigerCounter;
+use ungearitems_core::components::motionsensor::MotionSensor;
 use ungearitems_core::components::recorder::Recorder;
 use ungearitems_core::components::thermometer::Thermometer;
+use unghost_core::resources::rf_anomaly::{RfAnomalyField, apply_rf_multipath_flutter};
 use uninput_core::states::InGameUiState;
 use uninteraction_core::interaction::Toggleable;
 use unmission_core::types::SimulationState;
-use unplayer_core::components::{PlayerDisconnected, PlayerSpectating, PlayerSprite};
+use unplayer_core::components::{
+    PlayerDisconnected, PlayerLeftMission, PlayerSpectating, PlayerSprite,
+};
 use unreplicon_core::identity::generate_deterministic_name;
 use unspatial_core::position::Position;
 use unspatial_core::viewpoint::{ActiveViewpoint, RemoteFeedKind, ViewMode};
@@ -33,6 +38,11 @@ pub(crate) const COLOR_FREEZING: Color = Color::srgb(0.45, 0.85, 1.0);
 pub(crate) const COLOR_EMF5: Color = Color::srgb(1.0, 0.58, 0.15);
 pub(crate) const COLOR_GEIGER_HIGH: Color = Color::srgb(1.0, 0.82, 0.20);
 pub(crate) const COLOR_EVP_CAPTURED: Color = Color::srgb(0.35, 0.95, 0.50);
+pub(crate) const COLOR_RF_STATIC: Color = Color::srgb(0.98, 0.74, 0.28);
+pub(crate) const COLOR_MOTION_TRIP: Color = Color::srgb(0.30, 0.95, 0.85);
+
+const RF_SENSOR_TAG_THRESHOLD: f32 = 0.30;
+const RF_SENSOR_REDACT_THRESHOLD: f32 = 0.70;
 
 const SENSOR_ROW_BG_NORMAL: Color = Color::srgba(0.05, 0.07, 0.09, 0.55);
 const SENSOR_ROW_BG_HIGHLIGHT: Color = Color::srgba(0.14, 0.25, 0.32, 0.92);
@@ -52,6 +62,7 @@ struct SensorsUiThrottle {
     accum: f32,
     force_refresh: bool,
     last_bodycam_target: Option<(Entity, String)>,
+    last_listening_entity: Option<Entity>,
     last_belt_rows: Vec<(u8, Entity, String, String, [u8; 4])>,
     last_rows: Vec<(Entity, String, String, String, [u8; 4])>,
     last_identities: Vec<(String, String)>,
@@ -117,7 +128,10 @@ fn compact_status_fallback(status_text: Option<&StatusText>) -> String {
     let mut lines = trimmed.lines().map(str::trim).filter(|l| !l.is_empty());
     let first = lines.next().unwrap_or("");
     if let Some(rest) = lines.next() {
-        let joined = std::iter::once(rest).chain(lines).collect::<Vec<_>>().join(" ");
+        let joined = std::iter::once(rest)
+            .chain(lines)
+            .collect::<Vec<_>>()
+            .join(" ");
         if !joined.is_empty() {
             return joined;
         }
@@ -135,6 +149,8 @@ fn format_sensor_reading(
     emf: Option<&EMFMeter>,
     geiger: Option<&GeigerCounter>,
     recorder: Option<&Recorder>,
+    motion_sensor: Option<&MotionSensor>,
+    _now_secs: f64,
     electronic: Option<&Electronic>,
     status_text: Option<&StatusText>,
 ) -> (String, Color) {
@@ -187,7 +203,73 @@ fn format_sensor_reading(
         }
         return ("[ARMED - REC]".to_string(), normal);
     }
+    if let Some(ms) = motion_sensor {
+        if glitching {
+            return ("BEAM ERR / EMI".to_string(), normal);
+        }
+        if let Some(secs_since_trip) = ms.secs_since_trip {
+            let elapsed = secs_since_trip.max(0.0);
+            if elapsed <= 5.0 {
+                return (format!("MOTION! ({elapsed:.0}s ago)"), COLOR_MOTION_TRIP);
+            }
+            return (format!("ARMED (last {elapsed:.0}s)"), normal);
+        }
+        return ("ARMED — CLEAR".to_string(), normal);
+    }
     (compact_status_fallback(status_text), normal)
+}
+
+/// Applies Spec 16 RF line-of-transmission interference receipt (`[~RF~]` tag, amber tint,
+/// and 1–2 char peak redaction at `>= 0.70`) to a transmitted sensor reading.
+/// Only active when local `electronic.glitch_timer <= 0.0` (never conflated with local EMI).
+fn apply_rf_sensor_receipt(
+    reading: String,
+    accent: Color,
+    rf_loss: f32,
+    local_glitching: bool,
+    time_secs: f32,
+    entity_seed: u32,
+) -> (String, Color) {
+    if local_glitching
+        || !rf_loss.is_finite()
+        || rf_loss < RF_SENSOR_TAG_THRESHOLD
+        || reading == "OFF"
+    {
+        return (reading, accent);
+    }
+
+    let mut out = reading;
+    if rf_loss >= RF_SENSOR_REDACT_THRESHOLD {
+        let mut chars: Vec<char> = out.chars().collect();
+        let candidate_indices: Vec<usize> = chars
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.is_ascii_alphanumeric())
+            .map(|(i, _)| i)
+            .collect();
+        if !candidate_indices.is_empty() {
+            let phase = ((time_secs * 4.0) as u32).wrapping_add(entity_seed);
+            let redact_count = if candidate_indices.len() >= 4 && rf_loss >= 0.85 {
+                2
+            } else {
+                1
+            };
+            for step in 0..redact_count {
+                let pick = ((phase as usize).wrapping_add(step * 3).wrapping_mul(5))
+                    % candidate_indices.len();
+                chars[candidate_indices[pick]] = '~';
+            }
+            out = chars.into_iter().collect();
+        }
+    }
+
+    let tagged = format!("{out} [~RF~]");
+    let rf_accent = if accent == colors::TRUCKUI_TEXT_COLOR {
+        COLOR_RF_STATIC
+    } else {
+        accent
+    };
+    (tagged, rf_accent)
 }
 
 pub(crate) fn setup_sensors_ui(p: &mut ChildSpawnerCommands, handles: &TruckUiAssets) {
@@ -223,8 +305,10 @@ pub(crate) fn setup_sensors_ui(p: &mut ChildSpawnerCommands, handles: &TruckUiAs
             },
             flex_direction: FlexDirection::Column,
             row_gap: Val::Px(6.0 * UI_SCALE),
+            width: Val::Percent(100.0),
+            min_width: Val::Px(0.0),
             flex_grow: 1.0,
-            overflow: Overflow::clip_y(),
+            overflow: Overflow::clip(),
             ..default()
         },
         SensorsListContainer,
@@ -246,6 +330,7 @@ fn reset_sensors_throttle(mut throttle: ResMut<SensorsUiThrottle>) {
     throttle.accum = REFRESH_INTERVAL_SECS;
     throttle.force_refresh = true;
     throttle.last_bodycam_target = None;
+    throttle.last_listening_entity = None;
     throttle.last_belt_rows.clear();
     throttle.last_rows.clear();
     throttle.last_identities.clear();
@@ -266,8 +351,10 @@ fn resolve_active_bodycam_entity(
 ) -> Option<Entity> {
     if !q_tabs.is_empty() {
         let feed_tab_selected = q_tabs.iter().any(|t| {
-            matches!(t.contents, TabContents::CameraFeed | TabContents::LocationMap)
-                && t.state == TabState::Selected
+            matches!(
+                t.contents,
+                TabContents::CameraFeed | TabContents::LocationMap
+            ) && t.state == TabState::Selected
         });
         if !feed_tab_selected {
             return None;
@@ -292,8 +379,17 @@ fn resolve_bodycam_name(
     entity: Entity,
     feed: Option<&SelectedCameraFeed>,
     q_players: &Query<
-        (&PlayerGear, Option<&PlayerSprite>),
-        (Without<PlayerSpectating>, Without<PlayerDisconnected>),
+        (
+            &PlayerGear,
+            Option<&PlayerSprite>,
+            Option<&Position>,
+            Has<untruck_core::components::in_truck::InTruck>,
+        ),
+        (
+            Without<PlayerSpectating>,
+            Without<PlayerDisconnected>,
+            Without<PlayerLeftMission>,
+        ),
     >,
 ) -> String {
     if let Some(entry) = feed.and_then(|f| f.sources.iter().find(|e| e.entity == entity))
@@ -301,7 +397,7 @@ fn resolve_bodycam_name(
     {
         return entry.short_name.clone();
     }
-    if let Ok((_, Some(ps))) = q_players.get(entity) {
+    if let Ok((_, Some(ps), _, _)) = q_players.get(entity) {
         let full = generate_deterministic_name(ps.id);
         let short = short_player_display_name(&full);
         if !short.is_empty() {
@@ -335,18 +431,25 @@ fn format_belt_item_reading(
     emf: Option<&EMFMeter>,
     geiger: Option<&GeigerCounter>,
     recorder: Option<&Recorder>,
+    motion_sensor: Option<&MotionSensor>,
+    now_secs: f64,
     electronic: Option<&Electronic>,
     status_text: Option<&StatusText>,
     status_accent: Option<&StatusAccentColor>,
 ) -> (String, Color) {
     if toggleable.is_some_and(|t| !t.is_on) {
-        return ("OFF".to_string(), colors::TRUCKUI_TEXT_COLOR.with_alpha(0.55));
+        return (
+            "OFF".to_string(),
+            colors::TRUCKUI_TEXT_COLOR.with_alpha(0.55),
+        );
     }
     let (reading, default_accent) = format_sensor_reading(
         thermometer,
         emf,
         geiger,
         recorder,
+        motion_sensor,
+        now_secs,
         electronic,
         status_text,
     );
@@ -398,7 +501,9 @@ fn spawn_sensor_row(
             flex_direction: FlexDirection::Column,
             padding: UiRect::axes(Val::Px(4.0 * UI_SCALE), Val::Px(2.0 * UI_SCALE)),
             border: UiRect::left(Val::Px(3.0 * UI_SCALE)),
-            overflow: Overflow::clip_x(),
+            width: Val::Percent(100.0),
+            min_width: Val::Px(0.0),
+            overflow: Overflow::clip(),
             ..default()
         },
         BorderColor::all(if highlighted {
@@ -427,13 +532,71 @@ fn spawn_sensor_row(
             Text::new(reading),
             TextLayout::new_with_no_wrap(),
             TextFont {
-                font: handles.font_chakra_light.clone(),
-                font_size: 16.0 * FONT_SCALE,
+                font: handles.font_victor_semibold.clone(),
+                font_size: 14.5 * FONT_SCALE,
                 ..default()
             },
             TextColor(accent),
         ));
     });
+}
+
+/// Clickable `[ Listen ]` / `[* Listening]` toggle button on a deployed `ON` `Recorder` row.
+#[derive(Component, Debug, Clone, Copy)]
+struct SensorListenButton(Entity);
+
+fn spawn_listen_button(
+    parent: &mut ChildSpawnerCommands,
+    handles: &TruckUiAssets,
+    recorder_entity: Entity,
+    listening: bool,
+) {
+    let (label, color, bg_color) = if listening {
+        (
+            "[* Listening]",
+            Color::srgb(0.45, 0.98, 0.62),
+            Color::srgba(0.06, 0.20, 0.12, 0.92),
+        )
+    } else {
+        (
+            "[ Listen ]",
+            Color::srgb(0.80, 0.90, 0.96),
+            Color::srgba(0.10, 0.16, 0.22, 0.92),
+        )
+    };
+    parent
+        .spawn((
+            SensorListenButton(recorder_entity),
+            Button,
+            Node {
+                padding: UiRect::axes(Val::Px(6.0 * UI_SCALE), Val::Px(1.0 * UI_SCALE)),
+                margin: UiRect::top(Val::Px(2.0 * UI_SCALE)),
+                border: UiRect::all(Val::Px(1.0)),
+                align_self: AlignSelf::FlexStart,
+                ..default()
+            },
+            BackgroundColor(bg_color),
+            BorderColor::all(color.with_alpha(0.88)),
+        ))
+        .with_children(|btn| {
+            btn.spawn((
+                Text::new(label),
+                TextLayout::new_with_no_wrap(),
+                TextFont {
+                    font: handles.font_chakra_light.clone(),
+                    font_size: 13.0 * FONT_SCALE,
+                    ..default()
+                },
+                TextColor(color),
+            ));
+        });
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+struct SensorTelemetryParams<'w> {
+    rf_field: Option<Res<'w, RfAnomalyField>>,
+    acoustic_tracker: Option<ResMut<'w, RoomAcousticTracker>>,
+    audio_monitor: Option<Res<'w, ActiveAudioMonitor>>,
 }
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
@@ -446,12 +609,22 @@ fn update_sensors_ui(
     board_topology: Option<Res<BoardTopology>>,
     active_vp: Option<Res<ActiveViewpoint>>,
     feed: Option<Res<SelectedCameraFeed>>,
+    mut telemetry: SensorTelemetryParams,
     mut throttle: ResMut<SensorsUiThrottle>,
     q_container: Query<Entity, With<SensorsListContainer>>,
     q_tabs: Query<&TruckTab>,
     q_players: Query<
-        (&PlayerGear, Option<&PlayerSprite>),
-        (Without<PlayerSpectating>, Without<PlayerDisconnected>),
+        (
+            &PlayerGear,
+            Option<&PlayerSprite>,
+            Option<&Position>,
+            Has<untruck_core::components::in_truck::InTruck>,
+        ),
+        (
+            Without<PlayerSpectating>,
+            Without<PlayerDisconnected>,
+            Without<PlayerLeftMission>,
+        ),
     >,
     q_belt_items: Query<(
         Option<&Toggleable>,
@@ -463,6 +636,7 @@ fn update_sensors_ui(
         Option<&EMFMeter>,
         Option<&GeigerCounter>,
         Option<&Recorder>,
+        Option<&MotionSensor>,
         Option<&Electronic>,
     )>,
     q_deployed: Query<
@@ -477,21 +651,19 @@ fn update_sensors_ui(
             Option<&EMFMeter>,
             Option<&GeigerCounter>,
             Option<&Recorder>,
+            Option<&MotionSensor>,
             Option<&Electronic>,
         ),
         With<DeployedGear>,
     >,
 ) {
-    let bodycam_target = resolve_active_bodycam_entity(
-        active_vp.as_deref(),
-        feed.as_deref(),
-        &q_tabs,
-    )
-    .filter(|entity| q_players.contains(*entity))
-    .map(|entity| {
-        let short_name = resolve_bodycam_name(entity, feed.as_deref(), &q_players);
-        (entity, short_name)
-    });
+    let bodycam_target =
+        resolve_active_bodycam_entity(active_vp.as_deref(), feed.as_deref(), &q_tabs)
+            .filter(|entity| q_players.contains(*entity))
+            .map(|entity| {
+                let short_name = resolve_bodycam_name(entity, feed.as_deref(), &q_players);
+                (entity, short_name)
+            });
 
     if throttle.last_bodycam_target != bodycam_target {
         throttle.force_refresh = true;
@@ -508,10 +680,19 @@ fn update_sensors_ui(
         return;
     };
 
+    let elapsed_secs = time.elapsed_secs();
+    let now_secs = time.elapsed_secs_f64();
     let mut belt_rows: Vec<BeltSensorRow> = Vec::new();
     if let Some((teammate_entity, _)) = &bodycam_target
-        && let Ok((player_gear, _)) = q_players.get(*teammate_entity)
+        && let Ok((player_gear, _, player_pos, in_truck)) = q_players.get(*teammate_entity)
     {
+        let belt_raw_rf = if in_truck {
+            0.0
+        } else {
+            player_pos
+                .and_then(|p| telemetry.rf_field.as_deref().map(|f| f.sample_to_van(p)))
+                .unwrap_or(0.0)
+        };
         for (slot_idx, slot_opt) in player_gear.belt.iter().enumerate() {
             let Some(item_entity) = *slot_opt else {
                 continue;
@@ -526,21 +707,38 @@ fn update_sensors_ui(
                 emf,
                 geiger,
                 recorder,
+                motion_sensor,
                 electronic,
             )) = q_belt_items.get(item_entity)
             else {
                 continue;
             };
             let tool_name = resolve_tool_name(item_name, gear_kind, recorder.is_some(), "Gear");
-            let (reading, accent) = format_belt_item_reading(
+            let (base_reading, base_accent) = format_belt_item_reading(
                 toggleable,
                 thermometer,
                 emf,
                 geiger,
                 recorder,
+                motion_sensor,
+                now_secs,
                 electronic,
                 status_text,
                 status_accent,
+            );
+            let local_glitching = electronic.is_some_and(|e| e.glitch_timer > 0.0);
+            let rf_loss = if electronic.is_some() {
+                apply_rf_multipath_flutter(belt_raw_rf, elapsed_secs, item_entity.index().index())
+            } else {
+                0.0
+            };
+            let (reading, accent) = apply_rf_sensor_receipt(
+                base_reading,
+                base_accent,
+                rf_loss,
+                local_glitching,
+                elapsed_secs,
+                item_entity.index().index(),
             );
             belt_rows.push(BeltSensorRow {
                 slot_index: slot_idx as u8,
@@ -568,19 +766,84 @@ fn update_sensors_ui(
                 emf,
                 geiger,
                 recorder,
+                motion_sensor,
                 electronic,
             )| {
                 let tool_name =
                     resolve_tool_name(item_name, gear_kind, recorder.is_some(), "Sensor");
                 let (floor, location_label) =
                     resolve_location_label(pos, &room_topology, board_topology.as_deref());
-                let (reading, accent) = format_sensor_reading(
-                    thermometer,
-                    emf,
-                    geiger,
-                    recorder,
-                    electronic,
-                    status_text,
+                let (base_reading, base_accent) = if let Some(r) = recorder
+                    && electronic.is_none_or(|e| e.glitch_timer <= 0.0)
+                    && let Some(tracker) = telemetry.acoustic_tracker.as_deref_mut()
+                {
+                    let (sample, hold) = tracker.sample_with_peak_hold(
+                        entity,
+                        pos,
+                        |a, b| {
+                            let ra = room_topology.room_tiles.get(&a.to_board_position());
+                            let rb = room_topology.room_tiles.get(&b.to_board_position());
+                            ra.is_some() && ra == rb
+                        },
+                        0.0,
+                        0.0,
+                    );
+                    let bars = format_vu_bars_5(sample.current_db);
+                    if r.evp_recorded_count > 0 {
+                        (
+                            format!(
+                                "{bars} {:.0} dB · [EVP x{}]",
+                                sample.current_db, r.evp_recorded_count
+                            ),
+                            COLOR_EVP_CAPTURED,
+                        )
+                    } else {
+                        let color = if hold.peak_db >= 72.0 {
+                            Color::srgb(0.98, 0.76, 0.25)
+                        } else {
+                            colors::TRUCKUI_TEXT_COLOR
+                        };
+                        (
+                            format!(
+                                "{bars} {:.0} dB (pk {:.0} {})",
+                                sample.current_db,
+                                hold.peak_db,
+                                hold.peak_tag.short_label()
+                            ),
+                            color,
+                        )
+                    }
+                } else {
+                    format_sensor_reading(
+                        thermometer,
+                        emf,
+                        geiger,
+                        recorder,
+                        motion_sensor,
+                        now_secs,
+                        electronic,
+                        status_text,
+                    )
+                };
+                let local_glitching = electronic.is_some_and(|e| e.glitch_timer > 0.0);
+                let raw_rf = if electronic.is_some() {
+                    telemetry
+                        .rf_field
+                        .as_deref()
+                        .map(|f| f.sample_to_van(pos))
+                        .unwrap_or(0.0)
+                } else {
+                    0.0
+                };
+                let rf_loss =
+                    apply_rf_multipath_flutter(raw_rf, elapsed_secs, entity.index().index());
+                let (reading, accent) = apply_rf_sensor_receipt(
+                    base_reading,
+                    base_accent,
+                    rf_loss,
+                    local_glitching,
+                    elapsed_secs,
+                    entity.index().index(),
                 );
                 SensorRow {
                     entity,
@@ -641,13 +904,19 @@ fn update_sensors_ui(
             )
         })
         .collect();
+    let listening_entity = telemetry
+        .audio_monitor
+        .as_deref()
+        .and_then(|m| m.target_recorder);
     if throttle.last_bodycam_target == bodycam_target
+        && throttle.last_listening_entity == listening_entity
         && throttle.last_belt_rows == belt_snapshot
         && throttle.last_rows == snapshot
     {
         return;
     }
     throttle.last_bodycam_target = bodycam_target.clone();
+    throttle.last_listening_entity = listening_entity;
     throttle.last_belt_rows = belt_snapshot;
     throttle.last_rows = snapshot;
 
@@ -687,6 +956,10 @@ fn update_sensors_ui(
             }
         }
 
+        let listening_entity = telemetry
+            .audio_monitor
+            .as_deref()
+            .and_then(|m| m.target_recorder);
         for row in &rows {
             let highlighted = hover_state.hovered_entity == Some(row.entity);
             spawn_sensor_row(
@@ -698,6 +971,17 @@ fn update_sensors_ui(
                 row.accent,
                 highlighted,
             );
+            if q_deployed
+                .get(row.entity)
+                .is_ok_and(|(_, _, _, _, _, _, _, _, _, rec, _, _)| rec.is_some())
+            {
+                spawn_listen_button(
+                    list,
+                    &handles,
+                    row.entity,
+                    listening_entity == Some(row.entity),
+                );
+            }
         }
     });
 }
@@ -756,12 +1040,92 @@ fn sync_sensors_hover_highlight(
     }
 }
 
+fn handle_sensor_listen_buttons(
+    mut monitor: Option<ResMut<ActiveAudioMonitor>>,
+    mut throttle: ResMut<SensorsUiThrottle>,
+    rf_field: Option<Res<RfAnomalyField>>,
+    active_vp: Option<Res<ActiveViewpoint>>,
+    q_btns: Query<(&Interaction, &SensorListenButton), Changed<Interaction>>,
+    q_recorders: Query<
+        (&Position, &Toggleable, Option<&DeployedGear>),
+        (With<Recorder>, With<DeployedGear>),
+    >,
+) {
+    let Some(monitor) = monitor.as_deref_mut() else {
+        return;
+    };
+
+    // Clear and reject clicks while on Camera Feed (CCTV ActiveViewpoint owns remote audio).
+    if active_vp.as_deref().is_some_and(|v| v.is_remote_feed()) {
+        if monitor.is_active() {
+            monitor.clear();
+            throttle.force_refresh = true;
+        }
+        return;
+    }
+
+    for (interaction, btn) in &q_btns {
+        if *interaction != Interaction::Pressed {
+            continue;
+        }
+        if monitor.target_recorder == Some(btn.0) {
+            monitor.clear();
+        } else if let Ok((pos, toggle, deployed)) = q_recorders.get(btn.0)
+            && toggle.is_on
+        {
+            monitor.target_recorder = Some(btn.0);
+            monitor.position = *pos;
+            monitor.direction = deployed
+                .map(|d| d.direction)
+                .unwrap_or_else(unspatial_core::direction::Direction::new_right);
+            monitor.rf_loss = rf_field
+                .as_deref()
+                .map(|f| f.sample_to_van(pos))
+                .unwrap_or(0.0);
+        }
+        throttle.force_refresh = true;
+    }
+
+    // Keep pose/RF synced or auto-clear if recorder was turned off or picked up.
+    if let Some(target) = monitor.target_recorder {
+        if let Ok((pos, toggle, deployed)) = q_recorders.get(target)
+            && toggle.is_on
+        {
+            monitor.position = *pos;
+            if let Some(d) = deployed {
+                monitor.direction = d.direction;
+            }
+            monitor.rf_loss = rf_field
+                .as_deref()
+                .map(|f| f.sample_to_van(pos))
+                .unwrap_or(0.0);
+        } else {
+            monitor.clear();
+            throttle.force_refresh = true;
+        }
+    }
+}
+
+fn clear_audio_monitor_on_truck_exit(mut monitor: Option<ResMut<ActiveAudioMonitor>>) {
+    if let Some(m) = monitor.as_deref_mut() {
+        m.clear();
+    }
+}
+
 pub(crate) fn app_setup(app: &mut App) {
     app.init_resource::<SensorsUiThrottle>()
         .add_systems(OnEnter(InGameUiState::Truck), reset_sensors_throttle)
         .add_systems(
+            OnExit(InGameUiState::Truck),
+            clear_audio_monitor_on_truck_exit,
+        )
+        .add_systems(
             Update,
-            (update_sensors_ui, sync_sensors_hover_highlight)
+            (
+                handle_sensor_listen_buttons,
+                update_sensors_ui,
+                sync_sensors_hover_highlight,
+            )
                 .chain()
                 .after(crate::feed_selector::refresh_camera_feed_sources)
                 .run_if(in_state(InGameUiState::Truck))
@@ -779,9 +1143,37 @@ mod tests {
             evp_recorded_count: 2,
             ..Default::default()
         };
-        let (text, color) = format_sensor_reading(None, None, None, Some(&rec), None, None);
+        let (text, color) =
+            format_sensor_reading(None, None, None, Some(&rec), None, 0.0, None, None);
         assert_eq!(text, "EVP CAPTURED (x2)");
         assert_eq!(color, COLOR_EVP_CAPTURED);
+    }
+
+    #[test]
+    fn motion_sensor_formats_tripped_armed_and_emi_states() {
+        let mut ms = MotionSensor::default();
+        let (clear_text, _) =
+            format_sensor_reading(None, None, None, None, Some(&ms), 10.0, None, None);
+        assert_eq!(clear_text, "ARMED — CLEAR");
+
+        ms.secs_since_trip = Some(2.0);
+        let (trip_text, trip_color) =
+            format_sensor_reading(None, None, None, None, Some(&ms), 10.0, None, None);
+        assert_eq!(trip_text, "MOTION! (2s ago)");
+        assert_eq!(trip_color, COLOR_MOTION_TRIP);
+
+        ms.secs_since_trip = Some(12.0);
+        let (old_text, _) =
+            format_sensor_reading(None, None, None, None, Some(&ms), 20.0, None, None);
+        assert_eq!(old_text, "ARMED (last 12s)");
+
+        let emi = Electronic {
+            glitch_timer: 0.4,
+            ..Default::default()
+        };
+        let (emi_text, _) =
+            format_sensor_reading(None, None, None, None, Some(&ms), 10.0, Some(&emi), None);
+        assert_eq!(emi_text, "BEAM ERR / EMI");
     }
 
     #[test]
@@ -864,6 +1256,7 @@ mod tests {
             font_chakra_light: Handle::default(),
             font_titillium_regular: Handle::default(),
             font_titillium_semibold: Handle::default(),
+            font_victor_semibold: Handle::default(),
         });
         app.init_resource::<MapSensorHoverHighlight>();
         app.init_resource::<RoomTopology>();
@@ -935,6 +1328,7 @@ mod tests {
             font_chakra_light: Handle::default(),
             font_titillium_regular: Handle::default(),
             font_titillium_semibold: Handle::default(),
+            font_victor_semibold: Handle::default(),
         });
         app.init_resource::<MapSensorHoverHighlight>();
         app.init_resource::<RoomTopology>();
@@ -950,7 +1344,10 @@ mod tests {
         (app, container)
     }
 
-    fn collect_sensor_panel_snapshot(world: &World, container: Entity) -> (Vec<String>, Vec<Entity>) {
+    fn collect_sensor_panel_snapshot(
+        world: &World,
+        container: Entity,
+    ) -> (Vec<String>, Vec<Entity>) {
         let mut texts = Vec::new();
         let mut row_entities = Vec::new();
         let Some(children) = world.get::<Children>(container) else {
@@ -974,7 +1371,11 @@ mod tests {
         (texts, row_entities)
     }
 
-    fn make_bodycam_entry(entity: Entity, short_name: &str, sort_id: u64) -> crate::feed_selector::CameraFeedEntry {
+    fn make_bodycam_entry(
+        entity: Entity,
+        short_name: &str,
+        sort_id: u64,
+    ) -> crate::feed_selector::CameraFeedEntry {
         crate::feed_selector::CameraFeedEntry {
             entity,
             kind: RemoteFeedKind::Bodycam,
@@ -1128,7 +1529,11 @@ mod tests {
         assert_eq!(texts[9], "FLOOR SENSORS");
         assert_eq!(texts[10], "Geiger Counter — Exterior");
         assert_eq!(texts[11], "520 CPM");
-        assert!(!texts.iter().any(|t| t.contains("EVP") || t.contains("Spirit Box")));
+        assert!(
+            !texts
+                .iter()
+                .any(|t| t.contains("EVP") || t.contains("Spirit Box"))
+        );
     }
 
     #[test]
@@ -1227,7 +1632,11 @@ mod tests {
         app.update();
         let (texts, row_entities) = collect_sensor_panel_snapshot(app.world(), container);
         assert_eq!(row_entities, vec![floor_sensor]);
-        assert!(!texts.iter().any(|t| t.contains("BODYCAM") || t.contains("FLOOR SENSORS")));
+        assert!(
+            !texts
+                .iter()
+                .any(|t| t.contains("BODYCAM") || t.contains("FLOOR SENSORS"))
+        );
 
         // 2. Switch to Bodycam while Camera Feed tab is active -> belt appears immediately.
         app.world_mut()
@@ -1281,7 +1690,11 @@ mod tests {
         app.update();
         let (texts, row_entities) = collect_sensor_panel_snapshot(app.world(), container);
         assert_eq!(row_entities, vec![floor_sensor]);
-        assert!(!texts.iter().any(|t| t.contains("BODYCAM") || t.contains("FLOOR SENSORS")));
+        assert!(
+            !texts
+                .iter()
+                .any(|t| t.contains("BODYCAM") || t.contains("FLOOR SENSORS"))
+        );
     }
 
     #[test]
@@ -1336,7 +1749,8 @@ mod tests {
 
         {
             let mut feed = app.world_mut().resource_mut::<SelectedCameraFeed>();
-            feed.sources.push(make_bodycam_entry(teammate_a, "Alice", 1));
+            feed.sources
+                .push(make_bodycam_entry(teammate_a, "Alice", 1));
             feed.sources.push(make_bodycam_entry(teammate_b, "Bob", 2));
             feed.selected_entity = Some(teammate_a);
         }
@@ -1501,7 +1915,8 @@ mod tests {
         // sensors.rs excludes both from bodycam_target.
         {
             let mut feed = app.world_mut().resource_mut::<SelectedCameraFeed>();
-            feed.sources.push(make_bodycam_entry(spectating_player, "Spec", 1));
+            feed.sources
+                .push(make_bodycam_entry(spectating_player, "Spec", 1));
             feed.selected_entity = Some(spectating_player);
         }
         // Directly verify resolve_active_bodycam_entity doesn't fall through when feed.sources is empty.
@@ -1528,5 +1943,87 @@ mod tests {
         let (texts_after, rows_after) = collect_sensor_panel_snapshot(app.world(), container);
         assert!(rows_after.is_empty());
         assert!(!texts_after.iter().any(|t| t.contains("BODYCAM")));
+    }
+
+    #[test]
+    fn rf_sensor_receipt_tags_amber_and_redacts_at_peak_without_masking_local_emi() {
+        let normal = colors::TRUCKUI_TEXT_COLOR;
+
+        // Below 0.30: untouched.
+        let (r_low, c_low) =
+            apply_rf_sensor_receipt("14.2°C".to_string(), normal, 0.25, false, 1.0, 7);
+        assert_eq!(r_low, "14.2°C");
+        assert_eq!(c_low, normal);
+
+        // At 0.45: appends [~RF~] and tints radio-amber, no redaction yet.
+        let (r_mid, c_mid) =
+            apply_rf_sensor_receipt("14.2°C".to_string(), normal, 0.45, false, 1.0, 7);
+        assert_eq!(r_mid, "14.2°C [~RF~]");
+        assert_eq!(c_mid, COLOR_RF_STATIC);
+
+        // At 0.85: redacts 1–2 chars with '~' and appends [~RF~].
+        let (r_high, c_high) =
+            apply_rf_sensor_receipt("14.2°C".to_string(), normal, 0.85, false, 1.0, 7);
+        assert!(r_high.ends_with(" [~RF~]"), "got {r_high}");
+        assert!(r_high.starts_with(|_| true) && r_high.matches('~').count() >= 3); // 2 in [~RF~] + >=1 redacted
+        assert_eq!(c_high, COLOR_RF_STATIC);
+
+        // Local EMI active (glitch_timer > 0.0): RF receipt does not override local EMI fault.
+        let (r_emi, c_emi) =
+            apply_rf_sensor_receipt("EMI FAULT".to_string(), normal, 0.90, true, 1.0, 7);
+        assert_eq!(r_emi, "EMI FAULT");
+        assert_eq!(c_emi, normal);
+    }
+
+    #[test]
+    fn sensors_ui_refreshes_when_listening_entity_changes_with_identical_readings() {
+        let (mut app, _container) = setup_sensors_test_app();
+        app.init_resource::<ActiveAudioMonitor>();
+
+        let rec = app
+            .world_mut()
+            .spawn((
+                DeployedGear {
+                    direction: unspatial_core::direction::Direction::new_right(),
+                },
+                Position::new_i64(2, 2, 0),
+                Toggleable { is_on: true },
+                GearKind::Recorder,
+                Recorder::default(),
+            ))
+            .id();
+
+        app.world_mut()
+            .resource_mut::<SensorsUiThrottle>()
+            .force_refresh = true;
+        app.update();
+
+        let btn_texts = |world: &mut World| -> Vec<String> {
+            let mut q_b = world.query_filtered::<&Children, With<SensorListenButton>>();
+            q_b.iter(world)
+                .flat_map(|c| c.iter())
+                .filter_map(|child| world.get::<Text>(child).map(|t| t.0.clone()))
+                .collect()
+        };
+        let texts_before = btn_texts(app.world_mut());
+        assert!(
+            texts_before.iter().any(|t| t.contains("[ Listen ]")),
+            "expected [ Listen ] initially, got {texts_before:?}"
+        );
+
+        // Toggle ActiveAudioMonitor to listen to `rec` with identical readings and force_refresh.
+        app.world_mut()
+            .resource_mut::<ActiveAudioMonitor>()
+            .target_recorder = Some(rec);
+        app.world_mut()
+            .resource_mut::<SensorsUiThrottle>()
+            .force_refresh = true;
+        app.update();
+
+        let texts_after = btn_texts(app.world_mut());
+        assert!(
+            texts_after.iter().any(|t| t.contains("[* Listening]")),
+            "expected [* Listening] after toggle even with identical readings, got {texts_after:?}"
+        );
     }
 }

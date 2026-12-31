@@ -24,6 +24,7 @@ use ungear_core::components::deployedgear::DeployedGear;
 use ungear_core::types::gear::kind::GearKind;
 use ungearitems_core::components::emfmeter::{EMFLevel, EMFMeter};
 use ungearitems_core::components::geigercounter::GeigerCounter;
+use ungearitems_core::components::motionsensor::MotionSensor;
 use ungearitems_core::components::recorder::Recorder;
 use ungearitems_core::components::thermometer::Thermometer;
 use unghost_core::resources::haunt_state::HauntState;
@@ -35,6 +36,7 @@ use unplayer_core::components::{MainPlayer, PlayerSpectating, PlayerSprite};
 use unreplicon_core::components::LobbyInfo;
 use unreplicon_core::identity::generate_deterministic_name;
 use unspatial_core::direction::Direction;
+use unspatial_core::orientation::Orientation;
 use unspatial_core::position::Position;
 use untruck_core::components::in_truck::InTruck;
 use untruck_core::types::tab::TabContents;
@@ -45,9 +47,7 @@ use crate::feed_selector::{
     MapSensorHoverHighlight, PendingTruckTabSwitch, SelectedCameraFeed, format_tmx_floor_short,
     spawn_feed_switcher_controls,
 };
-use crate::sensors::{
-    COLOR_EMF5, COLOR_EVP_CAPTURED, COLOR_FREEZING, COLOR_GEIGER_HIGH,
-};
+use crate::sensors::{COLOR_EMF5, COLOR_EVP_CAPTURED, COLOR_FREEZING, COLOR_GEIGER_HIGH};
 
 pub(crate) const TILE_PX: u32 = 14;
 const MAX_TEX_DIM_PX: u32 = 1400;
@@ -83,72 +83,72 @@ const COLOR_EMI_UNSTABLE: Color = Color::srgb(1.0, 0.42, 0.30);
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct StaticRoomLabel {
-    pub(crate) name: String,
-    pub(crate) centroid_xy: (f32, f32),
-    pub(crate) tile_count: usize,
-    pub(crate) width_tiles: u32,
+pub struct StaticRoomLabel {
+    pub name: String,
+    pub centroid_xy: (f32, f32),
+    pub tile_count: usize,
+    pub width_tiles: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct StaticDoorMarker {
-    pub(crate) x: i64,
-    pub(crate) y: i64,
+pub struct StaticDoorMarker {
+    pub x: i64,
+    pub y: i64,
     /// `true` when the wall runs North-South (passage goes East-West),
     /// `false` when the wall runs East-West (passage goes North-South).
-    pub(crate) vertical_wall: bool,
+    pub vertical_wall: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct StaticStairMarker {
-    pub(crate) x: f32,
-    pub(crate) y: f32,
-    pub(crate) stair_offset: i32,
+pub struct StaticStairMarker {
+    pub x: f32,
+    pub y: f32,
+    pub stair_offset: i32,
     /// ASCII-only destination label (`"^ F1"` or `"v B1"`).
-    pub(crate) dest_label: String,
+    pub dest_label: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct StaticStairTile {
-    pub(crate) x: i64,
-    pub(crate) y: i64,
-    pub(crate) stair_offset: i32,
-    pub(crate) horizontal_steps: bool,
+pub struct StaticStairTile {
+    pub x: i64,
+    pub y: i64,
+    pub stair_offset: i32,
+    pub horizontal_steps: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct StaticBreakerMarker {
-    pub(crate) x: i64,
-    pub(crate) y: i64,
+pub struct StaticBreakerMarker {
+    pub x: i64,
+    pub y: i64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct StaticBlueprintFloor {
-    pub(crate) z: i64,
-    pub(crate) tmx_floor: i32,
-    pub(crate) min_x: i64,
-    pub(crate) min_y: i64,
-    pub(crate) max_x: i64,
-    pub(crate) max_y: i64,
-    pub(crate) tile_px: u32,
-    pub(crate) tex_w: u32,
-    pub(crate) tex_h: u32,
-    pub(crate) room_tiles: BTreeSet<(i64, i64)>,
-    pub(crate) wall_tiles: BTreeSet<(i64, i64)>,
-    pub(crate) rooms: Vec<StaticRoomLabel>,
-    pub(crate) doors: Vec<StaticDoorMarker>,
-    pub(crate) stair_tiles: Vec<StaticStairTile>,
-    pub(crate) stairs: Vec<StaticStairMarker>,
-    pub(crate) breakers: Vec<StaticBreakerMarker>,
-    pub(crate) van_pos: Option<(f32, f32)>,
+pub struct StaticBlueprintFloor {
+    pub z: i64,
+    pub tmx_floor: i32,
+    pub min_x: i64,
+    pub min_y: i64,
+    pub max_x: i64,
+    pub max_y: i64,
+    pub tile_px: u32,
+    pub tex_w: u32,
+    pub tex_h: u32,
+    pub room_tiles: BTreeSet<(i64, i64)>,
+    pub wall_tiles: BTreeSet<(i64, i64)>,
+    pub rooms: Vec<StaticRoomLabel>,
+    pub doors: Vec<StaticDoorMarker>,
+    pub stair_tiles: Vec<StaticStairTile>,
+    pub stairs: Vec<StaticStairMarker>,
+    pub breakers: Vec<StaticBreakerMarker>,
+    pub van_pos: Option<(f32, f32)>,
 }
 
 impl StaticBlueprintFloor {
-    pub(crate) fn width_tiles(&self) -> u32 {
+    pub fn width_tiles(&self) -> u32 {
         (self.max_x - self.min_x + 1).max(1) as u32
     }
 
-    pub(crate) fn height_tiles(&self) -> u32 {
+    pub fn height_tiles(&self) -> u32 {
         (self.max_y - self.min_y + 1).max(1) as u32
     }
 }
@@ -191,14 +191,38 @@ where
 /// Pure static blueprint input item for a map behavior entity.
 /// Strictly contains ONLY static geometric/class flags — never `behavior.state()`.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct StaticBehaviorInput {
-    pub(crate) x: i64,
-    pub(crate) y: i64,
-    pub(crate) z: i64,
-    pub(crate) is_door: bool,
-    pub(crate) is_breaker: bool,
-    pub(crate) is_wall: bool,
-    pub(crate) stair_offset: i32,
+pub struct StaticBehaviorInput {
+    pub x: i64,
+    pub y: i64,
+    pub z: i64,
+    pub is_door: bool,
+    pub is_breaker: bool,
+    pub is_wall: bool,
+    pub stair_offset: i32,
+    pub orientation: Orientation,
+}
+
+/// Returns the true 2×2 tile footprint of a stair anchor matching `adjust_elevation_on_stairs`:
+/// - `XAxis`: `x in [sx, sx + 1]`, `y` extending in the direction of `stair_offset` (`+1` up, `-1` down).
+/// - `YAxis`: `y in [sy - 1, sy]`, `x` extending opposite `stair_offset` (`-1` up, `+1` down).
+/// - `None`/`Both`: single anchor tile `(sx, sy)`.
+pub(crate) fn expand_stair_footprint(
+    sx: i64,
+    sy: i64,
+    stair_offset: i32,
+    orientation: Orientation,
+) -> Vec<(i64, i64)> {
+    match orientation {
+        Orientation::XAxis => {
+            let y_ext = if stair_offset > 0 { sy + 1 } else { sy - 1 };
+            vec![(sx, sy), (sx + 1, sy), (sx, y_ext), (sx + 1, y_ext)]
+        }
+        Orientation::YAxis => {
+            let x_ext = if stair_offset > 0 { sx - 1 } else { sx + 1 };
+            vec![(sx, sy), (sx, sy - 1), (x_ext, sy), (x_ext, sy - 1)]
+        }
+        Orientation::None | Orientation::Both => vec![(sx, sy)],
+    }
 }
 
 pub(crate) fn format_stair_dest_label(stair_offset: i32, dest_tmx_floor: i32) -> String {
@@ -208,7 +232,7 @@ pub(crate) fn format_stair_dest_label(stair_offset: i32, dest_tmx_floor: i32) ->
 
 /// Pure static blueprint extractor from static map topology, collision field, rooms, van entry,
 /// and static behavior flags.
-pub(crate) fn build_static_blueprint_floors(
+pub fn build_static_blueprint_floors(
     bt: &BoardTopology,
     bcf: &BoardCollisionField,
     room_topology: &RoomTopology,
@@ -237,10 +261,39 @@ pub(crate) fn build_static_blueprint_floors(
     let mut breaker_coords_by_z: HashMap<i64, BTreeSet<(i64, i64)>> = HashMap::new();
     let mut wall_flag_by_z: HashMap<i64, BTreeSet<(i64, i64)>> = HashMap::new();
     let mut stair_offsets_by_z: HashMap<i64, BTreeMap<(i64, i64), i32>> = HashMap::new();
+    let mut stair_orient_by_z: HashMap<i64, BTreeMap<(i64, i64), Orientation>> = HashMap::new();
 
     for sb in static_behaviors {
+        if sb.is_wall {
+            wall_flag_by_z.entry(sb.z).or_default().insert((sb.x, sb.y));
+        }
+    }
+
+    let is_solid_wall_at = |x: i64, y: i64, z: i64| -> bool {
+        if wall_flag_by_z.get(&z).is_some_and(|s| s.contains(&(x, y))) {
+            return true;
+        }
+        if x >= 0
+            && y >= 0
+            && z >= 0
+            && (x as usize) < dim_x
+            && (y as usize) < dim_y
+            && (z as usize) < dim_z
+        {
+            let c = &bcf.0[[x as usize, y as usize, z as usize]];
+            return !c.ghost_free && c.stair_offset == 0;
+        }
+        false
+    };
+
+    // Pass 1: record doors, breakers, and all stair anchor tiles first so later
+    // 2x2 expansions can never clobber an adjacent stair's anchor offset.
+    for sb in static_behaviors {
         if sb.is_door {
-            door_coords_by_z.entry(sb.z).or_default().insert((sb.x, sb.y));
+            door_coords_by_z
+                .entry(sb.z)
+                .or_default()
+                .insert((sb.x, sb.y));
         }
         if sb.is_breaker {
             breaker_coords_by_z
@@ -248,14 +301,30 @@ pub(crate) fn build_static_blueprint_floors(
                 .or_default()
                 .insert((sb.x, sb.y));
         }
-        if sb.is_wall {
-            wall_flag_by_z.entry(sb.z).or_default().insert((sb.x, sb.y));
-        }
         if sb.stair_offset != 0 {
             stair_offsets_by_z
                 .entry(sb.z)
                 .or_default()
                 .insert((sb.x, sb.y), sb.stair_offset);
+            stair_orient_by_z
+                .entry(sb.z)
+                .or_default()
+                .insert((sb.x, sb.y), sb.orientation);
+        }
+    }
+
+    // Pass 2: expand non-anchor 2x2 stair footprint tiles without overwriting anchors.
+    for sb in static_behaviors {
+        if sb.stair_offset != 0 {
+            let offset_entry = stair_offsets_by_z.entry(sb.z).or_default();
+            let orient_entry = stair_orient_by_z.entry(sb.z).or_default();
+            for (tx, ty) in expand_stair_footprint(sb.x, sb.y, sb.stair_offset, sb.orientation) {
+                let is_anchor = tx == sb.x && ty == sb.y;
+                if !is_anchor && !is_solid_wall_at(tx, ty, sb.z) {
+                    offset_entry.entry((tx, ty)).or_insert(sb.stair_offset);
+                    orient_entry.entry((tx, ty)).or_insert(sb.orientation);
+                }
+            }
         }
     }
 
@@ -331,7 +400,9 @@ pub(crate) fn build_static_blueprint_floors(
             .iter()
             .find(|&&(_, _, vz)| {
                 let van_tmx = crate::activity::tmx_floor_for_z(&bt.floor_z_map, vz);
-                vz == z || (tmx_floor == 0 && van_tmx == 0) || (tmx_floor == 0 && (vz - z).abs() <= 1)
+                vz == z
+                    || (tmx_floor == 0 && van_tmx == 0)
+                    || (tmx_floor == 0 && (vz - z).abs() <= 1)
             })
             .map(|&(vx, vy, _)| (vx, vy));
 
@@ -371,15 +442,15 @@ pub(crate) fn build_static_blueprint_floors(
         let mut doors = Vec::new();
         if let Some(dset) = doors_set {
             for &(dx, dy) in dset {
-                let touches_room = (-1..=1).any(|ox| {
-                    (-1..=1).any(|oy| room_tiles.contains(&(dx + ox, dy + oy)))
-                });
+                let touches_room =
+                    (-1..=1).any(|ox| (-1..=1).any(|oy| room_tiles.contains(&(dx + ox, dy + oy))));
                 if !touches_room && !room_tiles.is_empty() {
                     continue;
                 }
                 let wall_ns = is_non_room_wall(dx, dy - 1) || is_non_room_wall(dx, dy + 1);
                 let wall_ew = is_non_room_wall(dx - 1, dy) || is_non_room_wall(dx + 1, dy);
-                let room_ew = room_tiles.contains(&(dx - 1, dy)) || room_tiles.contains(&(dx + 1, dy));
+                let room_ew =
+                    room_tiles.contains(&(dx - 1, dy)) || room_tiles.contains(&(dx + 1, dy));
                 let vertical_wall = if wall_ns && !wall_ew {
                     true
                 } else if wall_ew && !wall_ns {
@@ -409,9 +480,8 @@ pub(crate) fn build_static_blueprint_floors(
         if let Some(smap) = stair_map {
             let mut floor_stairs: BTreeMap<(i64, i64), i32> = BTreeMap::new();
             for (&(sx, sy), &offset) in smap {
-                let touches_room = (-1..=1).any(|ox| {
-                    (-1..=1).any(|oy| room_tiles.contains(&(sx + ox, sy + oy)))
-                });
+                let touches_room =
+                    (-1..=1).any(|ox| (-1..=1).any(|oy| room_tiles.contains(&(sx + ox, sy + oy))));
                 if touches_room || room_tiles.is_empty() {
                     floor_stairs.insert((sx, sy), offset);
                 }
@@ -450,7 +520,20 @@ pub(crate) fn build_static_blueprint_floors(
                 }
                 let span_x = max_cx - min_cx;
                 let span_y = max_cy - min_cy;
-                let horizontal_steps = span_y >= span_x;
+                let cluster_orient = stair_orient_by_z
+                    .get(&z)
+                    .and_then(|om| {
+                        cluster
+                            .iter()
+                            .filter_map(|p| om.get(p).copied())
+                            .find(|o| matches!(o, Orientation::XAxis | Orientation::YAxis))
+                    })
+                    .unwrap_or(Orientation::None);
+                let horizontal_steps = match cluster_orient {
+                    Orientation::XAxis => true,
+                    Orientation::YAxis => false,
+                    _ => span_y >= span_x,
+                };
                 for &(sx, sy) in &cluster {
                     stair_tiles.push(StaticStairTile {
                         x: sx,
@@ -596,9 +679,27 @@ fn stroke_rect(
         return;
     }
     fill_rect(buf, tex_w, tex_h, x0, y0, w, thickness, rgba);
-    fill_rect(buf, tex_w, tex_h, x0, y0 + h - thickness, w, thickness, rgba);
+    fill_rect(
+        buf,
+        tex_w,
+        tex_h,
+        x0,
+        y0 + h - thickness,
+        w,
+        thickness,
+        rgba,
+    );
     fill_rect(buf, tex_w, tex_h, x0, y0, thickness, h, rgba);
-    fill_rect(buf, tex_w, tex_h, x0 + w - thickness, y0, thickness, h, rgba);
+    fill_rect(
+        buf,
+        tex_w,
+        tex_h,
+        x0 + w - thickness,
+        y0,
+        thickness,
+        h,
+        rgba,
+    );
 }
 
 fn draw_line(
@@ -622,7 +723,7 @@ fn draw_line(
 
 /// Renders one floor's static architectural blueprint into an RGBA8 byte buffer.
 /// Pure function with zero Bevy world dependencies for fast, deterministic unit tests.
-pub(crate) fn render_floor_blueprint_image(floor: &StaticBlueprintFloor) -> (u32, u32, Vec<u8>) {
+pub fn render_floor_blueprint_image(floor: &StaticBlueprintFloor) -> (u32, u32, Vec<u8>) {
     let w = floor.tex_w.max(1);
     let h = floor.tex_h.max(1);
     let tp = floor.tile_px.max(4) as i32;
@@ -784,7 +885,16 @@ pub(crate) fn render_floor_blueprint_image(floor: &StaticBlueprintFloor) -> (u32
         let (ox, oy) = tile_origin(d.x, d.y);
         if d.vertical_wall {
             // Passage runs left-right; jambs sit on top and bottom borders.
-            fill_rect(&mut buf, w, h, ox + tp / 2 - 1, oy, 2, jamb_len, RGBA_DOOR_JAMB);
+            fill_rect(
+                &mut buf,
+                w,
+                h,
+                ox + tp / 2 - 1,
+                oy,
+                2,
+                jamb_len,
+                RGBA_DOOR_JAMB,
+            );
             fill_rect(
                 &mut buf,
                 w,
@@ -797,7 +907,16 @@ pub(crate) fn render_floor_blueprint_image(floor: &StaticBlueprintFloor) -> (u32
             );
         } else {
             // Passage runs up-down; jambs sit on left and right borders.
-            fill_rect(&mut buf, w, h, ox, oy + tp / 2 - 1, jamb_len, 2, RGBA_DOOR_JAMB);
+            fill_rect(
+                &mut buf,
+                w,
+                h,
+                ox,
+                oy + tp / 2 - 1,
+                jamb_len,
+                2,
+                RGBA_DOOR_JAMB,
+            );
             fill_rect(
                 &mut buf,
                 w,
@@ -1273,6 +1392,7 @@ fn ensure_static_blueprints_built(
                 is_breaker: b.p.is_breaker,
                 is_wall: b.p.is_wall,
                 stair_offset: b.p.movement.stair_offset,
+                orientation: b.orientation(),
             }
         })
         .collect();
@@ -1338,6 +1458,7 @@ fn compute_occupancy_by_floor(
         Option<&EMFMeter>,
         Option<&GeigerCounter>,
         Option<&Recorder>,
+        Option<&MotionSensor>,
     )>,
 ) -> BTreeMap<i32, FloorOccupancy> {
     let tmx_for_pos = |pos: &Position| -> i32 {
@@ -1388,6 +1509,7 @@ fn update_floor_selection_and_bar(
         Option<&EMFMeter>,
         Option<&GeigerCounter>,
         Option<&Recorder>,
+        Option<&MotionSensor>,
     )>,
 ) {
     if blueprint.floors_desc.is_empty() {
@@ -1488,12 +1610,7 @@ fn update_floor_selection_and_bar(
         ));
 
         for (floor, players, gear, is_active) in key {
-            let label = format!(
-                "{}  {}P {}G",
-                format_tmx_floor_short(floor),
-                players,
-                gear
-            );
+            let label = format!("{}  {}P {}G", format_tmx_floor_short(floor), players, gear);
             bar.spawn((
                 Button,
                 LocationMapFloorButton(floor),
@@ -1616,10 +1733,7 @@ fn gear_threshold_accent(
     if let Some(r) = recorder
         && r.evp_recorded_count > 0
     {
-        return Some((
-            COLOR_EVP_CAPTURED,
-            format!("EVP x{}", r.evp_recorded_count),
-        ));
+        return Some((COLOR_EVP_CAPTURED, format!("EVP x{}", r.evp_recorded_count)));
     }
     None
 }
@@ -1665,6 +1779,7 @@ fn update_map_canvas_and_overlays(
         Option<&EMFMeter>,
         Option<&GeigerCounter>,
         Option<&Recorder>,
+        Option<&MotionSensor>,
     )>,
 ) {
     let Some(active_floor) = ui_state.active_floor else {
@@ -1766,7 +1881,10 @@ fn update_map_canvas_and_overlays(
                     "[ VAN / STREET ]",
                     11.0,
                     Color::srgb(0.92, 0.72, 0.36),
-                    cx.clamp(fit.left_px + 54.0, (fit.left_px + fit.width_px - 54.0).max(fit.left_px + 54.0)),
+                    cx.clamp(
+                        fit.left_px + 54.0,
+                        (fit.left_px + fit.width_px - 54.0).max(fit.left_px + 54.0),
+                    ),
                     (cy + 22.0).clamp(min_y_px, max_y_px),
                     Some(Color::srgba(0.08, 0.10, 0.13, 0.92)),
                 );
@@ -1790,20 +1908,18 @@ fn update_map_canvas_and_overlays(
             .unwrap_or(bz as i32)
     };
 
+    struct MotionBeamOverlay {
+        x: f32,
+        y: f32,
+        dir: [f32; 2],
+        beam_len: f32,
+        trip_pulse_t: Option<f32>, // 0.0..=1.0 over 3.0s after trip
+    }
+    let _now_secs = time.elapsed_secs_f64();
+    let mut motion_beams: Vec<MotionBeamOverlay> = Vec::new();
     let mut gear_inputs = Vec::new();
-    for (
-        entity,
-        kind,
-        pos,
-        deployed,
-        tog,
-        item_name,
-        electronic,
-        therm,
-        emf,
-        geiger,
-        rec,
-    ) in &q_gear
+    for (entity, kind, pos, deployed, tog, item_name, electronic, therm, emf, geiger, rec, ms) in
+        &q_gear
     {
         let Some(dep) = deployed else {
             continue;
@@ -1812,14 +1928,36 @@ fn update_map_canvas_and_overlays(
             continue;
         }
         let is_on = tog.is_some_and(|t| t.is_on);
-        let elec_unstable = electronic.is_some_and(|e| is_emi_unstable(e.glitch_intensity, e.glitch_timer));
+        let elec_unstable =
+            electronic.is_some_and(|e| is_emi_unstable(e.glitch_intensity, e.glitch_timer));
         let unstable = elec_unstable || (electronic.is_some() && warning_intensity > 0.55);
         let (jx, jy) = if unstable {
             compute_emi_jank_offset(entity.to_bits(), elapsed)
         } else {
             (0.0, 0.0)
         };
-        let threshold = gear_threshold_accent(therm, emf, geiger, rec, is_on);
+        let mut threshold = gear_threshold_accent(therm, emf, geiger, rec, is_on);
+        if is_on && let Some(motion) = ms {
+            let trip_pulse_t = motion.secs_since_trip.and_then(|dt| {
+                if (0.0..=3.0).contains(&dt) {
+                    Some(dt / 3.0)
+                } else {
+                    None
+                }
+            });
+            if trip_pulse_t.is_some() {
+                threshold = Some((crate::sensors::COLOR_MOTION_TRIP, "MOTION!".to_string()));
+            }
+            if !unstable && motion.effective_beam_len > 0.05 {
+                motion_beams.push(MotionBeamOverlay {
+                    x: pos.x + jx,
+                    y: pos.y + jy,
+                    dir: motion.beam_dir,
+                    beam_len: motion.effective_beam_len,
+                    trip_pulse_t,
+                });
+            }
+        }
         let accent = threshold.as_ref().map(|(c, _)| *c);
         let reading_short = threshold.map(|(_, s)| s).unwrap_or_default();
         let display_name = feed
@@ -1930,6 +2068,16 @@ fn update_map_canvas_and_overlays(
         hash_u64_pair(&mut dyn_key, u64::from(p.unstable));
     }
 
+    for mb in &motion_beams {
+        hash_u64_pair(&mut dyn_key, (mb.beam_len * 4.0).round() as u64);
+        hash_u64_pair(
+            &mut dyn_key,
+            mb.trip_pulse_t
+                .map(|t| (t * 15.0).round() as u64 + 1)
+                .unwrap_or(0),
+        );
+    }
+
     if ui_state.last_dynamic_key == Some(dyn_key) {
         return;
     }
@@ -1951,7 +2099,8 @@ fn update_map_canvas_and_overlays(
             let (cx, cy) = world_to_canvas(&fit, floor, g.x, g.y);
             let is_sel = selected_entity == Some(g.entity);
             let base_angle = f32::atan2(-g.dir.dy, g.dir.dx);
-            let cone_len = (fit.scale_px_per_tile * if is_sel { 3.2 } else { 2.3 }).clamp(18.0, 56.0);
+            let cone_len =
+                (fit.scale_px_per_tile * if is_sel { 3.2 } else { 2.3 }).clamp(18.0, 56.0);
             let cone_alpha = if is_sel { 0.34 } else { 0.16 };
             let cone_color = if g.is_on {
                 Color::srgba(0.25, 0.95, 0.65, cone_alpha)
@@ -1976,6 +2125,64 @@ fn update_map_canvas_and_overlays(
                     },
                     UiTransform::from_rotation(Rot2::radians(ang)),
                     BackgroundColor(cone_color),
+                    Pickable::IGNORE,
+                ));
+            }
+        }
+
+        // A2. MotionSensor dashed cyan IR laser lines + 3.0s expanding trip pulse ring.
+        for mb in &motion_beams {
+            let (cx, cy) = world_to_canvas(&fit, floor, mb.x, mb.y);
+            let ang = f32::atan2(-mb.dir[1], mb.dir[0]);
+            let total_px = (mb.beam_len * fit.scale_px_per_tile).max(6.0);
+            let dash_px = 6.0_f32;
+            let gap_px = 4.0_f32;
+            let step_px = dash_px + gap_px;
+            let laser_color = if let Some(t) = mb.trip_pulse_t {
+                let flash = 1.0 - t * 0.5;
+                Color::srgba(0.35, 0.98, 0.72, 0.85 * flash)
+            } else {
+                Color::srgba(0.30, 0.90, 0.95, 0.55)
+            };
+
+            let mut d = 4.0_f32;
+            while d < total_px {
+                let seg_len = dash_px.min(total_px - d);
+                let mid_d = d + seg_len * 0.5;
+                let mx = cx + ang.cos() * mid_d;
+                let my = cy + ang.sin() * mid_d;
+                layer.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(mx - seg_len * 0.5),
+                        top: Val::Px(my - 1.0),
+                        width: Val::Px(seg_len),
+                        height: Val::Px(2.0),
+                        ..default()
+                    },
+                    UiTransform::from_rotation(Rot2::radians(ang)),
+                    BackgroundColor(laser_color),
+                    Pickable::IGNORE,
+                ));
+                d += step_px;
+            }
+
+            if let Some(t) = mb.trip_pulse_t {
+                let ring_dia = 18.0 + t * 28.0;
+                let ring_alpha = (1.0 - t).clamp(0.0, 1.0) * 0.9;
+                layer.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(cx - ring_dia * 0.5),
+                        top: Val::Px(cy - ring_dia * 0.5),
+                        width: Val::Px(ring_dia),
+                        height: Val::Px(ring_dia),
+                        border: UiRect::all(Val::Px(2.0)),
+                        border_radius: BorderRadius::all(Val::Percent(50.0)),
+                        ..default()
+                    },
+                    BorderColor::all(Color::srgba(0.98, 0.82, 0.28, ring_alpha)),
+                    BackgroundColor(Color::NONE),
                     Pickable::IGNORE,
                 ));
             }
@@ -2145,11 +2352,18 @@ fn update_map_canvas_and_overlays(
             let is_selected = selected_entity == Some(p.entity);
             let can_watch = !p.is_main && !p.spectating;
             let dot_color = if p.spectating {
-                p.color.with_alpha(0.4)
+                Color::srgba(0.16, 0.05, 0.05, 0.92)
             } else if p.in_truck {
                 p.color.with_alpha(0.75)
             } else {
                 p.color
+            };
+            let border_color = if is_selected {
+                COLOR_PIN_SELECTED
+            } else if p.spectating {
+                Color::srgba(0.98, 0.42, 0.42, 0.95)
+            } else {
+                Color::srgba(0.95, 0.98, 1.0, 0.9)
             };
             let angle = f32::atan2(-p.dir.dy, p.dir.dx);
 
@@ -2175,11 +2389,7 @@ fn update_map_canvas_and_overlays(
                         ..default()
                     },
                     BackgroundColor(dot_color),
-                    BorderColor::all(if is_selected {
-                        COLOR_PIN_SELECTED
-                    } else {
-                        Color::srgba(0.95, 0.98, 1.0, if p.spectating { 0.4 } else { 0.9 })
-                    }),
+                    BorderColor::all(border_color),
                 ))
                 .with_children(|pin| {
                     // Live facing arrow/chevron aligned with Direction
@@ -2200,10 +2410,10 @@ fn update_map_canvas_and_overlays(
                             Text::new("X"),
                             TextFont {
                                 font: assets.font_titillium_semibold.clone(),
-                                font_size: 10.0 * FONT_SCALE,
+                                font_size: 12.0 * FONT_SCALE,
                                 ..default()
                             },
-                            TextColor(Color::srgba(0.95, 0.5, 0.5, 0.85)),
+                            TextColor(Color::srgba(0.98, 0.42, 0.42, 0.98)),
                             Pickable::IGNORE,
                         ));
                     }
@@ -2233,17 +2443,13 @@ fn update_map_canvas_and_overlays(
                     } else {
                         p.short_name.clone()
                     };
-                    let approx_tag_w =
-                        (tag.len() as f32 * 10.0 * 0.56).max(20.0) + 6.0 * UI_SCALE;
+                    let approx_tag_w = (tag.len() as f32 * 10.0 * 0.56).max(20.0) + 6.0 * UI_SCALE;
                     pin.spawn((
                         Node {
                             position_type: PositionType::Absolute,
                             bottom: Val::Px(24.0),
                             left: Val::Px(8.0 - approx_tag_w * 0.5),
-                            padding: UiRect::axes(
-                                Val::Px(3.0 * UI_SCALE),
-                                Val::Px(1.0 * UI_SCALE),
-                            ),
+                            padding: UiRect::axes(Val::Px(3.0 * UI_SCALE), Val::Px(1.0 * UI_SCALE)),
                             border_radius: BorderRadius::all(Val::Px(2.0 * UI_SCALE)),
                             ..default()
                         },
@@ -2317,8 +2523,17 @@ fn handle_map_pin_interactions(
             Without<LocationMapClusterPin>,
         ),
     >,
-    mut q_tooltips: Query<&mut Node, (With<LocationMapClusterTooltip>, Without<LocationMapClusterPin>)>,
-    mut q_reticles: Query<&mut BorderColor, (With<LocationMapReticle>, Without<LocationMapClusterPin>)>,
+    mut q_tooltips: Query<
+        &mut Node,
+        (
+            With<LocationMapClusterTooltip>,
+            Without<LocationMapClusterPin>,
+        ),
+    >,
+    mut q_reticles: Query<
+        &mut BorderColor,
+        (With<LocationMapReticle>, Without<LocationMapClusterPin>),
+    >,
 ) {
     let now = time.elapsed_secs_f64();
 
@@ -2483,6 +2698,7 @@ mod tests {
                 is_breaker: false,
                 is_wall: false,
                 stair_offset: 0,
+                orientation: Orientation::None,
             },
             StaticBehaviorInput {
                 x: 6,
@@ -2492,6 +2708,7 @@ mod tests {
                 is_breaker: true,
                 is_wall: false,
                 stair_offset: 0,
+                orientation: Orientation::None,
             },
             StaticBehaviorInput {
                 x: 10,
@@ -2501,6 +2718,7 @@ mod tests {
                 is_breaker: false,
                 is_wall: false,
                 stair_offset: -1,
+                orientation: Orientation::XAxis,
             },
         ];
         // Surround with wall tiles except door at (8, 5).
@@ -2515,24 +2733,271 @@ mod tests {
                         is_breaker: false,
                         is_wall: true,
                         stair_offset: 0,
+                        orientation: Orientation::None,
                     });
                 }
             }
         }
 
-        let floors = build_static_blueprint_floors(
-            &bt,
-            &bcf,
-            &rt,
-            &[(8.0, 2.0, 1)],
-            &behaviors,
-        );
+        let floors = build_static_blueprint_floors(&bt, &bcf, &rt, &[(8.0, 2.0, 1)], &behaviors);
         let f0 = floors.get(&0).expect("ground floor F0 should exist");
         assert_eq!(f0.doors.len(), 1);
         assert_eq!(f0.breakers.len(), 1);
         assert_eq!(f0.stairs.len(), 1);
         assert_eq!(f0.stairs[0].dest_label, "v B1");
         assert_eq!(f0.van_pos, Some((8.0, 2.0)));
+    }
+
+    #[test]
+    fn stair_2x2_footprint_expands_for_xaxis_and_yaxis_without_overwriting_walls() {
+        let mut bt = BoardTopology {
+            map_size: (20, 20, 2),
+            origin: (0, 0, 0),
+            ambient_temp: 293.15,
+            floor_z_map: Default::default(),
+            z_floor_map: Default::default(),
+            floor_mapping: unboard_core::types::floor::FloorLevelMapping {
+                floor_to_z: Default::default(),
+                z_to_floor: Default::default(),
+                floor_display_names: Default::default(),
+                ghost_attracting_objects: Default::default(),
+                ghost_repelling_objects: Default::default(),
+            },
+            map_path: "test.tmx".to_string(),
+            level_ready_time: 0.0,
+            mission_reward_base: 0,
+            required_deposit: 0,
+        };
+        bt.floor_z_map.insert(0, 0);
+        bt.floor_z_map.insert(1, 1);
+        bt.z_floor_map.insert(0, 0);
+        bt.z_floor_map.insert(1, 1);
+
+        let bcf = BoardCollisionField::default();
+        let mut rt = RoomTopology::default();
+        for x in 1..=18 {
+            for y in 1..=18 {
+                rt.room_tiles
+                    .insert(BoardPosition { x, y, z: 0 }, "Hall".to_string());
+            }
+        }
+
+        let behaviors = vec![
+            // XAxis stair going up: expands to {(4,4), (5,4), (4,5), (5,5)}, wall blocks (5,5).
+            StaticBehaviorInput {
+                x: 4,
+                y: 4,
+                z: 0,
+                is_door: false,
+                is_breaker: false,
+                is_wall: false,
+                stair_offset: 1,
+                orientation: Orientation::XAxis,
+            },
+            StaticBehaviorInput {
+                x: 5,
+                y: 5,
+                z: 0,
+                is_door: false,
+                is_breaker: false,
+                is_wall: true,
+                stair_offset: 0,
+                orientation: Orientation::None,
+            },
+            // YAxis stair going down: expands to {(12,12), (12,11), (13,12), (13,11)}.
+            StaticBehaviorInput {
+                x: 12,
+                y: 12,
+                z: 0,
+                is_door: false,
+                is_breaker: false,
+                is_wall: false,
+                stair_offset: -1,
+                orientation: Orientation::YAxis,
+            },
+        ];
+
+        let floors = build_static_blueprint_floors(&bt, &bcf, &rt, &[], &behaviors);
+        let f0 = floors.get(&0).expect("F0 should exist");
+        let coords: BTreeSet<(i64, i64)> = f0.stair_tiles.iter().map(|t| (t.x, t.y)).collect();
+        // XAxis: 3 tiles (wall at (5,5) preserved)
+        assert!(coords.contains(&(4, 4)));
+        assert!(coords.contains(&(5, 4)));
+        assert!(coords.contains(&(4, 5)));
+        assert!(!coords.contains(&(5, 5)));
+        assert!(f0.wall_tiles.contains(&(5, 5)));
+        // YAxis: full 2x2 footprint with vertical steps
+        for p in [(12, 12), (12, 11), (13, 12), (13, 11)] {
+            assert!(coords.contains(&p), "missing YAxis stair tile {p:?}");
+        }
+        let yaxis_tile = f0
+            .stair_tiles
+            .iter()
+            .find(|t| (t.x, t.y) == (12, 12))
+            .unwrap();
+        assert!(!yaxis_tile.horizontal_steps);
+        let xaxis_tile = f0
+            .stair_tiles
+            .iter()
+            .find(|t| (t.x, t.y) == (4, 4))
+            .unwrap();
+        assert!(xaxis_tile.horizontal_steps);
+    }
+
+    #[test]
+    fn adjacent_2x2_stairs_two_tiles_apart_merge_into_single_label() {
+        let mut bt = BoardTopology {
+            map_size: (20, 20, 2),
+            origin: (0, 0, 0),
+            ambient_temp: 293.15,
+            floor_z_map: Default::default(),
+            z_floor_map: Default::default(),
+            floor_mapping: unboard_core::types::floor::FloorLevelMapping {
+                floor_to_z: Default::default(),
+                z_to_floor: Default::default(),
+                floor_display_names: Default::default(),
+                ghost_attracting_objects: Default::default(),
+                ghost_repelling_objects: Default::default(),
+            },
+            map_path: "theatre.tmx".to_string(),
+            level_ready_time: 0.0,
+            mission_reward_base: 0,
+            required_deposit: 0,
+        };
+        bt.floor_z_map.insert(0, 0);
+        bt.floor_z_map.insert(1, 1);
+        bt.z_floor_map.insert(0, 0);
+        bt.z_floor_map.insert(1, 1);
+
+        let bcf = BoardCollisionField::default();
+        let mut rt = RoomTopology::default();
+        for x in 1..=18 {
+            for y in 1..=18 {
+                rt.room_tiles
+                    .insert(BoardPosition { x, y, z: 0 }, "Lobby".to_string());
+            }
+        }
+
+        // Two XAxis stairs placed 2 tiles apart (like the Majestic Theatre grand staircase).
+        let behaviors = vec![
+            StaticBehaviorInput {
+                x: 6,
+                y: 8,
+                z: 0,
+                is_door: false,
+                is_breaker: false,
+                is_wall: false,
+                stair_offset: 1,
+                orientation: Orientation::XAxis,
+            },
+            StaticBehaviorInput {
+                x: 8,
+                y: 8,
+                z: 0,
+                is_door: false,
+                is_breaker: false,
+                is_wall: false,
+                stair_offset: 1,
+                orientation: Orientation::XAxis,
+            },
+        ];
+
+        let floors = build_static_blueprint_floors(&bt, &bcf, &rt, &[], &behaviors);
+        let f0 = floors.get(&0).expect("F0 should exist");
+        assert_eq!(f0.stair_tiles.len(), 8);
+        assert_eq!(f0.stairs.len(), 1);
+        assert_eq!(f0.stairs[0].dest_label, "^ F1");
+        assert!((f0.stairs[0].x - 7.5).abs() < 1e-4);
+        assert!((f0.stairs[0].y - 8.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn static_blueprint_renders_rgba_after_stair_expansion() {
+        let mut bt = BoardTopology {
+            map_size: (20, 20, 3),
+            origin: (0, 0, 0),
+            ambient_temp: 293.15,
+            floor_z_map: Default::default(),
+            z_floor_map: Default::default(),
+            floor_mapping: unboard_core::types::floor::FloorLevelMapping {
+                floor_to_z: Default::default(),
+                z_to_floor: Default::default(),
+                floor_display_names: Default::default(),
+                ghost_attracting_objects: Default::default(),
+                ghost_repelling_objects: Default::default(),
+            },
+            map_path: "test.tmx".to_string(),
+            level_ready_time: 0.0,
+            mission_reward_base: 0,
+            required_deposit: 0,
+        };
+        bt.floor_z_map.insert(-1, 0);
+        bt.floor_z_map.insert(0, 1);
+        bt.floor_z_map.insert(1, 2);
+        bt.z_floor_map.insert(0, -1);
+        bt.z_floor_map.insert(1, 0);
+        bt.z_floor_map.insert(2, 1);
+
+        let bcf = BoardCollisionField::default();
+        let mut rt = RoomTopology::default();
+        for x in 6..=11 {
+            for y in 6..=11 {
+                rt.room_tiles
+                    .insert(BoardPosition { x, y, z: 1 }, "Kitchen".to_string());
+            }
+        }
+        let behaviors = vec![
+            StaticBehaviorInput {
+                x: 8,
+                y: 5,
+                z: 1,
+                is_door: true,
+                is_breaker: false,
+                is_wall: false,
+                stair_offset: 0,
+                orientation: Orientation::None,
+            },
+            StaticBehaviorInput {
+                x: 6,
+                y: 11,
+                z: 1,
+                is_door: false,
+                is_breaker: true,
+                is_wall: false,
+                stair_offset: 0,
+                orientation: Orientation::None,
+            },
+            StaticBehaviorInput {
+                x: 10,
+                y: 10,
+                z: 1,
+                is_door: false,
+                is_breaker: false,
+                is_wall: false,
+                stair_offset: -1,
+                orientation: Orientation::XAxis,
+            },
+        ];
+        let mut all_behaviors = behaviors;
+        for x in 5..=12 {
+            for y in [5_i64, 12] {
+                if !(x == 8 && y == 5) {
+                    all_behaviors.push(StaticBehaviorInput {
+                        x,
+                        y,
+                        z: 1,
+                        is_door: false,
+                        is_breaker: false,
+                        is_wall: true,
+                        stair_offset: 0,
+                        orientation: Orientation::None,
+                    });
+                }
+            }
+        }
+        let floors =
+            build_static_blueprint_floors(&bt, &bcf, &rt, &[(8.0, 2.0, 1)], &all_behaviors);
+        let f0 = floors.get(&0).expect("ground floor F0 should exist");
         assert_eq!(f0.rooms.len(), 1);
         assert_eq!(f0.rooms[0].width_tiles, 6);
 
@@ -2656,15 +3121,17 @@ mod tests {
         let ent = 0xDEAD_BEEF_1234_5678_u64;
         let p0 = compute_emi_jank_offset(ent, 0.10);
         let p1 = compute_emi_jank_offset(ent, 0.55);
-        assert_eq!(p0, p1, "offset must hold steady within a ~0.667s stutter tick");
+        assert_eq!(
+            p0, p1,
+            "offset must hold steady within a ~0.667s stutter tick"
+        );
 
         let mut changed = false;
         for step in 0..10 {
             let t = step as f32 * 0.70;
             let (dx, dy) = compute_emi_jank_offset(ent, t);
             assert!(
-                dx.abs() <= EMI_MAX_JITTER_TILES + 1e-6
-                    && dy.abs() <= EMI_MAX_JITTER_TILES + 1e-6,
+                dx.abs() <= EMI_MAX_JITTER_TILES + 1e-6 && dy.abs() <= EMI_MAX_JITTER_TILES + 1e-6,
                 "jitter ({dx}, {dy}) exceeded +/-{EMI_MAX_JITTER_TILES}"
             );
             if (dx, dy) != p0 {
@@ -2849,6 +3316,7 @@ mod tests {
             font_chakra_light: Handle::default(),
             font_titillium_regular: Handle::default(),
             font_titillium_semibold: Handle::default(),
+            font_victor_semibold: Handle::default(),
         });
         app.init_resource::<SelectedCameraFeed>();
         app.init_resource::<PendingTruckTabSwitch>();
@@ -2916,7 +3384,10 @@ mod tests {
 
         app.update();
 
-        let children = app.world().get::<Children>(overlay).expect("overlay children");
+        let children = app
+            .world()
+            .get::<Children>(overlay)
+            .expect("overlay children");
         let pin = children
             .iter()
             .find(|&c| app.world().get::<LocationMapClusterPin>(c).is_some())
@@ -2940,5 +3411,60 @@ mod tests {
             UiRect::all(Val::Px(1.5)),
             "hovered unselected cluster pin must stay at 1.5px"
         );
+    }
+
+    #[test]
+    fn adjacent_up_and_down_stair_anchors_never_clobber_each_other() {
+        let bt = test_board_topology();
+        let mut rt = RoomTopology::default();
+        for x in 0..8 {
+            for y in 0..8 {
+                rt.room_tiles
+                    .insert(BoardPosition { x, y, z: 1 }, "Hall".to_string());
+            }
+        }
+        let bcf = BoardCollisionField::default();
+
+        let up = StaticBehaviorInput {
+            x: 3,
+            y: 3,
+            z: 1,
+            is_door: false,
+            is_breaker: false,
+            is_wall: false,
+            stair_offset: 1,
+            orientation: Orientation::XAxis,
+        };
+        let down = StaticBehaviorInput {
+            x: 4,
+            y: 3,
+            z: 1,
+            is_door: false,
+            is_breaker: false,
+            is_wall: false,
+            stair_offset: -1,
+            orientation: Orientation::XAxis,
+        };
+
+        for order in [[up, down], [down, up]] {
+            let floors = build_static_blueprint_floors(&bt, &bcf, &rt, &[], &order);
+            let f0 = floors.get(&0).expect("floor 0");
+            assert_eq!(
+                f0.stair_tiles
+                    .iter()
+                    .find(|t| t.x == 3 && t.y == 3)
+                    .map(|t| t.stair_offset),
+                Some(1),
+                "up stair anchor must stay +1"
+            );
+            assert_eq!(
+                f0.stair_tiles
+                    .iter()
+                    .find(|t| t.x == 4 && t.y == 3)
+                    .map(|t| t.stair_offset),
+                Some(-1),
+                "down stair anchor must stay -1"
+            );
+        }
     }
 }

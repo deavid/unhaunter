@@ -1,16 +1,22 @@
 use std::sync::OnceLock;
 
+use crate::dsp::WalkieRadioDspNode;
 use bevy::{ecs::system::SystemParam, prelude::*, time::Stopwatch};
 use bevy_persistent::Persistent;
-use bevy_seedling::prelude::{EffectsQuery, SampleEffects, Volume, VolumeNode};
+use bevy_seedling::prelude::{EffectsQuery, SampleEffects, Volume, VolumeNode, sample_effects};
 use unaudiospatial_core::components::{AudioCategory, FlatAudio};
 use uncommon_app_core::random_seed;
 use uncommon_states_core::UIContextState;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
+use undifficulty_core::difficulty::Difficulty;
 use unghost_core::resources::haunt_state::HauntState;
+use unghost_core::resources::rf_anomaly::{
+    RfAnomalyField, apply_rf_multipath_flutter, smooth_rf_loss,
+};
 use unmission_core::events::LevelReadyEvent;
 use unplayer_core::components::MainPlayer;
 use unsettings_core::audio::AudioSettings;
+use unspatial_core::position::Position;
 use untruck_core::components::in_truck::InTruck;
 use unwalkie_core::components::WalkieText;
 use unwalkie_core::events::hint::OnScreenHintEvent;
@@ -19,10 +25,19 @@ use unwalkie_core::resources::{WalkiePlay, WalkieSoundState};
 
 /// Interference threshold above which walkie audio & subtitles begin to degrade.
 pub(crate) const WALKIE_INTERFERENCE_THRESHOLD: f32 = 0.35;
-/// Maximum effective walkie interference allowed on tutorial difficulties.
+/// Maximum effective walkie interference allowed on early tutorial chapters (`1..=2`).
+pub(crate) const WALKIE_EARLY_TUTORIAL_INTERFERENCE_CAP: f32 = 0.35;
+/// Maximum effective walkie interference allowed on later tutorial chapters (`3..=5`).
 pub(crate) const WALKIE_TUTORIAL_INTERFERENCE_CAP: f32 = 0.55;
-/// Interference threshold above which non-urgent walkie transmissions cut off cleanly.
+/// Interference threshold above which non-urgent transmissions cut off cleanly.
 pub(crate) const WALKIE_PEAK_CUTOFF_THRESHOLD: f32 = 0.85;
+/// Interference threshold above which carrier squelch dropouts begin.
+pub(crate) const WALKIE_CARRIER_GATE_THRESHOLD: f32 = 0.20;
+/// Clean hook/input resource for Spec 21 lightning/grid-surge transients (`0.0..=0.45`).
+#[derive(Resource, Debug, Default, Clone, Copy)]
+pub(crate) struct WalkieStormSurge {
+    pub intensity: f32,
+}
 /// Floor intensity applied when `UNHAUNTER_TEST_FORCE_HIGH_AGITATION=1` is set.
 const FORCED_HIGH_AGITATION_INTENSITY: f32 = 0.78;
 /// Duration to hold peak warning intensity across the 2 Hz `sin^2` warning wave.
@@ -36,6 +51,31 @@ fn force_high_agitation_env() -> bool {
         std::env::var("UNHAUNTER_TEST_FORCE_HIGH_AGITATION")
             .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
     })
+}
+
+/// Combines Hunt EMI, Spec 16 `Player <-> Van` RF loss, and Spec 21 storm surge
+/// transients into a single clamped `[0.0, 1.0]` raw interference signal.
+pub(crate) fn combine_walkie_interference_sources(
+    hunt_emi: f32,
+    rf_loss: f32,
+    storm_surge: f32,
+) -> f32 {
+    let emi = if hunt_emi.is_finite() {
+        hunt_emi.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let rf = if rf_loss.is_finite() {
+        rf_loss.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let storm = if storm_surge.is_finite() {
+        storm_surge.clamp(0.0, 0.45)
+    } else {
+        0.0
+    };
+    (emi.max(rf) + storm).clamp(0.0, 1.0)
 }
 
 /// Computes effective walkie-talkie interference (`0.0..=1.0`) from raw ghost warning
@@ -53,6 +93,51 @@ pub(crate) fn effective_walkie_interference(
         clamped.min(WALKIE_TUTORIAL_INTERFERENCE_CAP)
     } else {
         clamped
+    }
+}
+
+/// Difficulty-aware walkie interference cap (`<= 0.35` on `TutorialChapter1..2`,
+/// `<= 0.55` on `TutorialChapter3..5`, full `[0.0, 1.0]` on challenge modes).
+pub(crate) fn effective_walkie_interference_for_difficulty(
+    raw_intensity: f32,
+    in_truck: bool,
+    difficulty: Difficulty,
+) -> f32 {
+    if in_truck || !raw_intensity.is_finite() {
+        return 0.0;
+    }
+    let clamped = raw_intensity.clamp(0.0, 1.0);
+    match difficulty {
+        Difficulty::TutorialChapter1 | Difficulty::TutorialChapter2 => {
+            clamped.min(WALKIE_EARLY_TUTORIAL_INTERFERENCE_CAP)
+        }
+        d if d.is_tutorial_difficulty() => clamped.min(WALKIE_TUTORIAL_INTERFERENCE_CAP),
+        _ => clamped,
+    }
+}
+
+/// Computes a deterministic organic FM multipath carrier squelch gate in `[0.0, 1.0]`
+/// for [`WalkieRadioDspNode`]. Uses non-harmonic multi-sine RF fading rather than a fixed
+/// 75 ms clock so interference sounds like analog multipath breakup instead of tremolo.
+pub(crate) fn compute_walkie_carrier_gate(interference: f32, elapsed_secs: f64, seed: u64) -> f32 {
+    if !interference.is_finite() || interference <= WALKIE_CARRIER_GATE_THRESHOLD {
+        return 1.0;
+    }
+    let severity = ((interference - WALKIE_CARRIER_GATE_THRESHOLD)
+        / (1.0 - WALKIE_CARRIER_GATE_THRESHOLD))
+        .clamp(0.0, 1.0);
+    let phase_seed = (splitmix64(seed ^ 0x517C_C1B7_2722_0A95) & 0xFFFF) as f32 * 0.001;
+    let t = elapsed_secs.max(0.0) as f32;
+    let tau = core::f32::consts::TAU;
+    let wave = 0.45 * (tau * 2.3 * t + phase_seed).sin()
+        + 0.35 * (tau * 6.1 * t + phase_seed * 2.7).sin()
+        + 0.20 * (tau * 14.7 * t + phase_seed * 4.3).sin();
+    let excess = wave - (0.62 - 0.85 * severity);
+    if excess <= 0.0 {
+        1.0
+    } else {
+        let drop = (excess * (1.4 + 1.2 * severity)).clamp(0.0, 1.0);
+        (1.0 - drop * (0.55 + 0.42 * severity)).clamp(0.04, 1.0)
     }
 }
 
@@ -176,6 +261,7 @@ pub(crate) fn apply_walkie_static_redaction(
 }
 
 /// Computes an organic radio-breakup volume multiplier (`0.12..=1.0`) for `VolumeNode` ducking.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn compute_walkie_ducking_multiplier(
     interference: f32,
     elapsed_secs: f64,
@@ -198,20 +284,11 @@ pub(crate) fn compute_walkie_ducking_multiplier(
     }
 }
 
-/// Returns the cooldown in seconds (`0.35..=0.90`) between intermittent static burst overlays.
-pub(crate) fn static_burst_cooldown_secs(interference: f32) -> f32 {
-    let severity = ((interference - WALKIE_INTERFERENCE_THRESHOLD)
-        / (1.0 - WALKIE_INTERFERENCE_THRESHOLD))
-        .clamp(0.0, 1.0);
-    (0.90 - 0.55 * severity).clamp(0.35, 0.90)
-}
-
 #[derive(Resource, Default)]
 pub(crate) struct WalkieInterferenceState {
     held_intensity: f32,
     hold_timer: f32,
-    burst_cooldown: f32,
-    burst_toggle: bool,
+    smoothed_rf_loss: f32,
     phase: u32,
     phase_timer: f32,
     clean_subtitle: Option<String>,
@@ -221,11 +298,11 @@ impl WalkieInterferenceState {
     pub(crate) fn reset_all(&mut self) {
         self.held_intensity = 0.0;
         self.hold_timer = 0.0;
+        self.smoothed_rf_loss = 0.0;
         self.reset_playback();
     }
 
     fn reset_playback(&mut self) {
-        self.burst_cooldown = 0.0;
         self.phase = 0;
         self.phase_timer = 0.0;
         self.clean_subtitle = None;
@@ -244,8 +321,7 @@ impl WalkieInterferenceState {
         } else if self.hold_timer > 0.0 {
             self.hold_timer = (self.hold_timer - dt).max(0.0);
         } else {
-            self.held_intensity =
-                (self.held_intensity - dt * WARNING_DECAY_PER_SEC).max(clamped);
+            self.held_intensity = (self.held_intensity - dt * WARNING_DECAY_PER_SEC).max(clamped);
         }
 
         if force_high_agitation_env() {
@@ -273,9 +349,14 @@ struct WalkieTalkParams<'w, 's> {
         ),
     >,
     q_volume: Query<'w, 's, &'static mut VolumeNode>,
+    q_dsp: Query<'w, 's, &'static mut WalkieRadioDspNode>,
     qt: Query<'w, 's, (&'static mut Text, &'static mut Visibility), With<WalkieText>>,
-    q_local_player: Query<'w, 's, Has<InTruck>, With<MainPlayer>>,
+    q_local_player: Query<'w, 's, (Has<InTruck>, Option<&'static Position>), With<MainPlayer>>,
     haunt_state: Option<Res<'w, HauntState>>,
+    rf_field: Option<Res<'w, RfAnomalyField>>,
+    storm_surge: Option<Res<'w, WalkieStormSurge>>,
+    weather_state: Option<Res<'w, unnoise_core::weather::WeatherState>>,
+    van_power: Option<Res<'w, unnoise_core::weather::VanPowerState>>,
     current_difficulty: Option<Res<'w, CurrentDifficulty>>,
     audio_settings: Option<Res<'w, Persistent<AudioSettings>>>,
     time: Res<'w, Time>,
@@ -329,6 +410,34 @@ fn walkie_talk(
     mut stopwatch: Local<Stopwatch>,
     mut env: ResMut<WalkieInterferenceState>,
 ) {
+    // Spec 21 v3: When the Mission Van UPS is completely depleted (Tier 3 — Van Dark),
+    // the HQ-to-Van walkie repeater is unpowered. Silence active transmissions and suppress new ones.
+    if p.van_power
+        .as_deref()
+        .is_some_and(|vp| !vp.walkie_repeater_powered())
+    {
+        for (entity, _sound_state, _, _) in p.q_sound_state.iter() {
+            p.commands.entity(entity).despawn();
+        }
+        if p.walkie_play.event.is_some() || p.walkie_play.state.is_some() {
+            p.walkie_play.event = None;
+            p.walkie_play.state = None;
+            p.walkie_play.current_voice_line = None;
+            p.walkie_play.urgent_pending = false;
+        }
+        for (mut text, mut vis) in p.qt.iter_mut() {
+            if !text.0.is_empty() {
+                text.0.clear();
+            }
+            if *vis != Visibility::Hidden {
+                *vis = Visibility::Hidden;
+            }
+        }
+        stopwatch.reset();
+        env.reset_playback();
+        return;
+    }
+
     p.walkie_play.decay_priority_bar();
 
     let dt = p.time.delta_secs();
@@ -338,12 +447,53 @@ fn walkie_talk(
         .map(|hs| hs.ghost_warning_intensity)
         .unwrap_or(0.0);
     let raw_intensity = env.update_raw_intensity(instant_intensity, dt);
-    let in_truck = p.q_local_player.iter().next().unwrap_or(false);
-    let is_tutorial = p
-        .current_difficulty
+    let (in_truck, player_pos_opt) = p.q_local_player.iter().next().unwrap_or((false, None));
+    let raw_rf_loss = if in_truck {
+        0.0
+    } else {
+        p.rf_field
+            .as_ref()
+            .and_then(|rf| player_pos_opt.map(|pos| rf.sample_to_van(pos)))
+            .unwrap_or(0.0)
+    };
+    env.smoothed_rf_loss = smooth_rf_loss(env.smoothed_rf_loss, raw_rf_loss, dt);
+    let rf_loss = apply_rf_multipath_flutter(
+        env.smoothed_rf_loss,
+        p.time.elapsed_secs(),
+        p.walkie_play.current_seed as u32,
+    );
+    let sferic_boost = p
+        .weather_state
+        .as_deref()
+        .map_or(0.0, |w| (0.35 * w.sferic_pulse).clamp(0.0, 0.35));
+    let storm = (p
+        .storm_surge
         .as_ref()
-        .is_some_and(|d| d.0.is_tutorial_difficulty());
-    let interference = effective_walkie_interference(raw_intensity, in_truck, is_tutorial);
+        .map(|s| {
+            if s.intensity.is_finite() {
+                s.intensity.clamp(0.0, 0.45)
+            } else {
+                0.0
+            }
+        })
+        .unwrap_or(0.0)
+        + sferic_boost)
+        .clamp(0.0, 0.45);
+    let combined_raw = combine_walkie_interference_sources(raw_intensity, rf_loss, storm);
+    let interference = match p.current_difficulty.as_ref() {
+        Some(d) => effective_walkie_interference_for_difficulty(combined_raw, in_truck, d.0),
+        None => effective_walkie_interference(combined_raw, in_truck, false),
+    };
+    let console_mix = if in_truck { 1.0 } else { 0.0 };
+    let carrier_gate = if in_truck {
+        1.0
+    } else {
+        compute_walkie_carrier_gate(
+            interference,
+            p.time.elapsed_secs_f64(),
+            p.walkie_play.current_seed,
+        )
+    };
 
     let Some(walkie_event) = p.walkie_play.event.clone() else {
         stopwatch.reset();
@@ -373,8 +523,11 @@ fn walkie_talk(
         if matches!(
             p.walkie_play.state,
             Some(WalkieSoundState::Intro | WalkieSoundState::Talking)
-        ) && should_cutoff_walkie_at_peak(interference, &walkie_event, p.walkie_play.urgent_pending)
-        {
+        ) && should_cutoff_walkie_at_peak(
+            interference,
+            &walkie_event,
+            p.walkie_play.urgent_pending,
+        ) {
             for (entity, _sound_state, _, _) in p.q_sound_state.iter() {
                 p.commands.entity(entity).despawn();
             }
@@ -413,26 +566,29 @@ fn walkie_talk(
             return;
         }
 
-        // While Talking: modulate VolumeNode gain, refresh subtitle redaction/recovery, and layer static bursts.
+        // While Talking: update live WalkieRadioDspNode + VolumeNode gain, and refresh subtitle redaction/recovery.
         if matches!(p.walkie_play.state, Some(WalkieSoundState::Talking)) {
             let voice_settings_gain = p
                 .audio_settings
                 .as_ref()
                 .map(|s| s.volume_master.as_f32() * s.volume_voice_chat.as_f32())
                 .unwrap_or(1.0);
-            let duck = compute_walkie_ducking_multiplier(
-                interference,
-                p.time.elapsed_secs_f64(),
-                p.walkie_play.current_seed,
-            );
             for (_entity, sound_state, flat_opt, effects_opt) in p.q_sound_state.iter() {
                 if *sound_state == WalkieSoundState::Talking
-                    && let (Some(flat), Some(effects)) = (flat_opt, effects_opt)
-                    && let Ok(mut vol_node) = p.q_volume.get_effect_mut(effects)
+                    && let Some(effects) = effects_opt
                 {
-                    let target_vol =
-                        (voice_settings_gain * flat.volume_multiplier * duck).clamp(0.0, 10.0);
-                    vol_node.volume = Volume::Linear(target_vol);
+                    if let Ok(mut dsp_node) = p.q_dsp.get_effect_mut(effects) {
+                        dsp_node.console_mix = console_mix;
+                        dsp_node.interference = interference;
+                        dsp_node.carrier_gate = carrier_gate;
+                    }
+                    if let Some(flat) = flat_opt
+                        && let Ok(mut vol_node) = p.q_volume.get_effect_mut(effects)
+                    {
+                        let target_vol =
+                            (voice_settings_gain * flat.volume_multiplier).clamp(0.0, 10.0);
+                        vol_node.volume = Volume::Linear(target_vol);
+                    }
                 }
             }
 
@@ -442,33 +598,13 @@ fn walkie_talk(
                     env.phase_timer = 0.0;
                     env.phase = env.phase.wrapping_add(1);
                 }
-                env.burst_cooldown -= dt;
-                if env.burst_cooldown <= 0.0 {
-                    env.burst_cooldown = static_burst_cooldown_secs(interference);
-                    env.burst_toggle = !env.burst_toggle;
-                    let burst_file = if env.burst_toggle {
-                        "sounds/radio-on-zzt.ogg"
-                    } else {
-                        "sounds/radio-off-zzt.ogg"
-                    };
-                    let severity = ((interference - WALKIE_INTERFERENCE_THRESHOLD)
-                        / (1.0 - WALKIE_INTERFERENCE_THRESHOLD))
-                        .clamp(0.0, 1.0);
-                    p.commands.spawn(FlatAudio {
-                        sound_file: burst_file.to_string(),
-                        volume_multiplier: (0.20 + 0.22 * severity).clamp(0.18, 0.42),
-                        category: AudioCategory::VoiceChat,
-                    });
-                }
             } else {
-                env.burst_cooldown = 0.0;
                 env.phase_timer = 0.0;
             }
 
             if let Some(clean_sub) = env.clean_subtitle.as_deref() {
                 let seed = p.walkie_play.current_seed;
-                let display_sub =
-                    format_talking_subtitle(clean_sub, interference, seed, env.phase);
+                let display_sub = format_talking_subtitle(clean_sub, interference, seed, env.phase);
                 if let Some(vl) = p.walkie_play.current_voice_line.as_mut()
                     && vl.subtitle_text != display_sub
                 {
@@ -503,11 +639,6 @@ fn walkie_talk(
             } else {
                 env.clean_subtitle = None;
             }
-            env.burst_cooldown = if interference > WALKIE_INTERFERENCE_THRESHOLD {
-                0.08
-            } else {
-                0.0
-            };
 
             let hint_text = walkie_event.get_on_screen_actionable_hint_text();
             if !hint_text.is_empty() {
@@ -602,18 +733,35 @@ fn walkie_talk(
         WalkieSoundState::Outro => (0.45, "sounds/radio-off-zzt.ogg".to_string()),
     };
 
-    p.commands.spawn((
-        FlatAudio {
-            sound_file,
-            volume_multiplier: walkie_volume,
-            category: AudioCategory::VoiceChat,
-        },
-        new_state_unwrapped,
-    ));
+    if matches!(new_state_unwrapped, WalkieSoundState::Talking) {
+        p.commands.spawn((
+            FlatAudio {
+                sound_file,
+                volume_multiplier: walkie_volume,
+                category: AudioCategory::VoiceChat,
+            },
+            new_state_unwrapped,
+            crate::plugin::WalkiePool,
+            sample_effects![
+                WalkieRadioDspNode::new(console_mix, interference, carrier_gate),
+                VolumeNode::default(),
+            ],
+        ));
+    } else {
+        p.commands.spawn((
+            FlatAudio {
+                sound_file,
+                volume_multiplier: walkie_volume,
+                category: AudioCategory::VoiceChat,
+            },
+            new_state_unwrapped,
+        ));
+    }
 }
 
 pub(crate) fn app_setup(app: &mut App) {
     app.init_resource::<WalkieInterferenceState>()
+        .init_resource::<WalkieStormSurge>()
         .add_systems(OnExit(UIContextState::InGame), on_exit_game)
         .add_systems(Update, walkie_talk)
         .add_systems(Update, on_game_load)
@@ -630,7 +778,10 @@ mod tests {
     #[test]
     fn calm_interference_leaves_subtitle_unchanged() {
         let original = "Check the bedroom with your thermometer and EMF meter.";
-        assert_eq!(apply_walkie_static_redaction(original, 0.0, 42, 0), original);
+        assert_eq!(
+            apply_walkie_static_redaction(original, 0.0, 42, 0),
+            original
+        );
         assert_eq!(
             apply_walkie_static_redaction(original, 0.35, 42, 0),
             original
@@ -714,8 +865,7 @@ mod tests {
         let mut state = WalkieInterferenceState {
             held_intensity: 0.92,
             hold_timer: 0.45,
-            burst_cooldown: 0.3,
-            burst_toggle: true,
+            smoothed_rf_loss: 0.65,
             phase: 7,
             phase_timer: 0.2,
             clean_subtitle: Some("Watch out for the hunt.".to_string()),
@@ -723,10 +873,36 @@ mod tests {
         state.reset_all();
         assert_eq!(state.held_intensity, 0.0);
         assert_eq!(state.hold_timer, 0.0);
-        assert_eq!(state.burst_cooldown, 0.0);
+        assert_eq!(state.smoothed_rf_loss, 0.0);
         assert_eq!(state.phase, 0);
         assert_eq!(state.phase_timer, 0.0);
         assert!(state.clean_subtitle.is_none());
+    }
+
+    #[test]
+    fn combine_interference_sources_and_early_tutorial_cap() {
+        assert!((combine_walkie_interference_sources(0.4, 0.2, 0.0) - 0.4).abs() < 1e-6);
+        assert!((combine_walkie_interference_sources(0.1, 0.7, 0.0) - 0.7).abs() < 1e-6);
+        assert!((combine_walkie_interference_sources(0.5, 0.2, 0.25) - 0.75).abs() < 1e-6);
+        assert_eq!(combine_walkie_interference_sources(0.9, 0.9, 0.45), 1.0);
+
+        // TutorialChapter1..2 cap <= 0.35; TutorialChapter3..5 cap <= 0.55; InTruck -> 0.0.
+        assert_eq!(
+            effective_walkie_interference_for_difficulty(0.95, false, Difficulty::TutorialChapter1),
+            0.35
+        );
+        assert_eq!(
+            effective_walkie_interference_for_difficulty(0.95, false, Difficulty::TutorialChapter2),
+            0.35
+        );
+        assert_eq!(
+            effective_walkie_interference_for_difficulty(0.95, false, Difficulty::TutorialChapter3),
+            0.55
+        );
+        assert_eq!(
+            effective_walkie_interference_for_difficulty(0.95, true, Difficulty::StandardChallenge),
+            0.0
+        );
     }
 
     fn walkie_test_app(difficulty: Difficulty, in_truck: bool) -> App {
@@ -797,8 +973,13 @@ mod tests {
             .world_mut()
             .query::<(&WalkieSoundState, &FlatAudio)>()
             .iter(app.world())
-            .any(|(s, f)| *s == WalkieSoundState::Outro && f.sound_file == "sounds/radio-off-zzt.ogg");
-        assert!(has_cutoff_outro, "expected cutoff to spawn radio-off-zzt.ogg Outro");
+            .any(|(s, f)| {
+                *s == WalkieSoundState::Outro && f.sound_file == "sounds/radio-off-zzt.ogg"
+            });
+        assert!(
+            has_cutoff_outro,
+            "expected cutoff to spawn radio-off-zzt.ogg Outro"
+        );
 
         // Now test Urgent event stays in Talking and recovers when stepping into truck.
         let outro_ents: Vec<Entity> = app
@@ -829,7 +1010,12 @@ mod tests {
         );
         let (garbled, talking_base_vol) = {
             let wp = app.world().resource::<WalkiePlay>();
-            let sub = wp.current_voice_line.as_ref().unwrap().subtitle_text.clone();
+            let sub = wp
+                .current_voice_line
+                .as_ref()
+                .unwrap()
+                .subtitle_text
+                .clone();
             let vol = app
                 .world_mut()
                 .query::<(&WalkieSoundState, &FlatAudio)>()
@@ -914,5 +1100,146 @@ mod tests {
             .unwrap();
         assert!(txt.0.is_empty());
         assert_eq!(*vis, Visibility::Hidden);
+    }
+
+    #[test]
+    fn walkie_talk_attaches_and_updates_dsp_node_from_rf_field_and_in_truck() {
+        let mut app = walkie_test_app(Difficulty::StandardChallenge, false);
+        app.init_resource::<RfAnomalyField>();
+
+        let player_ent = app
+            .world_mut()
+            .query_filtered::<Entity, With<MainPlayer>>()
+            .single(app.world())
+            .unwrap();
+        app.world_mut()
+            .entity_mut(player_ent)
+            .insert(Position::new_i64(0, 0, 0));
+
+        {
+            let mut rf = app.world_mut().resource_mut::<RfAnomalyField>();
+            rf.set_van_anchor(Some(Position::new_i64(10, 0, 0)));
+            // Calm/moderate anomaly agitation -> ~0.64 peak RF loss (strong static without triggering >0.85 cutoff).
+            rf.set_anomalies([(Position::new_i64(5, 0, 0), 0.2)]);
+        }
+
+        app.update();
+
+        app.world_mut()
+            .resource_mut::<WalkiePlay>()
+            .set_forced(WalkieEvent::GearInVan, 1.0, 55);
+        app.update(); // None -> Intro
+        let intro_ents: Vec<Entity> = app
+            .world_mut()
+            .query_filtered::<Entity, With<WalkieSoundState>>()
+            .iter(app.world())
+            .collect();
+        for e in intro_ents {
+            app.world_mut().entity_mut(e).despawn();
+        }
+        app.update(); // Intro -> Talking
+        // Step a few frames so smooth_rf_loss rises meaningfully.
+        for _ in 0..4 {
+            app.update();
+        }
+
+        let field_dsp = app
+            .world_mut()
+            .query::<&WalkieRadioDspNode>()
+            .single(app.world())
+            .expect("WalkieRadioDspNode attached to Talking entity")
+            .clone();
+        assert_eq!(field_dsp.console_mix, 0.0);
+        assert!(
+            field_dsp.interference > 0.35,
+            "expected Spec 16 RF chord loss to raise walkie DSP interference, got {}",
+            field_dsp.interference
+        );
+
+        // Step inside the Van -> console_mix switches to 1.0, interference drops to 0.0, carrier_gate = 1.0.
+        app.world_mut().entity_mut(player_ent).insert(InTruck);
+        app.update();
+
+        let truck_dsp = app
+            .world_mut()
+            .query::<&WalkieRadioDspNode>()
+            .single(app.world())
+            .expect("WalkieRadioDspNode present in truck");
+        assert_eq!(truck_dsp.console_mix, 1.0);
+        assert_eq!(truck_dsp.interference, 0.0);
+        assert_eq!(truck_dsp.carrier_gate, 1.0);
+    }
+
+    #[test]
+    fn van_dark_gates_walkie_repeater_and_sferic_pulse_boosts_interference() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            50,
+        )));
+        app.init_resource::<WalkiePlay>();
+        app.init_resource::<WalkieInterferenceState>();
+        app.init_resource::<WalkieStormSurge>();
+        app.add_message::<OnScreenHintEvent>();
+        app.add_message::<WalkieTalkingEvent>();
+        app.insert_resource(CurrentDifficulty(Difficulty::StandardChallenge));
+
+        let mut weather = unnoise_core::weather::WeatherState::from_contract(
+            "maps/test.tmx",
+            7,
+            Difficulty::StandardChallenge,
+        );
+        weather.sferic_pulse = 1.0;
+        app.insert_resource(weather);
+        app.insert_resource(unnoise_core::weather::VanPowerState::default());
+        app.add_systems(Update, walkie_talk);
+
+        app.world_mut()
+            .spawn((MainPlayer, Position::new_i64(0, 0, 0)));
+        app.world_mut()
+            .resource_mut::<WalkiePlay>()
+            .set_forced(WalkieEvent::GearInVan, 1.0, 99);
+        app.update(); // None -> Intro
+        let intro_ents: Vec<Entity> = app
+            .world_mut()
+            .query_filtered::<Entity, With<WalkieSoundState>>()
+            .iter(app.world())
+            .collect();
+        for e in intro_ents {
+            app.world_mut().entity_mut(e).despawn();
+        }
+        app.update(); // Intro -> Talking
+        app.update();
+
+        let dsp = app
+            .world_mut()
+            .query::<&WalkieRadioDspNode>()
+            .single(app.world())
+            .expect("WalkieRadioDspNode attached to Talking entity")
+            .clone();
+        assert!(
+            dsp.interference >= 0.34,
+            "expected sferic_pulse = 1.0 to add ~0.35 RF interference, got {}",
+            dsp.interference
+        );
+
+        // Kill Van UPS -> repeater shuts off immediately and clears active playback.
+        {
+            let mut vp = app
+                .world_mut()
+                .resource_mut::<unnoise_core::weather::VanPowerState>();
+            vp.mode = unnoise_core::weather::VanPowerMode::OnUpsBattery;
+            vp.ups_charge = 0.0;
+            vp.tier = unnoise_core::weather::VanUpsTier::VanDark;
+        }
+        app.update();
+        assert!(app.world().resource::<WalkiePlay>().event.is_none());
+        assert_eq!(
+            app.world_mut()
+                .query_filtered::<Entity, With<WalkieSoundState>>()
+                .iter(app.world())
+                .count(),
+            0
+        );
     }
 }

@@ -27,7 +27,7 @@ pub(crate) fn update_thermalimager(
         q_thermalimager.iter_mut()
     {
         // Update Battery Drain Rate
-        battery.drain_rate = if toggle.is_on { 0.0001 } else { 0.0 };
+        battery.drain_rate = if toggle.is_on { 1.0 / 600.0 } else { 0.0 };
 
         sprite.0 = if toggle.is_on {
             GearSpriteID::ThermalImagerOn.to_visual_key()

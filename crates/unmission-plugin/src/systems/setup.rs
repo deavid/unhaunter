@@ -15,6 +15,7 @@ pub(crate) fn app_setup(app: &mut App) {
     app.add_message::<MissionEvent>()
         .add_message::<QuitMissionEvent>()
         .init_resource::<MissionEndRequested>()
+        .init_resource::<evaluate_mission_end::EmptyMissionEndTimer>()
         .init_resource::<startup::PendingMissionStartup>()
         .add_systems(
             Update,
@@ -32,12 +33,22 @@ pub(crate) fn app_setup(app: &mut App) {
             startup::sync_initial_room_state_on_enter,
         )
         .add_systems(
+            OnExit(UIContextState::InGame),
+            (
+                evaluate_mission_end::reset_mission_end_state,
+                concluding_cinematic::cleanup_mission_concluding,
+            ),
+        )
+        .add_systems(
             OnEnter(UIContextState::Lobby),
             startup::reset_pending_mission_startup,
         )
         .add_systems(
             OnEnter(SimulationState::TearingDown),
-            startup::reset_pending_mission_startup,
+            (
+                startup::reset_pending_mission_startup,
+                evaluate_mission_end::reset_mission_end_state,
+            ),
         )
         .add_systems(
             Update,

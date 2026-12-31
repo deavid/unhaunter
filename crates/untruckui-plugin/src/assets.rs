@@ -11,4 +11,6 @@ pub(crate) struct TruckUiAssets {
     pub font_titillium_regular: Handle<Font>,
     #[asset(path = "fonts/titillium_web/TitilliumWeb-SemiBold.ttf")]
     pub font_titillium_semibold: Handle<Font>,
+    #[asset(path = "fonts/victor_mono/static/VictorMono-SemiBold.ttf")]
+    pub font_victor_semibold: Handle<Font>,
 }

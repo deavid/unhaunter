@@ -151,6 +151,9 @@ impl Position {
     }
 
     pub fn to_board_position_size(self, map_size: (usize, usize, usize)) -> BoardPosition {
+        if map_size.0 == 0 || map_size.1 == 0 || map_size.2 == 0 {
+            return BoardPosition { x: 0, y: 0, z: 0 };
+        }
         BoardPosition {
             x: (self.x.round() as i64).clamp(0, map_size.0 as i64 - 1),
             y: (self.y.round() as i64).clamp(0, map_size.1 as i64 - 1),
@@ -255,5 +258,32 @@ impl std::ops::Sub for &Position {
             z: self.z - rhs.z,
             visual_priority: self.visual_priority - rhs.visual_priority,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn to_board_position_size_handles_zero_dimensions() {
+        let p = Position {
+            x: 5.0,
+            y: -3.0,
+            z: 2.0,
+            visual_priority: 0.0,
+        };
+        assert_eq!(
+            p.to_board_position_size((0, 10, 2)),
+            BoardPosition { x: 0, y: 0, z: 0 }
+        );
+        assert_eq!(
+            p.to_board_position_size((10, 0, 2)),
+            BoardPosition { x: 0, y: 0, z: 0 }
+        );
+        assert_eq!(
+            p.to_board_position_size((10, 10, 0)),
+            BoardPosition { x: 0, y: 0, z: 0 }
+        );
     }
 }

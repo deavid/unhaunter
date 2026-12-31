@@ -45,7 +45,8 @@ async fn enter_truck_ui(client: &AgentClient, label: &str) -> Result<()> {
             let dy = pl.position[1] - van_entry.position[1];
             (dx * dx + dy * dy).sqrt()
         });
-        if dist_to_van.is_some_and(|d| d <= 1.8) && last_interact.elapsed() >= Duration::from_secs(1)
+        if dist_to_van.is_some_and(|d| d <= 1.8)
+            && last_interact.elapsed() >= Duration::from_secs(1)
         {
             let _ = client
                 .act(&PlayerAction::Interact { entity_bits: None })
@@ -263,7 +264,9 @@ async fn select_and_drop_videocam_off(client: &AgentClient) -> Result<Option<Str
         let deadline = Instant::now() + Duration::from_secs(6);
         loop {
             let p = client.perception().await?;
-            if p.player.as_ref().is_some_and(|pl| pl.active_channel.is_none())
+            if p.player
+                .as_ref()
+                .is_some_and(|pl| pl.active_channel.is_none())
                 && find_videocam_belt_slot(&p).is_some()
             {
                 break;
@@ -299,14 +302,16 @@ async fn select_and_drop_videocam_off(client: &AgentClient) -> Result<Option<Str
         });
     if is_on == Some(true) {
         let r = client.act(&PlayerAction::UseRightHand).await?;
-        ensure!(r.ok, "failed toggling Videocam OFF before drop: {}", r.detail);
+        ensure!(
+            r.ok,
+            "failed toggling Videocam OFF before drop: {}",
+            r.detail
+        );
         tokio::time::sleep(Duration::from_millis(350)).await;
     }
 
     // Aim slightly diagonally so initial camera direction is obvious.
-    let _ = client
-        .act(&PlayerAction::AimAt { dx: 1.0, dy: 0.25 })
-        .await;
+    let _ = client.act(&PlayerAction::AimAt { dx: 1.0, dy: 0.25 }).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
 
     let count_before = carried_item_count(&client.perception().await?);
@@ -395,8 +400,7 @@ pub async fn run_verify_camera_feed(
     server_bin: &Path,
 ) -> Result<()> {
     std::fs::create_dir_all(artifacts_dir)?;
-    let mut cluster =
-        MatchCluster::start_dedicated(server_bin, server_port, artifacts_dir).await?;
+    let mut cluster = MatchCluster::start_dedicated(server_bin, server_port, artifacts_dir).await?;
     cluster
         .spawn_client(game_bin, "client_a", agent_base_port, true)
         .await?;
@@ -432,7 +436,10 @@ pub async fn run_verify_camera_feed(
 
     // 3. Client A deploys the Videocam (NV OFF).
     let drop_room = select_and_drop_videocam_off(client_a).await?;
-    println!("[verify-camera-feed] Videocam deployed in {:?}", drop_room.or(Some(room_name)));
+    println!(
+        "[verify-camera-feed] Videocam deployed in {:?}",
+        drop_room.or(Some(room_name))
+    );
 
     // 4. Client B switches to the Camera Feed tab.
     let cam_tab = wait_for_button(client_b, "Camera Feed", Duration::from_secs(10)).await?;
@@ -443,7 +450,11 @@ pub async fn run_verify_camera_feed(
             hold_secs: None,
         })
         .await?;
-    ensure!(res.ok, "client_b failed clicking Camera Feed tab: {}", res.detail);
+    ensure!(
+        res.ok,
+        "client_b failed clicking Camera Feed tab: {}",
+        res.detail
+    );
 
     // Wait for Camera Feed to become active (may initially be stuck on Bodycam because
     // SelectedCameraFeed is entity-sticky and Bodycam existed before Videocam was dropped).
@@ -467,7 +478,11 @@ pub async fn run_verify_camera_feed(
                 hold_secs: None,
             })
             .await?;
-        ensure!(r.ok, "client_b failed clicking -> to reach Videocam: {}", r.detail);
+        ensure!(
+            r.ok,
+            "client_b failed clicking -> to reach Videocam: {}",
+            r.detail
+        );
         wait_for_camera_feed_log(
             &client_b_log,
             "active Videocam NV OFF with viewport",

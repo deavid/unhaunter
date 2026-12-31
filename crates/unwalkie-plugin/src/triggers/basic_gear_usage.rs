@@ -15,6 +15,8 @@ use uninvestigation_core::evidence::Evidence;
 use unplayer_core::components::{MainPlayer, PlayerSpectating, PlayerSprite};
 
 use uncommon_states_core::UIContextState;
+use unmission_core::resources::HauntingClearedState;
+use unmission_core::types::SimulationState;
 use unspatial_core::position::Position;
 use untruck_core::components::in_truck::InTruck;
 use unwalkie_core::events::walkie_types::WalkieEvent;
@@ -45,7 +47,12 @@ impl GearTransitionState {
     fn observe(
         &mut self,
         player_gear: &PlayerGear,
-        q_gear: &Query<(&GearKind, &Toggleable, Option<&Battery>, Option<&Flashlight>)>,
+        q_gear: &Query<(
+            &GearKind,
+            &Toggleable,
+            Option<&Battery>,
+            Option<&Flashlight>,
+        )>,
     ) -> (bool, bool) {
         let current_hand = player_gear.resolved_active_hand();
         let switched_hand = self.initialized && self.last_active_hand != current_hand;
@@ -87,9 +94,18 @@ fn trigger_gear_selected_not_activated_system(
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     player_query: Query<
         (&PlayerGear, &Position),
-        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+        (
+            With<MainPlayer>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
     >,
-    q_gear: Query<(&GearKind, &Toggleable, Option<&Battery>, Option<&Flashlight>)>,
+    q_gear: Query<(
+        &GearKind,
+        &Toggleable,
+        Option<&Battery>,
+        Option<&Flashlight>,
+    )>,
     mut tracker: Local<Option<RightHandGearStateTracker>>,
     mut r_triggered: Local<i32>,
     mut gear_transitions: Local<GearTransitionState>,
@@ -226,22 +242,39 @@ struct IneffectiveToolInHotspotTracker {
 fn trigger_did_not_switch_starting_gear_in_hotspot_system(
     time: Res<Time>,
     app_state: Res<State<UIContextState>>,
+    sim_state: Option<Res<State<SimulationState>>>,
+    haunting_cleared: Option<Res<HauntingClearedState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     player_query: Query<
         (&PlayerSprite, &PlayerGear, &Position),
-        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+        (
+            With<MainPlayer>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
     >,
     hunt_signals: Res<GhostHuntSignals>,
     haunt_state: Res<HauntState>, // For actual ghost evidences & fallback breach_pos
     room_topology: Res<RoomTopology>,
     difficulty: Res<CurrentDifficulty>,
-    q_gear: Query<(&GearKind, &Toggleable, Option<&Battery>, Option<&Flashlight>)>,
+    q_gear: Query<(
+        &GearKind,
+        &Toggleable,
+        Option<&Battery>,
+        Option<&Flashlight>,
+    )>,
     mut tracker: Local<Option<IneffectiveToolInHotspotTracker>>,
     mut gear_transitions: Local<GearTransitionState>,
 ) {
     // 1. System Run Condition & Chapter Check
-    if *app_state.get() != UIContextState::InGame {
+    if *app_state.get() != UIContextState::InGame
+        || sim_state
+            .as_deref()
+            .is_some_and(|s| *s != SimulationState::Ready)
+        || haunting_cleared.as_deref().is_some_and(|s| s.cleared)
+        || haunt_state.evidences.is_empty()
+    {
         if tracker.is_some() {
             *tracker = None;
         }
@@ -441,12 +474,21 @@ fn trigger_did_not_cycle_to_other_gear_system(
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     player_query: Query<
         (&PlayerGear, &Position),
-        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+        (
+            With<MainPlayer>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
     >,
     room_topology: Res<RoomTopology>,
     difficulty: Res<CurrentDifficulty>,
     hunt_signals: Res<GhostHuntSignals>,
-    q_gear: Query<(&GearKind, &Toggleable, Option<&Battery>, Option<&Flashlight>)>,
+    q_gear: Query<(
+        &GearKind,
+        &Toggleable,
+        Option<&Battery>,
+        Option<&Flashlight>,
+    )>,
     mut tracker: Local<GearCycleUsageTracker>, // No Option, always track
     mut gear_transitions: Local<GearTransitionState>,
 ) {
@@ -629,9 +671,10 @@ mod tests {
         app.add_message::<ProposeWalkieEvent>();
 
         let mut room_topology = RoomTopology::default();
-        room_topology
-            .room_tiles
-            .insert(BoardPosition::from_ndidx((20, 20, 0)), "Kitchen".to_string());
+        room_topology.room_tiles.insert(
+            BoardPosition::from_ndidx((20, 20, 0)),
+            "Kitchen".to_string(),
+        );
         app.insert_resource(room_topology);
         app_setup(&mut app);
         app.update();
@@ -666,12 +709,13 @@ mod tests {
         for _ in 0..5 {
             app.update();
         }
-        assert!(app
-            .world_mut()
-            .resource_mut::<Messages<ProposeWalkieEvent>>()
-            .drain()
-            .next()
-            .is_none());
+        assert!(
+            app.world_mut()
+                .resource_mut::<Messages<ProposeWalkieEvent>>()
+                .drain()
+                .next()
+                .is_none()
+        );
         assert_eq!(app.world().resource::<WalkiePlay>().event, None);
 
         // Move Thermometer onto belt[1] and switch active hand to thermo -> back to emf (domain hand change resets timers)
@@ -706,28 +750,27 @@ mod tests {
             pgear.sync_legacy_mirrors();
         }
         app.update();
-        assert!(app
-            .world_mut()
-            .resource_mut::<Messages<ProposeWalkieEvent>>()
-            .drain()
-            .next()
-            .is_none());
+        assert!(
+            app.world_mut()
+                .resource_mut::<Messages<ProposeWalkieEvent>>()
+                .drain()
+                .next()
+                .is_none()
+        );
         assert_eq!(app.world().resource::<WalkiePlay>().event, None);
 
         // Advance 2 frames (50s), then deactivate & reactivate thermo on belt (Toggleable.is_on false -> true)
         app.update();
         app.update();
-        app.world_mut()
-            .get_mut::<Toggleable>(thermo)
-            .unwrap()
-            .is_on = true;
+        app.world_mut().get_mut::<Toggleable>(thermo).unwrap().is_on = true;
         app.update(); // activated_gear = true -> active = 0s (since_q = 75s)
-        assert!(app
-            .world_mut()
-            .resource_mut::<Messages<ProposeWalkieEvent>>()
-            .drain()
-            .next()
-            .is_none());
+        assert!(
+            app.world_mut()
+                .resource_mut::<Messages<ProposeWalkieEvent>>()
+                .drain()
+                .next()
+                .is_none()
+        );
         assert_eq!(app.world().resource::<WalkiePlay>().event, None);
 
         // Spectating player must NOT trigger even after 125s
@@ -735,12 +778,13 @@ mod tests {
         for _ in 0..5 {
             app.update();
         }
-        assert!(app
-            .world_mut()
-            .resource_mut::<Messages<ProposeWalkieEvent>>()
-            .drain()
-            .next()
-            .is_none());
+        assert!(
+            app.world_mut()
+                .resource_mut::<Messages<ProposeWalkieEvent>>()
+                .drain()
+                .next()
+                .is_none()
+        );
         assert_eq!(app.world().resource::<WalkiePlay>().event, None);
 
         // Remove PlayerSpectating and let 5 frames pass (125s > 90s active & > 75s since switch) -> fires DidNotCycleToOtherGear

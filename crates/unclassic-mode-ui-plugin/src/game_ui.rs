@@ -198,7 +198,16 @@ fn cleanup(
     }
 }
 
-fn pause(mut qg: Query<&mut Visibility, (With<GameUI>, Without<MissionFadeOverlay>)>) {
+fn pause(
+    mut qg: Query<
+        &mut Visibility,
+        (
+            With<GameUI>,
+            Without<MissionFadeOverlay>,
+            Without<NameplateGearIcon>,
+        ),
+    >,
+) {
     for mut vis in qg.iter_mut() {
         *vis = Visibility::Hidden;
     }
@@ -505,7 +514,7 @@ fn setup_ui(
                             ..default()
                         },
                         TextColor(NEAR_CHAR_DEFAULT_TEXT_COLOR),
-                        TextLayout::new_with_justify(Justify::Center),
+                        TextLayout::new_with_justify(Justify::Left),
                         Pickable::IGNORE,
                     ));
                 });
@@ -633,10 +642,9 @@ fn toggle_held_object_ui(
 
 fn format_near_char_readout(raw: &str) -> String {
     raw.lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
+        .filter(|line| !line.trim().is_empty())
         .collect::<Vec<_>>()
-        .join(" | ")
+        .join("\n")
 }
 
 fn hide_near_char_readout(mut q_root: Query<&mut Node, With<NearCharReadoutRoot>>) {
@@ -666,7 +674,8 @@ struct NearCharReadoutParams<'w, 's> {
 #[derive(SystemParam)]
 #[allow(clippy::type_complexity)]
 struct NearCharReadoutUi<'w, 's> {
-    q_root: Query<'w, 's, &'static mut Node, (With<NearCharReadoutRoot>, Without<NearCharReadoutText>)>,
+    q_root:
+        Query<'w, 's, &'static mut Node, (With<NearCharReadoutRoot>, Without<NearCharReadoutText>)>,
     q_text: Query<
         'w,
         's,
@@ -786,7 +795,15 @@ fn update_near_char_readout(p: NearCharReadoutParams, mut ui: NearCharReadoutUi)
 #[allow(clippy::type_complexity)]
 struct NameplateGearIconParams<'w, 's> {
     q_camera: Query<'w, 's, (&'static Camera, &'static Transform), With<GCameraArena>>,
-    q_players: Query<'w, 's, (&'static PlayerGear, &'static Transform, Has<PlayerSpectating>)>,
+    q_players: Query<
+        'w,
+        's,
+        (
+            &'static PlayerGear,
+            &'static Transform,
+            Has<PlayerSpectating>,
+        ),
+    >,
     q_name_labels: Query<
         'w,
         's,
@@ -882,9 +899,10 @@ fn update_nameplate_gear_icons(
                 (player_tf.scale.y * label_tf.scale.y).abs(),
             );
             let (text_w, text_h) = match layout_info {
-                Some(info) if info.size.x > 0.0 && info.size.y > 0.0 => {
-                    (info.size.x * label_scale_xy.x, info.size.y * label_scale_xy.y)
-                }
+                Some(info) if info.size.x > 0.0 && info.size.y > 0.0 => (
+                    info.size.x * label_scale_xy.x,
+                    info.size.y * label_scale_xy.y,
+                ),
                 _ => {
                     let chars = text2d.map_or(8, |t| t.0.chars().count().max(1)) as f32;
                     (chars * 10.5 * label_scale_xy.x, 21.0 * label_scale_xy.y)
@@ -972,11 +990,30 @@ fn update_nameplate_gear_icons(
     }
 }
 
+fn update_walkie_subtitle_position(
+    ui_state: Res<State<InGameUiState>>,
+    mut q_root: Query<&mut Node, With<WalkieTextUIRoot>>,
+) {
+    let target_top = if *ui_state.get() == InGameUiState::Truck {
+        Val::Px(94.0 * uncommon_app_core::platform::plt::UI_SCALE)
+    } else {
+        Val::Px(10.0 * uncommon_app_core::platform::plt::UI_SCALE)
+    };
+    for mut node in &mut q_root {
+        if node.top != target_top {
+            node.top = target_top;
+        }
+    }
+}
+
 pub(crate) fn app_setup(app: &mut App) {
     app.add_systems(OnEnter(UIContextState::InGame), setup_ui)
         .add_systems(OnExit(UIContextState::InGame), cleanup)
         .add_systems(OnEnter(InGameUiState::Running), resume)
-        .add_systems(OnExit(InGameUiState::Running), (pause, hide_near_char_readout))
+        .add_systems(
+            OnExit(InGameUiState::Running),
+            (pause, hide_near_char_readout),
+        )
         .add_systems(
             Update,
             (
@@ -1002,6 +1039,7 @@ pub(crate) fn app_setup(app: &mut App) {
         )
         .add_systems(
             Update,
-            tick_mission_fade.run_if(in_state(UIContextState::InGame)),
+            (tick_mission_fade, update_walkie_subtitle_position)
+                .run_if(in_state(UIContextState::InGame)),
         );
 }

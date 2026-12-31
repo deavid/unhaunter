@@ -548,21 +548,23 @@ mod tests {
             broadcasts[0].event,
             WalkieEvent::IncorrectRepellentHint(expected_pick)
         );
-        assert!(app
-            .world()
-            .resource::<ServerRepellentHintsGiven>()
-            .hints_given
-            .contains(&repellent));
+        assert!(
+            app.world()
+                .resource::<ServerRepellentHintsGiven>()
+                .hints_given
+                .contains(&repellent)
+        );
 
         // LevelReadyEvent resets ServerRepellentHintsGiven for the next mission.
         app.world_mut()
             .write_message(LevelReadyEvent { open_van: false });
         app.update();
-        assert!(app
-            .world()
-            .resource::<ServerRepellentHintsGiven>()
-            .hints_given
-            .is_empty());
+        assert!(
+            app.world()
+                .resource::<ServerRepellentHintsGiven>()
+                .hints_given
+                .is_empty()
+        );
     }
 
     #[test]

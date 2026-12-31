@@ -76,15 +76,18 @@ pub(crate) fn hydrate_ghosts_system(
             ghost_rf = resolved.factor;
         }
 
-        let mut ghost_img_size = Vec2::new(128.0, 128.0);
-        if let Some(images) = &p.images
-            && let Some(img) = images.get(ghost_image.id())
-        {
-            ghost_img_size = Vec2::new(
-                img.texture_descriptor.size.width as f32,
-                img.texture_descriptor.size.height as f32,
-            );
-        }
+        let (Some(images), Some(meshes), Some(materials1), Some(ghost_assets)) =
+            (&p.images, &mut p.meshes, &mut p.materials1, &p.ghost_assets)
+        else {
+            continue;
+        };
+        let Some(img) = images.get(ghost_image.id()) else {
+            continue;
+        };
+        let ghost_img_size = Vec2::new(
+            img.texture_descriptor.size.width as f32,
+            img.texture_descriptor.size.height as f32,
+        );
 
         let anchor = GRID_1X1X4_ANCHOR;
         let sprite_anchor = Vec2::new(
@@ -94,39 +97,35 @@ pub(crate) fn hydrate_ghosts_system(
 
         let mut ec = commands.entity(entity);
 
-        if let (Some(meshes), Some(materials1)) = (&mut p.meshes, &mut p.materials1) {
-            let mesh_handle = meshes.add(Mesh::from(QuadCC::new(ghost_img_size, sprite_anchor)));
-            let mut material = CustomMaterial1::from_texture(ghost_image);
-            material.data.color = Color::NONE.into();
-            material.data.y_anchor = anchor.y;
-            let material_handle = materials1.add(material);
+        let mesh_handle = meshes.add(Mesh::from(QuadCC::new(ghost_img_size, sprite_anchor)));
+        let mut material = CustomMaterial1::from_texture(ghost_image);
+        material.data.color = Color::NONE.into();
+        material.data.y_anchor = anchor.y;
+        let material_handle = materials1.add(material);
 
-            ec.insert(Mesh2d(mesh_handle))
-                .insert(MeshMaterial2d(material_handle))
-                .insert(
-                    Transform::from_xyz(-1000.0, -1000.0, -1000.0)
-                        .with_scale(Vec3::splat(1.0 / ghost_rf)),
-                )
-                .insert(MapColor {
-                    color: Color::WHITE,
-                })
-                .insert(MapTileSprite)
-                .insert(ResolutionFactor(ghost_rf))
-                .insert(SpriteLayer(10.0))
-                .insert(Ethereal::default())
-                .insert(Emissive::default())
-                .insert(SpectralClarity::default())
-                .insert(AlphaModulator {
-                    frequency: 1.0,
-                    amplitude: 0.5,
-                })
-                .insert(EctoplasmVisuals {
-                    use_breach_curve: false,
-                });
-        }
-
-        if let Some(ghost_assets) = &p.ghost_assets {
-            ec.with_children(|parent| {
+        ec.insert(Mesh2d(mesh_handle))
+            .insert(MeshMaterial2d(material_handle))
+            .insert(
+                Transform::from_xyz(-1000.0, -1000.0, -1000.0)
+                    .with_scale(Vec3::splat(1.0 / ghost_rf)),
+            )
+            .insert(MapColor {
+                color: Color::WHITE,
+            })
+            .insert(MapTileSprite)
+            .insert(ResolutionFactor(ghost_rf))
+            .insert(SpriteLayer(10.0))
+            .insert(Ethereal::default())
+            .insert(Emissive::default())
+            .insert(SpectralClarity::default())
+            .insert(AlphaModulator {
+                frequency: 1.0,
+                amplitude: 0.5,
+            })
+            .insert(EctoplasmVisuals {
+                use_breach_curve: false,
+            })
+            .with_children(|parent| {
                 parent
                     .spawn(Sprite {
                         image: ghost_assets.focus_ring_vignette.clone(),
@@ -139,7 +138,6 @@ pub(crate) fn hydrate_ghosts_system(
                     )
                     .insert(FocusRing::default());
             });
-        }
 
         commands.entity(entity).insert(GhostHydrated);
         info!(
@@ -175,16 +173,18 @@ pub(crate) fn hydrate_breach_system(
 
         let breach_pos = *pos;
 
-        let mut breach_img_size = Vec2::new(128.0, 128.0);
-        if let Some(ghost_assets) = &p.ghost_assets
-            && let Some(images) = &p.images
-            && let Some(img) = images.get(ghost_assets.breach.id())
-        {
-            breach_img_size = Vec2::new(
-                img.texture_descriptor.size.width as f32,
-                img.texture_descriptor.size.height as f32,
-            );
-        }
+        let (Some(ghost_assets), Some(images), Some(meshes), Some(materials1)) =
+            (&p.ghost_assets, &p.images, &mut p.meshes, &mut p.materials1)
+        else {
+            continue;
+        };
+        let Some(img) = images.get(ghost_assets.breach.id()) else {
+            continue;
+        };
+        let breach_img_size = Vec2::new(
+            img.texture_descriptor.size.width as f32,
+            img.texture_descriptor.size.height as f32,
+        );
 
         let anchor = GRID_1X1X4_ANCHOR;
         let sprite_anchor = Vec2::new(
@@ -194,34 +194,28 @@ pub(crate) fn hydrate_breach_system(
 
         let mut ec = commands.entity(entity);
 
-        if let (Some(meshes), Some(materials1), Some(ghost_assets)) =
-            (&mut p.meshes, &mut p.materials1, &p.ghost_assets)
-        {
-            let mesh_handle = meshes.add(Mesh::from(QuadCC::new(breach_img_size, sprite_anchor)));
-            let mut material = CustomMaterial1::from_texture(ghost_assets.breach.clone());
-            material.data.color = Color::NONE.into();
-            material.data.y_anchor = anchor.y;
-            let material_handle = materials1.add(material);
+        let mesh_handle = meshes.add(Mesh::from(QuadCC::new(breach_img_size, sprite_anchor)));
+        let mut material = CustomMaterial1::from_texture(ghost_assets.breach.clone());
+        material.data.color = Color::NONE.into();
+        material.data.y_anchor = anchor.y;
+        let material_handle = materials1.add(material);
 
-            ec.insert(Mesh2d(mesh_handle))
-                .insert(MeshMaterial2d(material_handle))
-                .insert(Transform::from_xyz(-1000.0, -1000.0, -1000.0))
-                .insert(MapColor {
-                    color: Color::WHITE,
-                })
-                .insert(MapTileSprite)
-                .insert(SpriteLayer(0.01))
-                .insert(AlphaModulator {
-                    frequency: 0.92,
-                    amplitude: 0.5,
-                })
-                .insert(EctoplasmVisuals {
-                    use_breach_curve: true,
-                });
-        }
-
-        if let Some(ghost_assets) = &p.ghost_assets {
-            ec.with_children(|parent| {
+        ec.insert(Mesh2d(mesh_handle))
+            .insert(MeshMaterial2d(material_handle))
+            .insert(Transform::from_xyz(-1000.0, -1000.0, -1000.0))
+            .insert(MapColor {
+                color: Color::WHITE,
+            })
+            .insert(MapTileSprite)
+            .insert(SpriteLayer(0.01))
+            .insert(AlphaModulator {
+                frequency: 0.92,
+                amplitude: 0.5,
+            })
+            .insert(EctoplasmVisuals {
+                use_breach_curve: true,
+            })
+            .with_children(|parent| {
                 parent
                     .spawn(Sprite {
                         image: ghost_assets.focus_ring_vignette.clone(),
@@ -234,13 +228,25 @@ pub(crate) fn hydrate_breach_system(
                     )
                     .insert(FocusRing::default());
             });
-        }
 
         commands.entity(entity).insert(BreachHydrated);
         info!(
             "hydrate_breach_system: hydrated breach entity {:?} at {:?}",
             entity, breach_pos
         );
+    }
+}
+
+fn clear_ghost_and_breach_hydrated_on_exit(
+    mut commands: Commands,
+    q_ghost: Query<Entity, With<GhostHydrated>>,
+    q_breach: Query<Entity, With<BreachHydrated>>,
+) {
+    for entity in q_ghost.iter() {
+        commands.entity(entity).remove::<GhostHydrated>();
+    }
+    for entity in q_breach.iter() {
+        commands.entity(entity).remove::<BreachHydrated>();
     }
 }
 
@@ -251,5 +257,9 @@ pub(crate) fn app_setup(app: &mut App) {
             hydrate_ghosts_system.run_if(in_state(uncommon_states_core::UIContextState::InGame)),
             hydrate_breach_system.run_if(in_state(uncommon_states_core::UIContextState::InGame)),
         ),
+    );
+    app.add_systems(
+        OnExit(uncommon_states_core::UIContextState::InGame),
+        clear_ghost_and_breach_hydrated_on_exit,
     );
 }

@@ -6,7 +6,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
-use unagent_core::{AutopilotGoal, PlayerAction, PlayerPerception, TimelineEvent, VisibleEntityInfo};
+use unagent_core::{
+    AutopilotGoal, PlayerAction, PlayerPerception, TimelineEvent, VisibleEntityInfo,
+};
 
 /// Configuration for the `verify-tension` end-to-end scenario.
 pub struct VerifyTensionConfig {
@@ -33,7 +35,14 @@ async fn start_xvfb(display_num: u32, log_path: &Path) -> Result<ManagedProcess>
     let mut proc = ManagedProcess::spawn(
         "xvfb_client_b",
         "Xvfb",
-        [&display_arg, "-screen", "0", "1280x800x24", "-nolisten", "tcp"],
+        [
+            &display_arg,
+            "-screen",
+            "0",
+            "1280x800x24",
+            "-nolisten",
+            "tcp",
+        ],
         log_path,
     )?;
 
@@ -74,12 +83,12 @@ fn parse_spawned_orb_active_counts(server_log: &Path) -> Result<Vec<(usize, usiz
         let Some((cur_s, max_s)) = token.split_once('/') else {
             continue;
         };
-        let cur: usize = cur_s.parse().with_context(|| {
-            format!("failed to parse active current count from line: {line}")
-        })?;
-        let max: usize = max_s.parse().with_context(|| {
-            format!("failed to parse active max count from line: {line}")
-        })?;
+        let cur: usize = cur_s
+            .parse()
+            .with_context(|| format!("failed to parse active current count from line: {line}"))?;
+        let max: usize = max_s
+            .parse()
+            .with_context(|| format!("failed to parse active max count from line: {line}"))?;
         counts.push((cur, max, line.to_string()));
     }
     Ok(counts)
@@ -204,7 +213,13 @@ pub async fn run_verify_tension(cfg: VerifyTensionConfig) -> Result<()> {
         }
 
         let ap_b = client_b.get_autopilot().await?;
-        if ap_b.completed && p_b.player.as_ref().and_then(|pl| pl.room.as_ref()).is_none() {
+        if ap_b.completed
+            && p_b
+                .player
+                .as_ref()
+                .and_then(|pl| pl.room.as_ref())
+                .is_none()
+        {
             // Re-trigger exploration if autopilot finished before entering a room.
             client_b.set_autopilot(&explore_goal).await?;
         }

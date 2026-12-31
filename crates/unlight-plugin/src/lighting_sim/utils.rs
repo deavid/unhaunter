@@ -142,9 +142,12 @@ pub fn identify_active_light_sources(
     let mut active_source_ids = HashSet::new();
 
     // Check if building has power.
-    // If no breakers are present, we assume the map has permanent power.
+    // An external street blackout cuts all house-powered circuits even if the indoor breaker is ON.
+    // If no breakers are present, we assume the map has permanent power (when grid is up).
     // If breakers are present, power is ON if at least one breaker is ON.
-    let has_power = if lg.prebaked_metadata.breakers.is_empty() {
+    let has_power = if lg.grid_outage_active || lg.grid_voltage_factor <= 0.05 {
+        false
+    } else if lg.prebaked_metadata.breakers.is_empty() {
         true
     } else {
         lg.prebaked_metadata.breakers.iter().any(|&entity| {
@@ -179,9 +182,33 @@ pub fn identify_active_light_sources(
     active_source_ids
 }
 
-/// Apply prebaked light contributions from active sources
+/// Returns the set of `source_id`s belonging to mains/house-powered fixtures (`is_house_powered`).
+pub fn identify_house_powered_source_ids(
+    lg: &LightGrid,
+    qt: &Query<(&Position, &Behavior)>,
+) -> HashSet<u32> {
+    let mut house_powered = HashSet::new();
+    for (entity, _ndidx) in &lg.prebaked_metadata.light_sources {
+        let Ok((_pos, behavior)) = qt.get(*entity) else {
+            continue;
+        };
+        if behavior.p.is_house_powered
+            && let Some(&source_id) = lg.prebaked_metadata.light_source_ids.get(entity)
+        {
+            house_powered.insert(source_id);
+        }
+    }
+    house_powered
+}
+
+/// Apply prebaked light contributions from active sources.
+///
+/// Only sources in `house_powered_source_ids` are scaled by `grid_voltage_factor` /
+/// `grid_outage_active`; non-house-powered lights (candles, lanterns, fireplaces, Van lights)
+/// remain at full `1.0x` brightness during street blackouts and brownouts.
 pub fn apply_prebaked_contributions(
     active_source_ids: &HashSet<u32>,
+    house_powered_source_ids: &HashSet<u32>,
     _bf: &BoardTopology,
     lg: &LightGrid,
     lfs: &mut Array3<LightFieldData>,
@@ -191,6 +218,16 @@ pub fn apply_prebaked_contributions(
     for source_id in active_source_ids {
         v_active[*source_id as usize] = true;
     }
+    let finite_voltage = if lg.grid_voltage_factor.is_finite() {
+        lg.grid_voltage_factor.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let grid_scale = if lg.grid_outage_active {
+        0.0
+    } else {
+        finite_voltage
+    };
     // Apply light from active prebaked sources to the lighting field
     for ((i, j, k), prebaked_data) in lg.prebaked_lighting.indexed_iter() {
         let pos_idx = (i, j, k);
@@ -199,7 +236,12 @@ pub fn apply_prebaked_contributions(
         if let Some(source_id) = prebaked_data.light_info.source_id {
             // Only apply if this source is currently active
             if v_active[source_id as usize] {
-                let lux = prebaked_data.light_info.lux;
+                let scale = if house_powered_source_ids.contains(&source_id) {
+                    grid_scale
+                } else {
+                    1.0
+                };
+                let lux = prebaked_data.light_info.lux * scale;
 
                 // Apply light to this position
                 lfs[pos_idx].lux = lux;
@@ -501,4 +543,75 @@ pub fn create_stair_wave_edges(
     }
 
     wave_edges
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use unlight_core::types::prebaked_lighting_data::{LightInfo, PrebakedLightingData};
+
+    #[test]
+    fn non_house_powered_lights_stay_lit_during_blackout_and_nan_voltage_is_guarded() {
+        let map_size = (2, 1, 1);
+        let bf = BoardTopology {
+            map_size,
+            origin: (0, 0, 0),
+            ambient_temp: 288.15,
+            floor_z_map: Default::default(),
+            z_floor_map: Default::default(),
+            floor_mapping: unboard_core::types::floor::FloorLevelMapping {
+                floor_to_z: Default::default(),
+                z_to_floor: Default::default(),
+                floor_display_names: Default::default(),
+                ghost_attracting_objects: Default::default(),
+                ghost_repelling_objects: Default::default(),
+            },
+            map_path: "maps/test.tmx".to_string(),
+            level_ready_time: 0.0,
+            mission_reward_base: 0,
+            required_deposit: 0,
+        };
+
+        let mut lg = LightGrid {
+            prebaked_lighting: Array3::from_elem(map_size, PrebakedLightingData::default()),
+            prebaked_propagation: vec![
+                Array3::from_elem(map_size, [false; 4]),
+                Array3::from_elem(map_size, [false; 4]),
+            ],
+            grid_outage_active: true,
+            grid_voltage_factor: 0.0,
+            ..Default::default()
+        };
+        // Source 0: house-powered lamp at (0, 0, 0)
+        lg.prebaked_lighting[(0, 0, 0)].light_info = LightInfo {
+            lux: 4.0,
+            color: (1.0, 1.0, 1.0),
+            source_id: Some(0),
+        };
+        // Source 1: non-house-powered candle/fireplace at (1, 0, 0)
+        lg.prebaked_lighting[(1, 0, 0)].light_info = LightInfo {
+            lux: 3.0,
+            color: (1.0, 0.8, 0.5),
+            source_id: Some(1),
+        };
+
+        let mut active = HashSet::new();
+        active.insert(0);
+        active.insert(1);
+        let mut house_powered = HashSet::new();
+        house_powered.insert(0);
+
+        let mut lfs = Array3::from_elem(map_size, LightFieldData::default());
+        apply_prebaked_contributions(&active, &house_powered, &bf, &lg, &mut lfs);
+        assert_eq!(lfs[(0, 0, 0)].lux, 0.0, "house lamp extinguished on outage");
+        assert_eq!(lfs[(1, 0, 0)].lux, 3.0, "candle unaffected by blackout");
+
+        // NaN voltage factor during brownout must safely fall back to 1.0 (not poison LightGrid).
+        lg.grid_outage_active = false;
+        lg.grid_voltage_factor = f32::NAN;
+        let mut lfs_nan = Array3::from_elem(map_size, LightFieldData::default());
+        apply_prebaked_contributions(&active, &house_powered, &bf, &lg, &mut lfs_nan);
+        assert_eq!(lfs_nan[(0, 0, 0)].lux, 4.0);
+        assert_eq!(lfs_nan[(1, 0, 0)].lux, 3.0);
+    }
 }

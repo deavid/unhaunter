@@ -26,3 +26,6 @@ unboard-core = { workspace = true }
 unreplicon-core = { workspace = true }
 unaudiospatial-core = { workspace = true }
 unrender-std = { workspace = true }
+
+[dev-dependencies]
+ndarray = { workspace = true }

@@ -14,3 +14,4 @@ pub mod player_wellbeing;
 pub mod repellent_and_expulsion;
 pub mod tutorial_chapter_intros;
 pub mod tutorial_gear_explanations;
+pub mod weather_and_grid;

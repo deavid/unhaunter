@@ -11,9 +11,7 @@ use unboard_core::entity::GameSprite;
 use unboard_core::resources::visibility_data::VisibilityData;
 use ungear_core::components::playergear::{BELT_SLOT_COUNT, PlayerGear};
 use ungear_core::messages::{BackpackSwapTarget, RequestRummageAudio};
-use ungear_core::resources::backpack::{
-    BackpackUiState, InventoryChannel, RUMMAGE_CHANNEL_SECS,
-};
+use ungear_core::resources::backpack::{BackpackUiState, InventoryChannel, RUMMAGE_CHANNEL_SECS};
 use uninput_core::components::PlayerInput;
 use unmenu_core::components::{MenuItemDisabled, MenuItemInteractive};
 use unnavigation_core::components::waypoint::{
@@ -293,11 +291,7 @@ pub(crate) fn handle_agent_actions(
                 )) = q_player.iter_mut().next()
                 {
                     state.active_move_dir = None;
-                    clear_waypoints(
-                        &mut commands,
-                        &q_existing_waypoints,
-                        &mut waypoint_queue,
-                    );
+                    clear_waypoints(&mut commands, &q_existing_waypoints, &mut waypoint_queue);
 
                     let target_pos = Position {
                         x,
@@ -364,11 +358,7 @@ pub(crate) fn handle_agent_actions(
                 if let Some((_player_entity, _pos, _dir, mut player_input, mut waypoint_queue, _)) =
                     q_player.iter_mut().next()
                 {
-                    clear_waypoints(
-                        &mut commands,
-                        &q_existing_waypoints,
-                        &mut waypoint_queue,
-                    );
+                    clear_waypoints(&mut commands, &q_existing_waypoints, &mut waypoint_queue);
                     state.waypoint_run = false;
 
                     let dir_vec = Vec2::new(dx, dy).normalize_or_zero();
@@ -502,7 +492,10 @@ pub(crate) fn handle_agent_actions(
                         } else {
                             ActionResponse {
                                 ok: false,
-                                detail: format!("target entity {} not found or has no Position", bits),
+                                detail: format!(
+                                    "target entity {} not found or has no Position",
+                                    bits
+                                ),
                             }
                         }
                     } else {

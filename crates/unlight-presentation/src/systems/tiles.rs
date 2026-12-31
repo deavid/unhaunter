@@ -88,7 +88,42 @@ pub(crate) struct TileLightingExtras<'w> {
     exhale_pulses: Option<Res<'w, ExhaleLightPulses>>,
     active_vp: Option<Res<'w, unspatial_core::viewpoint::ActiveViewpoint>>,
     preview_render: Option<Res<'w, crate::plugin::PreviewFullMapRender>>,
+    weather: Option<Res<'w, unnoise_core::weather::WeatherState>>,
+    weather_exposure:
+        Option<Res<'w, unboard_core::resources::weather_exposure::TileWeatherExposure>>,
+    room_topology: Option<Res<'w, unboard_core::resources::roomdb::RoomTopology>>,
 }
+
+/// Applies subtle cyan-tinted wet-ground darkening and specular lift to exterior open-sky floors.
+pub(crate) fn apply_wet_ground_modulation(
+    dst_color: &mut Color,
+    wetness: f32,
+    direct_lux_factor: f32,
+) {
+    let w = wetness.clamp(0.0, 1.0);
+    if w <= 0.01 {
+        return;
+    }
+    let dlf = direct_lux_factor.clamp(0.0, 1.0);
+    let mut s = dst_color.to_srgba();
+    s.red = (s.red * (1.0 - 0.14 * w) + 0.02 * w * dlf).clamp(0.0, 1.0);
+    s.green = (s.green * (1.0 - 0.06 * w) + 0.06 * w * dlf).clamp(0.0, 1.0);
+    s.blue = (s.blue * (1.0 - 0.01 * w) + 0.085 * w * dlf).clamp(0.0, 1.0);
+    *dst_color = s.into();
+}
+
+#[derive(Resource, Default)]
+pub(crate) struct TileWriteBudgetState {
+    stale_age: HashMap<Entity, f32>,
+    frame_count: u64,
+}
+
+pub(crate) fn reset_tile_write_budget_state(mut state: ResMut<TileWriteBudgetState>) {
+    state.stale_age.clear();
+    state.frame_count = 0;
+}
+
+const LOW_QUALITY_MAT_BUDGET: usize = 28;
 
 #[expect(clippy::type_complexity)]
 pub(crate) fn apply_lighting_to_tiles_system(
@@ -142,6 +177,7 @@ pub(crate) fn apply_lighting_to_tiles_system(
     video_settings: Res<Persistent<VideoSettings>>,
     extras: TileLightingExtras,
     mut vp_state: Local<ViewpointTileState>,
+    mut budget_state: ResMut<TileWriteBudgetState>,
 ) {
     let haunting_cleared = extras.haunting_cleared;
     let exhale_pulses = extras.exhale_pulses;
@@ -156,6 +192,16 @@ pub(crate) fn apply_lighting_to_tiles_system(
     let bef = &grids.bef;
     let miasma = &grids.miasma;
     let video_quality = video_settings.quality.to_quality_factor3();
+    let use_write_budget = video_quality < 0.2;
+    let budget_dt = time.delta_secs().max(1.0 / 240.0);
+    budget_state.frame_count = budget_state.frame_count.wrapping_add(1);
+    let frame_count = budget_state.frame_count;
+    let mut deferred_writes: Vec<(
+        f32,
+        Entity,
+        Handle<CustomMaterial1>,
+        unrender_std::custom_material1::CustomMaterial1Data,
+    )> = Vec::new();
 
     let measure = APPLY_LIGHTING.time_measure();
 
@@ -220,13 +266,27 @@ pub(crate) fn apply_lighting_to_tiles_system(
         .map(|p| p.pulses.as_slice())
         .unwrap_or(&[]);
     let exhale_animating = exhale_elapsed.is_some_and(|t| t < 6.0) || !pulses_slice.is_empty();
-    let force_full_refresh = is_preview || exhale_animating || *force_refresh_frames > 0;
+    let lightning_active = lg.lightning_flash_lux > 0.005;
+    if lightning_active {
+        *force_refresh_frames = (*force_refresh_frames).max(4);
+    }
+    let force_full_refresh =
+        is_preview || exhale_animating || lightning_active || *force_refresh_frames > 0;
     if *force_refresh_frames > 0 {
         *force_refresh_frames -= 1;
     }
 
     let sampler = LightingSampler::new(&active_flashlights.list, bf, &lg, vf, &difficulty.0)
-        .with_exhale(exhale_env, pulses_slice);
+        .with_exhale(exhale_env, pulses_slice)
+        .with_weather(
+            extras.room_topology.as_deref(),
+            extras.weather_exposure.as_deref(),
+        );
+    let wetness = extras
+        .weather
+        .as_deref()
+        .map(|w| w.surface_wetness.clamp(0.0, 1.0))
+        .unwrap_or(0.0);
 
     // --- End of Shared Lighting Sampling Logic ---
 
@@ -240,17 +300,36 @@ pub(crate) fn apply_lighting_to_tiles_system(
     };
     let player_bpos = player_pos.to_board_position();
     let (map_width, map_height, map_depth) = bf.map_size;
-    let player_ndidx = player_bpos.ndidx();
+    if map_width == 0 || map_height == 0 || map_depth == 0 {
+        return;
+    }
+    if vf.visibility_field.dim() != bf.map_size
+        || bef.0.dim() != bf.map_size
+        || bcf.0.dim() != bf.map_size
+    {
+        return;
+    }
+    let player_ndidx = (
+        player_bpos.x.clamp(0, map_width as i64 - 1) as usize,
+        player_bpos.y.clamp(0, map_height as i64 - 1) as usize,
+        player_bpos.z.clamp(0, map_depth as i64 - 1) as usize,
+    );
     let (min_x, max_x, min_y, max_y, min_z, max_z) = if is_preview {
         (0, map_width - 1, 0, map_height - 1, 0, map_depth - 1)
     } else {
         (
-            (player_ndidx.0).saturating_sub(update_radius),
-            (player_ndidx.0 + update_radius).min(map_width - 1),
-            (player_ndidx.1).saturating_sub(update_radius),
-            (player_ndidx.1 + update_radius).min(map_height - 1),
+            player_ndidx.0.saturating_sub(update_radius),
+            player_ndidx
+                .0
+                .saturating_add(update_radius)
+                .min(map_width - 1),
+            player_ndidx.1.saturating_sub(update_radius),
+            player_ndidx
+                .1
+                .saturating_add(update_radius)
+                .min(map_height - 1),
             player_ndidx.2.saturating_sub(1),
-            (player_ndidx.2 + 1).min(map_depth - 1),
+            player_ndidx.2.saturating_add(1).min(map_depth - 1),
         )
     };
     let mut entities = Vec::with_capacity(256);
@@ -305,6 +384,9 @@ pub(crate) fn apply_lighting_to_tiles_system(
         // Let's just iterate the whole valid Z plane for the flashlight
         let fl_z = c_z.clamp(0, map_depth as isize - 1) as usize;
 
+        if fl.vis_field.dim() != bf.map_size {
+            continue;
+        }
         // We use the pre-computed vis_field to just pick what is lit.
         // Note: vis_field is 3D.
         // Iterating only relevant Z slices.
@@ -325,13 +407,37 @@ pub(crate) fn apply_lighting_to_tiles_system(
     }
 
     // --- Background Decay (Random Sample) ---
-    // Iterate visible set to find candidates for "turning off".
-    // We do NOT check components here to avoid O(N) query lookup overhead.
-    // Purely random sampling.
-    let decay_rate = 5; // 5% per frame -> ~0.3s to full sweep
-    for e in visible.iter() {
-        if rng.random_range(0..100) < decay_rate {
-            entities.push(*e);
+    // On VeryLow, immediately hide tiles outside the visibility field so stale
+    // out-of-range tiles don't linger and waste raster time.
+    if !is_preview && video_settings.quality == unsettings_core::video::VideoQuality::VeryLow {
+        let mut to_hide = Vec::new();
+        for e in visible.iter() {
+            if let Ok((_, pos, _, mut vis, ..)) = qt2.get_mut(*e) {
+                let bpos = pos.to_board_position();
+                let out_of_range = !bpos.is_valid(bf.map_size)
+                    || vf.visibility_field[bpos.ndidx()] <= 0.00001
+                    || pos.distance_zf(&player_pos, 6.0) > 7.0;
+                if out_of_range {
+                    if *vis != Visibility::Hidden {
+                        *vis = Visibility::Hidden;
+                    }
+                    to_hide.push(*e);
+                }
+            }
+        }
+        for e in to_hide {
+            visible.remove(&e);
+            budget_state.stale_age.remove(&e);
+        }
+    } else {
+        // Iterate visible set to find candidates for "turning off".
+        // We do NOT check components here to avoid O(N) query lookup overhead.
+        // Purely random sampling.
+        let decay_rate = 5; // 5% per frame -> ~0.3s to full sweep
+        for e in visible.iter() {
+            if rng.random_range(0..100) < decay_rate {
+                entities.push(*e);
+            }
         }
     }
 
@@ -587,6 +693,17 @@ pub(crate) fn apply_lighting_to_tiles_system(
             // remove brightness calculation for main tile:
             let mut dst_color = src_color_base;
 
+            // Cyan-tinted wet-ground darkening & sheen on open-sky exterior floors.
+            if wetness > 0.01
+                && o_behavior.is_some_and(|b| b.p.is_floor)
+                && extras.weather_exposure.as_deref().is_some_and(|ex| {
+                    ex.is_open_sky(tile_bpos.x as i32, tile_bpos.y as i32, tile_bpos.z as i32)
+                })
+            {
+                let direct_lux_factor = (lux_c / 0.8).clamp(0.0, 1.0);
+                apply_wet_ground_modulation(&mut dst_color, wetness, direct_lux_factor);
+            }
+
             let difficulty_val = &difficulty.0;
 
             if let Some(am) = o_alpha_mod {
@@ -660,7 +777,15 @@ pub(crate) fn apply_lighting_to_tiles_system(
             };
 
             let tint_comp = (1.0 - src_color_base.luminance()).clamp(0.0, 1.0);
-            let smooth_f = prev_a + 0.3 + smooth_f;
+            let is_very_low =
+                video_settings.quality == unsettings_core::video::VideoQuality::VeryLow;
+            let smooth_f = if is_tile && (lightning_active || *force_refresh_frames > 0) {
+                0.0
+            } else if is_tile && is_very_low {
+                0.2
+            } else {
+                prev_a + 0.3 + smooth_f
+            };
 
             let gamma_mean = |a: f32, b: f32, tc: f32| {
                 let raw_gamma = sampler.calc_gamma(b, tc);
@@ -778,7 +903,26 @@ pub(crate) fn apply_lighting_to_tiles_system(
                 }
             }
 
-            let invisible = (is_tile && new_mat.data.color.alpha() < 0.005)
+            let draw_radius: Option<f32> = if is_preview {
+                None
+            } else {
+                match video_settings.quality {
+                    unsettings_core::video::VideoQuality::VeryLow => Some(7.0),
+                    unsettings_core::video::VideoQuality::Low => Some(14.0),
+                    _ => None,
+                }
+            };
+            let outside_draw_radius =
+                draw_radius.is_some_and(|r| pos.distance_zf(&player_pos, 6.0) > r);
+            let outside_vf_very_low = !is_preview
+                && video_settings.quality == unsettings_core::video::VideoQuality::VeryLow
+                && ({
+                    let bp = pos.to_board_position();
+                    !bp.is_valid(bf.map_size) || vf.visibility_field[bp.ndidx()] <= 0.00001
+                });
+            let invisible = outside_draw_radius
+                || outside_vf_very_low
+                || (is_tile && new_mat.data.color.alpha() < 0.005)
                 || o_behavior.map(|b| b.p.display.disable).unwrap_or_default();
             let new_vis = if invisible {
                 Visibility::Hidden
@@ -795,23 +939,69 @@ pub(crate) fn apply_lighting_to_tiles_system(
             } else if !invisible && !visible.contains(entity) {
                 visible.insert(entity.to_owned());
             }
+            // Sign-bit sentinel: negative opts VeryLow into the fast single-tap
+            // WGSL path while preserving magnitude so switching VeryLow <->
+            // Medium/High live restores pixel-perfect Native (+1.0) sampling.
+            // Applied BEFORE `delta` so toggling quality while standing still
+            // triggers `wants_write` immediately on static tiles.
+            let base_upscale = new_mat.data.upscale_factor.abs();
+            new_mat.data.upscale_factor = if is_very_low {
+                -base_upscale
+            } else {
+                base_upscale
+            };
             let delta = orig_mat.data.delta(&new_mat.data);
             let thr = 0.02;
             let auto_hide = o_behavior
                 .map(|b| b.p.display.auto_hide)
                 .unwrap_or_default();
-            if is_preview
+            let wants_write = is_preview
                 || exhale_animating
+                || force_full_refresh
                 || auto_hide
                 || delta > thr + min_threshold
                 || o_ethereal.is_some()
                 || o_ecto_vis.is_some()
-                || o_behavior.is_none()
-            {
-                let mat = materials1.get_mut(&mat.0).unwrap();
-                mat.data = new_mat.data;
-                // change_count += 1;
+                || o_behavior.is_none();
+            let is_slow_fade = o_ethereal.is_some() || o_ecto_vis.is_some();
+            // Skip no-op writes: `get_mut` makes Bevy re-prepare the material
+            // (new GPU buffer + bind group) even when nothing changed.
+            // Slow-fading entities (Ethereal/EctoplasmVisuals) bypass the
+            // epsilon skip so their small per-frame steps always converge.
+            if wants_write && (is_slow_fade || !orig_mat.data.nearly_eq(&new_mat.data)) {
+                let is_urgent = is_preview || exhale_animating || force_full_refresh;
+                if use_write_budget && !is_urgent {
+                    let age = budget_state.stale_age.entry(*entity).or_insert(0.0);
+                    *age += budget_dt;
+                    // Small frame-varying hash tie-breaker to avoid repeating patterns
+                    let hash = entity.index_u32().wrapping_mul(2_654_435_761)
+                        ^ (frame_count as u32).wrapping_mul(40_503);
+                    let jitter = 1.0 + ((hash & 0x3ff) as f32 / 1024.0) * 0.05;
+                    let score = delta.max(0.01) * *age * jitter;
+                    deferred_writes.push((score, *entity, mat.0.clone(), new_mat.data));
+                } else {
+                    let mat = materials1.get_mut(&mat.0).unwrap();
+                    mat.data = new_mat.data;
+                    budget_state.stale_age.remove(entity);
+                }
+            } else if use_write_budget {
+                budget_state.stale_age.remove(entity);
             }
+        }
+    }
+
+    if !deferred_writes.is_empty() {
+        let count = deferred_writes.len();
+        if count > LOW_QUALITY_MAT_BUDGET {
+            deferred_writes
+                .select_nth_unstable_by(LOW_QUALITY_MAT_BUDGET, |a, b| b.0.total_cmp(&a.0));
+        }
+        let limit = count.min(LOW_QUALITY_MAT_BUDGET);
+        for (_score, entity, handle, data) in deferred_writes.into_iter().take(limit) {
+            if let Some(mat) = materials1.get_mut(&handle) {
+                mat.data = data;
+            }
+            budget_state.stale_age.remove(&entity);
         }
     }
 
@@ -838,4 +1028,30 @@ fn preview_soft_color(c: LinearRgba) -> LinearRgba {
     let r = c.red.max(c.blue * 0.38);
     let g = c.green.max(c.blue * 0.56);
     LinearRgba::new(r, g, c.blue, c.alpha)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wet_ground_darkens_warm_channels_and_adds_cyan_sheen_under_direct_light() {
+        let mut dry = Color::srgb(0.60, 0.60, 0.60);
+        apply_wet_ground_modulation(&mut dry, 0.0, 1.0);
+        let d = dry.to_srgba();
+        assert!((d.red - 0.60).abs() < 1e-5);
+
+        let mut wet_shadow = Color::srgb(0.60, 0.60, 0.60);
+        apply_wet_ground_modulation(&mut wet_shadow, 1.0, 0.0);
+        let ws = wet_shadow.to_srgba();
+        assert!(ws.red < ws.green && ws.green < ws.blue);
+        assert!(ws.red < 0.54);
+
+        let mut wet_lit = Color::srgb(0.60, 0.60, 0.60);
+        apply_wet_ground_modulation(&mut wet_lit, 1.0, 1.0);
+        let wl = wet_lit.to_srgba();
+        assert!(wl.blue > ws.blue + 0.07);
+        assert!(wl.green > ws.green + 0.05);
+        assert!(wl.blue > wl.green && wl.green > wl.red);
+    }
 }

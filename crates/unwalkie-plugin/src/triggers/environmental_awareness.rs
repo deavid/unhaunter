@@ -4,14 +4,18 @@ use bevy::time::Stopwatch;
 use unboard_core::resources::roomdb::RoomTopology;
 use unboard_core::resources::visibility_data::VisibilityData;
 use uncommon_states_core::UIContextState;
+use undifficulty_core::current_difficulty::CurrentDifficulty;
+use ungear_core::components::core::Electronic;
 use ungear_core::components::playergear::PlayerGear;
 use ungear_core::types::gear::kind::GearKind;
 use ungearitems_core::components::thermometer::Thermometer;
 use unghost_core::components::logic::ghost_breach::GhostBreach;
+use unghost_core::components::logic::ghost_death::GhostDeathSignal;
 use unghost_core::components::logic::ghost_sprite::{GhostBehaviorDynamics, GhostSprite};
 use unghost_core::components::presentation::spectral::SpectralClarity;
 use uninteraction_core::interaction::Toggleable;
 use uninvestigation_core::components::ghost_guess::GhostGuess;
+use uninvestigation_core::evidence::Evidence;
 use unlight_core::resources::light_grid::LightGrid;
 use unmission_core::events::LevelReadyEvent;
 use unmission_core::types::SimulationState;
@@ -39,7 +43,11 @@ fn trigger_darkness_level_system(
     mut ev_level_ready: Option<MessageReader<LevelReadyEvent>>,
     qp: Query<
         (&Position, &PlayerSprite),
-        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+        (
+            With<MainPlayer>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
     >,
     mut stopwatch: Local<Stopwatch>,
 ) {
@@ -90,7 +98,11 @@ fn trigger_breach_showcase(
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     qp: Query<
         (&Position, &PlayerSprite),
-        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+        (
+            With<MainPlayer>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
     >,
     q_breach: Query<&Position, With<GhostBreach>>,
     q_gg: Query<&GhostGuess, With<MissionGoalEntity>>,
@@ -128,12 +140,17 @@ fn trigger_breach_showcase(
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn trigger_ghost_showcase(
     time: Res<Time>,
+    sim_state: Option<Res<State<SimulationState>>>,
     room_topology: Res<RoomTopology>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     qp: Query<
         (&Position, &PlayerSprite, Option<&VisibilityData>),
-        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+        (
+            With<MainPlayer>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
     >,
     q_ghost: Query<
         (
@@ -144,11 +161,18 @@ fn trigger_ghost_showcase(
             Option<&MeshMaterial2d<CustomMaterial1>>,
             Option<&Visibility>,
         ),
-        With<GhostSprite>,
+        (With<GhostSprite>, Without<GhostDeathSignal>),
     >,
     materials1: Option<Res<Assets<CustomMaterial1>>>,
     q_gg: Query<&GhostGuess, With<MissionGoalEntity>>,
 ) {
+    if sim_state
+        .as_deref()
+        .is_some_and(|s| *s != SimulationState::Ready)
+    {
+        return;
+    }
+
     // Don't fire if any evidence is already confirmed in the journal
     if q_gg.iter().any(|gg| !gg.evidences_found.is_empty()) {
         return;
@@ -222,7 +246,11 @@ fn trigger_room_lights_on_gear_needs_dark(
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     qp: Query<
         (&Position, &PlayerSprite, &PlayerGear),
-        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+        (
+            With<MainPlayer>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
     >,
     q_gear: Query<(&Toggleable, &GearKind)>,
 ) {
@@ -256,7 +284,10 @@ fn trigger_room_lights_on_gear_needs_dark(
             if let Ok((toggleable, kind)) = q_gear.get(gear_entity) {
                 let needs_darkness = matches!(
                     kind,
-                    GearKind::SpiritBox | GearKind::UVTorch | GearKind::RedTorch | GearKind::Videocam
+                    GearKind::SpiritBox
+                        | GearKind::UVTorch
+                        | GearKind::RedTorch
+                        | GearKind::Videocam
                 );
                 if needs_darkness
                     && toggleable.is_on
@@ -274,6 +305,17 @@ fn trigger_room_lights_on_gear_needs_dark(
     }
 }
 
+#[derive(Resource, Default)]
+struct ThermometerNonFreezingState {
+    stopwatch: Stopwatch,
+    trigger_count: u32,
+}
+
+fn reset_thermometer_non_freezing_state_on_exit(mut state: ResMut<ThermometerNonFreezingState>) {
+    state.stopwatch.reset();
+    state.trigger_count = 0;
+}
+
 /// Triggers a walkie-talkie event if the player lingers with the thermometer in cold (1-10°C, not freezing) for a set duration.
 #[allow(clippy::too_many_arguments)]
 fn trigger_thermometer_non_freezing_fixation(
@@ -281,14 +323,19 @@ fn trigger_thermometer_non_freezing_fixation(
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     sim_state: Option<Res<State<SimulationState>>>,
+    difficulty: Option<Res<CurrentDifficulty>>,
     mut ev_level_ready: Option<MessageReader<LevelReadyEvent>>,
-    mut stopwatch: Local<Stopwatch>,
-    mut trigger_count: Local<u32>,
+    mut state: ResMut<ThermometerNonFreezingState>,
+    q_gg: Query<&GhostGuess, With<MissionGoalEntity>>,
     qp: Query<
         (&PlayerGear, &PlayerSprite),
-        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+        (
+            With<MainPlayer>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
     >,
-    q_thermometer: Query<(&Thermometer, &Toggleable)>,
+    q_thermometer: Query<(&Thermometer, &Toggleable, Option<&Electronic>)>,
 ) {
     // Only allow 2 triggers per mission
     const MAX_TRIGGERS: u32 = 2;
@@ -297,18 +344,26 @@ fn trigger_thermometer_non_freezing_fixation(
         .as_mut()
         .is_some_and(|r| r.read().count() > 0)
     {
-        stopwatch.reset();
-        *trigger_count = 0;
+        state.stopwatch.reset();
+        state.trigger_count = 0;
     }
     if sim_state
         .as_deref()
         .is_some_and(|s| *s != SimulationState::Ready)
+        || difficulty
+            .as_deref()
+            .is_some_and(|d| !d.0.is_tutorial_difficulty())
     {
-        stopwatch.reset();
-        *trigger_count = 0;
+        state.stopwatch.reset();
+        state.trigger_count = 0;
         return;
     }
-    if *trigger_count >= MAX_TRIGGERS {
+    if state.trigger_count >= MAX_TRIGGERS
+        || q_gg
+            .iter()
+            .any(|gg| gg.evidences_found.contains(&Evidence::FreezingTemp))
+    {
+        state.stopwatch.reset();
         return;
     }
     let mut any_player_fixing_on_cold = false;
@@ -321,7 +376,10 @@ fn trigger_thermometer_non_freezing_fixation(
             .flatten()
             .chain(player_gear.overflow_entity())
         {
-            if let Ok((thermo, toggleable)) = q_thermometer.get(gear_entity) {
+            if let Ok((thermo, toggleable, electronic)) = q_thermometer.get(gear_entity) {
+                if electronic.is_some_and(|e| e.glitch_timer > 0.0) {
+                    continue;
+                }
                 let temp_c = uncommon_app_core::utils::temperature::kelvin_to_celsius(thermo.temp);
                 if toggleable.is_on && (1.0..=10.0).contains(&temp_c) {
                     any_player_fixing_on_cold = true;
@@ -335,8 +393,8 @@ fn trigger_thermometer_non_freezing_fixation(
     }
 
     if any_player_fixing_on_cold {
-        stopwatch.tick(time.delta());
-        if stopwatch.elapsed_secs() > REQUIRED_DURATION {
+        state.stopwatch.tick(time.delta());
+        if state.stopwatch.elapsed_secs() > REQUIRED_DURATION {
             // FIXME: Verification needed: Not sure if this trigger actually fires. Don't recall it having fired in testing.
             if crate::triggers::net::walkie_set_or_propose(
                 WalkieEvent::ThermometerNonFreezingFixation,
@@ -344,17 +402,22 @@ fn trigger_thermometer_non_freezing_fixation(
                 &mut walkie_play,
                 &mut ev_propose,
             ) {
-                *trigger_count += 1;
-                stopwatch.reset();
+                state.trigger_count += 1;
+                state.stopwatch.reset();
             }
         }
     } else {
-        stopwatch.reset();
+        state.stopwatch.reset();
     }
 }
 
 /// Registers the environmental awareness systems to the Bevy app.
 pub(crate) fn app_setup(app: &mut App) {
+    app.init_resource::<ThermometerNonFreezingState>();
+    app.add_systems(
+        OnExit(UIContextState::InGame),
+        reset_thermometer_non_freezing_state_on_exit,
+    );
     app.add_systems(
         Update,
         (
@@ -385,12 +448,14 @@ mod tests {
         app.add_message::<ProposeWalkieEvent>();
 
         let mut room_topology = RoomTopology::default();
-        room_topology
-            .room_tiles
-            .insert(BoardPosition::from_ndidx((0, 0, 0)), "LivingRoom".to_string());
-        room_topology
-            .room_tiles
-            .insert(BoardPosition::from_ndidx((50, 50, 0)), "OutOfBoundsRoom".to_string());
+        room_topology.room_tiles.insert(
+            BoardPosition::from_ndidx((0, 0, 0)),
+            "LivingRoom".to_string(),
+        );
+        room_topology.room_tiles.insert(
+            BoardPosition::from_ndidx((50, 50, 0)),
+            "OutOfBoundsRoom".to_string(),
+        );
         app.insert_resource(room_topology);
 
         let mut light_grid = LightGrid::default();
@@ -425,12 +490,13 @@ mod tests {
             ))
             .id();
         app.update();
-        assert!(app
-            .world_mut()
-            .resource_mut::<Messages<ProposeWalkieEvent>>()
-            .drain()
-            .next()
-            .is_none());
+        assert!(
+            app.world_mut()
+                .resource_mut::<Messages<ProposeWalkieEvent>>()
+                .drain()
+                .next()
+                .is_none()
+        );
         assert_eq!(app.world().resource::<WalkiePlay>().event, None);
 
         // Move player into lit room (0, 0, 0) with Flashlight ON -> still must NOT trigger
@@ -438,12 +504,13 @@ mod tests {
             .entity_mut(oob_player)
             .insert(Position::new_i64(0, 0, 0));
         app.update();
-        assert!(app
-            .world_mut()
-            .resource_mut::<Messages<ProposeWalkieEvent>>()
-            .drain()
-            .next()
-            .is_none());
+        assert!(
+            app.world_mut()
+                .resource_mut::<Messages<ProposeWalkieEvent>>()
+                .drain()
+                .next()
+                .is_none()
+        );
         assert_eq!(app.world().resource::<WalkiePlay>().event, None);
 
         // Replace belt item with each darkness-requiring gear kind (belt-clipped ON, even if another slot is active)
@@ -518,24 +585,26 @@ mod tests {
 
         // Tile vis == 0.0 and clarity.alpha == 0.0 -> must NOT trigger
         app.update();
-        assert!(app
-            .world_mut()
-            .resource_mut::<Messages<ProposeWalkieEvent>>()
-            .drain()
-            .next()
-            .is_none());
+        assert!(
+            app.world_mut()
+                .resource_mut::<Messages<ProposeWalkieEvent>>()
+                .drain()
+                .next()
+                .is_none()
+        );
         assert_eq!(app.world().resource::<WalkiePlay>().event, None);
 
         // Tile becomes visible, but ghost SpectralClarity alpha is still 0.0 -> still must NOT trigger
         vis.visibility_field[(0, 0, 0)] = 1.0;
         app.world_mut().entity_mut(player).insert(vis);
         app.update();
-        assert!(app
-            .world_mut()
-            .resource_mut::<Messages<ProposeWalkieEvent>>()
-            .drain()
-            .next()
-            .is_none());
+        assert!(
+            app.world_mut()
+                .resource_mut::<Messages<ProposeWalkieEvent>>()
+                .drain()
+                .next()
+                .is_none()
+        );
         assert_eq!(app.world().resource::<WalkiePlay>().event, None);
 
         // Ghost manifests while player is spectating -> still must NOT trigger
@@ -545,12 +614,13 @@ mod tests {
         });
         app.world_mut().entity_mut(player).insert(PlayerSpectating);
         app.update();
-        assert!(app
-            .world_mut()
-            .resource_mut::<Messages<ProposeWalkieEvent>>()
-            .drain()
-            .next()
-            .is_none());
+        assert!(
+            app.world_mut()
+                .resource_mut::<Messages<ProposeWalkieEvent>>()
+                .drain()
+                .next()
+                .is_none()
+        );
         assert_eq!(app.world().resource::<WalkiePlay>().event, None);
 
         // Living MainPlayer in LOS with manifested ghost -> triggers GhostShowcase locally

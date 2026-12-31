@@ -1,5 +1,7 @@
-use bevy_persistent::Persistent;
 use unaudiospatial_core::emitter::LocalAudioEmitter;
+use unboard_core::resources::mundane_emf::{
+    MAX_MUNDANE_EMF_MG, MundaneEmfSources, combine_paranormal_and_mundane_emf,
+};
 use uncommon_app_core::random_seed;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use undifficulty_core::difficulty_settings::DifficultySettings;
@@ -11,7 +13,6 @@ use ungear_core::components::core::{
 use unghost_core::resources::haunt_state::HauntState;
 use uninteraction_core::interaction::Toggleable;
 use unmetrics_core::metrics::SendMetric;
-use unprofile_core::profile::PlayerProfileData;
 use unsoundfield_core::resources::SoundGrid;
 use unthermal_core::resources::ThermalGrid;
 
@@ -49,9 +50,9 @@ pub(crate) fn update_emfmeter(
     miasma: If<Res<MiasmaGrid>>,
     tg: If<Res<ThermalGrid>>,
     sg: If<Res<SoundGrid>>,
+    mundane_emf: Option<Res<MundaneEmfSources>>,
     difficulty: Res<CurrentDifficulty>,
     haunt_state: Res<HauntState>,
-    player_profile: If<Res<Persistent<PlayerProfileData>>>,
 ) {
     let measure = metrics::EMF_UPDATE.time_measure();
     for (
@@ -123,7 +124,10 @@ pub(crate) fn update_emfmeter(
                     };
                     let bpos = pos.to_board_position();
 
-                    let miasma_pressure = miasma.pressure_field[bpos.ndidx()];
+                    let miasma_pressure = bpos
+                        .ndidx_checked(miasma.pressure_field.dim())
+                        .map(|idx| miasma.pressure_field[idx])
+                        .unwrap_or(0.0);
 
                     emf.miasma_pressure = emf.miasma_pressure * F + miasma_pressure * (1.0 - F);
                 }
@@ -137,7 +141,10 @@ pub(crate) fn update_emfmeter(
                 };
                 let bpos = posk.to_board_position();
 
-                let temperature = tg.temperature_field[bpos.ndidx()];
+                let temperature = bpos
+                    .ndidx_checked(tg.temperature_field.dim())
+                    .map(|idx| tg.temperature_field[idx])
+                    .unwrap_or(tg.ambient_temp);
                 let sound = sg.sound_field.get(&bpos).cloned().unwrap_or_default();
                 let sound_reading = sound.iter().sum::<Vec2>().length() * 100.0;
                 let temp_reading = temperature / 10.0 + sound_reading;
@@ -161,11 +168,13 @@ pub(crate) fn update_emfmeter(
                     let mut new_emf = (avg_temp - emf.temp_l1).abs() * 3.0;
 
                     // Apply sensitivity ramp-up
-                    if let Some(start_time) = emf.start_time_secs {
+                    let sensitivity = if let Some(start_time) = emf.start_time_secs {
                         let elapsed = sec - start_time;
-                        let sensitivity = (elapsed / 5.0).clamp(0.0, 1.0);
-                        new_emf *= sensitivity;
-                    }
+                        (elapsed / 5.0).clamp(0.0, 1.0)
+                    } else {
+                        1.0
+                    };
+                    new_emf *= sensitivity;
 
                     emf.emf -= 0.2 * difficulty.0.equipment_sensitivity();
                     emf.emf /= 1.4_f32.powf(difficulty.0.equipment_sensitivity());
@@ -178,7 +187,13 @@ pub(crate) fn update_emfmeter(
                         // Capped at Level 4 (threshold is 10.0). EMF5 threshold is 20.0.
                         new_emf = f32::tanh(new_emf / 5.0) * 15.0;
                     }
-                    emf.emf = emf.emf.max(new_emf);
+                    let mundane_mg = mundane_emf
+                        .as_deref()
+                        .map(|sources| sources.sample_mg(pos) * sensitivity)
+                        .unwrap_or(0.0)
+                        .clamp(0.0, MAX_MUNDANE_EMF_MG);
+                    let combined_emf = combine_paranormal_and_mundane_emf(new_emf, mundane_mg);
+                    emf.emf = emf.emf.max(combined_emf);
                     emf.emf_level = EMFLevel::from_milligauss(emf.emf);
                 }
             }
@@ -186,22 +201,12 @@ pub(crate) fn update_emfmeter(
             let sec = gs_audio.time.elapsed_secs();
             if emf.last_meter_update_secs + 0.5 < sec {
                 // Update blinking_hint_active
-                const HINT_ACKNOWLEDGE_THRESHOLD: u32 = 3;
-                if emf.emf_level == EMFLevel::EMF5 {
-                    let count = player_profile
-                        .times_evidence_acknowledged_on_gear
-                        .get(&Evidence::EMFLevel5)
-                        .copied()
-                        .unwrap_or(0);
-                    emf.blinking_hint_active = count < HINT_ACKNOWLEDGE_THRESHOLD;
-                } else {
-                    emf.blinking_hint_active = false;
-                }
+                emf.blinking_hint_active = emf.emf_level == EMFLevel::EMF5;
             }
             let volume = match ep {
                 EquipmentPosition::Hand(_) => 1.0,
                 EquipmentPosition::Stowed => 0.5,
-                EquipmentPosition::Backpacked => 0.0,
+                EquipmentPosition::Backpacked | EquipmentPosition::InVan => 0.0,
                 EquipmentPosition::Deployed => 0.7,
             };
 

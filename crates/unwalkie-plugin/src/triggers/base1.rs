@@ -20,7 +20,11 @@ fn player_forgot_equipment(
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     qp: Query<
         (&Position, &PlayerGear),
-        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+        (
+            With<MainPlayer>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
     >,
     difficulty: Res<CurrentDifficulty>,
     room_topology: Res<RoomTopology>,
@@ -83,16 +87,21 @@ fn ghost_near_hunt(
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     qp: Query<
         (&Position, &PlayerGear),
-        (With<MainPlayer>, Without<InTruck>, Without<PlayerSpectating>),
+        (
+            With<MainPlayer>,
+            Without<InTruck>,
+            Without<PlayerSpectating>,
+        ),
     >,
     room_topology: Res<RoomTopology>,
     difficulty: Res<CurrentDifficulty>,
     hunt_signals: Res<GhostHuntSignals>,
     q_gear: Query<&GearKind>,
+    app_state: Res<State<UIContextState>>,
     time: Res<Time>,
 ) {
-    if !difficulty.0.is_tutorial_difficulty() {
-        // Not in tutorial mode, no need to tell the player.
+    if app_state.get() != &UIContextState::InGame || !difficulty.0.is_tutorial_difficulty() {
+        // Not in game or not in tutorial mode, no need to tell the player.
         return;
     }
     // Find the active player's position and gear
@@ -106,10 +115,7 @@ fn ghost_near_hunt(
             }
         };
 
-        let has_repellent = player_gear
-            .all_gear_entities()
-            .into_iter()
-            .any(check_gear);
+        let has_repellent = player_gear.all_gear_entities().into_iter().any(check_gear);
 
         if has_repellent {
             return;

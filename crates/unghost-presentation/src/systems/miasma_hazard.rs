@@ -101,7 +101,8 @@ pub(crate) fn animate_miasma_hazard_visuals(
         map_color.color.set_alpha(alpha * 0.95);
         sprite.color.set_alpha(alpha * 0.95);
         emissive.intensity = ORB_EMISSIVE_PEAK * alpha;
-        let scale = ORB_BASE_SCALE + (orb.time_alive * 2.5 + orb.phase_offset).sin() * ORB_PULSE_AMP;
+        let scale =
+            ORB_BASE_SCALE + (orb.time_alive * 2.5 + orb.phase_offset).sin() * ORB_PULSE_AMP;
         transform.scale = Vec3::new(scale, scale, 1.0);
     }
 }
@@ -109,10 +110,7 @@ pub(crate) fn animate_miasma_hazard_visuals(
 pub(crate) fn app_setup(app: &mut App) {
     app.add_systems(
         Update,
-        (
-            hydrate_miasma_hazard_visuals,
-            animate_miasma_hazard_visuals,
-        )
+        (hydrate_miasma_hazard_visuals, animate_miasma_hazard_visuals)
             .run_if(resource_exists::<LocalPlayerRole>)
             .run_if(in_state(UIContextState::InGame)),
     );

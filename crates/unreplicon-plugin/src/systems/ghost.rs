@@ -27,9 +27,16 @@ pub(super) fn app_setup(app: &mut App) {
         OnEnter(SimulationState::Spawning),
         setup_goal_entity.run_if(resource_exists::<AuthorityRole>),
     );
+    app.init_resource::<TeardownGraceTimer>();
+
     app.add_systems(
         OnEnter(SimulationState::TearingDown),
         cleanup_ghost_entities.run_if(resource_exists::<AuthorityRole>),
+    );
+
+    app.add_systems(
+        OnExit(SimulationState::TearingDown),
+        reset_teardown_grace_state.run_if(resource_exists::<AuthorityRole>),
     );
 
     // Server: mission lifecycle
@@ -40,13 +47,11 @@ pub(super) fn app_setup(app: &mut App) {
             .run_if(in_state(SimulationState::TearingDown)),
     );
 
-    // Client: if the server returns to Lobby (e.g. after an abort) while we are
-    // still InGame, transition back to AppState::Lobby immediately.
+    // Client: track ServerGamePhase continuously and return to MissionSelect/Lobby
+    // only on a real transition *into* Lobby while InGame or MissionLoading.
     app.add_systems(
         Update,
-        on_server_phase_lobby
-            .run_if(resource_exists::<LocalPlayerRole>)
-            .run_if(in_state(UIContextState::InGame)),
+        on_server_phase_lobby.run_if(resource_exists::<LocalPlayerRole>),
     );
 
     // Client: mirror ServerGamePhase into SimulationState so that systems gated
@@ -77,9 +82,17 @@ fn cleanup_ghost_entities(q_goal: Query<Entity, With<MissionGoalEntity>>, mut co
     }
 }
 
+#[derive(Resource, Debug, Default)]
+pub(crate) struct TeardownGraceTimer(pub(crate) Option<Timer>);
+
+fn reset_teardown_grace_state(mut commands: Commands, mut timer: ResMut<TeardownGraceTimer>) {
+    timer.0 = None;
+    commands.remove_resource::<MissionAbortedByLeader>();
+}
+
 fn server_teardown_grace_period(
     mut commands: Commands,
-    mut timer: Local<Option<Timer>>,
+    mut timer: ResMut<TeardownGraceTimer>,
     time: Res<Time>,
     mut next_app_state: ResMut<NextState<UIContextState>>,
     mut next_sim_state: ResMut<NextState<SimulationState>>,
@@ -95,7 +108,7 @@ fn server_teardown_grace_period(
     solo_mode: Option<Res<SoloEmbeddedMode>>,
     aborted_by_leader: Option<Res<MissionAbortedByLeader>>,
 ) {
-    if timer.is_none() {
+    if timer.0.is_none() {
         let grace_secs = if solo_mode.is_some() && aborted_by_leader.is_some() {
             0.0
         } else {
@@ -108,10 +121,10 @@ fn server_teardown_grace_period(
             gs_count,
             grace_secs
         );
-        *timer = Some(Timer::from_seconds(grace_secs, TimerMode::Once));
+        timer.0 = Some(Timer::from_seconds(grace_secs, TimerMode::Once));
     }
 
-    let Some(grace_timer) = timer.as_mut() else {
+    let Some(grace_timer) = timer.0.as_mut() else {
         return;
     };
     grace_timer.tick(time.delta());
@@ -132,7 +145,7 @@ fn server_teardown_grace_period(
     commands.remove_resource::<MissionAbortedByLeader>();
     next_sim_state.set(SimulationState::Unloaded);
     next_app_state.set(UIContextState::Lobby);
-    *timer = None;
+    timer.0 = None;
 }
 
 /// Marker inserted on authority when a mission ends via `MissionEndReason::LeaderAborted`
@@ -141,30 +154,39 @@ fn server_teardown_grace_period(
 pub(crate) struct MissionAbortedByLeader;
 
 fn on_server_phase_lobby(
-    q_phase: Query<
-        &ServerGamePhase,
-        (
-            Changed<ServerGamePhase>,
-            With<unreplicon_core::components::LobbyInfo>,
-        ),
-    >,
+    q_phase: Query<&ServerGamePhase, With<unreplicon_core::components::LobbyInfo>>,
+    ui_state: Res<State<UIContextState>>,
     mut next_app_state: ResMut<NextState<UIContextState>>,
     mut next_sim_state: ResMut<NextState<SimulationState>>,
     session_origin: Option<Res<SessionOrigin>>,
+    mut last_phase: Local<Option<ServerGamePhase>>,
 ) {
-    for phase in q_phase.iter() {
-        if *phase == ServerGamePhase::Lobby {
-            let target = match session_origin.as_deref() {
-                Some(SessionOrigin::MultiplayerLobby) => UIContextState::Lobby,
-                _ => UIContextState::MissionSelect,
-            };
-            info!(
-                "ServerGamePhase::Lobby observed while InGame — returning to {:?}",
-                target
-            );
-            next_sim_state.set(SimulationState::Unloaded);
-            next_app_state.set(target);
-        }
+    let Ok(phase) = q_phase.single() else {
+        *last_phase = None;
+        return;
+    };
+
+    let transitioned_to_lobby = matches!(*last_phase, Some(prev) if prev != ServerGamePhase::Lobby)
+        && *phase == ServerGamePhase::Lobby;
+    *last_phase = Some(*phase);
+
+    if transitioned_to_lobby
+        && matches!(
+            *ui_state.get(),
+            UIContextState::InGame | UIContextState::MissionLoading
+        )
+    {
+        let target = match session_origin.as_deref() {
+            Some(SessionOrigin::MultiplayerLobby) => UIContextState::Lobby,
+            _ => UIContextState::MissionSelect,
+        };
+        info!(
+            "ServerGamePhase transitioned to Lobby while {:?} — returning to {:?}",
+            ui_state.get(),
+            target
+        );
+        next_sim_state.set(SimulationState::Unloaded);
+        next_app_state.set(target);
     }
 }
 
@@ -193,5 +215,97 @@ fn sync_sim_state_from_server_phase(
                 next_sim_state.set(SimulationState::Unloaded);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reset_teardown_grace_state_clears_timer_and_abort_marker() {
+        let mut app = App::new();
+        app.insert_resource(TeardownGraceTimer(Some(Timer::from_seconds(
+            5.0,
+            TimerMode::Once,
+        ))));
+        app.insert_resource(MissionAbortedByLeader);
+        app.add_systems(Update, reset_teardown_grace_state);
+
+        app.update();
+
+        assert!(app.world().resource::<TeardownGraceTimer>().0.is_none());
+        assert!(
+            app.world()
+                .get_resource::<MissionAbortedByLeader>()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn on_server_phase_lobby_ignores_preexisting_lobby_and_bounces_on_real_transition() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.add_plugins(bevy::state::app::StatesPlugin);
+        app.insert_state(UIContextState::MissionLoading);
+        app.insert_state(SimulationState::Unloaded);
+        app.insert_resource(SessionOrigin::Campaign);
+        app.add_systems(Update, on_server_phase_lobby);
+
+        let lobby_ent = app
+            .world_mut()
+            .spawn((
+                unreplicon_core::components::LobbyInfo::default(),
+                ServerGamePhase::Lobby,
+            ))
+            .id();
+
+        // 1. Entering MissionLoading while ServerGamePhase is already Lobby must NOT bounce.
+        app.update();
+        app.update();
+        assert_eq!(
+            *app.world().resource::<State<UIContextState>>().get(),
+            UIContextState::MissionLoading
+        );
+
+        // 2. Real transition InProgress -> Lobby while InGame/MissionLoading DOES bounce.
+        *app.world_mut()
+            .get_mut::<ServerGamePhase>(lobby_ent)
+            .unwrap() = ServerGamePhase::InProgress;
+        app.update();
+        assert_eq!(
+            *app.world().resource::<State<UIContextState>>().get(),
+            UIContextState::MissionLoading
+        );
+
+        *app.world_mut()
+            .get_mut::<ServerGamePhase>(lobby_ent)
+            .unwrap() = ServerGamePhase::Lobby;
+        app.update();
+        app.update();
+        assert_eq!(
+            *app.world().resource::<State<UIContextState>>().get(),
+            UIContextState::MissionSelect
+        );
+
+        // 3. Same transition with SessionOrigin::MultiplayerLobby bounces to Lobby.
+        app.insert_resource(SessionOrigin::MultiplayerLobby);
+        app.world_mut()
+            .resource_mut::<NextState<UIContextState>>()
+            .set(UIContextState::InGame);
+        *app.world_mut()
+            .get_mut::<ServerGamePhase>(lobby_ent)
+            .unwrap() = ServerGamePhase::InProgress;
+        app.update();
+        app.update();
+        *app.world_mut()
+            .get_mut::<ServerGamePhase>(lobby_ent)
+            .unwrap() = ServerGamePhase::Lobby;
+        app.update();
+        app.update();
+        assert_eq!(
+            *app.world().resource::<State<UIContextState>>().get(),
+            UIContextState::Lobby
+        );
     }
 }

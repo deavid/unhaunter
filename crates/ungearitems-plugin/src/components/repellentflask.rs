@@ -210,17 +210,22 @@ fn repellent_update(
         }
 
         let bpos = r_pos.to_board_position();
-        let ndidx = bpos.ndidx();
+        let Some(ndidx) = bpos.ndidx_checked(bf.map_size) else {
+            rep.life = 0.0;
+            continue;
+        };
 
         // Same-cell particle repulsion
         let mut total_force = Direction::zero();
         let v_pos = r_pos.to_vec3();
-        for &s_p in positions[ndidx].iter() {
-            let dist2 = v_pos.distance_squared(s_p) + 0.1;
-            let delta = v_pos - s_p;
-            let force = 4.0 * delta / dist2;
-            total_force.dx += force.x;
-            total_force.dy += force.y;
+        if let Some(cell) = positions.get(ndidx) {
+            for &s_p in cell.iter() {
+                let dist2 = v_pos.distance_squared(s_p) + 0.1;
+                let delta = v_pos - s_p;
+                let force = 4.0 * delta / dist2;
+                total_force.dx += force.x;
+                total_force.dy += force.y;
+            }
         }
         total_force.dx += rng.random_range(-0.1..0.1);
         total_force.dy += rng.random_range(-0.1..0.1);

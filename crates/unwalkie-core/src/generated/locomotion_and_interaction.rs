@@ -42,7 +42,7 @@ impl LocomotionAndInteractionConcept {
                     ogg_path: "walkie/generated/locomotion_and_interaction/doorinteractionhesitation_04.ogg".to_string(),
                     subtitle_text: "Knock knock. Who's there? Not us, if you don't try the handle.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::MediumLength, WalkieTag::SnarkyHumor],
-                    length_seconds: 4,
+                    length_seconds: 5,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/locomotion_and_interaction/doorinteractionhesitation_05.ogg".to_string(),
@@ -54,7 +54,7 @@ impl LocomotionAndInteractionConcept {
                     ogg_path: "walkie/generated/locomotion_and_interaction/doorinteractionhesitation_06.ogg".to_string(),
                     subtitle_text: "Maybe it's a push? Or a pull? Or just... interacting with it might do the trick.".to_string(),
                     tags: vec![WalkieTag::FirstTimeHint, WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::Questioning],
-                    length_seconds: 5,
+                    length_seconds: 6,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/locomotion_and_interaction/doorinteractionhesitation_07.ogg".to_string(),
@@ -66,7 +66,7 @@ impl LocomotionAndInteractionConcept {
                     ogg_path: "walkie/generated/locomotion_and_interaction/doorinteractionhesitation_08.ogg".to_string(),
                     subtitle_text: "Is there a secret password for this one I don't know about?".to_string(),
                     tags: vec![WalkieTag::Questioning, WalkieTag::ShortBrevity, WalkieTag::SnarkyHumor],
-                    length_seconds: 4,
+                    length_seconds: 5,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/locomotion_and_interaction/doorinteractionhesitation_09.ogg".to_string(),
@@ -78,7 +78,7 @@ impl LocomotionAndInteractionConcept {
                     ogg_path: "walkie/generated/locomotion_and_interaction/doorinteractionhesitation_10.ogg".to_string(),
                     subtitle_text: "Let's see what horrors await. Assuming we can get past this formidable... door.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::MediumLength, WalkieTag::SnarkyHumor],
-                    length_seconds: 5,
+                    length_seconds: 6,
                 },
             ],
             Self::ErraticMovementEarly => vec![
@@ -134,7 +134,7 @@ impl LocomotionAndInteractionConcept {
                     ogg_path: "walkie/generated/locomotion_and_interaction/erraticmovementearly_09.ogg".to_string(),
                     subtitle_text: "This isn't a demolition derby, love. Gentle inputs, that's the key.".to_string(),
                     tags: vec![WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::PlayerStruggling, WalkieTag::SnarkyHumor],
-                    length_seconds: 5,
+                    length_seconds: 6,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/locomotion_and_interaction/erraticmovementearly_10.ogg".to_string(),
@@ -154,7 +154,7 @@ impl LocomotionAndInteractionConcept {
                     ogg_path: "walkie/generated/locomotion_and_interaction/playerstuckatstart_02.ogg".to_string(),
                     subtitle_text: "Everything alright out there? The van's comfy, I get it, but the job's waiting.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::FirstTimeHint, WalkieTag::GentleProd, WalkieTag::MediumLength, WalkieTag::Questioning],
-                    length_seconds: 5,
+                    length_seconds: 6,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/locomotion_and_interaction/playerstuckatstart_03.ogg".to_string(),
@@ -166,7 +166,7 @@ impl LocomotionAndInteractionConcept {
                     ogg_path: "walkie/generated/locomotion_and_interaction/playerstuckatstart_04.ogg".to_string(),
                     subtitle_text: "Just checking in... you still with us? The ghosts aren't going to evict themselves, more's the pity.".to_string(),
                     tags: vec![WalkieTag::GentleProd, WalkieTag::MediumLength, WalkieTag::Questioning, WalkieTag::SnarkyHumor],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/locomotion_and_interaction/playerstuckatstart_05.ogg".to_string(),
@@ -196,7 +196,7 @@ impl LocomotionAndInteractionConcept {
                     ogg_path: "walkie/generated/locomotion_and_interaction/playerstuckatstart_09.ogg".to_string(),
                     subtitle_text: "Remember the plan? Investigate the spooky place? That usually starts with heading towards it.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::FirstTimeHint, WalkieTag::MediumLength, WalkieTag::ReminderLow],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/locomotion_and_interaction/playerstuckatstart_10.ogg".to_string(),
@@ -246,7 +246,7 @@ impl LocomotionAndInteractionConcept {
                     ogg_path: "walkie/generated/locomotion_and_interaction/strugglingwithgrabdrop_07.ogg".to_string(),
                     subtitle_text: "Just a thought, but if you're carrying something and need to use your gear, you'll need to put it down first.".to_string(),
                     tags: vec![WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::ReminderLow],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/locomotion_and_interaction/strugglingwithgrabdrop_08.ogg".to_string(),
@@ -320,7 +320,7 @@ impl LocomotionAndInteractionConcept {
                     ogg_path: "walkie/generated/locomotion_and_interaction/strugglingwithhideunhide_09.ogg".to_string(),
                     subtitle_text: "Trying to hide under that tiny vase, are we? Aim for something a bit more substantial, love.".to_string(),
                     tags: vec![WalkieTag::ContextualHint, WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::PlayerStruggling, WalkieTag::SnarkyHumor],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/locomotion_and_interaction/strugglingwithhideunhide_10.ogg".to_string(),

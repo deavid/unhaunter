@@ -3,6 +3,9 @@ sounds/background-noise-birds-1.ogg
 sounds/background-noise-house-1.ogg
 sounds/birds-clean.ogg
 sounds/breaker_trip.ogg
+sounds/click-hover.ogg
+sounds/clicky-1.ogg
+sounds/clicky-2.ogg
 sounds/door-close.ogg
 sounds/door-open.ogg
 sounds/door_creak_slow.ogg
@@ -49,6 +52,7 @@ sounds/item-drop-clunk-1.ogg
 sounds/item-drop-clunk.ogg
 sounds/item-move-scrape.ogg
 sounds/item-pickup-whoosh.ogg
+sounds/knock-wood-1.ogg
 sounds/object_drag_wood.ogg
 sounds/object_nudge_1.ogg
 sounds/object_throw_generic.ogg

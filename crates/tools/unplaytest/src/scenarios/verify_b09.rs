@@ -6,9 +6,7 @@ use serde_json::json;
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
-use unagent_core::{
-    AudioSnapRequest, AutopilotGoal, PlayerAction, TimelineEntry, TimelineEvent,
-};
+use unagent_core::{AudioSnapRequest, AutopilotGoal, PlayerAction, TimelineEntry, TimelineEvent};
 
 fn dist_3d(a: [f32; 3], b: [f32; 3]) -> f32 {
     let dx = a[0] - b[0];
@@ -22,7 +20,9 @@ fn highpass_peak_dbfs(ogg_path: &Path, cutoff_hz: f32) -> Result<f32> {
     let output = Command::new("ffmpeg")
         .args(["-v", "error", "-i"])
         .arg(ogg_path)
-        .args(["-af", &filter, "-ac", "1", "-ar", "48000", "-f", "f32le", "pipe:1"])
+        .args([
+            "-af", &filter, "-ac", "1", "-ar", "48000", "-f", "f32le", "pipe:1",
+        ])
         .output()
         .with_context(|| format!("failed to invoke ffmpeg on {}", ogg_path.display()))?;
     ensure!(
@@ -106,7 +106,8 @@ pub(crate) async fn enter_truck_and_select_ghost(
             let dy = pl.position[1] - van_entry.position[1];
             (dx * dx + dy * dy).sqrt()
         });
-        if dist_to_van.is_some_and(|d| d <= 1.6) && last_interact.elapsed() >= Duration::from_secs(1)
+        if dist_to_van.is_some_and(|d| d <= 1.6)
+            && last_interact.elapsed() >= Duration::from_secs(1)
         {
             let _ = client_a
                 .act(&PlayerAction::Interact { entity_bits: None })
@@ -148,14 +149,25 @@ pub(crate) async fn enter_truck_and_select_ghost(
         .ui_buttons
         .iter()
         .find(|b| {
-            b.kind == "truck_button"
-                && !b.disabled
-                && b.label.to_lowercase().contains("bean sidhe")
+            b.kind == "truck_button" && !b.disabled && b.label.to_lowercase().contains("bean sidhe")
         })
         .cloned();
     let known_ghosts = [
-        "bean sidhe", "dullahan", "leprechaun", "barghest", "widow", "ghoul", "afrit", "kappa",
-        "tengu", "dybbuk", "phooka", "aswang", "bugbear", "boggart", "morag",
+        "bean sidhe",
+        "dullahan",
+        "leprechaun",
+        "barghest",
+        "widow",
+        "ghoul",
+        "afrit",
+        "kappa",
+        "tengu",
+        "dybbuk",
+        "phooka",
+        "aswang",
+        "bugbear",
+        "boggart",
+        "morag",
     ];
     let ghost_btn = preferred_ghost
         .or_else(|| {
@@ -448,9 +460,12 @@ pub async fn run_verify_b09(
         .as_ref()
         .context("client_b missing player")?
         .position;
-    let a_pos_near =
-        move_client_near(client_a, [b_pos_near[0] + 0.6, b_pos_near[1], b_pos_near[2]], 1.2)
-            .await?;
+    let a_pos_near = move_client_near(
+        client_a,
+        [b_pos_near[0] + 0.6, b_pos_near[1], b_pos_near[2]],
+        1.2,
+    )
+    .await?;
     let dist_near = dist_3d(a_pos_near, b_pos_near);
 
     let tl_b_near_before = client_b.timeline(None).await?;
@@ -575,11 +590,17 @@ pub async fn run_verify_b09(
 
     cluster.assert_all_logs_clean()?;
 
-    eprintln!("=== Client A Timeline ({} entries) ===", full_tl_a.entries.len());
+    eprintln!(
+        "=== Client A Timeline ({} entries) ===",
+        full_tl_a.entries.len()
+    );
     for entry in &full_tl_a.entries {
         eprintln!("{}", format_timeline_line(entry));
     }
-    eprintln!("=== Client B Timeline ({} entries) ===", full_tl_b.entries.len());
+    eprintln!(
+        "=== Client B Timeline ({} entries) ===",
+        full_tl_b.entries.len()
+    );
     for entry in &full_tl_b.entries {
         eprintln!("{}", format_timeline_line(entry));
     }

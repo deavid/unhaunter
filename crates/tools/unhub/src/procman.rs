@@ -165,10 +165,25 @@ async fn handle_procman_connection(
         state.remove_room(&room_code);
     }
 
+    let pending_to_fail: Vec<String> = state
+        .pending_creations
+        .iter()
+        .filter(|entry| entry.value().server_id == uuid)
+        .map(|entry| entry.key().clone())
+        .collect();
+    for room_code in pending_to_fail {
+        if let Some((_, pending)) = state.pending_creations.remove(&room_code) {
+            let _ = pending
+                .tx
+                .send(Err("Process manager disconnected".to_string()));
+        }
+        state.remove_room(&room_code);
+    }
+
     Ok(())
 }
 
-async fn handle_message(
+pub(crate) async fn handle_message(
     state: &HubState,
     uuid: uuid::Uuid,
     msg: ProcManMessage,
@@ -204,7 +219,32 @@ async fn handle_message(
             }
         }
         ProcManMessage::RoomReady { room } => {
-            state.rooms.insert(room.code.clone(), room);
+            if let Some((_, pending)) = state.pending_creations.remove(&room.code) {
+                let room_code = room.code.clone();
+                state.rooms.insert(room_code.clone(), room.clone());
+                if pending.tx.send(Ok(room)).is_err() {
+                    warn!(
+                        "RoomReady for room {} arrived as create_room waiter dropped; removing room",
+                        room_code
+                    );
+                    state.remove_room(&room_code);
+                }
+            } else {
+                warn!(
+                    "Ignoring late RoomReady for room {} from ProcMan {} (no pending create_room request)",
+                    room.code, uuid
+                );
+            }
+        }
+        ProcManMessage::CreateRoomFailed { room_code, reason } => {
+            error!(
+                "ProcMan {} failed to create room {}: {}",
+                uuid, room_code, reason
+            );
+            state.remove_room(&room_code);
+            if let Some((_, pending)) = state.pending_creations.remove(&room_code) {
+                let _ = pending.tx.send(Err(reason));
+            }
         }
         ProcManMessage::PlayerJoined {
             room_code,
@@ -243,4 +283,109 @@ async fn handle_message(
         _ => warn!("Unhandled message from ProcMan {}: {:?}", uuid, msg),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::{PendingRoomCreation, tests::test_config};
+    use std::net::{IpAddr, Ipv4Addr};
+    use unhub_client::protocol::{RoomMetadata, RoomState, RoomSummary};
+    use uuid::Uuid;
+
+    fn sample_room(code: &str, server_id: Uuid) -> RoomSummary {
+        RoomSummary {
+            code: code.to_string(),
+            port: 12000,
+            game_version: "0.4.0-dev".to_string(),
+            secret: "sec".to_string(),
+            state: RoomState::Lobby,
+            player_count: 0,
+            metadata: RoomMetadata {
+                map: String::new(),
+                difficulty: String::new(),
+            },
+            server_id,
+            cert_hash: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn create_room_failed_notifies_waiter_and_cleans_up() {
+        let state = HubState::new(test_config());
+        let pm_id = Uuid::new_v4();
+        let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        state.rooms_by_ip.insert(ip, vec!["FAIL1".to_string()]);
+        state.room_to_ip.insert("FAIL1".to_string(), ip);
+
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        state.pending_creations.insert(
+            "FAIL1".to_string(),
+            PendingRoomCreation {
+                server_id: pm_id,
+                tx,
+            },
+        );
+
+        handle_message(
+            &state,
+            pm_id,
+            ProcManMessage::CreateRoomFailed {
+                room_code: "FAIL1".to_string(),
+                reason: "No capacity available".to_string(),
+            },
+        )
+        .await
+        .expect("handle_message should succeed");
+
+        let res = rx.await.expect("oneshot should receive failure");
+        assert_eq!(res.unwrap_err(), "No capacity available");
+        assert!(!state.rooms.contains_key("FAIL1"));
+        assert!(!state.room_to_ip.contains_key("FAIL1"));
+        assert!(!state.rooms_by_ip.contains_key(&ip));
+        assert!(!state.pending_creations.contains_key("FAIL1"));
+    }
+
+    #[tokio::test]
+    async fn late_room_ready_without_pending_entry_is_ignored() {
+        let state = HubState::new(test_config());
+        let pm_id = Uuid::new_v4();
+        let room = sample_room("LATE1", pm_id);
+
+        handle_message(&state, pm_id, ProcManMessage::RoomReady { room })
+            .await
+            .expect("handle_message should succeed");
+
+        assert!(
+            !state.rooms.contains_key("LATE1"),
+            "late RoomReady after timeout/cleanup must not populate state.rooms"
+        );
+    }
+
+    #[tokio::test]
+    async fn room_ready_for_pending_creation_inserts_and_resolves() {
+        let state = HubState::new(test_config());
+        let pm_id = Uuid::new_v4();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        state.pending_creations.insert(
+            "GOOD1".to_string(),
+            PendingRoomCreation {
+                server_id: pm_id,
+                tx,
+            },
+        );
+
+        let room = sample_room("GOOD1", pm_id);
+        handle_message(&state, pm_id, ProcManMessage::RoomReady { room })
+            .await
+            .expect("handle_message should succeed");
+
+        let received = rx
+            .await
+            .expect("oneshot should receive room")
+            .expect("room creation should succeed");
+        assert_eq!(received.code, "GOOD1");
+        assert!(state.rooms.contains_key("GOOD1"));
+        assert!(!state.pending_creations.contains_key("GOOD1"));
+    }
 }

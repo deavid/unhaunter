@@ -31,7 +31,7 @@ impl RepellentAndExpulsionConcept {
                     ogg_path: "walkie/generated/repellent_and_expulsion/ghostexpelledplayerlingers_02.ogg".to_string(),
                     subtitle_text: "Job done, by the looks of it. Head back to the van and we can wrap this one up.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::MediumLength, WalkieTag::PositiveReinforcement],
-                    length_seconds: 5,
+                    length_seconds: 6,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/repellent_and_expulsion/ghostexpelledplayerlingers_03.ogg".to_string(),
@@ -49,7 +49,7 @@ impl RepellentAndExpulsionConcept {
                     ogg_path: "walkie/generated/repellent_and_expulsion/ghostexpelledplayerlingers_05.ogg".to_string(),
                     subtitle_text: "Looks like a successful operation. All that's left is to make it official back at the van.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::Encouraging, WalkieTag::MediumLength],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/repellent_and_expulsion/ghostexpelledplayerlingers_06.ogg".to_string(),
@@ -93,7 +93,7 @@ impl RepellentAndExpulsionConcept {
                     ogg_path: "walkie/generated/repellent_and_expulsion/ghostexpelledplayermissed_02.ogg".to_string(),
                     subtitle_text: "My readings just flatlined for our friend in there. Pretty sure it's checked out. Did you see it go?".to_string(),
                     tags: vec![WalkieTag::MediumLength, WalkieTag::NeutralObservation, WalkieTag::Questioning],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/repellent_and_expulsion/ghostexpelledplayermissed_03.ogg".to_string(),
@@ -135,7 +135,7 @@ impl RepellentAndExpulsionConcept {
                     ogg_path: "walkie/generated/repellent_and_expulsion/ghostexpelledplayermissed_09.ogg".to_string(),
                     subtitle_text: "I think our uninvited guest has finally left the building. You should verify the site is clear before we call it.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::MediumLength, WalkieTag::NeutralObservation],
-                    length_seconds: 7,
+                    length_seconds: 8,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/repellent_and_expulsion/ghostexpelledplayermissed_10.ogg".to_string(),
@@ -185,19 +185,19 @@ impl RepellentAndExpulsionConcept {
                     ogg_path: "walkie/generated/repellent_and_expulsion/hasrepellententerslocation_07.ogg".to_string(),
                     subtitle_text: "This is it then. You've got the repellent. Find your target and give it a good spray.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::Encouraging, WalkieTag::MediumLength],
-                    length_seconds: 5,
+                    length_seconds: 6,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/repellent_and_expulsion/hasrepellententerslocation_08.ogg".to_string(),
                     subtitle_text: "The repellent is for close encounters. Don't waste it from across the room.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::ReminderMedium, WalkieTag::ShortBrevity],
-                    length_seconds: 5,
+                    length_seconds: 6,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/repellent_and_expulsion/hasrepellententerslocation_09.ogg".to_string(),
                     subtitle_text: "With that vial, you're ready to face it. Get near its core area and activate the repellent.".to_string(),
                     tags: vec![WalkieTag::Guidance, WalkieTag::MediumLength],
-                    length_seconds: 6,
+                    length_seconds: 7,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/repellent_and_expulsion/hasrepellententerslocation_10.ogg".to_string(),
@@ -217,7 +217,7 @@ impl RepellentAndExpulsionConcept {
                     ogg_path: "walkie/generated/repellent_and_expulsion/repellentexhaustedghostpresentcorrecttype_02.ogg".to_string(),
                     subtitle_text: "You were so close! Just needed a bit more of that correct repellent. Head back to the van and whip up some more.".to_string(),
                     tags: vec![WalkieTag::Encouraging, WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::PlayerStruggling],
-                    length_seconds: 7,
+                    length_seconds: 8,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/repellent_and_expulsion/repellentexhaustedghostpresentcorrecttype_03.ogg".to_string(),
@@ -235,7 +235,7 @@ impl RepellentAndExpulsionConcept {
                     ogg_path: "walkie/generated/repellent_and_expulsion/repellentexhaustedghostpresentcorrecttype_05.ogg".to_string(),
                     subtitle_text: "That was the right stuff, it was definitely weakening! Just need to top up your repellent in the van and go again.".to_string(),
                     tags: vec![WalkieTag::DirectHint, WalkieTag::Encouraging, WalkieTag::MediumLength, WalkieTag::PlayerStruggling],
-                    length_seconds: 7,
+                    length_seconds: 8,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/repellent_and_expulsion/repellentexhaustedghostpresentcorrecttype_06.ogg".to_string(),
@@ -253,7 +253,7 @@ impl RepellentAndExpulsionConcept {
                     ogg_path: "walkie/generated/repellent_and_expulsion/repellentexhaustedghostpresentcorrecttype_08.ogg".to_string(),
                     subtitle_text: "The ghost was reacting to that repellent, which means your ID was good. You just ran out. Time for a quick resupply at the van.".to_string(),
                     tags: vec![WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::NeutralObservation, WalkieTag::PlayerStruggling],
-                    length_seconds: 8,
+                    length_seconds: 9,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/repellent_and_expulsion/repellentexhaustedghostpresentcorrecttype_09.ogg".to_string(),
@@ -285,7 +285,7 @@ impl RepellentAndExpulsionConcept {
                     ogg_path: "walkie/generated/repellent_and_expulsion/repellentusedghostenragesplayerflees_03.ogg".to_string(),
                     subtitle_text: "That's a strong reaction! It could be the right repellent, or it might just be very angry. Assess the situation before running!".to_string(),
                     tags: vec![WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::NeutralObservation, WalkieTag::PlayerStruggling],
-                    length_seconds: 8,
+                    length_seconds: 9,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/repellent_and_expulsion/repellentusedghostenragesplayerflees_04.ogg".to_string(),
@@ -303,13 +303,13 @@ impl RepellentAndExpulsionConcept {
                     ogg_path: "walkie/generated/repellent_and_expulsion/repellentusedghostenragesplayerflees_06.ogg".to_string(),
                     subtitle_text: "That angry display means the repellent is having some effect, good or bad. Don't just run away, think about your next move.".to_string(),
                     tags: vec![WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::NeutralObservation, WalkieTag::PlayerStruggling],
-                    length_seconds: 8,
+                    length_seconds: 9,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/repellent_and_expulsion/repellentusedghostenragesplayerflees_07.ogg".to_string(),
                     subtitle_text: "A lot of noise and fury! That's common when the repellent starts working... or when it's the wrong one. They don't like it either way.".to_string(),
                     tags: vec![WalkieTag::ConcernedWarning, WalkieTag::Guidance, WalkieTag::MediumLength, WalkieTag::PlayerStruggling],
-                    length_seconds: 8,
+                    length_seconds: 9,
                 },
                 VoiceLineData {
                     ogg_path: "walkie/generated/repellent_and_expulsion/repellentusedghostenragesplayerflees_08.ogg".to_string(),

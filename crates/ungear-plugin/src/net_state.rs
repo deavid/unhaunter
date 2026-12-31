@@ -1,7 +1,8 @@
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy_replicon::prelude::{
-    Channel, ClientId, ClientMessageAppExt, FromClient, Replicated, SendMode, ServerMessageAppExt,
-    ToClients,
+    AppRuleExt, Channel, ClientId, ClientMessageAppExt, FromClient, Replicated, SendMode,
+    ServerMessageAppExt, ToClients,
 };
 use unbehavior_core::behavior::Behavior;
 use unbehavior_core::components::FloorItemCollidable;
@@ -9,7 +10,11 @@ use unboard_core::resources::board_topology::BoardCollisionField;
 use uncommon_app_core::random_seed;
 use uncommon_states_core::UIContextState;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
-use ungear_core::components::core::Battery;
+use ungear_core::catalog::{
+    DevFreeAgencyGear, GearReturnDisposition, GearReturnSample, MissionGearOutcome,
+    PersistentGearOwner, evaluate_gear_return,
+};
+use ungear_core::components::core::{Battery, DockedInVan, InitialVanManifest};
 use ungear_core::components::deployedgear::DeployedGear;
 use ungear_core::components::playergear::{HeldObject, PlayerGear};
 use ungear_core::difficulty_ext::DifficultyGearExt;
@@ -23,20 +28,36 @@ use ungear_core::resources::spawner::{GearHydrated, GearMarker, GearSpawnerRegis
 use ungear_core::types::gear::equipment::{EquipmentPosition, Hand};
 use ungear_core::types::gear::kind::GearKind;
 use ungearitems_core::components::flashlight::{Flashlight, FlashlightStatus};
+use ungearitems_core::components::quartz::QuartzStoneData;
 use ungearitems_core::components::redtorch::RedTorch;
+use ungearitems_core::components::repellentflask::RepellentFlask;
+use ungearitems_core::components::sage::SageBundleData;
+use ungearitems_core::components::salt::SaltData;
 use ungearitems_core::components::uvtorch::UVTorch;
 use ungearitems_core::events::RequestCraftRepellent;
 use uninteraction_core::interaction::Toggleable;
-use unmission_core::types::SimulationState;
-use unplayer_core::components::{PlayerDisconnected, PlayerSprite};
-use unreplicon_core::components::{NetworkEntityReady, SimulationAuthorized};
+use unmission_core::types::{SimulationState, SimulationTeardownSet};
+use unnoise_core::weather::VanPowerState;
+use unplayer_core::components::{
+    PlayerDisconnected, PlayerInactive, PlayerLeftMission, PlayerSpectating, PlayerSprite,
+};
+use unreplicon_core::components::{
+    LobbyInfo, LockedVanManifest, NetworkEntityReady, SimulationAuthorized,
+};
 use unreplicon_core::events::{PlayerNetworkDisconnected, PlayerNetworkReconnected};
-use unreplicon_core::messages::{RequestDrop, RequestGrab};
+use unreplicon_core::messages::{
+    MissionExposedGearReport, MissionGearSettlement, RequestDrop, RequestGrab,
+};
 use unreplicon_core::network_id::NetworkId;
 use unreplicon_core::ownership::{LocallyOwned, Owner, OwnerId};
 use unreplicon_core::resources::{AuthorityRole, LocalPlayerRole};
 use unspatial_core::direction::Direction;
 use unspatial_core::position::Position;
+use uuid::Uuid;
+
+/// Authority-only guard ensuring `MissionGearSettlement` is emitted at most once per `mission_id`.
+#[derive(Resource, Debug, Default)]
+pub(crate) struct LastSettledMissionId(pub Option<Uuid>);
 
 fn from_owner_id(owner_id: OwnerId) -> ClientId {
     match owner_id {
@@ -111,6 +132,34 @@ fn deploy_gear_entity_to_floor(
     }
 }
 
+/// Automatic Van wall battery charging rate (`0% -> 100%` in `50s`).
+pub(crate) const VAN_BATTERY_CHARGE_RATE_PER_SEC: f32 = 0.020;
+
+/// Per-mission finite Van gear stock rule (Spec 13 §2.2).
+pub(crate) fn van_stock_count(kind: GearKind, player_count: u32) -> u32 {
+    let players = player_count.max(1);
+    match kind {
+        GearKind::None => 0,
+        GearKind::Flashlight => 2.max(players + 1),
+        GearKind::Videocam | GearKind::MotionSensor => 2.max(players.div_ceil(2)),
+        GearKind::Thermometer | GearKind::EMFMeter => {
+            if players >= 2 {
+                2.max(players.div_ceil(2))
+            } else {
+                1
+            }
+        }
+        GearKind::GeigerCounter
+        | GearKind::Recorder
+        | GearKind::SpiritBox
+        | GearKind::UVTorch
+        | GearKind::RedTorch => 1.max(players.div_ceil(2)),
+        GearKind::Salt | GearKind::SageBundle | GearKind::QuartzStone => 2.max(players),
+        GearKind::Compass | GearKind::EStaticMeter | GearKind::IonMeter => 1,
+        _ => 1,
+    }
+}
+
 fn force_item_inactive_in_backpack(commands: &mut Commands, entity: Entity) {
     commands.queue(move |world: &mut World| {
         let Ok(mut em) = world.get_entity_mut(entity) else {
@@ -131,16 +180,82 @@ fn force_item_inactive_in_backpack(commands: &mut Commands, entity: Entity) {
         if let Some(mut bat) = em.get_mut::<Battery>() {
             bat.drain_rate = 0.0;
         }
+        if let Some(mut flask) = em.get_mut::<RepellentFlask>() {
+            flask.active = false;
+        }
         em.insert(EquipmentPosition::Backpacked);
     });
 }
+
+fn force_item_docked_in_van(commands: &mut Commands, entity: Entity) {
+    if let Ok(mut ec) = commands.get_entity(entity) {
+        ec.remove::<Owner>()
+            .remove::<LocallyOwned>()
+            .remove::<DeployedGear>()
+            .remove::<FloorItemCollidable>()
+            .remove::<Sprite>()
+            .insert((DockedInVan, EquipmentPosition::InVan, SimulationAuthorized));
+    }
+    commands.queue(move |world: &mut World| {
+        let Ok(mut em) = world.get_entity_mut(entity) else {
+            return;
+        };
+        if let Some(mut toggle) = em.get_mut::<Toggleable>() {
+            toggle.is_on = false;
+        }
+        if let Some(mut fl) = em.get_mut::<Flashlight>() {
+            fl.status = FlashlightStatus::Off;
+        }
+        if let Some(mut uv) = em.get_mut::<UVTorch>() {
+            uv.enabled = false;
+        }
+        if let Some(mut rt) = em.get_mut::<RedTorch>() {
+            rt.enabled = false;
+        }
+        if let Some(mut bat) = em.get_mut::<Battery>() {
+            bat.drain_rate = 0.0;
+        }
+        em.insert((DockedInVan, EquipmentPosition::InVan));
+    });
+}
+
+fn docked_item_priority(
+    battery: Option<&Battery>,
+    salt: Option<&SaltData>,
+    quartz: Option<&QuartzStoneData>,
+    sage: Option<&SageBundleData>,
+) -> f32 {
+    if let Some(b) = battery {
+        return b.level;
+    }
+    if let Some(s) = salt {
+        return s.charges as f32 / 4.0;
+    }
+    if let Some(q) = quartz {
+        return 4_u8.saturating_sub(q.cracks) as f32 / 4.0;
+    }
+    if let Some(sg) = sage {
+        return if sg.consumed { 0.0 } else { 1.0 };
+    }
+    1.0
+}
+
+/// Generous reach-distance sanity threshold (tiles). Far above the normal `1.0` pickup
+/// reach so high-ping movement lag never triggers false warnings.
+const MAX_INTERACT_REACH_SANITY: f32 = 12.0;
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn handle_request_grab(
     mut reader: MessageReader<FromClient<RequestGrab>>,
     mut commands: Commands,
     q_items: Query<
-        (Entity, Option<&Owner>, Option<&GearKind>, Has<Behavior>),
+        (
+            Entity,
+            Option<&Owner>,
+            Option<&GearKind>,
+            Has<Behavior>,
+            Option<&Position>,
+        ),
         With<FloorItemCollidable>,
     >,
     q_floor_positions: Query<
@@ -155,7 +270,13 @@ fn handle_request_grab(
         Option<&mut UVTorch>,
         Option<&mut RedTorch>,
     )>,
-    mut q_players: Query<(&Owner, &mut PlayerGear, &Position, Option<&Direction>)>,
+    mut q_players: Query<(
+        &Owner,
+        &mut PlayerGear,
+        &Position,
+        Option<&Direction>,
+        Has<PlayerSpectating>,
+    )>,
     local_player: Option<Res<LocalPlayerRole>>,
     mut local_audio: MessageWriter<PlayerGearAudioMessage>,
     mut remote_audio: MessageWriter<ToClients<PlayerGearAudioMessage>>,
@@ -164,7 +285,8 @@ fn handle_request_grab(
         let client_id = msg.client_id;
         let item_entity = msg.message.entity;
 
-        let Ok((entity, old_owner, gear_kind, is_furniture)) = q_items.get(item_entity) else {
+        let Ok((entity, old_owner, gear_kind, is_furniture, item_pos)) = q_items.get(item_entity)
+        else {
             warn!(
                 "handle_request_grab: requested entity {:?} is not a valid floor item for client {:?}",
                 item_entity, client_id
@@ -172,9 +294,9 @@ fn handle_request_grab(
             continue;
         };
 
-        let Some((_owner, mut player_gear, player_pos, player_dir)) = q_players
+        let Some((_owner, mut player_gear, player_pos, player_dir, is_spectating)) = q_players
             .iter_mut()
-            .find(|(o, _, _, _)| from_owner_id(o.0) == client_id)
+            .find(|(o, _, _, _, _)| from_owner_id(o.0) == client_id)
         else {
             warn!(
                 "handle_request_grab: could not find PlayerGear for client {:?}",
@@ -182,6 +304,24 @@ fn handle_request_grab(
             );
             continue;
         };
+
+        if is_spectating {
+            warn!(
+                "handle_request_grab: rejected grab of {:?} from spectating client {:?}",
+                entity, client_id
+            );
+            continue;
+        }
+
+        if let Some(item_pos) = item_pos {
+            let dist = player_pos.distance(item_pos);
+            if !dist.is_finite() || dist > MAX_INTERACT_REACH_SANITY {
+                warn!(
+                    "handle_request_grab: suspicious reach distance {:.2} for {:?} from client {:?} (lenient accept)",
+                    dist, entity, client_id
+                );
+            }
+        }
 
         let is_gear = gear_kind.is_some();
         if is_furniture && !is_gear && player_gear.held_item.is_some() {
@@ -300,7 +440,7 @@ fn handle_request_drop(
         (With<FloorItemCollidable>, Without<PlayerSprite>),
     >,
     board_collision: Res<BoardCollisionField>,
-    mut q_players: Query<(&Owner, &mut PlayerGear, &Position)>,
+    mut q_players: Query<(&Owner, &mut PlayerGear, &Position, Has<PlayerSpectating>)>,
     local_player: Option<Res<LocalPlayerRole>>,
     mut local_audio: MessageWriter<PlayerGearAudioMessage>,
     mut remote_audio: MessageWriter<ToClients<PlayerGearAudioMessage>>,
@@ -327,12 +467,20 @@ fn handle_request_drop(
             continue;
         }
 
-        let Some((_owner, mut player_gear, player_pos)) = q_players
+        let Some((_owner, mut player_gear, player_pos, is_spectating)) = q_players
             .iter_mut()
-            .find(|(o, _, _)| from_owner_id(o.0) == client_id)
+            .find(|(o, _, _, _)| from_owner_id(o.0) == client_id)
         else {
             continue;
         };
+
+        if is_spectating {
+            warn!(
+                "handle_request_drop: rejected drop of {:?} from spectating client {:?}",
+                entity, client_id
+            );
+            continue;
+        }
 
         let requested_pos = Position {
             x: msg.message.position[0],
@@ -340,6 +488,23 @@ fn handle_request_drop(
             z: msg.message.position[2],
             ..Default::default()
         };
+        if !requested_pos.x.is_finite()
+            || !requested_pos.y.is_finite()
+            || !requested_pos.z.is_finite()
+        {
+            warn!(
+                "handle_request_drop: rejected non-finite drop position {:?} for {:?} from client {:?}",
+                msg.message.position, entity, client_id
+            );
+            continue;
+        }
+        let dist = player_pos.distance(&requested_pos);
+        if !dist.is_finite() || dist > MAX_INTERACT_REACH_SANITY {
+            warn!(
+                "handle_request_drop: suspicious drop distance {:.2} for {:?} from client {:?} (lenient accept)",
+                dist, entity, client_id
+            );
+        }
         let floor_positions = collect_floor_item_positions(&q_floor_positions, None);
         let Some(drop_pos) = find_drop_position(
             &requested_pos,
@@ -353,6 +518,19 @@ fn handle_request_drop(
             continue;
         };
 
+        let drop_dir = Direction {
+            dx: msg.message.direction[0],
+            dy: msg.message.direction[1],
+            dz: msg.message.direction[2],
+        };
+        if !drop_dir.dx.is_finite() || !drop_dir.dy.is_finite() || !drop_dir.dz.is_finite() {
+            warn!(
+                "handle_request_drop: rejected non-finite drop direction {:?} for {:?} from client {:?}",
+                msg.message.direction, entity, client_id
+            );
+            continue;
+        }
+
         if !player_gear.remove_entity(entity) {
             warn!(
                 "handle_request_drop: entity {:?} was not present in PlayerGear for client {:?}",
@@ -360,12 +538,6 @@ fn handle_request_drop(
             );
             continue;
         }
-
-        let drop_dir = Direction {
-            dx: msg.message.direction[0],
-            dy: msg.message.direction[1],
-            dz: msg.message.direction[2],
-        };
 
         if is_gear {
             deploy_gear_entity_to_floor(&mut commands, entity, drop_pos, drop_dir);
@@ -396,7 +568,13 @@ fn handle_request_belt_action(
         (With<FloorItemCollidable>, Without<PlayerSprite>),
     >,
     board_collision: Res<BoardCollisionField>,
-    mut q_players: Query<(&Owner, &mut PlayerGear, &Position, Option<&Direction>)>,
+    mut q_players: Query<(
+        &Owner,
+        &mut PlayerGear,
+        &Position,
+        Option<&Direction>,
+        Has<PlayerSpectating>,
+    )>,
     local_player: Option<Res<LocalPlayerRole>>,
     mut local_audio: MessageWriter<PlayerGearAudioMessage>,
     mut remote_audio: MessageWriter<ToClients<PlayerGearAudioMessage>>,
@@ -407,14 +585,27 @@ fn handle_request_belt_action(
         if slot >= ungear_core::components::playergear::BELT_SLOT_COUNT {
             continue;
         }
-        let Some((_owner, mut p_gear, player_pos, player_dir)) = q_players
+        let Some((_owner, mut p_gear, player_pos, player_dir, is_spectating)) = q_players
             .iter_mut()
-            .find(|(o, _, _, _)| from_owner_id(o.0) == client_id)
+            .find(|(o, _, _, _, _)| from_owner_id(o.0) == client_id)
         else {
             continue;
         };
+        if is_spectating {
+            warn!(
+                "handle_request_belt_action: rejected belt action from spectating client {:?}",
+                client_id
+            );
+            continue;
+        }
 
         let Some(entity) = p_gear.belt[slot] else {
+            // Clip OVF item straight into an empty belt slot on DrawOrToggle.
+            if matches!(msg.message.action, BeltAction::DrawOrToggle)
+                && p_gear.clip_overflow_to_belt(slot).is_some()
+            {
+                continue;
+            }
             continue;
         };
 
@@ -460,12 +651,28 @@ fn handle_request_belt_action(
                 position,
                 direction,
             } => {
+                if position.iter().any(|v| !v.is_finite())
+                    || direction.iter().any(|v| !v.is_finite())
+                {
+                    warn!(
+                        "handle_request_belt_action: rejected non-finite drop pos/dir from client {:?}",
+                        client_id
+                    );
+                    continue;
+                }
                 let requested_pos = Position {
                     x: position[0],
                     y: position[1],
                     z: position[2],
                     ..Default::default()
                 };
+                let dist = player_pos.distance(&requested_pos);
+                if !dist.is_finite() || dist > MAX_INTERACT_REACH_SANITY {
+                    warn!(
+                        "handle_request_belt_action: suspicious drop distance {:.2} from client {:?} (lenient accept)",
+                        dist, client_id
+                    );
+                }
                 let floor_positions = collect_floor_item_positions(&q_floor_positions, None);
                 let Some(drop_pos) = find_drop_position(
                     &requested_pos,
@@ -510,28 +717,51 @@ fn handle_request_drop_overflow(
         (With<FloorItemCollidable>, Without<PlayerSprite>),
     >,
     board_collision: Res<BoardCollisionField>,
-    mut q_players: Query<(&Owner, &mut PlayerGear)>,
+    mut q_players: Query<(&Owner, &mut PlayerGear, &Position, Has<PlayerSpectating>)>,
     local_player: Option<Res<LocalPlayerRole>>,
     mut local_audio: MessageWriter<PlayerGearAudioMessage>,
     mut remote_audio: MessageWriter<ToClients<PlayerGearAudioMessage>>,
 ) {
     for msg in reader.read() {
         let client_id = msg.client_id;
-        let Some((_owner, mut p_gear)) = q_players
+        let Some((_owner, mut p_gear, player_pos, is_spectating)) = q_players
             .iter_mut()
-            .find(|(o, _)| from_owner_id(o.0) == client_id)
+            .find(|(o, _, _, _)| from_owner_id(o.0) == client_id)
         else {
             continue;
         };
+        if is_spectating {
+            warn!(
+                "handle_request_drop_overflow: rejected overflow drop from spectating client {:?}",
+                client_id
+            );
+            continue;
+        }
         let Some(entity) = p_gear.overflow_entity() else {
             continue;
         };
+        if msg.message.position.iter().any(|v| !v.is_finite())
+            || msg.message.direction.iter().any(|v| !v.is_finite())
+        {
+            warn!(
+                "handle_request_drop_overflow: rejected non-finite drop pos/dir from client {:?}",
+                client_id
+            );
+            continue;
+        }
         let requested_pos = Position {
             x: msg.message.position[0],
             y: msg.message.position[1],
             z: msg.message.position[2],
             ..Default::default()
         };
+        let dist = player_pos.distance(&requested_pos);
+        if !dist.is_finite() || dist > MAX_INTERACT_REACH_SANITY {
+            warn!(
+                "handle_request_drop_overflow: suspicious drop distance {:.2} from client {:?} (lenient accept)",
+                dist, client_id
+            );
+        }
         let floor_positions = collect_floor_item_positions(&q_floor_positions, None);
         let Some(drop_pos) = find_drop_position(
             &requested_pos,
@@ -552,6 +782,13 @@ fn handle_request_drop_overflow(
             dy: msg.message.direction[1],
             dz: msg.message.direction[2],
         };
+        if !drop_dir.dx.is_finite() || !drop_dir.dy.is_finite() || !drop_dir.dz.is_finite() {
+            warn!(
+                "handle_request_drop: rejected non-finite drop direction {:?} for {:?} from client {:?}",
+                msg.message.direction, entity, client_id
+            );
+            continue;
+        }
         deploy_gear_entity_to_floor(&mut commands, entity, drop_pos, drop_dir);
         emit_player_gear_audio(
             "sounds/item-drop-clunk.ogg",
@@ -651,6 +888,28 @@ fn handle_request_rummage_audio(
     }
 }
 
+fn spawn_replicated_gear_for_van(
+    commands: &mut Commands,
+    gear_registry: &GearSpawnerRegistry,
+    kind: GearKind,
+    owner_uuid: Option<Uuid>,
+) -> Entity {
+    let entity = gear_registry.spawn(commands, kind);
+    let rng_val = random_seed::heavy_rng_seed();
+    let net_id = NetworkId(rng_val.max(1000));
+    commands.entity(entity).insert((
+        Replicated,
+        net_id,
+        SimulationAuthorized,
+        DockedInVan,
+        EquipmentPosition::InVan,
+        PersistentGearOwner(owner_uuid),
+    ));
+    force_item_docked_in_van(commands, entity);
+    entity
+}
+
+#[allow(dead_code)]
 fn spawn_replicated_gear_for_player(
     commands: &mut Commands,
     gear_registry: &GearSpawnerRegistry,
@@ -660,28 +919,90 @@ fn spawn_replicated_gear_for_player(
     let entity = gear_registry.spawn(commands, kind);
     let rng_val = random_seed::heavy_rng_seed();
     let net_id = NetworkId(rng_val.max(1000));
-    commands.entity(entity).insert((
-        Replicated,
-        Owner(owner),
-        net_id,
-        SimulationAuthorized,
-    ));
+    commands
+        .entity(entity)
+        .insert((Replicated, Owner(owner), net_id, SimulationAuthorized));
     entity
 }
 
+fn return_item_to_van(
+    commands: &mut Commands,
+    entity: Entity,
+    q_repellent: &Query<&RepellentFlask>,
+) {
+    if let Ok(flask) = q_repellent.get(entity) {
+        if flask.qty == 0 && !flask.active {
+            commands.entity(entity).despawn();
+        } else {
+            warn!(
+                "return_item_to_van: refusing to dock non-empty RepellentFlask {:?} into Van pool (no Van UI card to retrieve it)",
+                entity
+            );
+        }
+        return;
+    }
+    force_item_docked_in_van(commands, entity);
+}
+
+fn is_allowed_truck_gear(kind: GearKind, manifest: &InitialVanManifest) -> bool {
+    if kind == GearKind::None {
+        return false;
+    }
+    kind == GearKind::RepellentFlask || manifest.counts.get(&kind).copied().unwrap_or(0) > 0
+}
+
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn handle_truck_loadout_message(
     mut reader: MessageReader<FromClient<TruckLoadoutMessage>>,
-    mut q_players: Query<(Entity, &Owner, &mut PlayerGear)>,
-    gear_registry: Res<GearSpawnerRegistry>,
+    mut q_players: Query<(
+        Entity,
+        &Owner,
+        Option<&LocallyOwned>,
+        &mut PlayerGear,
+        Has<untruck_core::components::in_truck::InTruck>,
+    )>,
+    q_docked: Query<
+        (
+            Entity,
+            &GearKind,
+            Option<&Battery>,
+            Option<&SaltData>,
+            Option<&QuartzStoneData>,
+            Option<&SageBundleData>,
+        ),
+        With<DockedInVan>,
+    >,
+    q_repellent: Query<&RepellentFlask>,
+    manifest: Res<InitialVanManifest>,
     mut commands: Commands,
     mut ev_craft_req: MessageWriter<RequestCraftRepellent>,
 ) {
+    let mut claimed_this_frame: bevy::platform::collections::HashSet<Entity> =
+        bevy::platform::collections::HashSet::new();
+
+    let pick_best_docked = |kind: GearKind,
+                            claimed: &bevy::platform::collections::HashSet<Entity>|
+     -> Option<Entity> {
+        q_docked
+            .iter()
+            .filter(|(e, k, ..)| **k == kind && !claimed.contains(e))
+            .max_by(
+                |(e_a, _, b_a, s_a, q_a, sg_a), (e_b, _, b_b, s_b, q_b, sg_b)| {
+                    let pa = docked_item_priority(*b_a, *s_a, *q_a, *sg_a);
+                    let pb = docked_item_priority(*b_b, *s_b, *q_b, *sg_b);
+                    pa.total_cmp(&pb).then_with(|| e_b.cmp(e_a))
+                },
+            )
+            .map(|(e, ..)| e)
+    };
+
     for msg in reader.read() {
         let sender_id = msg.client_id;
-        let Some((player_entity, owner, mut p_gear)) =
-            q_players.iter_mut().find_map(|(entity, owner, gear)| {
+        let Some((player_entity, owner, player_locally_owned, mut p_gear, in_truck)) = q_players
+            .iter_mut()
+            .find_map(|(entity, owner, locally_owned, gear, in_truck)| {
                 if from_owner_id(owner.0) == sender_id {
-                    Some((entity, owner, gear))
+                    Some((entity, owner, locally_owned, gear, in_truck))
                 } else {
                     None
                 }
@@ -693,10 +1014,38 @@ fn handle_truck_loadout_message(
             );
             continue;
         };
+        if !in_truck {
+            warn!(
+                "TRUCK_NET_WARN: Client {:?} sent {:?} while not marked InTruck (lenient accept for exit race)",
+                sender_id, msg.message.action
+            );
+        }
         let owner_id = owner.0;
+        let is_local_player = player_locally_owned.is_some();
+
+        let claim_from_van = |commands: &mut Commands, entity: Entity, placed_in_backpack: bool| {
+            let mut ec = commands.entity(entity);
+            ec.remove::<DockedInVan>()
+                .insert((Owner(owner_id), SimulationAuthorized));
+            if is_local_player {
+                ec.insert(LocallyOwned);
+            }
+            if placed_in_backpack {
+                force_item_inactive_in_backpack(commands, entity);
+            } else {
+                ec.insert(EquipmentPosition::Stowed);
+            }
+        };
 
         match msg.message.action {
             TruckLoadoutAction::AddGear(kind) => {
+                if !is_allowed_truck_gear(kind, &manifest) {
+                    warn!(
+                        "TRUCK_NET_REJECT: Client {:?} requested disallowed AddGear({:?})",
+                        sender_id, kind
+                    );
+                    continue;
+                }
                 if p_gear.is_belt_full() && p_gear.is_backpack_full() {
                     warn!(
                         "TRUCK_NET_FAIL: Client {:?} AddGear but belt+backpack are full on server!",
@@ -704,63 +1053,113 @@ fn handle_truck_loadout_message(
                     );
                     continue;
                 }
-                let entity = spawn_replicated_gear_for_player(
-                    &mut commands,
-                    &gear_registry,
-                    owner_id,
-                    kind,
-                );
+                let Some(entity) = pick_best_docked(kind, &claimed_this_frame) else {
+                    debug!(
+                        "TRUCK_NET_EMPTY: Client {:?} requested {:?} but 0 docked in Van pool",
+                        sender_id, kind
+                    );
+                    continue;
+                };
+                claimed_this_frame.insert(entity);
                 let placed_on_belt = !p_gear.is_belt_full();
                 p_gear.add_gear_auto(entity);
-                if !placed_on_belt {
-                    force_item_inactive_in_backpack(&mut commands, entity);
-                }
+                claim_from_van(&mut commands, entity, !placed_on_belt);
             }
             TruckLoadoutAction::AddToBelt { slot, kind } => {
+                if !is_allowed_truck_gear(kind, &manifest) {
+                    warn!(
+                        "TRUCK_NET_REJECT: Client {:?} requested disallowed AddToBelt({slot}, {:?})",
+                        sender_id, kind
+                    );
+                    continue;
+                }
                 let slot_idx = slot as usize;
                 if slot_idx >= ungear_core::components::playergear::BELT_SLOT_COUNT {
                     continue;
                 }
-                let entity = spawn_replicated_gear_for_player(
-                    &mut commands,
-                    &gear_registry,
-                    owner_id,
-                    kind,
-                );
+                let Some(entity) = pick_best_docked(kind, &claimed_this_frame) else {
+                    debug!(
+                        "TRUCK_NET_EMPTY: Client {:?} AddToBelt({slot}, {:?}) rejected; 0 docked",
+                        sender_id, kind
+                    );
+                    continue;
+                };
+                if let Some(existing) = p_gear.belt.get(slot_idx).copied().flatten()
+                    && q_repellent.get(existing).is_ok_and(|f| f.qty > 0)
+                {
+                    debug!(
+                        "TRUCK_NET_SKIP: refusing to displace active RepellentFlask {:?} in belt slot {}",
+                        existing, slot_idx
+                    );
+                    continue;
+                }
+                claimed_this_frame.insert(entity);
+                claim_from_van(&mut commands, entity, false);
                 if let Some(old) = p_gear.set_belt_slot(slot_idx, Some(entity)) {
-                    commands.entity(old).despawn();
+                    return_item_to_van(&mut commands, old, &q_repellent);
                 }
             }
             TruckLoadoutAction::ClearBeltSlot(slot) => {
-                if let Some(e) = p_gear.clear_belt_slot(slot as usize) {
-                    commands.entity(e).despawn();
+                let slot_idx = slot as usize;
+                if let Some(existing) = p_gear.belt.get(slot_idx).copied().flatten()
+                    && q_repellent.get(existing).is_ok_and(|f| f.qty > 0)
+                {
+                    continue;
+                }
+                if let Some(e) = p_gear.clear_belt_slot(slot_idx) {
+                    return_item_to_van(&mut commands, e, &q_repellent);
                 }
             }
             TruckLoadoutAction::AddToBackpack { slot, kind } => {
+                if !is_allowed_truck_gear(kind, &manifest) {
+                    warn!(
+                        "TRUCK_NET_REJECT: Client {:?} requested disallowed AddToBackpack({slot}, {:?})",
+                        sender_id, kind
+                    );
+                    continue;
+                }
                 let slot_idx = slot as usize;
                 p_gear.ensure_backpack_capacity();
                 if slot_idx >= p_gear.backpack.len() {
                     continue;
                 }
-                let entity = spawn_replicated_gear_for_player(
-                    &mut commands,
-                    &gear_registry,
-                    owner_id,
-                    kind,
-                );
-                if let Some(old) = p_gear.set_backpack_slot(slot_idx, Some(entity)) {
-                    commands.entity(old).despawn();
+                if let Some(existing) = p_gear.backpack.get(slot_idx).copied().flatten()
+                    && q_repellent.get(existing).is_ok_and(|f| f.qty > 0)
+                {
+                    continue;
                 }
-                force_item_inactive_in_backpack(&mut commands, entity);
+                let Some(entity) = pick_best_docked(kind, &claimed_this_frame) else {
+                    debug!(
+                        "TRUCK_NET_EMPTY: Client {:?} AddToBackpack({slot}, {:?}) rejected; 0 docked",
+                        sender_id, kind
+                    );
+                    continue;
+                };
+                claimed_this_frame.insert(entity);
+                claim_from_van(&mut commands, entity, true);
+                if let Some(old) = p_gear.set_backpack_slot(slot_idx, Some(entity)) {
+                    return_item_to_van(&mut commands, old, &q_repellent);
+                }
             }
             TruckLoadoutAction::ClearBackpackSlot(slot) => {
-                if let Some(e) = p_gear.clear_backpack_slot(slot as usize) {
-                    commands.entity(e).despawn();
+                let slot_idx = slot as usize;
+                if let Some(existing) = p_gear.backpack.get(slot_idx).copied().flatten()
+                    && q_repellent.get(existing).is_ok_and(|f| f.qty > 0)
+                {
+                    continue;
+                }
+                if let Some(e) = p_gear.clear_backpack_slot(slot_idx) {
+                    return_item_to_van(&mut commands, e, &q_repellent);
                 }
             }
             TruckLoadoutAction::ClearInventorySlot(slot) => {
+                if let Some(existing) = p_gear.backpack.get(slot).copied().flatten()
+                    && q_repellent.get(existing).is_ok_and(|f| f.qty > 0)
+                {
+                    continue;
+                }
                 if let Some(e) = p_gear.clear_backpack_slot(slot) {
-                    commands.entity(e).despawn();
+                    return_item_to_van(&mut commands, e, &q_repellent);
                 }
             }
             TruckLoadoutAction::CraftRepellent(ghost_type) => {
@@ -770,8 +1169,13 @@ fn handle_truck_loadout_message(
                 });
             }
             TruckLoadoutAction::ClearHand(_hand) => {
+                if let Some(existing) = p_gear.resolved_active_hand()
+                    && q_repellent.get(existing).is_ok_and(|f| f.qty > 0)
+                {
+                    continue;
+                }
                 if let Some(e) = p_gear.clear_active_hand() {
-                    commands.entity(e).despawn();
+                    return_item_to_van(&mut commands, e, &q_repellent);
                 }
             }
         }
@@ -780,7 +1184,13 @@ fn handle_truck_loadout_message(
 
 fn orphan_catcher(
     mut reader: MessageReader<PlayerNetworkDisconnected>,
-    q_all_players: Query<(&PlayerSprite, &Owner)>,
+    mut q_all_players: Query<(
+        &PlayerSprite,
+        &Owner,
+        &Position,
+        Option<&Direction>,
+        &mut PlayerGear,
+    )>,
     q_eligible_survivors: Query<
         (&PlayerSprite, &Owner),
         (With<NetworkEntityReady>, Without<PlayerDisconnected>),
@@ -789,10 +1199,25 @@ fn orphan_catcher(
     mut commands: Commands,
 ) {
     for msg in reader.read() {
-        let Some(disconnected_owner) = q_all_players
-            .iter()
-            .find(|(sprite, _)| sprite.id == msg.player_uuid)
-            .map(|(_, owner)| owner.0)
+        let Some((disconnected_owner, disc_pos, disc_dir, carried_entities, held_entity)) =
+            q_all_players
+                .iter_mut()
+                .find(|(sprite, ..)| sprite.id == msg.player_uuid)
+                .map(|(_, owner, pos, dir, mut gear)| {
+                    let carried = gear.all_gear_entities();
+                    let held = gear.held_item.take().map(|h| h.entity);
+                    let had_items = !carried.is_empty() || held.is_some();
+                    if had_items {
+                        *gear = PlayerGear::default();
+                    }
+                    (
+                        owner.0,
+                        *pos,
+                        dir.copied().unwrap_or_default(),
+                        carried,
+                        held,
+                    )
+                })
         else {
             warn!(
                 "orphan_catcher: no player entity found for UUID {}",
@@ -801,13 +1226,39 @@ fn orphan_catcher(
             continue;
         };
 
+        // Drop carried gear & held furniture to the floor so stock-1 tools are never trapped.
+        for gear_ent in carried_entities {
+            if let Ok(mut ec) = commands.get_entity(gear_ent) {
+                ec.remove::<(Owner, LocallyOwned)>().insert((
+                    FloorItemCollidable,
+                    disc_pos,
+                    disc_dir,
+                    DeployedGear {
+                        direction: disc_dir,
+                    },
+                    EquipmentPosition::Deployed,
+                    SimulationAuthorized,
+                ));
+            }
+        }
+        if let Some(held_ent) = held_entity
+            && let Ok(mut ec) = commands.get_entity(held_ent)
+        {
+            ec.remove::<(Owner, LocallyOwned)>().insert((
+                FloorItemCollidable,
+                disc_pos,
+                disc_dir,
+                SimulationAuthorized,
+            ));
+        }
+
         let Some(survivor_owner) = q_eligible_survivors
             .iter()
             .find(|(sprite, _)| sprite.id != msg.player_uuid)
             .map(|(_, owner)| owner.0)
         else {
             warn!(
-                "orphan_catcher: no surviving player for orphaned gear of UUID {}",
+                "orphan_catcher: no surviving player for orphaned gear of UUID {} (dropped to floor)",
                 msg.player_uuid
             );
             continue;
@@ -861,6 +1312,12 @@ fn reconcile_gear_on_reconnect(
                 .insert(Owner(msg.new_owner_id))
                 .remove::<LocallyOwned>();
         }
+        if let Some(held) = &gear.held_item {
+            commands
+                .entity(held.entity)
+                .insert(Owner(msg.new_owner_id))
+                .remove::<LocallyOwned>();
+        }
     }
 }
 
@@ -879,16 +1336,80 @@ fn hydrate_gear_system(
     }
 }
 
-/// Authority: spawns starting gear entities and packs them into `PlayerGear.belt[0..4]`.
+/// Authority: hydrates the finite per-mission Van gear pool (`DockedInVan`) once per mission
+/// strictly from `LockedVanManifest` (or `van_stock_count` fallback ONLY when `DevFreeAgencyGear`
+/// is present), then draws each newly joined player's starting gear from that same pool.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn hydrate_player_gear(
     mut commands: Commands,
     q_new: Query<(Entity, &PlayerSprite, Option<&LocallyOwned>, &Owner), Without<PlayerGear>>,
+    q_all_players: Query<(), With<PlayerSprite>>,
+    q_docked: Query<(Entity, &GearKind), With<DockedInVan>>,
+    q_locked_manifest: Query<&LockedVanManifest>,
     difficulty: Res<CurrentDifficulty>,
+    free_agency_gear: Option<Res<DevFreeAgencyGear>>,
     gear_registry: Res<GearSpawnerRegistry>,
+    mut manifest: ResMut<InitialVanManifest>,
 ) {
-    for (entity, player_sprite, locally_owned, owner) in q_new.iter() {
+    if q_new.is_empty() && manifest.hydrated {
+        return;
+    }
+
+    let mut available_pool: Vec<(Entity, GearKind)> =
+        q_docked.iter().map(|(e, k)| (e, *k)).collect();
+
+    if !manifest.hydrated {
+        manifest.counts.clear();
+        if free_agency_gear.is_some() {
+            let player_count = q_all_players.iter().count().max(1) as u32;
+            for kind in difficulty.0.truck_gear() {
+                if kind.is_none() {
+                    continue;
+                }
+                let stock = van_stock_count(kind, player_count);
+                manifest.counts.insert(kind, stock);
+                for _ in 0..stock {
+                    let entity =
+                        spawn_replicated_gear_for_van(&mut commands, &gear_registry, kind, None);
+                    available_pool.push((entity, kind));
+                }
+            }
+            manifest.hydrated = true;
+            info!(
+                "hydrate_player_gear: hydrated DevFreeAgencyGear VanGearPool for {} player(s), {} total entities",
+                player_count,
+                available_pool.len()
+            );
+        } else if let Ok(locked) = q_locked_manifest.single() {
+            for entry in &locked.entries {
+                if entry.kind.is_none() {
+                    continue;
+                }
+                *manifest.counts.entry(entry.kind).or_insert(0) += 1;
+                let entity = spawn_replicated_gear_for_van(
+                    &mut commands,
+                    &gear_registry,
+                    entry.kind,
+                    entry.owner_uuid,
+                );
+                available_pool.push((entity, entry.kind));
+            }
+            manifest.hydrated = true;
+            info!(
+                "hydrate_player_gear: hydrated VanGearPool from LockedVanManifest {} ({} total entities)",
+                locked.mission_id,
+                available_pool.len()
+            );
+        } else {
+            warn!(
+                "hydrate_player_gear: missing LockedVanManifest and DevFreeAgencyGear is not set; Van pool remains empty"
+            );
+            manifest.hydrated = true;
+        }
+    }
+
+    for (entity, _player_sprite, locally_owned, owner) in q_new.iter() {
         let gear_owner_id = owner.0;
-        let base_gear_id = (player_sprite.network_id.0 % 1_000_000) * 1000;
 
         let loadout = difficulty.0.player_gear();
         let mut player_gear = PlayerGear::default();
@@ -900,20 +1421,32 @@ pub(crate) fn hydrate_player_gear(
             .filter(GearKind::is_some)
             .collect();
 
-        for (offset, kind) in starting_kinds.into_iter().enumerate() {
-            let gear_id_counter = base_gear_id + offset as u64;
-            let gear_entity = gear_registry.spawn(&mut commands, kind);
+        for kind in starting_kinds {
+            let gear_entity = if let Some(idx) = available_pool.iter().position(|(_, k)| *k == kind)
+            {
+                let (pooled, _) = available_pool.swap_remove(idx);
+                commands
+                    .entity(pooled)
+                    .remove::<DockedInVan>()
+                    .insert((Owner(gear_owner_id), SimulationAuthorized));
+                pooled
+            } else {
+                warn!(
+                    "hydrate_player_gear: Van pool exhausted for starting item {:?} on player {:?}",
+                    kind, entity
+                );
+                continue;
+            };
+
             let placed_belt = !player_gear.is_belt_full();
             player_gear.add_gear_auto(gear_entity);
             gear_entities.push(gear_entity);
-            commands.entity(gear_entity).insert((
-                NetworkId(gear_id_counter),
-                Replicated,
-                Owner(gear_owner_id),
-                SimulationAuthorized,
-            ));
             if !placed_belt {
                 force_item_inactive_in_backpack(&mut commands, gear_entity);
+            } else {
+                commands
+                    .entity(gear_entity)
+                    .insert(EquipmentPosition::Stowed);
             }
         }
 
@@ -930,7 +1463,7 @@ pub(crate) fn hydrate_player_gear(
         }
 
         info!(
-            "hydrate_player_gear: spawned {} gear entities for player {:?} (owner={:?})",
+            "hydrate_player_gear: equipped {} starting gear entities from Van pool for player {:?} (owner={:?})",
             gear_entities.len(),
             entity,
             gear_owner_id
@@ -938,20 +1471,267 @@ pub(crate) fn hydrate_player_gear(
     }
 }
 
+/// Authority: evaluates `evaluate_gear_return` for every `GearMarker` entity before teardown
+/// despawns them, and emits a per-player `MissionGearSettlement` once per `mission_id`.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+pub(crate) fn settle_and_emit_mission_gear(
+    q_locked_manifest: Query<&LockedVanManifest>,
+    q_lobby: Query<&LobbyInfo>,
+    q_players: Query<
+        (&PlayerSprite, &Owner, Has<PlayerSpectating>),
+        (
+            Without<PlayerLeftMission>,
+            Without<PlayerDisconnected>,
+            Without<PlayerInactive>,
+        ),
+    >,
+    q_living_ghosts: Query<
+        (),
+        (
+            With<unghost_core::tags::GhostTag>,
+            Without<unghost_core::components::logic::ghost_death::GhostDeathSignal>,
+        ),
+    >,
+    q_gear: Query<
+        (
+            &GearKind,
+            Option<&PersistentGearOwner>,
+            Has<DockedInVan>,
+            Option<&QuartzStoneData>,
+            Option<&SaltData>,
+            Option<&SageBundleData>,
+        ),
+        With<GearMarker>,
+    >,
+    mut last_settled: ResMut<LastSettledMissionId>,
+    mut ev_settlement: MessageWriter<ToClients<MissionGearSettlement>>,
+    mut ev_exposed: Option<MessageWriter<ToClients<MissionExposedGearReport>>>,
+) {
+    let Ok(locked) = q_locked_manifest.single() else {
+        return;
+    };
+    if last_settled.0 == Some(locked.mission_id) {
+        return;
+    }
+
+    let living_players = q_players
+        .iter()
+        .filter(|(_, _, is_spectating)| !*is_spectating)
+        .count();
+    let outcome = if living_players == 0 {
+        MissionGearOutcome::Defeat
+    } else if !q_living_ghosts.is_empty() {
+        MissionGearOutcome::Abort
+    } else {
+        MissionGearOutcome::Win
+    };
+
+    #[derive(Default)]
+    struct PlayerCounts {
+        returned: HashMap<GearKind, u32>,
+        consumed: HashMap<GearKind, u32>,
+        lost: HashMap<GearKind, u32>,
+        exposed_personal_gear_value: i64,
+    }
+
+    let mut per_player: HashMap<Uuid, PlayerCounts> = HashMap::new();
+    let mut loaners_used: HashMap<GearKind, u32> = HashMap::new();
+
+    for (kind, persistent_owner, docked_in_van, quartz, salt, sage) in q_gear.iter() {
+        if kind.is_none() {
+            continue;
+        }
+        let sample = GearReturnSample {
+            kind: *kind,
+            docked_in_van,
+            quartz_cracks: quartz.map_or(0, |q| q.cracks),
+            salt_charges: salt.map_or(4, |s| s.charges),
+            sage_active: sage.is_some_and(|s| s.is_active),
+            sage_consumed: sage.is_some_and(|s| s.consumed),
+        };
+        let disposition = evaluate_gear_return(&sample, outcome);
+        match persistent_owner.and_then(|o| o.0) {
+            None => {
+                *loaners_used.entry(*kind).or_insert(0) += 1;
+            }
+            Some(owner_uuid) => {
+                let entry = per_player.entry(owner_uuid).or_default();
+                match disposition {
+                    GearReturnDisposition::Returned => {
+                        *entry.returned.entry(*kind).or_insert(0) += 1;
+                        // Spec 25: non-consumed, non-loaner personal gear left outside the Van
+                        // accrues exposure value for the itemized recovery/repair claim.
+                        if !docked_in_van
+                            && let Some(price) = ungear_core::catalog::gear_price(*kind)
+                        {
+                            entry.exposed_personal_gear_value =
+                                entry.exposed_personal_gear_value.saturating_add(price);
+                        }
+                    }
+                    GearReturnDisposition::Consumed => {
+                        *entry.consumed.entry(*kind).or_insert(0) += 1;
+                    }
+                    GearReturnDisposition::Lost => {
+                        *entry.lost.entry(*kind).or_insert(0) += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    let total_lost_all: u32 = per_player
+        .values()
+        .map(|c| c.lost.values().copied().sum::<u32>())
+        .sum();
+    let mut loaners_vec: Vec<(GearKind, u32)> = loaners_used.into_iter().collect();
+    loaners_vec.sort_by_key(|(kind, _)| format!("{kind:?}"));
+
+    // Build recipient list from LobbyInfo sockets (falling back to live player entities).
+    let mut recipients: HashMap<Uuid, ClientId> = HashMap::new();
+    for lobby in q_lobby.iter() {
+        for p in &lobby.players {
+            if let Some(socket) = p.current_socket {
+                recipients.insert(p.player_uuid, from_owner_id(socket));
+            }
+        }
+    }
+    for (sprite, owner, _) in q_players.iter() {
+        recipients
+            .entry(sprite.id)
+            .or_insert_with(|| from_owner_id(owner.0));
+    }
+
+    for (uuid, client_id) in recipients {
+        let counts = per_player.remove(&uuid).unwrap_or_default();
+        let my_lost: u32 = counts.lost.values().copied().sum();
+        let other_players_lost_count = total_lost_all.saturating_sub(my_lost);
+
+        ev_settlement.write(ToClients {
+            mode: SendMode::Direct(client_id),
+            message: MissionGearSettlement {
+                mission_id: locked.mission_id,
+                outcome,
+                returned: counts.returned.into_iter().collect(),
+                consumed: counts.consumed.into_iter().collect(),
+                lost: counts.lost.into_iter().collect(),
+                loaners_used: loaners_vec.clone(),
+                other_players_lost_count,
+            },
+        });
+        if let Some(ref mut writer) = ev_exposed {
+            writer.write(ToClients {
+                mode: SendMode::Direct(client_id),
+                message: MissionExposedGearReport {
+                    mission_id: locked.mission_id,
+                    exposed_personal_gear_value: counts.exposed_personal_gear_value,
+                },
+            });
+        }
+    }
+
+    last_settled.0 = Some(locked.mission_id);
+    info!(
+        "settle_and_emit_mission_gear: settled mission {} with outcome {:?}",
+        locked.mission_id, outcome
+    );
+}
+
 pub(crate) fn despawn_gear_on_teardown(
     mut commands: Commands,
     q_gear: Query<Entity, With<GearMarker>>,
+    mut manifest: ResMut<InitialVanManifest>,
 ) {
     for entity in q_gear.iter() {
         commands.entity(entity).despawn();
+    }
+    manifest.counts.clear();
+    manifest.hydrated = false;
+}
+
+/// Authority: automatically recharges all electronic gear docked on the Van wall at
+/// `+0.020/sec` scaled by `VanPowerState::charger_rate_multiplier()` (`1.0` ShoreNormal,
+/// `0.25` ShoreBrownout, `0.60` OnUpsBattery Tier 0, `0.0` Tier 1+), AND recharges
+/// battery-powered gear carried by living players currently `InTruck` whenever shore power
+/// is up (`ShoreNormal` or `ShoreBrownout`, cut out during any outage / UPS mode).
+#[allow(clippy::type_complexity)]
+pub(crate) fn system_van_battery_charging(
+    time: Res<Time>,
+    q_in_truck_players: Query<
+        &PlayerGear,
+        (
+            With<untruck_core::components::in_truck::InTruck>,
+            Without<PlayerSpectating>,
+            Without<PlayerDisconnected>,
+            Without<PlayerLeftMission>,
+        ),
+    >,
+    mut q_batteries: Query<(Entity, &mut Battery, Has<DockedInVan>)>,
+    mut van_power: Option<ResMut<VanPowerState>>,
+) {
+    let dt = time.delta_secs();
+    let charge_mult = van_power
+        .as_deref()
+        .map_or(1.0, VanPowerState::charger_rate_multiplier);
+    let shore_power_up = van_power.as_deref().is_none_or(|vp| {
+        !vp.grid_outage_active
+            && matches!(
+                vp.mode,
+                unnoise_core::weather::VanPowerMode::ShoreNormal
+                    | unnoise_core::weather::VanPowerMode::ShoreBrownout
+            )
+    });
+
+    let mut carried_in_truck: std::collections::HashSet<Entity> = std::collections::HashSet::new();
+    if shore_power_up {
+        for p_gear in q_in_truck_players.iter() {
+            for ent in p_gear.all_gear_entities() {
+                carried_in_truck.insert(ent);
+            }
+        }
+    }
+
+    let mut active_charging_items = 0_u32;
+
+    for (entity, mut battery, is_docked) in q_batteries.iter_mut() {
+        let should_charge = is_docked || carried_in_truck.contains(&entity);
+        if !should_charge {
+            continue;
+        }
+        if battery.drain_rate != 0.0 {
+            battery.drain_rate = 0.0;
+        }
+        if battery.level < 1.0 {
+            active_charging_items += 1;
+            if dt > 0.0 && charge_mult > 0.0 {
+                battery.level =
+                    (battery.level + VAN_BATTERY_CHARGE_RATE_PER_SEC * charge_mult * dt).min(1.0);
+            }
+        }
+    }
+
+    if let Some(ref mut vp) = van_power {
+        vp.active_charging_items = active_charging_items;
     }
 }
 
 #[allow(clippy::type_complexity)]
 fn propagate_gear_ownership(
     mut commands: Commands,
-    player_q: Query<&PlayerGear, (With<LocallyOwned>, Changed<PlayerGear>)>,
-    gear_q: Query<Entity, (With<GearMarker>, Without<LocallyOwned>, Without<DeployedGear>)>,
+    player_q: Query<
+        &PlayerGear,
+        (
+            With<LocallyOwned>,
+            Or<(Changed<PlayerGear>, Added<LocallyOwned>)>,
+        ),
+    >,
+    gear_q: Query<
+        Entity,
+        (
+            With<GearMarker>,
+            Without<LocallyOwned>,
+            Without<DeployedGear>,
+        ),
+    >,
 ) {
     for player_gear in player_q.iter() {
         for gear_entity in player_gear.all_gear_entities() {
@@ -989,8 +1769,15 @@ fn cleanup_gear_ownership(
 
 /// Client: when PlayerGear changes on a locally-owned entity, update `EquipmentPosition`
 /// across active hands, clipped belt slots, and backpack slots.
+#[allow(clippy::type_complexity)]
 fn reconcile_gear_equipment_positions(
-    q_gear: Query<&PlayerGear, (With<LocallyOwned>, Changed<PlayerGear>)>,
+    q_gear: Query<
+        &PlayerGear,
+        (
+            With<LocallyOwned>,
+            Or<(Changed<PlayerGear>, Added<LocallyOwned>)>,
+        ),
+    >,
     mut commands: Commands,
 ) {
     for gear in q_gear.iter() {
@@ -1011,48 +1798,99 @@ fn reconcile_gear_equipment_positions(
     }
 }
 
-/// Enforces that any item zipped inside a player's backpack stays switched OFF (no audio,
-/// light, or battery drain).
+/// Enforces that any item zipped inside a player's backpack or docked on the Van rack stays
+/// switched OFF (no audio, light, or battery drain).
+#[allow(clippy::type_complexity)]
 fn enforce_backpacked_items_off(
     q_gear: Query<&PlayerGear>,
+    q_docked: Query<Entity, With<DockedInVan>>,
     mut q_items: Query<(
         Option<&mut Toggleable>,
         Option<&mut Flashlight>,
         Option<&mut UVTorch>,
         Option<&mut RedTorch>,
         Option<&mut Battery>,
+        Option<&mut RepellentFlask>,
     )>,
 ) {
+    let mut shut_off = |entity: Entity| {
+        let Ok((toggle, fl, uv, rt, bat, flask)) = q_items.get_mut(entity) else {
+            return;
+        };
+        if let Some(mut t) = toggle
+            && t.is_on
+        {
+            t.is_on = false;
+        }
+        if let Some(mut f) = fl
+            && f.status != FlashlightStatus::Off
+        {
+            f.status = FlashlightStatus::Off;
+        }
+        if let Some(mut u) = uv
+            && u.enabled
+        {
+            u.enabled = false;
+        }
+        if let Some(mut r) = rt
+            && r.enabled
+        {
+            r.enabled = false;
+        }
+        if let Some(mut b) = bat
+            && b.drain_rate != 0.0
+        {
+            b.drain_rate = 0.0;
+        }
+        if let Some(mut flask) = flask
+            && flask.active
+        {
+            flask.active = false;
+        }
+    };
+
     for gear in q_gear.iter() {
         for entity in gear.backpack.iter().copied().flatten() {
-            let Ok((toggle, fl, uv, rt, bat)) = q_items.get_mut(entity) else {
-                continue;
-            };
-            if let Some(mut t) = toggle
-                && t.is_on
-            {
-                t.is_on = false;
-            }
-            if let Some(mut f) = fl
-                && f.status != FlashlightStatus::Off
-            {
-                f.status = FlashlightStatus::Off;
-            }
-            if let Some(mut u) = uv
-                && u.enabled
-            {
-                u.enabled = false;
-            }
-            if let Some(mut r) = rt
-                && r.enabled
-            {
-                r.enabled = false;
-            }
-            if let Some(mut b) = bat
-                && b.drain_rate != 0.0
-            {
-                b.drain_rate = 0.0;
-            }
+            shut_off(entity);
+        }
+    }
+    for entity in q_docked.iter() {
+        shut_off(entity);
+    }
+}
+
+/// Client: keep `EquipmentPosition::InVan` in sync with replicated `DockedInVan` and ensure
+/// docked rack items never retain `LocallyOwned`, `FloorItemCollidable`, `DeployedGear`, or world `Sprite`.
+#[allow(clippy::type_complexity)]
+fn sync_docked_in_van_position(
+    mut commands: Commands,
+    q_docked: Query<
+        (
+            Entity,
+            Option<&EquipmentPosition>,
+            Has<LocallyOwned>,
+            Has<FloorItemCollidable>,
+            Has<DeployedGear>,
+            Has<Sprite>,
+        ),
+        With<DockedInVan>,
+    >,
+) {
+    for (entity, ep, has_local, has_collidable, has_deployed, has_sprite) in q_docked.iter() {
+        if ep != Some(&EquipmentPosition::InVan) {
+            commands.entity(entity).insert(EquipmentPosition::InVan);
+        }
+        if has_local {
+            commands.entity(entity).remove::<LocallyOwned>();
+        }
+        if has_collidable {
+            commands.entity(entity).remove::<FloorItemCollidable>();
+        }
+        if has_deployed {
+            commands.entity(entity).remove::<DeployedGear>();
+        }
+        if has_sprite {
+            commands.entity(entity).remove::<Sprite>();
         }
     }
 }
@@ -1113,8 +1951,16 @@ const REMOTE_CAM_COOLDOWN_SECS: f64 = 0.12;
 
 fn handle_request_remote_cam_control(
     mut reader: MessageReader<FromClient<RequestRemoteCamControl>>,
-    mut q_cams: Query<(&GearKind, &mut DeployedGear, Option<&mut Toggleable>, Option<&Battery>)>,
-    q_players: Query<(&Owner, Has<unplayer_core::components::PlayerSpectating>), With<PlayerSprite>>,
+    mut q_cams: Query<(
+        &GearKind,
+        &mut DeployedGear,
+        Option<&mut Toggleable>,
+        Option<&Battery>,
+    )>,
+    q_players: Query<
+        (&Owner, Has<unplayer_core::components::PlayerSpectating>),
+        With<PlayerSprite>,
+    >,
     time: Res<Time>,
     mut last_req: Local<bevy::platform::collections::HashMap<(ClientId, bool), f64>>,
 ) {
@@ -1204,11 +2050,12 @@ pub(crate) fn app_setup(app: &mut App) {
         Update,
         hydrate_player_gear
             .run_if(resource_exists::<AuthorityRole>)
-            .run_if(in_state(UIContextState::InGame)),
+            .run_if(in_state(UIContextState::InGame))
+            .run_if(in_state(SimulationState::Ready)),
     );
     app.add_systems(
         Update,
-        handle_truck_loadout_message
+        (handle_truck_loadout_message, system_van_battery_charging)
             .run_if(resource_exists::<AuthorityRole>)
             .run_if(in_state(SimulationState::Ready)),
     );
@@ -1223,6 +2070,7 @@ pub(crate) fn app_setup(app: &mut App) {
         (
             reconcile_gear_equipment_positions,
             sync_deployed_equipment_position,
+            sync_docked_in_van_position,
         )
             .run_if(in_state(UIContextState::InGame))
             .run_if(resource_exists::<LocalPlayerRole>),
@@ -1231,9 +2079,23 @@ pub(crate) fn app_setup(app: &mut App) {
         Update,
         enforce_backpacked_items_off.run_if(in_state(UIContextState::InGame)),
     );
+    app.replicate::<PersistentGearOwner>();
+    app.init_resource::<LastSettledMissionId>();
+    app.configure_sets(
+        OnEnter(SimulationState::TearingDown),
+        SimulationTeardownSet::Settle.before(SimulationTeardownSet::Despawn),
+    );
     app.add_systems(
         OnEnter(SimulationState::TearingDown),
-        despawn_gear_on_teardown.run_if(resource_exists::<AuthorityRole>),
+        settle_and_emit_mission_gear
+            .in_set(SimulationTeardownSet::Settle)
+            .run_if(resource_exists::<AuthorityRole>),
+    );
+    app.add_systems(
+        OnEnter(SimulationState::TearingDown),
+        despawn_gear_on_teardown
+            .in_set(SimulationTeardownSet::Despawn)
+            .run_if(resource_exists::<AuthorityRole>),
     );
 }
 
@@ -1252,11 +2114,13 @@ mod tests {
         let left_gear = app.world_mut().spawn((Owner(old_owner), LocallyOwned)).id();
         let right_gear = app.world_mut().spawn((Owner(old_owner), LocallyOwned)).id();
         let bag_gear = app.world_mut().spawn((Owner(old_owner), LocallyOwned)).id();
+        let held_item = app.world_mut().spawn((Owner(old_owner), LocallyOwned)).id();
 
         let mut pg = PlayerGear::default();
         pg.set_belt_slot(0, Some(left_gear));
         pg.set_belt_slot(1, Some(right_gear));
         pg.set_backpack_slot(0, Some(bag_gear));
+        pg.held_item = Some(ungear_core::components::playergear::HeldObject { entity: held_item });
 
         let sprite = PlayerSprite::new(Default::default(), NetworkId(1));
         let player_uuid = sprite.id;
@@ -1279,7 +2143,7 @@ mod tests {
         });
         app.update();
 
-        for entity in [player_entity, left_gear, right_gear, bag_gear] {
+        for entity in [player_entity, left_gear, right_gear, bag_gear, held_item] {
             assert_eq!(
                 app.world().get::<Owner>(entity).map(|o| o.0),
                 Some(new_owner)
@@ -1445,11 +2309,20 @@ mod tests {
         app.add_message::<ToClients<PlayerGearAudioMessage>>();
 
         let client_ent = Entity::from_bits(7);
-        let b0 = app.world_mut().spawn((GearMarker, GearKind::Flashlight)).id();
+        let b0 = app
+            .world_mut()
+            .spawn((GearMarker, GearKind::Flashlight))
+            .id();
         let b1 = app.world_mut().spawn((GearMarker, GearKind::EMFMeter)).id();
-        let b2 = app.world_mut().spawn((GearMarker, GearKind::Thermometer)).id();
+        let b2 = app
+            .world_mut()
+            .spawn((GearMarker, GearKind::Thermometer))
+            .id();
         let b3 = app.world_mut().spawn((GearMarker, GearKind::UVTorch)).id();
-        let ovf = app.world_mut().spawn((GearMarker, GearKind::SpiritBox)).id();
+        let ovf = app
+            .world_mut()
+            .spawn((GearMarker, GearKind::SpiritBox))
+            .id();
 
         let mut pg = PlayerGear {
             belt: [Some(b0), Some(b1), Some(b2), Some(b3)],
@@ -1620,5 +2493,932 @@ mod tests {
         assert_eq!(pg.belt[0], Some(b0));
         assert!(app.world().get::<DeployedGear>(ovf).is_none());
         assert!(app.world().get::<FloorItemCollidable>(floor_gear).is_some());
+    }
+
+    #[test]
+    fn van_gear_pool_preserves_battery_and_consumables_and_blocks_zero_stock_spawn() {
+        let mut app = App::new();
+        app.init_resource::<Time>();
+        app.insert_resource(CurrentDifficulty(
+            undifficulty_core::difficulty::Difficulty::StandardChallenge,
+        ));
+        let mut manifest = InitialVanManifest::default();
+        manifest.counts.insert(GearKind::Flashlight, 2);
+        manifest.counts.insert(GearKind::Salt, 1);
+        manifest.hydrated = true;
+        app.insert_resource(manifest);
+        app.add_message::<FromClient<TruckLoadoutMessage>>();
+        app.add_message::<RequestCraftRepellent>();
+        app.add_systems(
+            Update,
+            (handle_truck_loadout_message, system_van_battery_charging),
+        );
+
+        let client_ent = Entity::from_bits(42);
+        let owner = OwnerId::Client(client_ent);
+        let player = app
+            .world_mut()
+            .spawn((Owner(owner), PlayerGear::default(), LocallyOwned))
+            .id();
+
+        // Spawn 2 Flashlights in Van (one at 30%, one at 80%) and 1 Salt with 2/4 charges.
+        let fl_low = app
+            .world_mut()
+            .spawn((
+                GearMarker,
+                GearKind::Flashlight,
+                DockedInVan,
+                EquipmentPosition::InVan,
+                Toggleable { is_on: false },
+                Battery {
+                    level: 0.30,
+                    drain_rate: 0.0,
+                },
+            ))
+            .id();
+        let fl_high = app
+            .world_mut()
+            .spawn((
+                GearMarker,
+                GearKind::Flashlight,
+                DockedInVan,
+                EquipmentPosition::InVan,
+                Toggleable { is_on: false },
+                Battery {
+                    level: 0.80,
+                    drain_rate: 0.0,
+                },
+            ))
+            .id();
+        let salt = app
+            .world_mut()
+            .spawn((
+                GearMarker,
+                GearKind::Salt,
+                DockedInVan,
+                EquipmentPosition::InVan,
+                SaltData { charges: 2 },
+            ))
+            .id();
+
+        // Pulling Flashlight picks the highest-battery docked copy (fl_high @ 80%).
+        app.world_mut().write_message(FromClient {
+            client_id: ClientId::Client(client_ent),
+            message: TruckLoadoutMessage {
+                action: TruckLoadoutAction::AddGear(GearKind::Flashlight),
+            },
+        });
+        // Pulling Salt picks our 2/4 Salt entity.
+        app.world_mut().write_message(FromClient {
+            client_id: ClientId::Client(client_ent),
+            message: TruckLoadoutMessage {
+                action: TruckLoadoutAction::AddGear(GearKind::Salt),
+            },
+        });
+        app.update();
+
+        let pg = app.world().get::<PlayerGear>(player).unwrap();
+        assert_eq!(pg.belt[0], Some(fl_high));
+        assert_eq!(pg.belt[1], Some(salt));
+        assert!(app.world().get::<DockedInVan>(fl_high).is_none());
+        assert!(app.world().get::<DockedInVan>(salt).is_none());
+        assert_eq!(app.world().get::<SaltData>(salt).unwrap().charges, 2);
+
+        // Trying to pull another Salt when 0/1 remain in Van is rejected cleanly (no duplicate spawned!).
+        let count_before = app
+            .world_mut()
+            .query_filtered::<Entity, With<GearMarker>>()
+            .iter(app.world())
+            .count();
+        app.world_mut().write_message(FromClient {
+            client_id: ClientId::Client(client_ent),
+            message: TruckLoadoutMessage {
+                action: TruckLoadoutAction::AddGear(GearKind::Salt),
+            },
+        });
+        app.update();
+        let count_after = app
+            .world_mut()
+            .query_filtered::<Entity, With<GearMarker>>()
+            .iter(app.world())
+            .count();
+        assert_eq!(count_before, count_after, "must not spawn duplicate Salt");
+        assert_eq!(app.world().get::<PlayerGear>(player).unwrap().belt[2], None);
+
+        // Drain fl_high to 0.15 and turn it ON, then return it to the Van: must NOT despawn,
+        // must shut OFF, preserve 0.15 battery, and dock back into DockedInVan.
+        app.world_mut().get_mut::<Battery>(fl_high).unwrap().level = 0.15;
+        app.world_mut()
+            .get_mut::<Toggleable>(fl_high)
+            .unwrap()
+            .is_on = true;
+        app.world_mut().write_message(FromClient {
+            client_id: ClientId::Client(client_ent),
+            message: TruckLoadoutMessage {
+                action: TruckLoadoutAction::ClearBeltSlot(0),
+            },
+        });
+        app.update();
+        // Flush deferred command queue from force_item_docked_in_van.
+        app.update();
+
+        assert!(app.world().get_entity(fl_high).is_ok());
+        assert!(app.world().get::<DockedInVan>(fl_high).is_some());
+        assert!(!app.world().get::<Toggleable>(fl_high).unwrap().is_on);
+        assert!(
+            (app.world().get::<Battery>(fl_high).unwrap().level - 0.15).abs() < 1e-4,
+            "returned flashlight must preserve drained battery level"
+        );
+
+        // Advance time by 10.0s -> DockedInVan items recharge at +0.020/s (+0.20), capped at 1.0.
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs(10));
+        app.update();
+        assert!(
+            (app.world().get::<Battery>(fl_high).unwrap().level - 0.35).abs() < 1e-3,
+            "expected fl_high to recharge from 0.15 to 0.35 in 10s"
+        );
+        assert!(
+            (app.world().get::<Battery>(fl_low).unwrap().level - 0.50).abs() < 1e-3,
+            "expected fl_low to recharge from 0.30 to 0.50 in 10s"
+        );
+
+        // Advance another 40.0s -> both clamp at 1.0.
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs(40));
+        app.update();
+        assert_eq!(app.world().get::<Battery>(fl_high).unwrap().level, 1.0);
+        assert_eq!(app.world().get::<Battery>(fl_low).unwrap().level, 1.0);
+    }
+
+    #[test]
+    fn van_stock_count_matches_spec_13_rules() {
+        assert_eq!(van_stock_count(GearKind::Flashlight, 1), 2);
+        assert_eq!(van_stock_count(GearKind::Flashlight, 4), 5);
+        assert_eq!(van_stock_count(GearKind::Videocam, 1), 2);
+        assert_eq!(van_stock_count(GearKind::MotionSensor, 1), 2);
+        assert_eq!(van_stock_count(GearKind::Thermometer, 1), 1);
+        assert_eq!(van_stock_count(GearKind::Thermometer, 2), 2);
+        assert_eq!(van_stock_count(GearKind::GeigerCounter, 1), 1);
+        assert_eq!(van_stock_count(GearKind::GeigerCounter, 3), 2);
+        assert_eq!(van_stock_count(GearKind::Salt, 1), 2);
+        assert_eq!(van_stock_count(GearKind::Salt, 4), 4);
+        assert_eq!(van_stock_count(GearKind::Compass, 4), 1);
+    }
+
+    #[test]
+    fn truck_loadout_rejects_none_and_disallowed_gear() {
+        let mut manifest = InitialVanManifest::default();
+        manifest.counts.insert(GearKind::Flashlight, 1);
+        manifest.counts.insert(GearKind::Compass, 1);
+        manifest.hydrated = true;
+
+        assert!(!is_allowed_truck_gear(GearKind::None, &manifest));
+        assert!(is_allowed_truck_gear(GearKind::Flashlight, &manifest));
+        assert!(is_allowed_truck_gear(GearKind::RepellentFlask, &manifest));
+        // Manifest-driven allowance lets staged experimental gear through.
+        assert!(is_allowed_truck_gear(GearKind::Compass, &manifest));
+        // Absent from manifest -> rejected.
+        assert!(!is_allowed_truck_gear(GearKind::GeigerCounter, &manifest));
+    }
+
+    #[test]
+    fn request_grab_and_drop_reject_spectator_and_non_finite_drop() {
+        let mut app = App::new();
+        app.insert_resource(make_board_field(true));
+        app.add_message::<FromClient<RequestGrab>>();
+        app.add_message::<FromClient<RequestDrop>>();
+        app.add_message::<PlayerGearAudioMessage>();
+        app.add_message::<ToClients<PlayerGearAudioMessage>>();
+        app.add_systems(Update, (handle_request_grab, handle_request_drop));
+
+        let client_entity = app.world_mut().spawn_empty().id();
+        let owner = Owner(OwnerId::Client(client_entity));
+        let client_id = ClientId::Client(client_entity);
+
+        let floor_item = app
+            .world_mut()
+            .spawn((
+                GearKind::Flashlight,
+                FloorItemCollidable,
+                Position::new_i64(2, 2, 0),
+            ))
+            .id();
+        let held_item = app
+            .world_mut()
+            .spawn((GearKind::Thermometer, owner.clone()))
+            .id();
+        let mut pg = PlayerGear::default();
+        pg.set_belt_slot(0, Some(held_item));
+
+        let player_entity = app
+            .world_mut()
+            .spawn((owner, pg, Position::new_i64(2, 2, 0), PlayerSpectating))
+            .id();
+
+        app.world_mut().write_message(FromClient {
+            client_id,
+            message: RequestGrab { entity: floor_item },
+        });
+        app.world_mut().write_message(FromClient {
+            client_id,
+            message: RequestDrop {
+                entity: held_item,
+                position: [2.0, 2.0, 0.0],
+                direction: [1.0, 0.0, 0.0],
+            },
+        });
+        app.update();
+
+        // Spectating player must neither grab nor drop.
+        assert!(app.world().get::<FloorItemCollidable>(floor_item).is_some());
+        assert!(
+            app.world()
+                .get::<PlayerGear>(player_entity)
+                .unwrap()
+                .contains_entity(held_item)
+        );
+
+        // Remove PlayerSpectating and send a non-finite drop position -> still rejected.
+        app.world_mut()
+            .entity_mut(player_entity)
+            .remove::<PlayerSpectating>();
+        app.world_mut().write_message(FromClient {
+            client_id,
+            message: RequestDrop {
+                entity: held_item,
+                position: [f32::NAN, 2.0, 0.0],
+                direction: [1.0, 0.0, 0.0],
+            },
+        });
+        app.update();
+        assert!(
+            app.world()
+                .get::<PlayerGear>(player_entity)
+                .unwrap()
+                .contains_entity(held_item)
+        );
+    }
+
+    #[test]
+    fn settle_and_emit_mission_gear_evaluates_win_and_defeat() {
+        let mut app = App::new();
+        app.init_resource::<LastSettledMissionId>();
+        app.add_message::<ToClients<MissionGearSettlement>>();
+        app.add_systems(Update, settle_and_emit_mission_gear);
+
+        let mission_id = Uuid::new_v4();
+        let player_uuid = Uuid::new_v4();
+        let client_entity = app.world_mut().spawn_empty().id();
+        let owner = Owner(OwnerId::Client(client_entity));
+
+        app.world_mut().spawn(LockedVanManifest {
+            mission_id,
+            entries: vec![],
+        });
+        app.world_mut().spawn(LobbyInfo {
+            players: vec![unreplicon_core::components::LobbyPlayerInfo {
+                player_uuid,
+                current_socket: Some(owner.0),
+                tint_color_index: 0,
+                connected: true,
+                nickname: None,
+            }],
+            selected_map: None,
+            selected_difficulty: String::new(),
+            leader_uuid: Some(player_uuid),
+        });
+        // Living player -> Win outcome
+        app.world_mut().spawn((
+            PlayerSprite {
+                id: player_uuid,
+                ..default()
+            },
+            owner,
+        ));
+        // Cracked quartz stone -> Lost even on Win
+        app.world_mut().spawn((
+            GearMarker,
+            GearKind::QuartzStone,
+            PersistentGearOwner(Some(player_uuid)),
+            DockedInVan,
+            QuartzStoneData { cracks: 1 },
+        ));
+        // Undamaged thermometer -> Returned on Win
+        app.world_mut().spawn((
+            GearMarker,
+            GearKind::Thermometer,
+            PersistentGearOwner(Some(player_uuid)),
+            DockedInVan,
+        ));
+
+        app.update();
+        // Calling a second time must be idempotent for the same mission_id.
+        app.update();
+
+        let msgs = app
+            .world()
+            .resource::<Messages<ToClients<MissionGearSettlement>>>();
+        let mut reader = msgs.get_cursor();
+        let collected: Vec<_> = reader.read(msgs).collect();
+        assert_eq!(collected.len(), 1);
+        let settlement = &collected[0].message;
+        assert_eq!(settlement.mission_id, mission_id);
+        assert_eq!(settlement.outcome, MissionGearOutcome::Win);
+        assert_eq!(settlement.lost, vec![(GearKind::QuartzStone, 1)]);
+        assert_eq!(settlement.returned, vec![(GearKind::Thermometer, 1)]);
+    }
+
+    #[test]
+    fn settle_and_emit_mission_gear_defeat_returns_van_and_loses_field() {
+        let mut app = App::new();
+        app.init_resource::<LastSettledMissionId>();
+        app.add_message::<ToClients<MissionGearSettlement>>();
+        app.add_systems(Update, settle_and_emit_mission_gear);
+
+        let mission_id = Uuid::new_v4();
+        let player_uuid = Uuid::new_v4();
+        let client_entity = app.world_mut().spawn_empty().id();
+        let owner = Owner(OwnerId::Client(client_entity));
+
+        app.world_mut().spawn(LockedVanManifest {
+            mission_id,
+            entries: vec![],
+        });
+        // Spectating player -> Defeat outcome
+        app.world_mut().spawn((
+            PlayerSprite {
+                id: player_uuid,
+                ..default()
+            },
+            owner,
+            PlayerSpectating,
+        ));
+        // Docked in van -> Returned
+        app.world_mut().spawn((
+            GearMarker,
+            GearKind::EMFMeter,
+            PersistentGearOwner(Some(player_uuid)),
+            DockedInVan,
+        ));
+        // Dropped in field -> Lost
+        app.world_mut().spawn((
+            GearMarker,
+            GearKind::UVTorch,
+            PersistentGearOwner(Some(player_uuid)),
+        ));
+
+        app.update();
+
+        let msgs = app
+            .world()
+            .resource::<Messages<ToClients<MissionGearSettlement>>>();
+        let mut reader = msgs.get_cursor();
+        let collected: Vec<_> = reader.read(msgs).collect();
+        assert_eq!(collected.len(), 1);
+        let settlement = &collected[0].message;
+        assert_eq!(settlement.outcome, MissionGearOutcome::Defeat);
+        // Spec 25: permanent hardware (both Van EMFMeter and field UVTorch) always returns.
+        assert_eq!(settlement.returned.len(), 2);
+        assert!(settlement.returned.contains(&(GearKind::EMFMeter, 1)));
+        assert!(settlement.returned.contains(&(GearKind::UVTorch, 1)));
+        assert!(settlement.lost.is_empty());
+    }
+
+    #[test]
+    fn settle_and_emit_mission_gear_reports_exposed_personal_gear_value_only() {
+        let mut app = App::new();
+        app.add_message::<ToClients<MissionGearSettlement>>();
+        app.add_message::<ToClients<MissionExposedGearReport>>();
+        app.init_resource::<LastSettledMissionId>();
+        app.add_systems(Update, settle_and_emit_mission_gear);
+
+        let player_uuid = Uuid::new_v4();
+        let client_ent = app.world_mut().spawn_empty().id();
+        let mission_id = Uuid::new_v4();
+        app.world_mut().spawn(LockedVanManifest {
+            mission_id,
+            entries: Vec::new(),
+        });
+        app.world_mut().spawn(LobbyInfo {
+            players: vec![unreplicon_core::components::LobbyPlayerInfo {
+                player_uuid,
+                nickname: Some("Host".to_string()),
+                tint_color_index: 0,
+                current_socket: Some(OwnerId::Client(client_ent)),
+                connected: true,
+            }],
+            leader_uuid: Some(player_uuid),
+            selected_map: None,
+            selected_difficulty: String::new(),
+        });
+
+        // Exposed personal Videocam ($200) -> INCLUDED
+        app.world_mut().spawn((
+            GearMarker,
+            GearKind::Videocam,
+            PersistentGearOwner(Some(player_uuid)),
+        ));
+        // Docked personal EMFMeter ($60) -> EXCLUDED
+        app.world_mut().spawn((
+            GearMarker,
+            GearKind::EMFMeter,
+            PersistentGearOwner(Some(player_uuid)),
+            DockedInVan,
+        ));
+        // Agency loaner Thermometer ($45) -> EXCLUDED
+        app.world_mut()
+            .spawn((GearMarker, GearKind::Thermometer, PersistentGearOwner(None)));
+        // Cracked QuartzStone ($480, Lost) -> EXCLUDED
+        app.world_mut().spawn((
+            GearMarker,
+            GearKind::QuartzStone,
+            PersistentGearOwner(Some(player_uuid)),
+            QuartzStoneData { cracks: 1 },
+        ));
+        // Partially used Salt ($55, Consumed) -> EXCLUDED
+        app.world_mut().spawn((
+            GearMarker,
+            GearKind::Salt,
+            PersistentGearOwner(Some(player_uuid)),
+            SaltData { charges: 2 },
+        ));
+        // Lit SageBundle ($95, Consumed) -> EXCLUDED
+        app.world_mut().spawn((
+            GearMarker,
+            GearKind::SageBundle,
+            PersistentGearOwner(Some(player_uuid)),
+            SageBundleData {
+                is_active: true,
+                consumed: false,
+            },
+        ));
+
+        app.update();
+
+        let msgs = app
+            .world()
+            .resource::<Messages<ToClients<MissionExposedGearReport>>>();
+        let mut reader = msgs.get_cursor();
+        let collected: Vec<_> = reader.read(msgs).collect();
+        assert_eq!(collected.len(), 1);
+        assert_eq!(collected[0].message.mission_id, mission_id);
+        assert_eq!(collected[0].message.exposed_personal_gear_value, 200);
+    }
+
+    #[test]
+    fn hydrate_player_gear_free_agency_fills_van_even_with_empty_locked_manifest() {
+        let mut app = App::new();
+        app.insert_resource(CurrentDifficulty(
+            undifficulty_core::difficulty::Difficulty::HardChallenge,
+        ));
+        app.insert_resource(DevFreeAgencyGear);
+        app.init_resource::<InitialVanManifest>();
+        app.init_resource::<GearSpawnerRegistry>();
+        app.add_systems(Update, hydrate_player_gear);
+
+        // HardChallenge with 0 owned gear produces an empty LockedVanManifest.
+        app.world_mut().spawn(LockedVanManifest {
+            mission_id: Uuid::new_v4(),
+            entries: vec![],
+        });
+
+        app.update();
+
+        let manifest = app.world().resource::<InitialVanManifest>();
+        assert!(manifest.hydrated);
+        assert!(
+            !manifest.counts.is_empty(),
+            "DevFreeAgencyGear must populate Van stock even when LockedVanManifest is empty"
+        );
+        for kind in undifficulty_core::difficulty::Difficulty::HardChallenge.truck_gear() {
+            if kind.is_none() {
+                continue;
+            }
+            assert_eq!(
+                manifest.counts.get(&kind).copied(),
+                Some(van_stock_count(kind, 1)),
+                "expected free-agency stock for {kind:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn settle_and_emit_mission_gear_treats_left_plus_spectating_as_defeat() {
+        let mut app = App::new();
+        app.init_resource::<LastSettledMissionId>();
+        app.add_message::<ToClients<MissionGearSettlement>>();
+        app.add_systems(Update, settle_and_emit_mission_gear);
+
+        let mission_id = Uuid::new_v4();
+        let left_uuid = Uuid::new_v4();
+        let dead_uuid = Uuid::new_v4();
+        let left_client = app.world_mut().spawn_empty().id();
+        let dead_client = app.world_mut().spawn_empty().id();
+
+        app.world_mut().spawn(LockedVanManifest {
+            mission_id,
+            entries: vec![],
+        });
+        app.world_mut().spawn(LobbyInfo {
+            players: vec![unreplicon_core::components::LobbyPlayerInfo {
+                player_uuid: dead_uuid,
+                current_socket: Some(OwnerId::Client(dead_client)),
+                tint_color_index: 0,
+                connected: true,
+                nickname: None,
+            }],
+            selected_map: None,
+            selected_difficulty: String::new(),
+            leader_uuid: Some(dead_uuid),
+        });
+
+        // Player A previously left mission (so NOT marked PlayerSpectating, but has PlayerLeftMission).
+        app.world_mut().spawn((
+            PlayerSprite {
+                id: left_uuid,
+                ..default()
+            },
+            Owner(OwnerId::Client(left_client)),
+            PlayerLeftMission,
+        ));
+        // Player B died (PlayerSpectating) -> total wipe must settle as Defeat!
+        app.world_mut().spawn((
+            PlayerSprite {
+                id: dead_uuid,
+                ..default()
+            },
+            Owner(OwnerId::Client(dead_client)),
+            PlayerSpectating,
+        ));
+        app.world_mut().spawn((
+            GearMarker,
+            GearKind::SpiritBox,
+            PersistentGearOwner(Some(dead_uuid)),
+        ));
+
+        app.update();
+
+        let msgs = app
+            .world()
+            .resource::<Messages<ToClients<MissionGearSettlement>>>();
+        let mut reader = msgs.get_cursor();
+        let collected: Vec<_> = reader.read(msgs).collect();
+        assert_eq!(collected.len(), 1);
+        let settlement = &collected[0].message;
+        assert_eq!(settlement.outcome, MissionGearOutcome::Defeat);
+        // Spec 25: permanent hardware (SpiritBox) always returns even on Defeat.
+        assert_eq!(settlement.returned, vec![(GearKind::SpiritBox, 1)]);
+        assert!(settlement.lost.is_empty());
+    }
+
+    #[test]
+    fn simulation_teardown_set_settles_win_before_despawn_players_runs() {
+        fn mock_despawn_players(
+            mut commands: Commands,
+            q_players: Query<Entity, With<PlayerSprite>>,
+        ) {
+            for entity in q_players.iter() {
+                commands.entity(entity).despawn();
+            }
+        }
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.add_plugins(bevy::state::app::StatesPlugin);
+        app.insert_state(SimulationState::Ready);
+        app.insert_resource(AuthorityRole);
+        app.init_resource::<InitialVanManifest>();
+        app.init_resource::<LastSettledMissionId>();
+        app.add_message::<ToClients<MissionGearSettlement>>();
+
+        app.configure_sets(
+            OnEnter(SimulationState::TearingDown),
+            SimulationTeardownSet::Settle.before(SimulationTeardownSet::Despawn),
+        );
+        // Register Despawn systems BEFORE Settle to prove the shared SystemSet enforces ordering.
+        app.add_systems(
+            OnEnter(SimulationState::TearingDown),
+            (mock_despawn_players, despawn_gear_on_teardown)
+                .in_set(SimulationTeardownSet::Despawn)
+                .run_if(resource_exists::<AuthorityRole>),
+        );
+        app.add_systems(
+            OnEnter(SimulationState::TearingDown),
+            settle_and_emit_mission_gear
+                .in_set(SimulationTeardownSet::Settle)
+                .run_if(resource_exists::<AuthorityRole>),
+        );
+
+        let mission_id = Uuid::new_v4();
+        let player_uuid = Uuid::new_v4();
+        let client_entity = app.world_mut().spawn_empty().id();
+        let owner = Owner(OwnerId::Client(client_entity));
+
+        app.world_mut().spawn(LockedVanManifest {
+            mission_id,
+            entries: vec![],
+        });
+        app.world_mut().spawn((
+            PlayerSprite {
+                id: player_uuid,
+                ..default()
+            },
+            owner,
+        ));
+        app.world_mut().spawn((
+            GearMarker,
+            GearKind::Thermometer,
+            PersistentGearOwner(Some(player_uuid)),
+        ));
+
+        app.world_mut()
+            .resource_mut::<NextState<SimulationState>>()
+            .set(SimulationState::TearingDown);
+        app.update();
+
+        let msgs = app
+            .world()
+            .resource::<Messages<ToClients<MissionGearSettlement>>>();
+        let mut reader = msgs.get_cursor();
+        let collected: Vec<_> = reader.read(msgs).collect();
+        assert_eq!(collected.len(), 1);
+        assert_eq!(collected[0].message.outcome, MissionGearOutcome::Win);
+        assert_eq!(
+            collected[0].message.returned,
+            vec![(GearKind::Thermometer, 1)]
+        );
+    }
+
+    fn run_settlement_with_ghost(
+        living_player: bool,
+        ghost_state: Option<bool>, // None = absent, Some(true) = alive, Some(false) = GhostDeathSignal
+    ) -> MissionGearSettlement {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.insert_resource(AuthorityRole);
+        app.init_resource::<LastSettledMissionId>();
+        app.add_message::<ToClients<MissionGearSettlement>>();
+        app.add_systems(Update, settle_and_emit_mission_gear);
+
+        let mission_id = Uuid::new_v4();
+        let player_uuid = Uuid::new_v4();
+        let client_entity = app.world_mut().spawn_empty().id();
+        let owner = Owner(OwnerId::Client(client_entity));
+
+        app.world_mut().spawn(LockedVanManifest {
+            mission_id,
+            entries: vec![],
+        });
+        let mut player = app.world_mut().spawn((
+            PlayerSprite {
+                id: player_uuid,
+                ..default()
+            },
+            owner,
+        ));
+        if !living_player {
+            player.insert(PlayerSpectating);
+        }
+
+        if let Some(is_alive) = ghost_state {
+            let mut ghost = app.world_mut().spawn(unghost_core::tags::GhostTag);
+            if !is_alive {
+                ghost.insert(
+                    unghost_core::components::logic::ghost_death::GhostDeathSignal {
+                        started_at_secs: 0.0,
+                        duration_secs: 1.0,
+                    },
+                );
+            }
+        }
+
+        // Owned tool + used consumable
+        app.world_mut().spawn((
+            GearMarker,
+            GearKind::SpiritBox,
+            PersistentGearOwner(Some(player_uuid)),
+        ));
+        app.world_mut().spawn((
+            GearMarker,
+            GearKind::SageBundle,
+            PersistentGearOwner(Some(player_uuid)),
+            SageBundleData {
+                is_active: false,
+                consumed: true,
+            },
+        ));
+        // Surviving agency-loaned tools (all must appear sorted in loaners_used)
+        app.world_mut()
+            .spawn((GearMarker, GearKind::Thermometer, PersistentGearOwner(None)));
+        app.world_mut()
+            .spawn((GearMarker, GearKind::EMFMeter, PersistentGearOwner(None)));
+        app.world_mut()
+            .spawn((GearMarker, GearKind::Flashlight, PersistentGearOwner(None)));
+
+        app.update();
+
+        let msgs = app
+            .world()
+            .resource::<Messages<ToClients<MissionGearSettlement>>>();
+        let mut reader = msgs.get_cursor();
+        let collected: Vec<_> = reader.read(msgs).collect();
+        assert_eq!(collected.len(), 1);
+        collected[0].message.clone()
+    }
+
+    #[test]
+    fn settle_distinguishes_abort_win_defeat_and_lists_all_loaners_sorted() {
+        let abort = run_settlement_with_ghost(true, Some(true));
+        assert_eq!(abort.outcome, MissionGearOutcome::Abort);
+        assert_eq!(abort.returned, vec![(GearKind::SpiritBox, 1)]);
+        assert_eq!(abort.consumed, vec![(GearKind::SageBundle, 1)]);
+        assert!(abort.lost.is_empty());
+        assert_eq!(
+            abort.loaners_used,
+            vec![
+                (GearKind::EMFMeter, 1),
+                (GearKind::Flashlight, 1),
+                (GearKind::Thermometer, 1),
+            ]
+        );
+
+        let win_dying_ghost = run_settlement_with_ghost(true, Some(false));
+        assert_eq!(win_dying_ghost.outcome, MissionGearOutcome::Win);
+        assert_eq!(win_dying_ghost.returned, vec![(GearKind::SpiritBox, 1)]);
+        assert_eq!(
+            win_dying_ghost.loaners_used,
+            vec![
+                (GearKind::EMFMeter, 1),
+                (GearKind::Flashlight, 1),
+                (GearKind::Thermometer, 1),
+            ]
+        );
+
+        let defeat_living_ghost = run_settlement_with_ghost(false, Some(true));
+        assert_eq!(defeat_living_ghost.outcome, MissionGearOutcome::Defeat);
+        assert_eq!(defeat_living_ghost.returned, vec![(GearKind::SpiritBox, 1)]);
+        assert!(defeat_living_ghost.lost.is_empty());
+    }
+
+    #[test]
+    fn van_battery_charging_throttles_by_van_power_tier_and_counts_active_items() {
+        let mut app = App::new();
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_secs(1));
+        app.insert_resource(time);
+        app.init_resource::<VanPowerState>();
+        app.add_systems(Update, system_van_battery_charging);
+
+        let item_a = app
+            .world_mut()
+            .spawn((
+                DockedInVan,
+                Battery {
+                    level: 0.20,
+                    drain_rate: 0.0,
+                },
+            ))
+            .id();
+        let item_b = app
+            .world_mut()
+            .spawn((
+                DockedInVan,
+                Battery {
+                    level: 0.50,
+                    drain_rate: 0.0,
+                },
+            ))
+            .id();
+        let _full_item = app
+            .world_mut()
+            .spawn((
+                DockedInVan,
+                Battery {
+                    level: 1.0,
+                    drain_rate: 0.0,
+                },
+            ))
+            .id();
+
+        // ShoreBrownout -> 25% of +0.020/s = +0.005/s, active_charging_items == 2.
+        app.world_mut().resource_mut::<VanPowerState>().mode =
+            unnoise_core::weather::VanPowerMode::ShoreBrownout;
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<VanPowerState>()
+                .active_charging_items,
+            2
+        );
+        assert!((app.world().get::<Battery>(item_a).unwrap().level - 0.205).abs() < 1e-4);
+
+        // OnUpsBattery Tier 0 (>= 0.40) -> 60% of +0.020/s = +0.012/s.
+        {
+            let mut vp = app.world_mut().resource_mut::<VanPowerState>();
+            vp.mode = unnoise_core::weather::VanPowerMode::OnUpsBattery;
+            vp.ups_charge = 0.70;
+        }
+        app.update();
+        assert!((app.world().get::<Battery>(item_b).unwrap().level - 0.517).abs() < 1e-4);
+
+        // OnUpsBattery Tier 1 (< 0.40) -> ChargerShed 0% rate.
+        app.world_mut().resource_mut::<VanPowerState>().ups_charge = 0.30;
+        let before = app.world().get::<Battery>(item_a).unwrap().level;
+        app.update();
+        assert_eq!(app.world().get::<Battery>(item_a).unwrap().level, before);
+    }
+
+    #[test]
+    fn in_truck_carried_gear_charges_on_shore_power_and_stops_on_ups_or_outage() {
+        let mut app = App::new();
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_secs(1));
+        app.insert_resource(time);
+        app.init_resource::<VanPowerState>();
+        app.add_systems(Update, system_van_battery_charging);
+
+        let belt_item = app
+            .world_mut()
+            .spawn(Battery {
+                level: 0.40,
+                drain_rate: 0.01,
+            })
+            .id();
+        let bag_item = app
+            .world_mut()
+            .spawn(Battery {
+                level: 0.60,
+                drain_rate: 0.0,
+            })
+            .id();
+        let mut p_gear = PlayerGear::default();
+        p_gear.belt[0] = Some(belt_item);
+        p_gear.backpack = vec![Some(bag_item)];
+        app.world_mut()
+            .spawn((untruck_core::components::in_truck::InTruck, p_gear));
+
+        // ShoreNormal -> charges both belt and backpack items (+0.020/s).
+        app.update();
+        assert!((app.world().get::<Battery>(belt_item).unwrap().level - 0.42).abs() < 1e-4);
+        assert!((app.world().get::<Battery>(bag_item).unwrap().level - 0.62).abs() < 1e-4);
+        assert_eq!(
+            app.world().get::<Battery>(belt_item).unwrap().drain_rate,
+            0.0
+        );
+
+        // ShoreBrownout -> still charges at 25% (+0.005/s).
+        app.world_mut().resource_mut::<VanPowerState>().mode =
+            unnoise_core::weather::VanPowerMode::ShoreBrownout;
+        app.update();
+        assert!((app.world().get::<Battery>(belt_item).unwrap().level - 0.425).abs() < 1e-4);
+
+        // OnUpsBattery (even Tier 0) -> wireless carried charging cuts out completely.
+        {
+            let mut vp = app.world_mut().resource_mut::<VanPowerState>();
+            vp.mode = unnoise_core::weather::VanPowerMode::OnUpsBattery;
+            vp.ups_charge = 0.80;
+        }
+        let belt_before_ups = app.world().get::<Battery>(belt_item).unwrap().level;
+        app.update();
+        assert_eq!(
+            app.world().get::<Battery>(belt_item).unwrap().level,
+            belt_before_ups
+        );
+
+        // Active grid outage -> also stops charging.
+        {
+            let mut vp = app.world_mut().resource_mut::<VanPowerState>();
+            vp.mode = unnoise_core::weather::VanPowerMode::ShoreNormal;
+            vp.grid_outage_active = true;
+        }
+        app.update();
+        assert_eq!(
+            app.world().get::<Battery>(belt_item).unwrap().level,
+            belt_before_ups
+        );
+    }
+
+    #[test]
+    fn clip_overflow_to_belt_moves_ovf_into_empty_slot_and_selects_it() {
+        let mut world = World::new();
+        let ovf = world.spawn_empty().id();
+        let occupied = world.spawn_empty().id();
+        let mut gear = PlayerGear::default();
+        gear.belt[0] = Some(occupied);
+        gear.active_slot = Some(ungear_core::components::playergear::ActiveHandSlot::Overflow(ovf));
+        gear.sync_legacy_mirrors();
+
+        // Refuses occupied slot 0.
+        assert_eq!(gear.clip_overflow_to_belt(0), None);
+        assert_eq!(gear.overflow_entity(), Some(ovf));
+
+        // Clips into empty slot 1 and selects it.
+        assert_eq!(gear.clip_overflow_to_belt(1), Some(ovf));
+        assert_eq!(gear.belt[1], Some(ovf));
+        assert_eq!(gear.overflow_entity(), None);
+        assert_eq!(gear.active_belt_index(), Some(1));
     }
 }

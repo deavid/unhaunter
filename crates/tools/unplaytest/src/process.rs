@@ -57,16 +57,23 @@ impl ManagedProcess {
         if let Some(parent) = log_path.parent()
             && !parent.as_os_str().is_empty()
         {
-            fs::create_dir_all(parent).with_context(|| {
-                format!("failed to create log directory {}", parent.display())
-            })?;
+            fs::create_dir_all(parent)
+                .with_context(|| format!("failed to create log directory {}", parent.display()))?;
         }
 
         let stdout_file = File::create(log_path).with_context(|| {
-            format!("failed to create log file {} for {}", log_path.display(), name)
+            format!(
+                "failed to create log file {} for {}",
+                log_path.display(),
+                name
+            )
         })?;
         let stderr_file = stdout_file.try_clone().with_context(|| {
-            format!("failed to clone log handle {} for {}", log_path.display(), name)
+            format!(
+                "failed to clone log handle {} for {}",
+                log_path.display(),
+                name
+            )
         })?;
 
         let mut cmd = Command::new(program.as_ref());

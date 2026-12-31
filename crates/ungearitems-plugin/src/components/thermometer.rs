@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 
 use bevy::prelude::*;
-use bevy_persistent::Persistent;
 use rand::RngExt;
 use unaudiospatial_core::emitter::LocalAudioEmitter;
 use uncommon_app_core::random_seed;
@@ -17,9 +16,7 @@ use ungear_core::types::gear::sprite_id::GearSpriteID;
 use ungear_core::types::gear::utils::on_off;
 use ungearitems_core::components::thermometer::Thermometer;
 use uninteraction_core::interaction::Toggleable;
-use uninvestigation_core::evidence::Evidence;
 use unmetrics_core::metrics::SendMetric;
-use unprofile_core::profile::PlayerProfileData;
 use unreplicon_core::resources::LocalPlayerRole;
 use unspatial_core::position::Position;
 use unthermal_core::resources::ThermalGrid;
@@ -61,7 +58,6 @@ pub(crate) fn update_thermometer(
     mut gs_audio: LocalAudioEmitter,
     tg: If<Res<ThermalGrid>>,
     difficulty: Res<CurrentDifficulty>,
-    player_profile: Res<Persistent<PlayerProfileData>>,
     mut last_ticks: Local<HashMap<Entity, f32>>,
 ) {
     let measure = metrics::TEMPERATURE_UPDATE.time_measure();
@@ -124,17 +120,8 @@ pub(crate) fn update_thermometer(
 
             if thermometer.frame_counter % 5 == 0 {
                 // Update blinking_hint_active
-                const HINT_ACKNOWLEDGE_THRESHOLD: u32 = 3;
-                if kelvin_to_celsius(thermometer.temp) < 0.0 && electronic.glitch_timer <= 0.0 {
-                    let count = player_profile
-                        .times_evidence_acknowledged_on_gear
-                        .get(&Evidence::FreezingTemp)
-                        .copied()
-                        .unwrap_or(0);
-                    thermometer.blinking_hint_active = count < HINT_ACKNOWLEDGE_THRESHOLD;
-                } else {
-                    thermometer.blinking_hint_active = false;
-                }
+                thermometer.blinking_hint_active =
+                    kelvin_to_celsius(thermometer.temp) < 0.0 && electronic.glitch_timer <= 0.0;
             }
 
             // Ensure blinking_hint_active is false if not updating temp this frame,
@@ -150,7 +137,8 @@ pub(crate) fn update_thermometer(
             last_ticks.remove(&entity);
         } else if electronic.glitch_timer <= 0.0 {
             if let Some(&prev) = last_ticks.get(&entity) {
-                if let Some((sound, new_tick)) = thermometer_gradient_click(Some(prev), temp_celsius)
+                if let Some((sound, new_tick)) =
+                    thermometer_gradient_click(Some(prev), temp_celsius)
                 {
                     last_ticks.insert(entity, new_tick);
                     let volume = super::equipment_audio_volume(ep, 0.35, 0.2, 0.15);
@@ -168,16 +156,16 @@ pub(crate) fn update_thermometer(
         let new_status_msg = if toggle.is_on && electronic.glitch_timer > 0.0 {
             "UNSTABLE / EMI".to_string()
         } else if toggle.is_on {
+            let temp_str = format!("{:>5.1}ºC", temp_celsius);
             if thermometer.blinking_hint_active {
-                let temp_str = format!("{:>5.1}ºC", temp_celsius);
                 let blinking_temp_str = if thermometer.frame_counter % 30 < 15 {
-                    format!(">[{}]<", temp_str.trim())
+                    format!(">[{}]<", temp_str)
                 } else {
-                    format!("  {}  ", temp_str.trim())
+                    format!("  {}  ", temp_str)
                 };
                 format!("Temperature: {}", blinking_temp_str)
             } else {
-                format!("Temperature: {:>5.1}ºC", temp_celsius)
+                format!("Temperature:   {}  ", temp_str)
             }
         } else {
             "".to_string()
@@ -185,8 +173,7 @@ pub(crate) fn update_thermometer(
         let new_status = format!("{}: {}\n{}", name.0, on_s, new_status_msg);
         status.update(entity, &mut commands, !has_timer, new_status);
 
-        let freezing_active =
-            toggle.is_on && electronic.glitch_timer <= 0.0 && temp_celsius < 0.0;
+        let freezing_active = toggle.is_on && electronic.glitch_timer <= 0.0 && temp_celsius < 0.0;
         let accent = if freezing_active {
             Some(Color::srgb(0.45, 0.85, 1.0))
         } else {

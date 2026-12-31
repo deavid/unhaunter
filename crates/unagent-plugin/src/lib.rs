@@ -2,6 +2,7 @@ mod actions;
 mod audio_capture;
 mod autopilot;
 mod debug_ghost;
+mod debug_weather;
 mod http_bridge;
 mod perception;
 mod screenshot;
@@ -21,6 +22,7 @@ use actions::{
 use autopilot::AutopilotState;
 use bevy::prelude::*;
 use debug_ghost::{handle_debug_ghost_requests, record_match_telemetry};
+use debug_weather::handle_debug_weather_requests;
 use http_bridge::{AgentBridgeResource, AgentCommand, AgentCommandQueues, spawn_http_bridge};
 use perception::{RecentAudioLog, handle_perception_requests, record_audio_events};
 use screenshot::handle_screenshot_requests;
@@ -52,7 +54,6 @@ impl Plugin for UnhaunterAgentPlugin {
             .init_resource::<AgentTimeState>()
             .init_resource::<AgentCommandQueues>()
             .init_resource::<AutopilotState>()
-            .init_resource::<autopilot::radio::AutopilotRadioState>()
             .init_resource::<theo::blueprint::ArchitecturalBlueprint>()
             .init_resource::<theo::belief::WorldBelief>()
             .init_resource::<theo::runner::TheoV3State>()
@@ -79,16 +80,8 @@ impl Plugin for UnhaunterAgentPlugin {
                 (
                     (
                         drain_agent_commands,
-                        autopilot::memory::update_investigator_memory
-                            .run_if(theo::runner::theo_v3_disabled),
-                        autopilot::tactics::tick_autopilot
-                            .run_if(theo::runner::theo_v3_disabled),
-                        autopilot::radio::tick_autopilot_radio
-                            .run_if(theo::runner::theo_v3_disabled),
-                        theo::runner::update_theo_v3_belief
-                            .run_if(theo::runner::theo_v3_enabled),
-                        theo::runner::tick_theo_v3_director
-                            .run_if(theo::runner::theo_v3_enabled),
+                        theo::runner::update_theo_v3_belief,
+                        theo::runner::tick_theo_v3_director,
                         handle_agent_actions,
                     )
                         .chain()
@@ -100,6 +93,7 @@ impl Plugin for UnhaunterAgentPlugin {
                         handle_perception_requests,
                         handle_timeline_requests,
                         handle_debug_ghost_requests,
+                        handle_debug_weather_requests,
                         handle_screenshot_requests,
                         handle_time_control,
                     )
@@ -146,10 +140,7 @@ fn drain_debug_server_commands(
     }
 }
 
-fn drain_agent_commands(
-    bridge: Res<AgentBridgeResource>,
-    mut queues: ResMut<AgentCommandQueues>,
-) {
+fn drain_agent_commands(bridge: Res<AgentBridgeResource>, mut queues: ResMut<AgentCommandQueues>) {
     while let Ok(cmd) = bridge.rx.try_recv() {
         match cmd {
             AgentCommand::GetPerception(reply) => queues.perception.push_back(reply),
@@ -164,6 +155,7 @@ fn drain_agent_commands(
                 queues.timeline_get.push_back((since_seq, reply))
             }
             AgentCommand::GetDebugGhost(reply) => queues.debug_ghost.push_back(reply),
+            AgentCommand::DebugWeather(req, reply) => queues.debug_weather.push_back((req, reply)),
         }
     }
 }

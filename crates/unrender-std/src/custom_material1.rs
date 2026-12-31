@@ -33,7 +33,50 @@ pub struct CustomMaterial1Data {
     pub upscale_factor: f32,
 }
 
+/// Largest per-component difference below which two material payloads are
+/// treated as identical. Writing through `Assets::get_mut` forces Bevy to
+/// re-prepare the material (new uniform buffer + bind group) every frame, so
+/// callers skip writes that would not change any visible pixel.
+pub const MATERIAL_WRITE_EPSILON: f32 = 1.0 / 1024.0;
+
 impl CustomMaterial1Data {
+    /// True when every field (including alpha) differs by less than
+    /// [`MATERIAL_WRITE_EPSILON`] and the sprite-sheet layout is identical.
+    pub fn nearly_eq(&self, other: &Self) -> bool {
+        if self.sheet_rows != other.sheet_rows
+            || self.sheet_cols != other.sheet_cols
+            || self.sheet_idx != other.sheet_idx
+        {
+            return false;
+        }
+        let colors = [
+            (self.color, other.color),
+            (self.ctl, other.ctl),
+            (self.ctr, other.ctr),
+            (self.cbl, other.cbl),
+            (self.cbr, other.cbr),
+            (self.ambient_color, other.ambient_color),
+        ];
+        let colors_eq = colors.iter().all(|(a, b)| linear_nearly_eq(*a, *b));
+        let scalars = [
+            (self.gamma, other.gamma),
+            (self.gtl, other.gtl),
+            (self.gtr, other.gtr),
+            (self.gbl, other.gbl),
+            (self.gbr, other.gbr),
+            (self.sprite_width, other.sprite_width),
+            (self.sprite_height, other.sprite_height),
+            (self.padding, other.padding),
+            (self.margin, other.margin),
+            (self.y_anchor, other.y_anchor),
+            (self.upscale_factor, other.upscale_factor),
+        ];
+        colors_eq
+            && scalars
+                .iter()
+                .all(|(a, b)| (a - b).abs() < MATERIAL_WRITE_EPSILON)
+    }
+
     pub fn delta(&self, other: &Self) -> f32 {
         let mut delta = 0.0;
         let color1 = self.color.to_f32_array();
@@ -88,6 +131,14 @@ impl CustomMaterial1Data {
         delta += (color1[3] - color2[3]).abs() * 15.0;
         delta
     }
+}
+
+/// Per-channel (RGBA) comparison against [`MATERIAL_WRITE_EPSILON`].
+pub fn linear_nearly_eq(a: LinearRgba, b: LinearRgba) -> bool {
+    (a.red - b.red).abs() < MATERIAL_WRITE_EPSILON
+        && (a.green - b.green).abs() < MATERIAL_WRITE_EPSILON
+        && (a.blue - b.blue).abs() < MATERIAL_WRITE_EPSILON
+        && (a.alpha - b.alpha).abs() < MATERIAL_WRITE_EPSILON
 }
 
 impl Default for CustomMaterial1Data {

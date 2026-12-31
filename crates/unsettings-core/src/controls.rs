@@ -16,6 +16,7 @@ fn default_backpack_toggle() -> KeyCode {
 
 /// Defines the keyboard controls for a player.
 #[derive(Resource, Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(default)]
 pub struct ControlKeys {
     /// Key for moving up.
     pub up: KeyCode,
@@ -32,8 +33,10 @@ pub struct ControlKeys {
     /// Key for dropping objects.
     pub drop: KeyCode,
     /// Retired legacy key for triggering the left-hand item.
+    #[serde(alias = "torch")]
     pub left_hand_trigger: KeyCode,
     /// Key for triggering the active right-hand tool (e.g., EMF reader).
+    #[serde(alias = "trigger")]
     pub right_hand_trigger: KeyCode,
     /// Key for cycling through belt items (`[Q]`).
     pub cycle: KeyCode,
@@ -187,4 +190,65 @@ impl ControlKeys {
         camera_left: KeyCode::NonConvert,
         camera_right: KeyCode::NonConvert,
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn v0_3_1_control_keys_ron_upgrades_cleanly_with_aliases_and_defaults() {
+        let v031_ron = r#"ControlKeys(
+    up: KeyI,
+    down: KeyK,
+    left: KeyJ,
+    right: KeyL,
+    activate: KeyO,
+    grab: KeyF,
+    drop: KeyG,
+    torch: KeyX,
+    trigger: KeyZ,
+    cycle: KeyQ,
+    swap: KeyT,
+    change_evidence: KeyC,
+    run: ShiftLeft,
+    left_hand_look: ControlLeft,
+    left_hand_toggle: CapsLock,
+    camera_up: ArrowUp,
+    camera_down: ArrowDown,
+    camera_left: ArrowLeft,
+    camera_right: ArrowRight,
+)"#;
+
+        let parsed: ControlKeys =
+            ron::from_str(v031_ron).expect("v0.3.1 ControlKeys RON must deserialize");
+
+        assert_eq!(parsed.up, KeyCode::KeyI);
+        assert_eq!(parsed.activate, KeyCode::KeyO);
+        assert_eq!(parsed.left_hand_trigger, KeyCode::KeyX);
+        assert_eq!(parsed.right_hand_trigger, KeyCode::KeyZ);
+        assert_eq!(parsed.belt_slots, default_belt_slots());
+        assert_eq!(parsed.backpack_toggle, default_backpack_toggle());
+    }
+
+    #[test]
+    fn partial_control_keys_ron_fills_missing_fields_from_default() {
+        let partial_ron = r#"ControlKeys(
+    up: ArrowUp,
+    down: ArrowDown,
+)"#;
+
+        let parsed: ControlKeys =
+            ron::from_str(partial_ron).expect("partial ControlKeys RON must deserialize");
+
+        assert_eq!(parsed.up, KeyCode::ArrowUp);
+        assert_eq!(parsed.down, KeyCode::ArrowDown);
+        assert_eq!(parsed.left, ControlKeys::default().left);
+        assert_eq!(
+            parsed.right_hand_trigger,
+            ControlKeys::default().right_hand_trigger
+        );
+        assert_eq!(parsed.belt_slots, default_belt_slots());
+        assert_eq!(parsed.backpack_toggle, default_backpack_toggle());
+    }
 }

@@ -13,19 +13,15 @@ use uninvestigation_core::evidence::Evidence;
 pub const DEFAULT_MAX_ROAMS: u32 = 4;
 
 /// Maximum Van distance (in tiles) considered a clear close exit during a hunt.
-/// Aligns with `autopilot::survival::NEAR_VAN_EXIT_DIST_TILES`.
 pub const CLEAR_EXIT_MAX_DIST_TILES: f32 = 11.0;
 
 /// Immediate asphyxia threshold triggering an emergency Van retreat.
-/// Aligns with `autopilot::survival::ASPHYXIA_IMMEDIATE_RETREAT`.
 pub const ASPHYXIA_IMMEDIATE_RETREAT: f32 = 12.0;
 
 /// Acute asphyxia threshold triggering an emergency Van retreat.
-/// Aligns with `autopilot::survival::ASPHYXIA_ACUTE_RETREAT`.
 pub const ASPHYXIA_ACUTE_RETREAT: f32 = 11.5;
 
 /// Chronic asphyxia threshold triggering an emergency Van retreat.
-/// Aligns with `autopilot::survival::ASPHYXIA_CHRONIC_RETREAT`.
 pub const ASPHYXIA_CHRONIC_RETREAT: f32 = 9.0;
 
 /// Sanity percentage below which Theo retreats to the Van to recover.
@@ -37,6 +33,19 @@ pub const MIN_FIELD_WORK_SECS: f32 = 120.0;
 
 /// Exit threshold for sanity recovery inside the Van (hysteresis: Trigger != Exit).
 pub const SANITY_RECOVERY_TARGET: f32 = 85.0;
+
+/// Primary investigation tool battery level (`<= 5%`) triggering return-to-Van recharge.
+pub const LOW_BATTERY_RETREAT_TOOL: f32 = 0.05;
+
+/// Fleet-wide battery threshold (`< 15%` across all carried tools) triggering return-to-Van recharge.
+pub const LOW_BATTERY_ALL_TOOLS: f32 = 0.15;
+
+/// Exit threshold for battery recovery inside the Van (hysteresis: Trigger != Exit).
+pub const BATTERY_RECOVERY_TARGET: f32 = 0.85;
+
+/// Cooldown after a capped battery-recovery exit (e.g. `VanDark` blackout) so Theo
+/// doesn't immediately ping-pong back into the Van while tools remain depleted.
+pub const BATTERY_RETREAT_COOLDOWN_SECS: f32 = 30.0;
 
 /// Health percentage below which Theo retreats to the Van to recover.
 pub const LOW_HEALTH_RETREAT: f32 = 50.0;
@@ -61,7 +70,6 @@ pub const BAIT_STAND_GROUND_MIN_HEALTH: f32 = 50.0;
 pub const BAIT_FATAL_SANITY: f32 = 20.0;
 
 /// Maximum number of transit-spine hub rooms kept lit simultaneously.
-/// Aligns with `autopilot::survival::MAX_SELECTIVE_LIT_ROOMS`.
 pub const MAX_LIT_HUB_ROOMS: usize = 3;
 
 /// Maximum detour distance (in tiles) allowed to flip the breaker on during Roam 1.
@@ -95,6 +103,7 @@ pub enum VanRecoveryReason {
     LowHealth,
     HighAsphyxia,
     TeammateRegroup,
+    LowBattery,
 }
 
 /// Strategic intent behind an exploratory roam pass.
@@ -147,13 +156,8 @@ pub enum SkillRequest {
 /// Non-blocking P2/P3 intent that may be satisfied in passing during P1 travel.
 #[derive(Debug, Clone, PartialEq)]
 pub enum OpportunisticIntent {
-    TurnBreakerOn {
-        max_detour_tiles: f32,
-    },
-    TurnHubLightOn {
-        room: String,
-        max_detour_tiles: f32,
-    },
+    TurnBreakerOn { max_detour_tiles: f32 },
+    TurnHubLightOn { room: String, max_detour_tiles: f32 },
     BookmarkHidingSpot,
 }
 
@@ -214,6 +218,12 @@ pub struct PlannerSnapshot {
     pub health_recovery_pending: bool,
     /// True during post-cap cooldown so exiting Van with `health < LOW_HEALTH_RETREAT` doesn't loop.
     pub health_retreat_cooldown_active: bool,
+    /// True when any primary investigation tool is depleted (`<= 5%`) or all carried tools `< 15%`.
+    pub low_battery_needs_recharge: bool,
+    /// True once a low-battery return-to-Van started until tools recharge to `BATTERY_RECOVERY_TARGET`.
+    pub battery_recovery_pending: bool,
+    /// True during post-cap cooldown so exiting Van with depleted tools doesn't loop.
+    pub battery_retreat_cooldown_active: bool,
     /// True while Theo is physically holding a hauled object (`PlayerGear.held_item.is_some()`).
     pub has_held_item: bool,
 }
@@ -265,6 +275,9 @@ impl Default for PlannerSnapshot {
             sanity_recovery_pending: false,
             health_recovery_pending: false,
             health_retreat_cooldown_active: false,
+            low_battery_needs_recharge: false,
+            battery_recovery_pending: false,
+            battery_retreat_cooldown_active: false,
             has_held_item: false,
         }
     }
@@ -366,12 +379,19 @@ fn choose_van_recovery_reason(snap: &PlannerSnapshot) -> Option<VanRecoveryReaso
         && (snap.health_recovery_pending || snap.health < LOW_HEALTH_RETREAT)
     {
         Some(VanRecoveryReason::LowHealth)
-    } else if (!stand_ground_bait && snap.sanity_recovery_pending) || snap.sanity < sanity_threshold {
+    } else if (!stand_ground_bait && snap.sanity_recovery_pending) || snap.sanity < sanity_threshold
+    {
         Some(VanRecoveryReason::LowSanity)
     } else if snap.post_hunt_recovery_pending && !stand_ground_bait {
         Some(VanRecoveryReason::HuntSurvived)
     } else if snap.teammate_regroup_requested {
         Some(VanRecoveryReason::TeammateRegroup)
+    } else if !snap.hunt_active_or_warning
+        && !stand_ground_bait
+        && !snap.battery_retreat_cooldown_active
+        && (snap.battery_recovery_pending || snap.low_battery_needs_recharge)
+    {
+        Some(VanRecoveryReason::LowBattery)
     } else {
         None
     }
@@ -494,9 +514,12 @@ pub fn decide_next_plan(snap: &PlannerSnapshot) -> PlanDecision {
                 "Post-hunt recovery pending in Van",
                 "Survived the hunt — regrouping at Van.",
             ),
-            VanRecoveryReason::TeammateRegroup => (
-                "Teammate requested Van regroup",
-                "Regrouping at Van.",
+            VanRecoveryReason::TeammateRegroup => {
+                ("Teammate requested Van regroup", "Regrouping at Van.")
+            }
+            VanRecoveryReason::LowBattery => (
+                "Carried investigation tool battery depleted — recharging in Van",
+                "Tool battery drained — heading to Van to recharge.",
             ),
         };
         return PlanDecision {
@@ -542,15 +565,18 @@ fn decide_p1_mission(snap: &PlannerSnapshot) -> PlanDecision {
     if let Some(ref ghost_name) = snap.deduced_ghost {
         if snap.has_usable_repellent {
             let breach_room = snap.breach_room.clone().unwrap_or_default();
+            let radio_announcement = if breach_room.is_empty() {
+                format!("Repellent ready for {ghost_name} — searching house to expel.")
+            } else {
+                format!("Repellent ready for {ghost_name} — moving to {breach_room} to expel.")
+            };
             return PlanDecision {
                 priority: Priority::P1Mission,
                 skill: SkillRequest::BaitAndExpel {
                     breach_room: breach_room.clone(),
                 },
                 reason: format!("Ghost deduced ({ghost_name}) with usable repellent ready"),
-                radio_announcement: Some(format!(
-                    "Repellent ready for {ghost_name} — moving to {breach_room} to expel."
-                )),
+                radio_announcement: Some(radio_announcement),
                 opportunistic,
             };
         }
@@ -615,9 +641,7 @@ fn decide_p1_mission(snap: &PlannerSnapshot) -> PlanDecision {
                 reason: format!(
                     "Starting contrast refinement roam #{roam_idx} over top anomalous rooms"
                 ),
-                radio_announcement: Some(format!(
-                    "Refining anomalous zones (sweep #{roam_idx})."
-                )),
+                radio_announcement: Some(format!("Refining anomalous zones (sweep #{roam_idx}).")),
                 opportunistic,
             };
         }
@@ -811,7 +835,10 @@ mod tests {
             breach_room: Some("Attic".to_string()),
             ..Default::default()
         });
-        assert!(!matches!(dec_stint.skill, SkillRequest::RecoverInVan { .. }));
+        assert!(!matches!(
+            dec_stint.skill,
+            SkillRequest::RecoverInVan { .. }
+        ));
 
         let dec_fatal = decide_next_plan(&PlannerSnapshot {
             equipped: true,
@@ -881,7 +908,10 @@ mod tests {
                 triage: HuntTriage::FleeToVan
             }
         );
-        assert_eq!(dec_a.radio_announcement.as_deref(), Some("Hunt! Taking cover."));
+        assert_eq!(
+            dec_a.radio_announcement.as_deref(),
+            Some("Hunt! Taking cover.")
+        );
 
         // Case C: taking_hunt_damage overrides close exit -> PopSageAndDribble.
         let case_c = PlannerSnapshot {
@@ -957,7 +987,10 @@ mod tests {
                 triage: HuntTriage::PopSageAndDribble
             }
         );
-        assert_eq!(dec_fs.radio_announcement.as_deref(), Some("Hunt! Taking cover."));
+        assert_eq!(
+            dec_fs.radio_announcement.as_deref(),
+            Some("Hunt! Taking cover.")
+        );
 
         let fallback_flee = PlannerSnapshot {
             hunt_active_or_warning: true,
@@ -1712,6 +1745,80 @@ mod tests {
             SkillRequest::BaitAndExpel {
                 breach_room: "Kitchen".to_string(),
             }
+        );
+    }
+
+    #[test]
+    fn low_battery_triggers_van_recovery_unless_hunting_or_baiting() {
+        let low_bat = PlannerSnapshot {
+            equipped: true,
+            low_battery_needs_recharge: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            decide_next_plan(&low_bat).skill,
+            SkillRequest::RecoverInVan {
+                reason: VanRecoveryReason::LowBattery
+            }
+        );
+
+        // Hysteresis stays latched while battery_recovery_pending is true.
+        let latched = PlannerSnapshot {
+            equipped: true,
+            in_truck: true,
+            low_battery_needs_recharge: false,
+            battery_recovery_pending: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            decide_next_plan(&latched).skill,
+            SkillRequest::RecoverInVan {
+                reason: VanRecoveryReason::LowBattery
+            }
+        );
+
+        // Active hunt or vital emergency preempts low-battery return.
+        let hunting = PlannerSnapshot {
+            equipped: true,
+            hunt_active_or_warning: true,
+            low_battery_needs_recharge: true,
+            ..Default::default()
+        };
+        assert!(!matches!(
+            decide_next_plan(&hunting).skill,
+            SkillRequest::RecoverInVan {
+                reason: VanRecoveryReason::LowBattery
+            }
+        ));
+
+        let low_hp = PlannerSnapshot {
+            equipped: true,
+            health: 20.0,
+            low_battery_needs_recharge: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            decide_next_plan(&low_hp).skill,
+            SkillRequest::RecoverInVan {
+                reason: VanRecoveryReason::LowHealth
+            }
+        );
+
+        // Cooldown after MAX_VAN_RECOVERY_SECS cap breaks immediate Van door ping-pong.
+        let after_cap = PlannerSnapshot {
+            equipped: true,
+            low_battery_needs_recharge: true,
+            battery_retreat_cooldown_active: true,
+            ..Default::default()
+        };
+        assert!(
+            !matches!(
+                decide_next_plan(&after_cap).skill,
+                SkillRequest::RecoverInVan {
+                    reason: VanRecoveryReason::LowBattery
+                }
+            ),
+            "battery_retreat_cooldown_active must break immediate Van re-entry loop"
         );
     }
 }

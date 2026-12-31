@@ -18,6 +18,7 @@ bevy_renet2 = { workspace = true }
 uuid = { workspace = true }
 
 uncommon-states-core = { workspace = true }
+uncareer-core = { workspace = true }
 unreplicon-core = { workspace = true }
 unreplicon-transport = { workspace = true }
 undifficulty-core = { workspace = true }
@@ -27,4 +28,6 @@ unmission-core = { workspace = true }
 unspatial-core = { workspace = true }
 unplayer-core = { workspace = true }
 unboard-core = { workspace = true }
+unbehavior-core = { workspace = true }
+ungear-core = { workspace = true }
 uninvestigation-core = { workspace = true }

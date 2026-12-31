@@ -6,6 +6,16 @@ use uncommon_app_core::random_seed;
 use uninvestigation_core::evidence::Evidence;
 use unwalkie_types::types::VoiceLineData;
 
+const REJECTION_LOG_DEBOUNCE_SECS: f64 = 1.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum WalkieRejectionReason {
+    PriorityBar,
+    Cooldown,
+    InterMessageDelay,
+    AlreadyPlaying,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct WalkieEventStats {
     pub count: u32,
@@ -23,6 +33,7 @@ pub struct WalkiePlay {
     pub current_seed: u64,
     pub last_message_time: f64,
     pub last_proposed_time: HashMap<WalkieEvent, f64>,
+    pub last_rejection_log: HashMap<(WalkieEvent, WalkieRejectionReason), f64>,
     pub truck_accessed: bool,
     pub urgent_pending: bool,
     pub evidence_hinted_not_logged_via_walkie: Option<(Evidence, f64)>,
@@ -39,6 +50,7 @@ impl Default for WalkiePlay {
             current_seed: 0,
             last_message_time: -100.0,
             last_proposed_time: Default::default(),
+            last_rejection_log: Default::default(),
             truck_accessed: Default::default(),
             urgent_pending: Default::default(),
             other_mission_event_count: Default::default(),
@@ -49,6 +61,23 @@ impl Default for WalkiePlay {
 }
 
 impl WalkiePlay {
+    fn should_log_rejection(
+        &mut self,
+        event: &WalkieEvent,
+        reason: WalkieRejectionReason,
+        time: f64,
+    ) -> bool {
+        let key = (event.clone(), reason);
+        if let Some(&last_logged) = self.last_rejection_log.get(&key) {
+            let elapsed = time - last_logged;
+            if (0.0..REJECTION_LOG_DEBOUNCE_SECS).contains(&elapsed) {
+                return false;
+            }
+        }
+        self.last_rejection_log.insert(key, time);
+        true
+    }
+
     /// Try to set the event to be played. If it's not ready, the system needs to keep retrying.
     pub fn set(&mut self, event: WalkieEvent, time: f64) -> bool {
         // Get previous mission play count for priority calculation
@@ -62,12 +91,14 @@ impl WalkiePlay {
         let effective_priority = event.effective_priority(saved_count);
 
         if self.priority_bar > effective_priority.value() {
-            debug!(
-                "WalkiePlay: rejected {:?}: priority_bar ({}) > event priority ({})",
-                event,
-                self.priority_bar,
-                effective_priority.value()
-            );
+            if self.should_log_rejection(&event, WalkieRejectionReason::PriorityBar, time) {
+                trace!(
+                    "WalkiePlay: rejected {:?}: priority_bar ({}) > event priority ({})",
+                    event,
+                    self.priority_bar,
+                    effective_priority.value()
+                );
+            }
             return false;
         }
         let mut count = 0;
@@ -75,12 +106,13 @@ impl WalkiePlay {
             count = event_stats.count + event_stats.other_count;
             let next_time_to_play = event.time_to_play(count);
             if time - event_stats.last_played < next_time_to_play {
-                debug!(
-                    "WalkiePlay: rejected {:?}: too soon since last play (elapsed: {}, need: {})",
-                    event,
-                    time - event_stats.last_played,
-                    next_time_to_play
-                );
+                let elapsed = time - event_stats.last_played;
+                if self.should_log_rejection(&event, WalkieRejectionReason::Cooldown, time) {
+                    trace!(
+                        "WalkiePlay: rejected {:?}: too soon since last play (elapsed: {}, need: {})",
+                        event, elapsed, next_time_to_play
+                    );
+                }
                 return false;
             }
         }
@@ -92,12 +124,14 @@ impl WalkiePlay {
             (20.0 + count as f64 * 30.0 + saved_count as f64 * 10.0) * min_delay_mult * timing_mult;
 
         if time - self.last_message_time < inter_message_limit {
-            debug!(
-                "WalkiePlay: rejected {:?}: inter-message delay (elapsed: {}, need: {})",
-                event,
-                time - self.last_message_time,
-                inter_message_limit
-            );
+            if self.should_log_rejection(&event, WalkieRejectionReason::InterMessageDelay, time) {
+                trace!(
+                    "WalkiePlay: rejected {:?}: inter-message delay (elapsed: {}, need: {})",
+                    event,
+                    time - self.last_message_time,
+                    inter_message_limit
+                );
+            }
             return false;
         }
 
@@ -106,10 +140,12 @@ impl WalkiePlay {
             if self.is_urgent_override(&event) {
                 true
             } else {
-                debug!(
-                    "WalkiePlay: rejected {:?}: already playing {:?}",
-                    event, self.event
-                );
+                if self.should_log_rejection(&event, WalkieRejectionReason::AlreadyPlaying, time) {
+                    trace!(
+                        "WalkiePlay: rejected {:?}: already playing {:?}",
+                        event, self.event
+                    );
+                }
                 return false;
             }
         } else {
@@ -440,5 +476,34 @@ mod tests {
         assert_eq!(wp.event, Some(urgent));
         assert!(wp.urgent_pending);
         assert!(!wp.played_events.contains_key(&low));
+    }
+
+    #[test]
+    fn rejection_logs_are_debounced_per_event_and_reason() {
+        let mut wp = WalkiePlay::default();
+        let ev_a = WalkieEvent::GearInVan;
+        let ev_b = WalkieEvent::PlayerStuckAtStart;
+
+        // First rejection for (ev_a, Cooldown) logs immediately.
+        assert!(wp.should_log_rejection(&ev_a, WalkieRejectionReason::Cooldown, 10.0));
+        // Repeated rejections within 1s are suppressed.
+        assert!(!wp.should_log_rejection(&ev_a, WalkieRejectionReason::Cooldown, 10.016));
+        assert!(!wp.should_log_rejection(&ev_a, WalkieRejectionReason::Cooldown, 10.999));
+
+        // Different rejection reason for the same event logs independently.
+        assert!(wp.should_log_rejection(&ev_a, WalkieRejectionReason::PriorityBar, 10.5));
+        assert!(!wp.should_log_rejection(&ev_a, WalkieRejectionReason::PriorityBar, 10.9));
+
+        // Different event with the same rejection reason logs independently.
+        assert!(wp.should_log_rejection(&ev_b, WalkieRejectionReason::Cooldown, 10.5));
+
+        // Once 1.0s has elapsed for (ev_a, Cooldown), it logs again and updates the window.
+        assert!(wp.should_log_rejection(&ev_a, WalkieRejectionReason::Cooldown, 11.0));
+        assert!(!wp.should_log_rejection(&ev_a, WalkieRejectionReason::Cooldown, 11.5));
+
+        // Reset clears the debounce table.
+        wp.reset();
+        assert!(wp.last_rejection_log.is_empty());
+        assert!(wp.should_log_rejection(&ev_a, WalkieRejectionReason::Cooldown, 11.5));
     }
 }

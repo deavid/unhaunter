@@ -1,8 +1,8 @@
 //! Theo v3 — Blueprint-driven GOAP & Skill investigator architecture.
 //!
-//! Built alongside legacy `autopilot/` for head-to-head A/B headless campaign
-//! benchmarking. See `docs/design/theo_architecture.md` for the full North Star
-//! and Information Contract.
+//! Sole autonomous investigator runtime for `unagent-plugin`. See
+//! `docs/design/theo_architecture.md` for the full North Star and Information
+//! Contract.
 
 pub mod belief;
 pub mod blueprint;

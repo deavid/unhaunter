@@ -296,7 +296,8 @@ fn segment_is_clear(
             z,
         };
 
-        if &bp != from_bpos && &bp != to_bpos && !is_walkable_in_bounds(&bp, map_size, walkable_fn) {
+        if &bp != from_bpos && &bp != to_bpos && !is_walkable_in_bounds(&bp, map_size, walkable_fn)
+        {
             return false;
         }
 
@@ -449,7 +450,10 @@ mod tests {
             decision
         );
         let exits = count_walkable_cardinal_exits(&decision.target_tile, map_size, &walkable);
-        assert!(exits >= 3, "expected >= 3 exits, got {exits} ({decision:?})");
+        assert!(
+            exits >= 3,
+            "expected >= 3 exits, got {exits} ({decision:?})"
+        );
     }
 
     #[test]

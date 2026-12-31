@@ -4,7 +4,8 @@ This document defines the architectural philosophy of Unhaunter. It is written t
 structure bug fixes, and serve as the ultimate rubric for code reviews.
 
 We are building a highly decoupled, Entity Component System (ECS) game in Bevy. Our primary enemies are **spaghetti
-code**, **unnecessary rebuilds (Death by a Thousand Crates)**, and **massive context windows** (for both humans and AI).
+code** and **massive context windows** (for both humans and AI). Lots of focused crates (100–200 crates) is **GOOD**
+and enforces clean DDD vertical separation.
 
 To defeat them, we enforce strict Domain Isolation.
 
@@ -70,8 +71,9 @@ _why_ the request was made.
 
 ### For Juniors Writing New Code
 
-1. **Adding a Feature:** Limit your work to ONE bounded context `-core` and `-plugin` pair. If your AI or your brain
-   tells you to import 5 other crates to get the job done, **stop**. You are crossing boundaries.
+1. **Adding a Feature:** Limit your work to ONE bounded context vertical slice (`-core` + `-plugin`, or even better
+   the `-core` / `-logic` / `-presentation` triad in `TOPOLOGY_BLEED_DOCTRINE.md` for clean dependency separation). If
+   your AI or your brain tells you to import 5 other crates to get the job done, **stop**. You are crossing boundaries.
 2. **Context Window:** You should only need to send the AI your specific domain files, plus maybe the shared primitives
    from T1a (if you are writing to the world).
 3. **Adding Items/Gear:** Never write `if target.has::<Type>()` inside your gear logic. Define what your gear _does_ via
@@ -87,7 +89,11 @@ _why_ the request was made.
 
 ### For Code Reviews and Audits
 
-Code reviewers must enforce isolation strictly. Look for these exact "smells":
+Code reviewers must enforce isolation strictly. Note that **Cargo Tiers (`T0`–`T4` in `Cargo.toml`) are a rough,
+low-priority guideline only — NOT a rigid enforcement rule.** Do not reject sensible domain dependencies solely for a
+tier number; enforce real Domain Isolation (no horizontal trashcans, no identity leaks, no topology bleed) instead.
+
+Look for these exact "smells":
 
 - **The Upward/Lateral Import:** A `-plugin` or `-core` importing another `-core` from the same or higher tier (except
   for generic T1a stage primitives). _Reject._

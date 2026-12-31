@@ -1,3 +1,4 @@
+use bevy::prelude::warn;
 use bevy_platform::collections::HashMap;
 use untmxmap_core::types::map::{MapLayer, MapLayerGroup, MapLayerType, MapTile, MapTileList, Pos};
 
@@ -58,8 +59,16 @@ fn load_tile_group_layer(layer: tiled::GroupLayer) -> MapLayerGroup {
 
 fn load_tile_layer_tiles(layer: tiled::TileLayer) -> MapTileList {
     let mut ret = vec![];
-    for y in 0..layer.height().unwrap() as i32 {
-        for x in 0..layer.width().unwrap() as i32 {
+    let (Some(height), Some(width)) = (layer.height(), layer.width()) else {
+        warn!(
+            "Skipping infinite or unsized tile layer (height={:?}, width={:?})",
+            layer.height(),
+            layer.width()
+        );
+        return MapTileList { v: ret };
+    };
+    for y in 0..height as i32 {
+        for x in 0..width as i32 {
             let maybe_tile = layer.get_tile(x, y);
             if let Some(tile) = maybe_tile {
                 let t = MapTile {

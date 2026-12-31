@@ -134,6 +134,34 @@ pub enum AmbientSoundKind {
     Window,
 }
 
+/// Mundane building electrical EMF emitter category (strictly power-gated by main breaker).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
+#[reflect(Default)]
+pub enum MundaneEmfSourceKind {
+    #[default]
+    None,
+    /// Main building fusebox / breaker panel (`p.is_breaker`).
+    BreakerPanel,
+    /// Cycling compressor appliance (fridge, freezer, water cooler, vending, AC).
+    CyclingCompressor,
+    /// Other powered kitchen, laundry, office, or utility appliances (standby transformer hum).
+    KitchenOrLaundryAppliance,
+}
+
+/// Mundane building thermal micro-climate fixture category.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
+#[reflect(Default)]
+pub enum MundaneThermalKind {
+    #[default]
+    None,
+    /// Exterior/perimeter window producing a localized cool draft (hard-floored at +5.0°C).
+    ExteriorDraftWindow,
+    /// Powered heating fixture (radiator, boiler, water heater, furnace, active stove).
+    PoweredHeater,
+    /// Unpowered combustion heating fixture (lit wood fireplace) unaffected by electrical breaker.
+    UnpoweredHeater,
+}
+
 /// Stores a collection of properties that define the behavior of an object.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Reflect)]
 #[reflect(Default)]
@@ -190,6 +218,10 @@ pub struct Properties {
     pub acoustic_surface: AcousticSurface,
     /// Grounded ambient sound source category for mundane house audio.
     pub ambient_sound_kind: AmbientSoundKind,
+    /// Mundane building electrical EMF category (power-gated by main breaker).
+    pub mundane_emf_kind: MundaneEmfSourceKind,
+    /// Mundane building thermal micro-climate category.
+    pub mundane_thermal_kind: MundaneThermalKind,
     /// Whether the object is a stationary collidable object (furniture, decor, item).
     pub is_stationary_collidable: bool,
     /// Whether this object should be replicated over the network.
@@ -602,7 +634,8 @@ impl SpriteConfig {
             p.is_replicated = true;
         }
 
-        // Classify acoustic surface & ambient sound kind without exposing `SpriteConfig.class`.
+        // Classify acoustic surface, ambient sound kind, mundane EMF & thermal fixtures
+        // without exposing `SpriteConfig.class`.
         let descriptor = format!(
             "{} {} {}",
             self.variant.to_lowercase(),
@@ -613,6 +646,9 @@ impl SpriteConfig {
             p.acoustic_surface = classify_acoustic_surface(&descriptor);
         }
         p.ambient_sound_kind = classify_ambient_sound_kind(&self.class, &descriptor);
+        p.mundane_emf_kind = classify_mundane_emf_kind(&self.class, p.is_breaker, &descriptor);
+        p.mundane_thermal_kind =
+            classify_mundane_thermal_kind(&self.class, p.is_window, &self.state, &descriptor);
     }
 }
 
@@ -634,7 +670,9 @@ fn classify_acoustic_surface(descriptor: &str) -> AcousticSurface {
         AcousticSurface::Metal
     } else if contains_any(
         descriptor,
-        &["wood", "plank", "parquet", "oak", "pine", "hardwood", "board"],
+        &[
+            "wood", "plank", "parquet", "oak", "pine", "hardwood", "board",
+        ],
     ) {
         AcousticSurface::Wood
     } else {
@@ -645,28 +683,137 @@ fn classify_acoustic_surface(descriptor: &str) -> AcousticSurface {
 fn classify_ambient_sound_kind(class: &Class, descriptor: &str) -> AmbientSoundKind {
     if *class == Class::Window {
         AmbientSoundKind::Window
-    } else if *class == Class::Appliance
-        && contains_any(descriptor, &["fridge", "refrigerator", "freezer", "cooler"])
+    } else if matches!(class, Class::Appliance | Class::Furniture)
+        && contains_any(
+            descriptor,
+            &[
+                "fridge",
+                "refrigerator",
+                "freezer",
+                "cooler",
+                "vending",
+                "ac_unit",
+            ],
+        )
     {
         AmbientSoundKind::FridgeAppliance
-    } else if contains_any(
-        descriptor,
-        &[
-            "pipe", "sink", "toilet", "bath", "tub", "shower", "radiator", "boiler", "faucet",
-            "plumb", "heater",
-        ],
-    ) {
+    } else if !matches!(class, Class::Item | Class::Floor | Class::RoomDef)
+        && contains_any(
+            descriptor,
+            &[
+                "pipe", "sink", "toilet", "bath", "tub", "shower", "radiator", "boiler", "faucet",
+                "plumb", "heater",
+            ],
+        )
+    {
         AmbientSoundKind::Plumbing
     } else if matches!(
         class,
         Class::Floor | Class::Furniture | Class::StairsDown | Class::StairsUp
     ) && contains_any(
         descriptor,
-        &["wood", "plank", "stair", "floorboard", "timber", "oak"],
+        &[
+            "wood",
+            "plank",
+            "stair",
+            "floorboard",
+            "timber",
+            "oak",
+            "pew",
+            "bookshelf",
+            "wardrobe",
+            "crib",
+            "desk",
+            "drawer",
+        ],
     ) {
         AmbientSoundKind::WoodStructure
     } else {
         AmbientSoundKind::None
+    }
+}
+
+fn classify_mundane_emf_kind(
+    class: &Class,
+    is_breaker: bool,
+    descriptor: &str,
+) -> MundaneEmfSourceKind {
+    if is_breaker {
+        MundaneEmfSourceKind::BreakerPanel
+    } else if matches!(class, Class::Appliance | Class::Furniture)
+        && contains_any(
+            descriptor,
+            &[
+                "fridge",
+                "refrigerator",
+                "freezer",
+                "cooler",
+                "vending",
+                "ac_unit",
+            ],
+        )
+    {
+        MundaneEmfSourceKind::CyclingCompressor
+    } else if matches!(
+        class,
+        Class::Appliance | Class::Furniture | Class::WallDecor | Class::Decor
+    ) && contains_any(
+        descriptor,
+        &[
+            "microwave",
+            "oven",
+            "stove",
+            "range",
+            "washer",
+            "washing",
+            "dryer",
+            "dishwasher",
+            "tv",
+            "television",
+            "computer",
+            "monitor",
+            "arcade",
+            "server",
+            "boiler",
+            "toaster",
+            "coffee",
+            "photocopier",
+            "projector",
+            "speaker",
+            "waterheater",
+        ],
+    ) {
+        MundaneEmfSourceKind::KitchenOrLaundryAppliance
+    } else {
+        MundaneEmfSourceKind::None
+    }
+}
+
+fn classify_mundane_thermal_kind(
+    class: &Class,
+    is_window: bool,
+    state: &TileState,
+    descriptor: &str,
+) -> MundaneThermalKind {
+    if is_window || *class == Class::Window {
+        MundaneThermalKind::ExteriorDraftWindow
+    } else if !matches!(
+        class,
+        Class::Item | Class::Floor | Class::Wall | Class::RoomDef
+    ) {
+        if contains_any(descriptor, &["fireplace"]) && *state == TileState::On {
+            MundaneThermalKind::UnpoweredHeater
+        } else if contains_any(
+            descriptor,
+            &["radiator", "heater", "boiler", "furnace", "stove_on"],
+        ) || (contains_any(descriptor, &["stove"]) && *state == TileState::On)
+        {
+            MundaneThermalKind::PoweredHeater
+        } else {
+            MundaneThermalKind::None
+        }
+    } else {
+        MundaneThermalKind::None
     }
 }
 
@@ -808,5 +955,137 @@ impl NpcHelpDialog {
             seen: false,
             trigger: 0.0,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn behavior_for(class: Class, variant: &str, state: TileState, object_name: &str) -> Behavior {
+        let mut props = HashMap::new();
+        if !object_name.is_empty() {
+            props.insert(
+                "object:name".to_string(),
+                UnhaunterPropertyValue::StringValue(object_name.to_string()),
+            );
+        }
+        let orientation = Orientation::None;
+        let cvo_key = SpriteCVOKey {
+            class: class.clone(),
+            variant: variant.to_string(),
+            orientation,
+        };
+        Behavior::from_config(SpriteConfig {
+            class,
+            variant: variant.to_string(),
+            orientation,
+            cvo_key,
+            state,
+            tileset: "A6x6x10".to_string(),
+            tileuid: 0,
+            properties: BehaviorProperties::from_map(props),
+        })
+    }
+
+    #[test]
+    fn tmx_prop_audit_matches_real_electrical_and_thermal_fixtures() {
+        let breaker = behavior_for(Class::Breaker, "Base", TileState::On, "");
+        assert!(breaker.p.is_breaker);
+        assert_eq!(
+            breaker.p.mundane_emf_kind,
+            MundaneEmfSourceKind::BreakerPanel
+        );
+
+        let fridge = behavior_for(Class::Appliance, "Fridge", TileState::Off, "");
+        assert_eq!(
+            fridge.p.mundane_emf_kind,
+            MundaneEmfSourceKind::CyclingCompressor
+        );
+        assert_eq!(
+            fridge.p.ambient_sound_kind,
+            AmbientSoundKind::FridgeAppliance
+        );
+
+        let water_cooler = behavior_for(Class::Furniture, "WaterCooler", TileState::None, "");
+        assert_eq!(
+            water_cooler.p.mundane_emf_kind,
+            MundaneEmfSourceKind::CyclingCompressor
+        );
+        assert_eq!(
+            water_cooler.p.ambient_sound_kind,
+            AmbientSoundKind::FridgeAppliance
+        );
+
+        for (class, variant, name) in [
+            (Class::Appliance, "TV", ""),
+            (Class::Appliance, "TVBack", ""),
+            (Class::Appliance, "WashingMachine", ""),
+            (Class::Appliance, "Stove", ""),
+            (Class::Furniture, "Computer", "Computer"),
+            (Class::Furniture, "Monitor", "Monitor"),
+            (Class::Furniture, "Toaster", "Toaster"),
+            (Class::Furniture, "Coffee Machine", "Coffee Machine"),
+            (Class::Furniture, "Photocopier", ""),
+            (Class::Furniture, "GasBoiler", ""),
+            (Class::Furniture, "WaterHeater", ""),
+            (Class::WallDecor, "HealthMonitor", ""),
+            (Class::Decor, "Speaker", "Speaker"),
+        ] {
+            let b = behavior_for(class, variant, TileState::Off, name);
+            assert_eq!(
+                b.p.mundane_emf_kind,
+                MundaneEmfSourceKind::KitchenOrLaundryAppliance,
+                "expected KitchenOrLaundryAppliance for {variant}/{name}"
+            );
+        }
+
+        // Thermal fixtures from real TSX tilesets
+        for variant in ["Window", "RedCurtainWindow", "GreenCurtainWindow"] {
+            let w = behavior_for(Class::Window, variant, TileState::None, "");
+            assert_eq!(
+                w.p.mundane_thermal_kind,
+                MundaneThermalKind::ExteriorDraftWindow
+            );
+            assert_eq!(w.p.ambient_sound_kind, AmbientSoundKind::Window);
+        }
+
+        let boiler = behavior_for(Class::Furniture, "GasBoiler", TileState::None, "");
+        assert_eq!(
+            boiler.p.mundane_thermal_kind,
+            MundaneThermalKind::PoweredHeater
+        );
+        assert_eq!(boiler.p.ambient_sound_kind, AmbientSoundKind::Plumbing);
+
+        let water_heater = behavior_for(Class::Furniture, "WaterHeater", TileState::None, "");
+        assert_eq!(
+            water_heater.p.mundane_thermal_kind,
+            MundaneThermalKind::PoweredHeater
+        );
+
+        let stove_off = behavior_for(Class::Appliance, "Stove", TileState::Off, "");
+        assert_eq!(stove_off.p.mundane_thermal_kind, MundaneThermalKind::None);
+        let stove_on = behavior_for(Class::Appliance, "Stove", TileState::On, "");
+        assert_eq!(
+            stove_on.p.mundane_thermal_kind,
+            MundaneThermalKind::PoweredHeater
+        );
+
+        let fireplace_off = behavior_for(Class::Furniture, "Fireplace", TileState::Off, "");
+        assert_eq!(
+            fireplace_off.p.mundane_thermal_kind,
+            MundaneThermalKind::None
+        );
+        let fireplace_on = behavior_for(Class::Furniture, "Fireplace", TileState::On, "");
+        assert_eq!(
+            fireplace_on.p.mundane_thermal_kind,
+            MundaneThermalKind::UnpoweredHeater
+        );
+
+        // Toilet Paper (Item) must NOT false-match Plumbing!
+        let tp = behavior_for(Class::Item, "ToiletPaper", TileState::None, "Toilet Paper");
+        assert_eq!(tp.p.ambient_sound_kind, AmbientSoundKind::None);
+        assert_eq!(tp.p.mundane_emf_kind, MundaneEmfSourceKind::None);
+        assert_eq!(tp.p.mundane_thermal_kind, MundaneThermalKind::None);
     }
 }

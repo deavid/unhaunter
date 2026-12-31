@@ -19,9 +19,11 @@ systems. Do not write `if is_headless`.
 **ALLOWED:** Systems must only query a `Stackable Roles` resource that defines exactly what the current process is
 capable of doing.
 
-- Does this process simulate physics? (`is_authority`)
-- Does this process have a human looking at a screen? (`has_local_player`)
-- Does this process send packets? (`is_networked`)
+- Does this process simulate physics? (`AuthorityRole`)
+- Does this process have a human looking at a screen? (`LocalPlayerRole`)
+- Does this process hold lobby-leader UI privileges? (`LobbyLeaderRole`)
+
+> Note: `SessionOrigin`, `ClientConnectionMode`, and `SoloEmbeddedMode` are narrow session-UI/transport metadata only—never use them for branching gameplay simulation.
 
 ---
 
@@ -107,7 +109,7 @@ makes the assumption explicit instead.
 
 ---
 
-## CliOptions Access Pattern
+## Startup Configuration Access Pattern (AppArgs)
 
 Configuration decisions made at startup (command-line flags, config files) must be **applied once** at initialization
 and **never queried repeatedly** during gameplay. This is an extension of **LAW 5: Separation of Meanings** and the
@@ -115,7 +117,7 @@ and **never queried repeatedly** during gameplay. This is an extension of **LAW 
 
 ### Allowed Read Locations
 
-`CliOptions` should **ONLY** be read in these narrow contexts:
+`AppArgs` (`unhaunter/src/app_args.rs`) should **ONLY** be read in these narrow contexts:
 
 1. **Startup role insertion** ([unreplicon-plugin/src/systems/roles.rs](crates/unreplicon-plugin/src/systems/roles.rs))
    — Insert stackable role resources (`AuthorityRole`, `LocalPlayerRole`, etc.) based on launch mode.
@@ -127,7 +129,7 @@ and **never queried repeatedly** during gameplay. This is an extension of **LAW 
 
 ### Forbidden
 
-- **NEVER** read `CliOptions` in domain systems, UI handlers, or during frame updates.
+- **NEVER** read `AppArgs` in domain systems, UI handlers, or during frame updates.
 - **NEVER** query it conditionally in message handlers or observers.
 - **NEVER** use `if let Some(cli) = ...` inside gameplay or UI logic.
 
@@ -136,15 +138,17 @@ and **never queried repeatedly** during gameplay. This is an extension of **LAW 
 If a system needs to know something derived from configuration, use the canonical signal resources:
 
 - **"Is the game headless?"** → Query `Option<Res<LocalPlayerRole>>` (it being absent).
-- **"What is the current role?"** → Query `AuthorityRole`, `LocalPlayerRole` resources (set during startup role
-  insertion).
+- **"What is the current role?"** → Query `AuthorityRole`, `LocalPlayerRole` (and `LobbyLeaderRole` for lobby-leader
+  UI privileges), set during startup role insertion.
 - **"Is network enabled?"** → Query `AuthorityRole` or `LocalPlayerRole` to determine if authority/client are distinct.
+- **"What session UI flow or transport metadata applies?"** → Query `SessionOrigin`, `ClientConnectionMode`, or
+  `SoloEmbeddedMode` strictly for UI routing / transport teardown (never for branching gameplay simulation).
 
-These resources are **computed once** from `CliOptions` and then live as the source of truth for the rest of the frame.
+These resources are **computed once** from `AppArgs` and then live as the source of truth for the rest of the frame.
 
 ### Rationale
 
-This enforces **Tell, Don't Ask** at the boundaries: `CliOptions` tells the startup systems what to do; systems ask the
+This enforces **Tell, Don't Ask** at the boundaries: `AppArgs` tells the startup systems what to do; systems ask the
 derived resources what capabilities exist right now. It prevents:
 
 - Silent mismatches between runtime flags and transient state
@@ -191,12 +195,34 @@ Systems should be written assuming a transport always exists.
 
 ### Current State
 
-Single-player currently has no transport (`LobbyPresenceRole` absent, `transport=NOT_FOUND`). Until a local in-memory
-transport is wired up, short-term workarounds gating on `LobbyPresenceRole` are tolerated but must be marked with:
+- Single-player (`Solo`) now runs on the unified Two-World `EmbeddedServer` + `MemorySocket` (`SoloMemory`) transport.
+- **Intentional Client-Side Local Field Simulation:** Heavy 3D grids (`ThermalGrid`, `MiasmaGrid`, `LightGrid`)
+  intentionally simulate locally on clients from replicated emitters (avoiding replicating giant 3D arrays), and
+  clients compute/export local `PlayerVitals` to the server. Do not treat this as broken authority or "compliance
+  theater."
+- **Lenient Trust-the-Client Co-op RPC Posture:** Gameplay RPC checks on the server guard against crashes
+  (`NaN`/bounds) and impossible payloads while staying lenient enough never to reject legitimate high-ping play, logging
+  `warn!` to the server console on suspicious payloads.
 
-```rust
-// TODO(multiplayer-first): remove once single-player uses a local in-memory transport
-```
+---
+
+## Protecting Human "Feel / Soul" Code (`// FEEL-INVARIANT:`)
+
+Hand-tuned gameplay and atmosphere math (ghost AI heuristics, tile shading/coloring/tonemapping, lighting/visibility
+curves, fog/miasma motion, camera follow, locomotion, sensor IIRs) was patched hundreds of times for specific feel and
+intentionally uses ad-hoc, non-linear, asymmetrical formulas and magic constants.
+
+**FORBIDDEN:** "Correcting", linearizing, or smoothing out feel math just because it looks non-physical or unusual.
+
+**ALLOWED:**
+- Fixing objective bugs (panics, OOB, `NaN`/Inf, MP desyncs, restart leaks) without touching normal-range feel math.
+- Improving legibility or configurability via **strictly NO-OP transformations** in two separate commits:
+  1. **Commit 1 (tests only):** Pin `1e-6` golden-value tests with zero production code changes.
+  2. **Commit 2 (refactor only):** Extract pure named `#[inline]` helpers + `*Tuning` structs preserving exact IEEE-754
+     operation order and adding `// FEEL-INVARIANT:` intent comments, while keeping Commit 1's golden tests untouched and
+     passing.
+
+If a formula looks genuinely broken or unintended, flag it for David / Ideation instead of silently rewriting it.
 
 ---
 

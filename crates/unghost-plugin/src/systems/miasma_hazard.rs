@@ -12,7 +12,7 @@ use unghost_core::components::logic::ghost_sprite::GhostSprite;
 use unghost_core::components::logic::miasma_hazard_orb::MiasmaHazardOrb;
 use unmission_core::types::SimulationState;
 use unplayer_core::components::{
-    Hiding, PlayerDisconnected, PlayerInactive, PlayerSpectating, PlayerSprite,
+    Hiding, PlayerDisconnected, PlayerInactive, PlayerLeftMission, PlayerSpectating, PlayerSprite,
 };
 use unreplicon_core::messages::HazardOrbHitMessage;
 use unreplicon_core::resources::AuthorityRole;
@@ -149,6 +149,7 @@ pub(crate) fn update_miasma_hazard_orbs(
             Without<PlayerSpectating>,
             Without<PlayerDisconnected>,
             Without<PlayerInactive>,
+            Without<PlayerLeftMission>,
         ),
     >,
     mut ev_hit_net: MessageWriter<ToClients<HazardOrbHitMessage>>,
@@ -340,10 +341,7 @@ pub(crate) fn app_setup(app: &mut App) {
         OnEnter(SimulationState::TearingDown),
         reset_miasma_hazard_state,
     );
-    app.add_systems(
-        OnExit(UIContextState::InGame),
-        reset_miasma_hazard_state,
-    );
+    app.add_systems(OnExit(UIContextState::InGame), reset_miasma_hazard_state);
 }
 
 #[cfg(test)]

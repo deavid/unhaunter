@@ -40,6 +40,14 @@ pub struct RequestStartMission {
 #[derive(Debug, Clone, Serialize, Deserialize, Message)]
 pub struct RequestJoinMission;
 
+/// Sent by a client to notify the server that the player is leaving the
+/// currently running mission (e.g. returning to the Lobby via `Esc -> Q`)
+/// without disconnecting from the room.
+///
+/// On the server this arrives as `FromClient<RequestLeaveMission>`.
+#[derive(Debug, Clone, Serialize, Deserialize, Message)]
+pub struct RequestLeaveMission;
+
 /// Explicit reason for requesting that the authority conclude the current mission.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub enum MissionEndReason {
@@ -287,6 +295,16 @@ pub struct HubConnectionRequested {
     pub cert_hash: Option<String>,
 }
 
+/// Local-only Bevy message emitted by `unreplicon-transport` when a
+/// `HubConnectionRequested` fails during client transport construction (e.g.
+/// invalid address, DNS failure, socket bind failure, or WebTransport
+/// unavailable in browser), so the Hub UI clears `is_connecting` and surfaces
+/// the error instead of falling back into the Solo Lobby.
+#[derive(Debug, Clone, Message)]
+pub struct HubConnectionFailed {
+    pub reason: String,
+}
+
 /// Sent by a client immediately after connection to provide their Hub ticket.
 ///
 /// This is part of the post-connection handshake required because some
@@ -321,4 +339,95 @@ impl bevy::ecs::entity::MapEntities for HazardOrbHitMessage {
     fn map_entities<M: bevy::ecs::entity::EntityMapper>(&mut self, mapper: &mut M) {
         self.target = mapper.get_mapped(self.target);
     }
+}
+
+// ---------------------------------------------------------------------------
+// Spec 19: Persistent Gear Locker, Pre-Mission Van Stash & Settlement
+// ---------------------------------------------------------------------------
+
+/// Client -> Server: reports the player's available persistent Locker counts so the
+/// lobby authority can validate pledges without touching player profiles directly.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Message)]
+pub struct ReportLockerSnapshot {
+    pub locker_counts: Vec<(GearKind, u32)>,
+}
+
+/// Client -> Server (Spec 25): reports the player's current `insurance_reserve` so the
+/// lobby authority can enforce `covered_loadout_cap(reserve)` on `RequestStakeGear`.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, Message)]
+pub struct ReportInsuranceReserve {
+    pub insurance_reserve: i64,
+}
+
+/// Server -> Client (`SendMode::Direct`, Spec 25): reports the catalog purchase value
+/// of non-consumed, non-loaner personal gear left outside the Van at mission end.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, Message)]
+pub struct MissionExposedGearReport {
+    pub mission_id: uuid::Uuid,
+    pub exposed_personal_gear_value: i64,
+}
+
+/// Client -> Server: pledges one copy of `kind` from the sender's Locker into the lobby Van.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Message)]
+pub struct RequestStakeGear {
+    pub kind: GearKind,
+}
+
+/// Client -> Server: removes one copy of `kind` pledged by the sender from the lobby Van.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Message)]
+pub struct RequestUnstashGear {
+    pub kind: GearKind,
+}
+
+/// Client -> Server: clears all gear pledged by the sender from the lobby Van.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Message)]
+pub struct RequestClearMyStakedGear;
+
+/// Client -> Server: auto-stakes the minimum missing required evidence tools from the
+/// sender's Locker up to the current difficulty requirement.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Message)]
+pub struct RequestAutoPackRequired;
+
+/// Client -> Server: acknowledges that the client moved its `LockedVanManifest` entries
+/// from `gear_locker` into `escrowed_gear` and persisted them.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Message)]
+pub struct AckGearEscrow {
+    pub mission_id: uuid::Uuid,
+}
+
+/// Server -> Client (`SendMode::Direct`): sent when `RequestStartMission` is rejected
+/// (e.g. missing required evidence tools).
+#[derive(Debug, Clone, Serialize, Deserialize, Message)]
+pub struct MissionStartRejected {
+    pub reason: String,
+}
+
+/// Server -> Client (`SendMode::Direct`): per-player Spec 19 gear settlement emitted
+/// once per `mission_id` before teardown despawns gear entities.
+#[derive(Debug, Clone, Serialize, Deserialize, Message)]
+pub struct MissionGearSettlement {
+    pub mission_id: uuid::Uuid,
+    pub outcome: ungear_core::catalog::MissionGearOutcome,
+    pub returned: Vec<(GearKind, u32)>,
+    pub consumed: Vec<(GearKind, u32)>,
+    pub lost: Vec<(GearKind, u32)>,
+    pub loaners_used: Vec<(GearKind, u32)>,
+    pub other_players_lost_count: u32,
+}
+
+/// Server -> Client (`SendMode::Broadcast`): replicates authoritative Spec 21 weather,
+/// grid, and Van UPS transition signals (including `RepellentUpsLockedOut`) so MP clients
+/// display matching UI toasts and callouts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Message)]
+pub struct WeatherSignalBroadcast {
+    pub signal_code: u8,
+}
+
+/// Server -> Client (`SendMode::Broadcast`): replicates authoritative Spec 21 acoustic
+/// thunder arrivals so all MP clients hear synchronized spatial thunderclaps.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Message)]
+pub struct WeatherThunderBroadcast {
+    pub distance_km: f32,
+    pub azimuth_rad: f32,
+    pub predictive: bool,
 }

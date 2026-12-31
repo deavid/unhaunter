@@ -298,7 +298,7 @@ pub(crate) fn resolve_movement_from_waypoints(
                     complete_waypoint(&mut commands, player_entity, current_waypoint_entity);
                 } else {
                     // Continue moving towards waypoint
-                    let normalized = to_target.normalize();
+                    let normalized = to_target.normalize_or_zero();
                     player_input.movement = normalized;
                 }
             } else {

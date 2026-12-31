@@ -44,9 +44,9 @@ generate_reverbs() {
         # lowpass=...: Tone shaping
         # volume=... / asoftclip=...: Boost and softly distort
         # agate=threshold=0.0316:release=100: Noise gate to smoothly mute the tail below -30dB (0.0316 amplitude) with 100ms release
-        # silenceremove=...: Trim the file once the gate drops it below -60dB
+        # areverse,silenceremove,areverse: Trim only trailing silence once the tail drops below -60dB, preserving mid-file quiet gaps
         # -ac 1: Convert to mono
-        ffmpeg -y -i "$f" -i "$IR_PATH" -filter_complex "[0:a]apad=pad_dur=4[padded];[padded][1:a]afir=dry=0dB:wet=0dB,lowpass=f=100:poles=1,volume=50dB,asoftclip=type=tanh,agate=threshold=0.0316:release=100,silenceremove=stop_periods=1:stop_duration=0.1:stop_threshold=-60dB" -ac 1 -c:a libvorbis "$output_path" > /dev/null 2>&1
+        ffmpeg -y -i "$f" -i "$IR_PATH" -filter_complex "[0:a]apad=pad_dur=4[padded];[padded][1:a]afir=dry=0dB:wet=0dB,lowpass=f=100:poles=1,volume=50dB,asoftclip=type=tanh,agate=threshold=0.0316:release=100,areverse,silenceremove=start_periods=1:start_duration=0.1:start_threshold=-60dB,areverse" -ac 1 -c:a libvorbis "$output_path" > /dev/null 2>&1
     done
 }
 

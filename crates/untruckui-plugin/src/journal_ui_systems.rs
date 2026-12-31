@@ -2,7 +2,6 @@ use crate::colors;
 use crate::journalui::{FormulaCertaintyFill, FormulaCertaintyLabel};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy_persistent::Persistent;
 use undifficulty_core::current_difficulty::CurrentDifficulty;
 use ungear_core::difficulty_ext::DifficultyGearExt;
 use unghost_core::difficulty_ext::DifficultyGhostExt;
@@ -11,7 +10,7 @@ use uninvestigation_core::evidence::Evidence;
 use uninvestigation_core::ghost::GhostType;
 use uninvestigation_core::messages::{RequestJournalEvidenceToggle, RequestJournalGhostToggle};
 use uninvestigation_core::resources::potential_id_timer::PotentialIDTimer;
-use unprofile_core::profile::PlayerProfileData;
+use unprofile_core::store::PlayerProfileStore;
 use unreplicon_core::components::MissionGoalEntity;
 use untruck_core::components::truck_ui_button::TruckUIButton;
 use untruck_core::events::truck::TruckUIEvent;
@@ -41,6 +40,12 @@ pub(crate) struct JournalButtonParams<'w, 's> {
     >,
     pub q_certainty_label:
         Query<'w, 's, (&'static mut Text, &'static mut TextColor), With<FormulaCertaintyLabel>>,
+    pub q_craft_tracker: Query<
+        'w,
+        's,
+        &'static unreplicon_core::repellent_tracker::RepellentCraftTracker,
+        With<MissionGoalEntity>,
+    >,
     pub q_gear: Query<
         'w,
         's,
@@ -52,10 +57,11 @@ pub(crate) struct JournalButtonParams<'w, 's> {
     pub q_gg: Query<'w, 's, &'static GhostGuess, With<MissionGoalEntity>>,
     pub ev_truckui: MessageWriter<'w, TruckUIEvent>,
     pub walkie_play: ResMut<'w, WalkiePlay>,
-    pub profile_data: ResMut<'w, Persistent<PlayerProfileData>>,
+    pub profile_data: ResMut<'w, PlayerProfileStore>,
     pub potential_id_timer: ResMut<'w, PotentialIDTimer>,
     pub keyboard_input: Res<'w, ButtonInput<KeyCode>>,
     pub difficulty: Res<'w, CurrentDifficulty>,
+    pub van_power: Option<Res<'w, unnoise_core::weather::VanPowerState>>,
     pub ev_evidence_toggle: MessageWriter<'w, RequestJournalEvidenceToggle>,
     pub ev_ghost_toggle: MessageWriter<'w, RequestJournalGhostToggle>,
 }
@@ -90,7 +96,11 @@ pub(crate) fn formula_certainty_display(remaining: usize, total: usize) -> (f32,
         } else {
             Color::srgb(0.65, 0.90, 0.30)
         };
-        (pct, format!("{pct:.0}% — {remaining} Candidates Open"), color)
+        (
+            pct,
+            format!("{pct:.0}% — {remaining} Candidates Open"),
+            color,
+        )
     }
 }
 
@@ -108,7 +118,9 @@ pub(crate) fn button_system(mut p: JournalButtonParams) {
 
     // --- 1. GATHER INPUTS ---
     for (interaction, _, _, _, tui_button) in &mut p.interaction_query {
-        if tui_button.disabled || tui_button.hold_duration.is_some() || tui_button.computer_locked {
+        let is_locked = tui_button.computer_locked
+            || matches!(tui_button.class, TruckButtonType::Evidence(ev) if gg.evidences_locked.contains(&ev));
+        if tui_button.disabled || tui_button.hold_duration.is_some() || is_locked {
             continue;
         }
 
@@ -225,6 +237,8 @@ pub(crate) fn button_system(mut p: JournalButtonParams) {
                 }
             }
             TruckButtonType::Evidence(ev) => {
+                tui_button.computer_locked = gg.evidences_locked.contains(&ev);
+
                 // Secondary check: is the gear for this evidence even available?
                 let gear_available = p
                     .difficulty
@@ -252,8 +266,10 @@ pub(crate) fn button_system(mut p: JournalButtonParams) {
                 }
             }
             TruckButtonType::CraftRepellent => {
+                let can_craft = p.q_craft_tracker.single().is_ok_and(|t| t.can_craft());
                 if let Some(target_ghost) = gg.ghost_type {
                     let mut already_has_flask = false;
+                    let mut has_full_unused_flask = false;
                     if let Ok(player_gear) = p.q_gear.single() {
                         let slots = player_gear
                             .left_hand
@@ -263,17 +279,27 @@ pub(crate) fn button_system(mut p: JournalButtonParams) {
 
                         for entity in slots {
                             if let Ok(flask) = p.q_flask.get(entity)
-                                && flask.liquid_content == Some(target_ghost)
+                                && !flask.active
+                                && flask.liquid_content.is_some()
                                 && flask.qty
                                     == ungearitems_core::components::repellentflask::RepellentFlask::MAX_QTY
-                                && !flask.active
                             {
-                                already_has_flask = true;
-                                break;
+                                has_full_unused_flask = true;
+                                if flask.liquid_content == Some(target_ghost) {
+                                    already_has_flask = true;
+                                    break;
+                                }
                             }
                         }
                     }
-                    tui_button.disabled = already_has_flask;
+                    // Allow re-crafting a full unused flask even when remaining crafts is 0
+                    // (matching server authority in `handle_craft_repellent_request`).
+                    let ups_locked = !has_full_unused_flask
+                        && p.van_power
+                            .as_deref()
+                            .is_some_and(|vp| !vp.can_craft_repellent());
+                    tui_button.disabled =
+                        already_has_flask || ups_locked || (!can_craft && !has_full_unused_flask);
                 } else {
                     tui_button.disabled = true;
                 }
@@ -465,5 +491,76 @@ mod tests {
         assert_eq!(pct1, 100.0);
         assert_eq!(label1, "100% — FORMULA LOCKED");
         assert_eq!(color1, Color::srgb(0.25, 0.72, 1.0));
+    }
+
+    #[test]
+    fn button_system_drives_computer_locked_from_ghost_guess_evidences_locked() {
+        use super::*;
+        let mut app = App::new();
+        app.insert_resource(CurrentDifficulty::new(
+            undifficulty_core::difficulty::Difficulty::StandardChallenge,
+        ));
+        app.init_resource::<ButtonInput<KeyCode>>();
+        app.init_resource::<WalkiePlay>();
+        app.init_resource::<PotentialIDTimer>();
+        app.init_resource::<Time>();
+        app.insert_resource(PlayerProfileStore::in_memory(
+            unprofile_core::profile::PlayerProfileData::default(),
+        ));
+        app.add_message::<RequestJournalEvidenceToggle>();
+        app.add_message::<RequestJournalGhostToggle>();
+        app.add_message::<TruckUIEvent>();
+        app.add_systems(Update, button_system);
+
+        let mut gg = GhostGuess::default();
+        gg.evidences_locked.insert(Evidence::CPM500);
+        gg.evidences_missing.insert(Evidence::CPM500);
+        app.world_mut().spawn((MissionGoalEntity, gg));
+
+        let locked_btn = app
+            .world_mut()
+            .spawn((
+                Button,
+                Interaction::None,
+                BackgroundColor::default(),
+                BorderColor::default(),
+                TruckUIButton::from(TruckButtonType::Evidence(Evidence::CPM500)),
+            ))
+            .with_children(|p| {
+                p.spawn(TextColor::default());
+            })
+            .id();
+        let unlocked_btn = app
+            .world_mut()
+            .spawn((
+                Button,
+                Interaction::None,
+                BackgroundColor::default(),
+                BorderColor::default(),
+                TruckUIButton::from(TruckButtonType::Evidence(Evidence::EMFLevel5)),
+            ))
+            .with_children(|p| {
+                p.spawn(TextColor::default());
+            })
+            .id();
+
+        app.update();
+
+        assert!(
+            app.world()
+                .get::<TruckUIButton>(locked_btn)
+                .unwrap()
+                .computer_locked
+        );
+        assert_eq!(
+            app.world().get::<TruckUIButton>(locked_btn).unwrap().status,
+            TruckButtonState::Discard
+        );
+        assert!(
+            !app.world()
+                .get::<TruckUIButton>(unlocked_btn)
+                .unwrap()
+                .computer_locked
+        );
     }
 }

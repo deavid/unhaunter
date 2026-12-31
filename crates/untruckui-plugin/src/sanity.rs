@@ -7,7 +7,8 @@ use uncommon_app_core::platform::plt::{FONT_SCALE, UI_SCALE};
 use uninput_core::states::InGameUiState;
 use unplayer_core::colors::player_color;
 use unplayer_core::components::{
-    MainPlayer, PlayerDisconnected, PlayerInactive, PlayerSpectating, PlayerSprite,
+    MainPlayer, PlayerDisconnected, PlayerInactive, PlayerLeftMission, PlayerSpectating,
+    PlayerSprite,
 };
 use unreplicon_core::components::LobbyInfo;
 use untruck_core::components::in_truck::InTruck;
@@ -80,15 +81,18 @@ fn format_player_status(name: &str, vitals: &PlayerVitals, is_incapacitated: boo
 fn update_sanity(
     mut commands: Commands,
     handles: Res<TruckUiAssets>,
-    qp: Query<(
-        &PlayerVitals,
-        &PlayerSprite,
-        Has<MainPlayer>,
-        Has<PlayerDisconnected>,
-        Has<PlayerInactive>,
-        Has<InTruck>,
-        Has<PlayerSpectating>,
-    )>,
+    qp: Query<
+        (
+            &PlayerVitals,
+            &PlayerSprite,
+            Has<MainPlayer>,
+            Has<PlayerDisconnected>,
+            Has<PlayerInactive>,
+            Has<InTruck>,
+            Has<PlayerSpectating>,
+        ),
+        Without<PlayerLeftMission>,
+    >,
     q_lobby: Query<&LobbyInfo>,
     q_container: Query<Entity, With<SanityText>>,
     mut q_text: Query<&mut Text>,
@@ -264,6 +268,7 @@ mod tests {
             font_chakra_light: Handle::default(),
             font_titillium_regular: Handle::default(),
             font_titillium_semibold: Handle::default(),
+            font_victor_semibold: Handle::default(),
         });
         app.add_systems(Update, update_sanity);
 
@@ -328,6 +333,7 @@ mod tests {
             font_chakra_light: Handle::default(),
             font_titillium_regular: Handle::default(),
             font_titillium_semibold: Handle::default(),
+            font_victor_semibold: Handle::default(),
         });
         app.add_systems(Update, update_sanity);
 

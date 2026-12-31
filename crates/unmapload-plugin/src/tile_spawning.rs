@@ -187,9 +187,6 @@ pub(crate) fn process_and_spawn_tile(
     *c += 0.000000001;
     pos.visual_priority = mt.behavior.p.display.visual_priority + *c;
 
-    // Clone and configure behavior for this tile instance
-    let mut beh = mt.behavior.clone();
-
     // Register the entity in the board's map entity field
     p.bef.0[pos.to_board_position().ndidx()].push(entity_commands.id());
 

@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use unbehavior_core::components::PendingProperties;
+use unbehavior_core::components::{PendingProperties, TmxEntityId};
 use unmapload_core::events::loadlevel::MapEntitiesReadyEvent;
 use unmapload_core::hydration::HydrationStage;
 
@@ -7,7 +7,7 @@ use crate::resources::LevelLoadingStatus;
 
 fn hydration_conveyor_system(
     mut commands: Commands,
-    q_s4: Query<Entity, With<HydrationStage<4>>>,
+    q_s4: Query<(Entity, Has<TmxEntityId>), With<HydrationStage<4>>>,
     q_s3: Query<Entity, With<HydrationStage<3>>>,
     q_s2: Query<Entity, With<HydrationStage<2>>>,
     q_s1: Query<Entity, With<HydrationStage<1>>>,
@@ -23,12 +23,14 @@ fn hydration_conveyor_system(
     mut loading_status: ResMut<LevelLoadingStatus>,
     mut ev_entities_ready: MessageWriter<MapEntitiesReadyEvent>,
 ) {
-    // Stage 4 Cleanup
-    for entity in q_s4.iter() {
-        commands
-            .entity(entity)
-            .remove::<HydrationStage<4>>()
-            .remove::<PendingProperties>();
+    // Stage 4 Cleanup — keep PendingProperties on TmxEntityId tiles so late-arriving
+    // Remote entities stitched post-load can still hydrate cleanly through Stages 1–3.
+    for (entity, has_tmx_id) in q_s4.iter() {
+        let mut ec = commands.entity(entity);
+        ec.remove::<HydrationStage<4>>();
+        if !has_tmx_id {
+            ec.remove::<PendingProperties>();
+        }
     }
 
     // Advance Stage 3 to 4

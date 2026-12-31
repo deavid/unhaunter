@@ -1,7 +1,6 @@
 #[cfg(not(target_arch = "wasm32"))]
 use bevy::app::AppExit;
 use bevy::prelude::*;
-use bevy_persistent::Persistent;
 use uncommon_app_core::platform::plt::VERSION;
 use uncommon_states_core::UIContextState;
 use unmaphub_core::states::MapHubState;
@@ -11,13 +10,14 @@ use unmenu_core::components::MenuUI;
 use unmenu_core::events::MenuItemClicked;
 use unmenu_core::mission_select::{CurrentMissionSelectMode, MissionSelectMode};
 use unmenu_core::templates;
-use unprofile_core::profile::PlayerProfileData;
+use unprofile_core::store::{PlayerProfileStore, ProfileRecoveryNotice};
 use unreplicon_core::resources::DisconnectRequest;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Component)]
 pub(crate) enum MenuID {
     Campaign,
     CustomMission,
+    GearShop,
     MultiplayerLobby,
     Hub,
     Manual,
@@ -32,6 +32,7 @@ impl std::fmt::Display for MenuID {
         let text = match &self {
             MenuID::Campaign => "Campaign",
             MenuID::CustomMission => "Custom Mission",
+            MenuID::GearShop => "Equipment Shop",
             MenuID::MultiplayerLobby => "Multiplayer Lobby",
             MenuID::Hub => "Play Online",
             MenuID::Manual => "Manual",
@@ -50,6 +51,12 @@ pub(crate) struct MenuUILayout;
 #[derive(Component, Debug)]
 pub(crate) struct UpgradeNotificationBanner;
 
+#[derive(Component, Debug)]
+pub(crate) struct ProfileRecoveryBanner;
+
+#[derive(Component, Debug)]
+pub(crate) struct DismissProfileRecoveryButton;
+
 pub(crate) fn app_setup(app: &mut App) {
     app.add_systems(OnEnter(UIContextState::MainMenu), setup)
         .add_systems(
@@ -60,6 +67,8 @@ pub(crate) fn app_setup(app: &mut App) {
                 menu_event,
                 update_hub_button_availability,
                 update_upgrade_notification,
+                update_profile_recovery_notice,
+                handle_dismiss_profile_recovery,
             )
                 .chain()
                 .run_if(in_state(UIContextState::MainMenu)),
@@ -91,12 +100,14 @@ fn watch_connection_state(
     }
 }
 
-pub(crate) fn setup(mut player_profile: ResMut<Persistent<PlayerProfileData>>) {
-    // Ensure player level is updated based on XP when main menu loads
+pub(crate) fn setup(mut player_profile: ResMut<PlayerProfileStore>) {
+    // Ensure player level is updated based on XP when main menu loads;
+    // only persist when level actually changed so entering MainMenu doesn't bump revision unnecessarily.
+    let before_level = player_profile.progression.player_level;
     player_profile.progression.update_level();
-
-    // Persist the updated player profile
-    if let Err(e) = player_profile.persist() {
+    if player_profile.progression.player_level != before_level
+        && let Err(e) = player_profile.persist()
+    {
         error!("Failed to persist PlayerProfileData: {:?}", e);
     }
 
@@ -106,7 +117,7 @@ pub(crate) fn setup(mut player_profile: ResMut<Persistent<PlayerProfileData>>) {
 pub(crate) fn setup_ui(
     mut commands: Commands,
     menu_assets: Res<MenuAssets>,
-    player_profile: Res<Persistent<PlayerProfileData>>,
+    player_profile: Res<PlayerProfileStore>,
     conn_mode: Option<Res<unreplicon_core::resources::ClientConnectionMode>>,
 ) {
     let mode = conn_mode
@@ -136,6 +147,7 @@ pub(crate) fn setup_ui(
             vec![
                 (MenuID::Campaign, MenuID::Campaign.to_string()),
                 (MenuID::CustomMission, MenuID::CustomMission.to_string()),
+                (MenuID::GearShop, MenuID::GearShop.to_string()),
                 (MenuID::Hub, MenuID::Hub.to_string()),
             ]
         }
@@ -220,6 +232,7 @@ pub(crate) fn menu_event(
     mut next_app_state: ResMut<NextState<UIContextState>>,
     mut next_map_hub_state: ResMut<NextState<MapHubState>>,
     mut current_mission_select_mode: ResMut<CurrentMissionSelectMode>,
+    mut loadout_ctx: ResMut<unloadout_plugin::plugin::LoadoutStagingContext>,
     menu_items: Query<(&MenuID, &MenuItemInteractive)>,
     mut ev_disconnect: MessageWriter<DisconnectRequest>,
     hub_status: Res<unhub_plugin::hub_client::HubStatus>,
@@ -247,6 +260,15 @@ pub(crate) fn menu_event(
                     next_app_state.set(UIContextState::MapHub);
                     next_map_hub_state.set(MapHubState::DifficultySelection);
                     info!("Transitioning to MapHub/DifficultySelection state (for Custom Mission)");
+                }
+                MenuID::GearShop => {
+                    *loadout_ctx = unloadout_plugin::plugin::LoadoutStagingContext {
+                        mode: unloadout_plugin::plugin::LoadoutStagingMode::ShopOnly,
+                        return_state: UIContextState::MainMenu,
+                        ..default()
+                    };
+                    next_app_state.set(UIContextState::LoadoutStaging);
+                    info!("Transitioning to LoadoutStaging (Equipment Shop)");
                 }
                 MenuID::MultiplayerLobby => {
                     next_app_state.set(UIContextState::Lobby);
@@ -406,5 +428,105 @@ pub(crate) fn update_hub_button_availability(
                 }
             }
         }
+    }
+}
+
+fn update_profile_recovery_notice(
+    mut commands: Commands,
+    notice: Option<Res<ProfileRecoveryNotice>>,
+    q_banner: Query<Entity, With<ProfileRecoveryBanner>>,
+    q_menu_ui: Query<Entity, With<MenuUI>>,
+) {
+    let Some(notice) = notice else {
+        for entity in &q_banner {
+            commands.entity(entity).despawn();
+        }
+        return;
+    };
+
+    if !q_banner.is_empty() {
+        return;
+    }
+    let Some(root) = q_menu_ui.iter().next() else {
+        return;
+    };
+
+    let message = match notice.as_ref() {
+        ProfileRecoveryNotice::RestoredFromBackup {
+            backup_location,
+            quarantine_location,
+        } => format!(
+            "Save recovery: unreadable profile preserved at {quarantine_location}. Restored from backup ({backup_location})."
+        ),
+        ProfileRecoveryNotice::ResetAfterCorruption {
+            quarantine_location,
+            reason,
+        } => format!(
+            "Save recovery: unreadable profile ({reason}) preserved at {quarantine_location}. Started with a fresh profile."
+        ),
+    };
+
+    let banner = commands
+        .spawn((
+            ProfileRecoveryBanner,
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(14.0),
+                right: Val::Px(14.0),
+                max_width: Val::Px(420.0),
+                padding: UiRect::all(Val::Px(10.0)),
+                row_gap: Val::Px(6.0),
+                flex_direction: FlexDirection::Column,
+                border: UiRect::all(Val::Px(1.5)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.18, 0.12, 0.03, 0.94)),
+            BorderColor::all(Color::srgb(0.95, 0.68, 0.18)),
+            ZIndex(200),
+        ))
+        .with_children(|parent| {
+            parent.spawn((
+                Text::new(message),
+                TextFont {
+                    font_size: 13.0,
+                    ..default()
+                },
+                TextColor(Color::srgb(1.0, 0.90, 0.65)),
+            ));
+            parent
+                .spawn((
+                    Button,
+                    DismissProfileRecoveryButton,
+                    Node {
+                        align_self: AlignSelf::FlexEnd,
+                        padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
+                        border: UiRect::all(Val::Px(1.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.32, 0.22, 0.05, 0.95)),
+                    BorderColor::all(Color::srgb(0.95, 0.68, 0.18)),
+                ))
+                .with_children(|btn| {
+                    btn.spawn((
+                        Text::new("Dismiss"),
+                        TextFont {
+                            font_size: 12.0,
+                            ..default()
+                        },
+                        TextColor(Color::srgb(1.0, 0.92, 0.72)),
+                    ));
+                });
+        })
+        .id();
+
+    commands.entity(root).add_child(banner);
+}
+
+fn handle_dismiss_profile_recovery(
+    mut commands: Commands,
+    q_dismiss: Query<&Interaction, (Changed<Interaction>, With<DismissProfileRecoveryButton>)>,
+) {
+    if q_dismiss.iter().any(|i| *i == Interaction::Pressed) {
+        commands.remove_resource::<ProfileRecoveryNotice>();
     }
 }

@@ -14,6 +14,17 @@ pub struct LightGrid {
     pub prebaked_metadata: PrebakedMetadata,
     pub prebaked_wave_edges: Vec<WaveEdgeData>,
     pub prebaked_propagation: Vec<Array3<[bool; 4]>>,
+
+    /// Weather & utility voltage factor (`1.0` normal, `0.42..0.58` brownout, `0.0` blackout).
+    pub grid_voltage_factor: f32,
+    /// `true` during street utility outages (house breaker remains `ON`).
+    pub grid_outage_active: bool,
+    /// Clear-to-overcast sky ambient multiplier (`1.08` clear -> `0.78` overcast).
+    pub sky_ambient_factor: f32,
+    /// Instantaneous world-space lightning flash intensity (`0.0` when dark).
+    pub lightning_flash_lux: f32,
+    /// Azimuthal unit vector toward the active lightning strike.
+    pub lightning_strike_dir: Vec2,
 }
 
 impl LightGrid {
@@ -23,6 +34,11 @@ impl LightGrid {
         self.prebaked_metadata = PrebakedMetadata::default();
         self.prebaked_wave_edges.clear();
         self.prebaked_propagation.clear();
+        self.grid_voltage_factor = 1.0;
+        self.grid_outage_active = false;
+        self.sky_ambient_factor = 1.0;
+        self.lightning_flash_lux = 0.0;
+        self.lightning_strike_dir = Vec2::X;
     }
 
     pub fn has_power(&self, qt: &Query<&Behavior>) -> bool {
@@ -58,6 +74,11 @@ impl Default for LightGrid {
             prebaked_metadata: PrebakedMetadata::default(),
             prebaked_wave_edges: Vec::new(),
             prebaked_propagation: Vec::new(),
+            grid_voltage_factor: 1.0,
+            grid_outage_active: false,
+            sky_ambient_factor: 1.0,
+            lightning_flash_lux: 0.0,
+            lightning_strike_dir: Vec2::X,
         }
     }
 }

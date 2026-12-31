@@ -21,9 +21,21 @@ unspatial-core = { workspace = true }
 unmetrics-core = { workspace = true }
 untruck-core = { workspace = true }
 unboard-core = { workspace = true }
+unclassic-mode-core = { workspace = true }
+undifficulty-core = { workspace = true }
+unlight-core = { workspace = true }
+unlight-presentation = { workspace = true }
 unmapload-core = { workspace = true }
+unmission-core = { workspace = true }
+unnoise-core = { workspace = true }
+unplayer-core = { workspace = true }
 untmxmap-core = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 winit = { workspace = true }
 image = { workspace = true }
+
+[dev-dependencies]
+tiled = { workspace = true }
+ndarray = { workspace = true }
+bevy_platform = { workspace = true }

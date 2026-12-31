@@ -11,7 +11,13 @@ pub(crate) mod journalui;
 pub(crate) mod loadoutui;
 pub(crate) mod location_map;
 pub mod plugin;
+pub use feed_selector::format_tmx_floor_short;
+pub use location_map::{
+    StaticBehaviorInput, StaticBlueprintFloor, build_static_blueprint_floors,
+    render_floor_blueprint_image,
+};
 pub(crate) mod sanity;
 pub(crate) mod sensors;
 pub(crate) mod systems;
 pub(crate) mod ui;
+pub(crate) mod weather_power;

@@ -9,7 +9,7 @@ use unmenu_core::components::{MCamera, MenuItemInteractive, MenuRoot, MenuUI};
 use unmenu_core::events::{MenuEscapeEvent, MenuItemClicked};
 use unmenu_core::templates;
 use unreplicon_core::components::LobbyInfo;
-use unreplicon_core::messages::HubConnectionRequested;
+use unreplicon_core::messages::{HubConnectionFailed, HubConnectionRequested};
 use unreplicon_core::resources::{DisconnectRequest, RoomIdentification};
 
 #[derive(Resource, Default)]
@@ -392,6 +392,26 @@ pub(crate) fn handle_hub_responses(
     }
 }
 
+/// Clears connection state and surfaces transport-level errors (e.g. WASM
+/// WebTransport unavailability) so `await_lobby_then_transition` never mistakes
+/// the still-present Solo `LobbyInfo` for a joined Hub lobby.
+pub(crate) fn handle_hub_connection_failed(
+    mut ev_failed: MessageReader<HubConnectionFailed>,
+    mut hub_status: ResMut<HubStatus>,
+    mut room_ident: ResMut<RoomIdentification>,
+) {
+    if let Some(ev) = ev_failed.read().last() {
+        hub_status.is_pending = false;
+        hub_status.is_connecting = false;
+        hub_status.connecting_timer = 0.0;
+        hub_status.lobby_ready_timer = None;
+        hub_status.error_message = Some(ev.reason.clone());
+        hub_status.error_timer = 10.0;
+        room_ident.code = None;
+        room_ident.secret = None;
+    }
+}
+
 /// While is_connecting, poll for a replicated LobbyInfo entity. Once one
 /// arrives, start a short countdown before entering Lobby to let remaining
 /// replication packets settle. Aborts with an error if the client disconnects
@@ -476,5 +496,53 @@ pub(crate) fn update_hub_status_label(
                 "".to_string()
             };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hub_connection_failed_clears_connecting_before_solo_lobby_fallback() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.add_plugins(bevy::state::app::StatesPlugin);
+        app.init_state::<UIContextState>();
+        app.insert_resource(NextState::Pending(UIContextState::Hub));
+        app.add_message::<HubConnectionFailed>();
+        app.add_message::<DisconnectRequest>();
+        app.init_resource::<RoomIdentification>();
+        app.insert_resource(HubStatus {
+            is_connecting: true,
+            lobby_ready_timer: Some(0.01),
+            ..Default::default()
+        });
+
+        // Solo EmbeddedServer still has a LobbyInfo in the world when transport fails.
+        app.world_mut().spawn(LobbyInfo::default());
+
+        app.add_systems(
+            Update,
+            (handle_hub_connection_failed, await_lobby_then_transition).chain(),
+        );
+        app.world_mut().write_message(HubConnectionFailed {
+            reason: "WebTransport unavailable".to_string(),
+        });
+        app.update();
+        app.update();
+
+        let status = app.world().resource::<HubStatus>();
+        assert!(!status.is_connecting);
+        assert!(status.lobby_ready_timer.is_none());
+        assert_eq!(
+            status.error_message.as_deref(),
+            Some("WebTransport unavailable")
+        );
+        assert_eq!(
+            *app.world().resource::<State<UIContextState>>().get(),
+            UIContextState::Hub,
+            "transport failure must keep player on Hub screen instead of dropping into Solo Lobby"
+        );
     }
 }

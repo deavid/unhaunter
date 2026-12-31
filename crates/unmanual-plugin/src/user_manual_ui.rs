@@ -203,9 +203,14 @@ fn redraw_manual_ui_system(
     current_manual_page: Res<CurrentManualPage>,
     q_manual_ui: Query<Entity, With<UserManualUI>>,
     q_page_content: Query<Entity, With<PageContent>>,
+    q_added_page_content: Query<Entity, Added<PageContent>>,
     manual_assets: Res<ManualAssets>,
     manuals: Res<Manual>,
 ) {
+    if !current_manual_page.is_changed() && q_added_page_content.is_empty() {
+        return;
+    }
+
     // Get the ManualUI entity
     let Ok(_) = q_manual_ui.single() else {
         return;

@@ -4,6 +4,7 @@ use crate::assets::GameUiAssets;
 use crate::resources::hint_ui_state::{HintAnimationPhase, HintUiState};
 use uncommon_app_core::platform::plt;
 use uncommon_states_core::UIContextState;
+use unnoise_core::weather::WeatherEventSignal;
 use unwalkie_core::events::hint::OnScreenHintEvent;
 
 #[derive(Component, Debug, Default)]
@@ -88,8 +89,24 @@ fn setup_hint_ui_system(mut commands: Commands, ui_assets: Res<GameUiAssets>) {
         });
 }
 
+fn weather_power_toast_text(signal: WeatherEventSignal) -> Option<&'static str> {
+    match signal {
+        WeatherEventSignal::RepellentUpsLockedOut => {
+            Some("UPS CRITICAL (<15%) — Insufficient Peak Power for Repellent.")
+        }
+        // Grid/UPS transition tooltips fire strictly via `WalkiePlay -> OnScreenHintEvent`
+        // right after Emma begins speaking so they never preempt or duplicate her radio line.
+        WeatherEventSignal::GridBrownoutStarted
+        | WeatherEventSignal::StreetBlackoutStarted
+        | WeatherEventSignal::VanUpsCritical
+        | WeatherEventSignal::StormApproaching
+        | WeatherEventSignal::GridRestored => None,
+    }
+}
+
 fn hint_ui_event_and_animation_system(
     mut events: MessageReader<OnScreenHintEvent>,
+    mut weather_signals: Option<MessageReader<WeatherEventSignal>>,
     mut ui_state: ResMut<HintUiState>,
     mut hint_box_query: Query<(&mut Node, &mut Visibility), With<HintBoxUIRoot>>,
     mut text_query: Query<&mut Text, With<HintBoxText>>,
@@ -98,9 +115,17 @@ fn hint_ui_event_and_animation_system(
     if let Ok((mut hint_style, mut visibility)) = hint_box_query.single_mut()
         && let Ok(mut text_component) = text_query.single_mut()
     {
-        if let Some(event) = events.read().last() {
+        let mut next_hint = events.read().last().map(|e| e.hint_text.clone());
+        if let Some(ref mut reader) = weather_signals {
+            for sig in reader.read() {
+                if let Some(msg) = weather_power_toast_text(*sig) {
+                    next_hint = Some(msg.to_string());
+                }
+            }
+        }
+        if let Some(hint_text) = next_hint {
             let slide_in_duration = ui_state.slide_in_duration;
-            ui_state.current_text = event.hint_text.clone();
+            ui_state.current_text = hint_text;
             ui_state.phase = HintAnimationPhase::AnimatingIn;
             ui_state.animation_timer.set_duration(slide_in_duration);
             ui_state.animation_timer.reset();
@@ -165,8 +190,47 @@ fn hint_ui_event_and_animation_system(
     }
 }
 
-fn cleanup_hint_ui_system(mut commands: Commands, query: Query<Entity, With<HintBoxUIRoot>>) {
+fn cleanup_hint_ui_system(
+    mut commands: Commands,
+    mut ui_state: ResMut<HintUiState>,
+    query: Query<Entity, With<HintBoxUIRoot>>,
+) {
+    *ui_state = HintUiState::default();
     for entity in query.iter() {
         commands.entity(entity).despawn();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleanup_hint_ui_resets_hint_ui_state_and_despawns_root() {
+        let mut app = App::new();
+        app.insert_resource(HintUiState {
+            current_text: "Stale hint from mission 1".to_string(),
+            phase: HintAnimationPhase::Visible,
+            ..default()
+        });
+        let root = app.world_mut().spawn(HintBoxUIRoot).id();
+        app.add_systems(Update, cleanup_hint_ui_system);
+
+        app.update();
+
+        assert!(app.world().get_entity(root).is_err());
+        let state = app.world().resource::<HintUiState>();
+        assert_eq!(state.phase, HintAnimationPhase::Idle);
+        assert!(state.current_text.is_empty());
+    }
+
+    #[test]
+    fn weather_power_toast_only_triggers_on_repellent_ups_lockout() {
+        assert!(weather_power_toast_text(WeatherEventSignal::RepellentUpsLockedOut).is_some());
+        assert!(weather_power_toast_text(WeatherEventSignal::GridBrownoutStarted).is_none());
+        assert!(weather_power_toast_text(WeatherEventSignal::StreetBlackoutStarted).is_none());
+        assert!(weather_power_toast_text(WeatherEventSignal::VanUpsCritical).is_none());
+        assert!(weather_power_toast_text(WeatherEventSignal::StormApproaching).is_none());
+        assert!(weather_power_toast_text(WeatherEventSignal::GridRestored).is_none());
     }
 }

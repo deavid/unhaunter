@@ -11,6 +11,7 @@ use unghost_core::components::logic::ghost_sprite::GhostSprite;
 use unghost_core::components::presentation::repellent_particle::RepellentParticle;
 use unghost_core::resources::signals::GhostHuntSignals;
 use uninvestigation_core::ghost::GhostType;
+use unmission_core::resources::HauntingClearedState;
 use unmission_core::types::SimulationState;
 use unplayer_core::components::{MainPlayer, PlayerSpectating, PlayerSprite};
 use unspatial_core::position::Position;
@@ -106,6 +107,8 @@ fn trigger_ghost_expelled_player_lingers_system(
 fn trigger_has_repellent_enters_location_system(
     time: Res<Time>,
     app_state: Res<State<UIContextState>>,
+    sim_state: Option<Res<State<SimulationState>>>,
+    haunting_cleared: Option<Res<HauntingClearedState>>,
     mut walkie_play: ResMut<WalkiePlay>,
     mut ev_propose: MessageWriter<ProposeWalkieEvent>,
     player_query: Query<
@@ -122,7 +125,12 @@ fn trigger_has_repellent_enters_location_system(
     q_repellent: Query<&RepellentFlask>,
 ) {
     // 1. System Run Condition Checks
-    if *app_state.get() != UIContextState::InGame {
+    if *app_state.get() != UIContextState::InGame
+        || sim_state
+            .as_deref()
+            .is_some_and(|s| *s != SimulationState::Ready)
+        || haunting_cleared.as_deref().is_some_and(|s| s.cleared)
+    {
         return;
     }
 
@@ -739,12 +747,13 @@ mod tests {
         // Subsequent updates with the same empty flask must NOT re-arm or fire again
         app.update();
         app.update();
-        assert!(app
-            .world_mut()
-            .resource_mut::<Messages<ProposeWalkieEvent>>()
-            .drain()
-            .next()
-            .is_none());
+        assert!(
+            app.world_mut()
+                .resource_mut::<Messages<ProposeWalkieEvent>>()
+                .drain()
+                .next()
+                .is_none()
+        );
         assert_eq!(app.world().resource::<WalkiePlay>().event, None);
     }
 

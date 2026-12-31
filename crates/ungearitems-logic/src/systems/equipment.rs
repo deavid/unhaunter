@@ -28,7 +28,11 @@ pub(crate) fn update_uvtorch_skeleton(
     let measure = metrics::UVTORCH_UPDATE.time_measure();
     for (mut uvtorch, mut battery, toggle) in q_uvtorch.iter_mut() {
         uvtorch.enabled = toggle.is_on;
-        battery.drain_rate = if uvtorch.enabled { 0.0001 } else { 0.0 };
+        battery.drain_rate = if uvtorch.enabled {
+            crate::systems::common::DRAIN_RATE_SPECIALTY_TORCH
+        } else {
+            0.0
+        };
     }
     measure.end_ms();
 }
@@ -39,7 +43,11 @@ pub(crate) fn update_redtorch_skeleton(
     let measure = metrics::REDTORCH_UPDATE.time_measure();
     for (mut redtorch, mut battery, toggle) in q_redtorch.iter_mut() {
         redtorch.enabled = toggle.is_on;
-        battery.drain_rate = if redtorch.enabled { 0.0001 } else { 0.0 };
+        battery.drain_rate = if redtorch.enabled {
+            crate::systems::common::DRAIN_RATE_SPECIALTY_TORCH
+        } else {
+            0.0
+        };
     }
     measure.end_ms();
 }
@@ -88,7 +96,11 @@ pub(crate) fn update_videocam_skeleton(
 ) {
     let measure = metrics::VIDEOCAM_UPDATE.time_measure();
     for (toggle, mut battery) in q_videocam.iter_mut() {
-        battery.drain_rate = if toggle.is_on { 0.0001 } else { 0.0 };
+        battery.drain_rate = if toggle.is_on {
+            crate::systems::common::DRAIN_RATE_HIGH_EMITTER
+        } else {
+            0.0
+        };
     }
     measure.end_ms();
 }
@@ -170,7 +182,12 @@ pub(crate) fn enforce_single_active_light_on_body(
             .copied()
             .find(|&e| Some(e) != prev && Some(e) == active_hand)
             .or_else(|| active_lights.iter().copied().find(|&e| Some(e) != prev))
-            .or_else(|| active_lights.iter().copied().find(|&e| Some(e) == active_hand))
+            .or_else(|| {
+                active_lights
+                    .iter()
+                    .copied()
+                    .find(|&e| Some(e) == active_hand)
+            })
             .unwrap_or(active_lights[0]);
 
         for other in active_lights {
@@ -207,21 +224,20 @@ pub(crate) fn update_quartz_skeleton(
     mut commands: Commands,
     time: Res<Time>,
     difficulty: Res<CurrentDifficulty>,
-    mut q_quartz: Query<
-        (
-            Entity,
-            &mut QuartzStoneData,
-            Option<&mut QuartzLogicState>,
-            Option<&mut QuartzStoneSkin>,
-            &Position,
-            &EquipmentPosition,
-        ),
-        With<LocallyOwned>,
-    >,
+    authority: Option<Res<unreplicon_core::resources::AuthorityRole>>,
+    mut q_quartz: Query<(
+        Entity,
+        &mut QuartzStoneData,
+        Option<&mut QuartzLogicState>,
+        Option<&mut QuartzStoneSkin>,
+        &Position,
+        &EquipmentPosition,
+    )>,
     mut q_ghost: Query<(&Position, &mut GhostSprite), With<GhostTag>>,
     mut ev_cracked: MessageWriter<QuartzCrackedEvent>,
 ) {
     let measure = metrics::UPDATE_QUARTZ_AND_GHOST.time_measure();
+    let is_authority = authority.is_some();
     let dt = time.delta_secs();
     for (entity, mut quartz, o_state, mut o_skin, pos, _ep) in q_quartz.iter_mut() {
         let mut fallback_state = if o_state.is_none() {
@@ -243,19 +259,21 @@ pub(crate) fn update_quartz_skeleton(
             None => fallback_state.as_mut().expect("initialized above"),
         };
 
-        if state.energy_absorbed > 10.0 * difficulty.0.ghost_hunt_duration().sqrt()
-            && quartz.cracks <= MAX_CRACKS
-        {
-            state.energy_absorbed = 0.0;
-            state.cracked_time = 5.0;
-            quartz.cracks += 1;
-            ev_cracked.write(QuartzCrackedEvent {
-                position: [pos.x, pos.y, pos.z, pos.visual_priority],
-            });
-        }
+        if is_authority {
+            if state.energy_absorbed > 10.0 * difficulty.0.ghost_hunt_duration().sqrt()
+                && quartz.cracks < MAX_CRACKS
+            {
+                state.energy_absorbed = 0.0;
+                state.cracked_time = 5.0;
+                quartz.cracks += 1;
+                ev_cracked.write(QuartzCrackedEvent {
+                    position: [pos.x, pos.y, pos.z, pos.visual_priority],
+                });
+            }
 
-        for (ghost_pos, mut ghost) in q_ghost.iter_mut() {
-            aux_quartz_update(&mut quartz, state, pos, ghost_pos, &mut ghost, dt);
+            for (ghost_pos, mut ghost) in q_ghost.iter_mut() {
+                aux_quartz_update(&mut quartz, state, pos, ghost_pos, &mut ghost, dt);
+            }
         }
 
         // Mirror accumulators into QuartzStoneSkin when present (client / PeerHost)
@@ -285,7 +303,7 @@ fn aux_quartz_update(
     let distance2 = gear_pos.distance2(ghost_pos);
     let dist_adj = (distance2 + MIN_DIST2) / MIN_DIST2;
     let dist_adj_recip = dist_adj.recip() - 0.2;
-    let stone_health = (MAX_CRACKS - quartz.cracks) as f32 / MAX_CRACKS as f32;
+    let stone_health = MAX_CRACKS.saturating_sub(quartz.cracks) as f32 / MAX_CRACKS as f32;
     let strength =
         ghost.hunting * dt * dist_adj_recip.clamp(0.0, 1.0) * stone_health.clamp(0.0, 1.0).sqrt();
     if state.cracked_time > 0.0 {
@@ -318,6 +336,7 @@ mod tests {
         time.advance_by(Duration::from_secs_f32(0.5));
         app.insert_resource(time);
         app.insert_resource(CurrentDifficulty::default());
+        app.insert_resource(unreplicon_core::resources::AuthorityRole);
         app.add_message::<QuartzCrackedEvent>();
         app.add_systems(Update, update_quartz_skeleton);
 
@@ -331,7 +350,6 @@ mod tests {
                 },
                 Position::new_i64(2, 2, 0),
                 EquipmentPosition::Deployed,
-                LocallyOwned,
             ))
             .id();
 
@@ -401,7 +419,11 @@ mod tests {
             .id();
         let thermo = app
             .world_mut()
-            .spawn((GearKind::Thermometer, Toggleable { is_on: true }, LocallyOwned))
+            .spawn((
+                GearKind::Thermometer,
+                Toggleable { is_on: true },
+                LocallyOwned,
+            ))
             .id();
         let deployed_uv = app
             .world_mut()
@@ -540,5 +562,24 @@ mod tests {
         );
         assert!(!app.world().get::<Toggleable>(off_fl).unwrap().is_on);
         assert!(app.world().get::<Triggered>(off_fl).is_none());
+    }
+
+    #[test]
+    fn aux_quartz_update_does_not_underflow_at_or_above_max_cracks() {
+        let mut quartz = QuartzStoneData {
+            cracks: MAX_CRACKS.saturating_add(2),
+        };
+        let mut state = QuartzLogicState::default();
+        let pos = Position::new_i64(1, 1, 0);
+        let mut ghost = GhostSprite {
+            hunting: 1.0,
+            hunt_target: true,
+            ..default()
+        };
+
+        aux_quartz_update(&mut quartz, &mut state, &pos, &pos, &mut ghost, 0.1);
+        assert!(ghost.hunting.is_finite());
+        assert_eq!(ghost.hunting, 1.0);
+        assert_eq!(state.energy_absorbed, 0.0);
     }
 }

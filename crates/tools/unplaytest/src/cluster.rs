@@ -45,7 +45,10 @@ impl MatchCluster {
         envs: &[(&str, &str)],
     ) -> Result<Self> {
         fs::create_dir_all(artifacts_dir).with_context(|| {
-            format!("failed to create artifacts directory {}", artifacts_dir.display())
+            format!(
+                "failed to create artifacts directory {}",
+                artifacts_dir.display()
+            )
         })?;
 
         let server_log = artifacts_dir.join("server.log");
@@ -53,7 +56,7 @@ impl MatchCluster {
         let mut server = ManagedProcess::spawn_with_options(
             "dedicated_server",
             server_bin,
-            ["--host", &port_str, "-v"],
+            ["--host", &port_str, "--free-agency-gear", "-v"],
             &server_log,
             None,
             envs,
@@ -238,6 +241,9 @@ impl MatchCluster {
             "--agent-port".to_string(),
             agent_port_str,
         ];
+        if std::env::var_os("UNPLAYTEST_FULL_GRAPHICS").is_none() {
+            client_args.push("--low-graphics".to_string());
+        }
         if audio_capture {
             client_args.push("--agent-audio-capture".to_string());
         }
@@ -262,14 +268,7 @@ impl MatchCluster {
                 game_bin_str,
             ];
             xvfb_args.extend(client_args);
-            ManagedProcess::spawn_with_options(
-                name,
-                "xvfb-run",
-                &xvfb_args,
-                &log_path,
-                None,
-                envs,
-            )?
+            ManagedProcess::spawn_with_options(name, "xvfb-run", &xvfb_args, &log_path, None, envs)?
         };
         let client = AgentClient::new(agent_port);
 
@@ -568,7 +567,11 @@ impl MatchCluster {
         };
 
         let resp_a = client_a.client.act(&click_lobby).await?;
-        ensure!(resp_a.ok, "client_a failed to click Multiplayer Lobby: {}", resp_a.detail);
+        ensure!(
+            resp_a.ok,
+            "client_a failed to click Multiplayer Lobby: {}",
+            resp_a.detail
+        );
         client_a
             .client
             .wait_ui_context("Lobby", Duration::from_secs(30))
@@ -576,14 +579,19 @@ impl MatchCluster {
         tokio::time::sleep(Duration::from_millis(300)).await;
 
         let resp_b = client_b.client.act(&click_lobby).await?;
-        ensure!(resp_b.ok, "client_b failed to click Multiplayer Lobby: {}", resp_b.detail);
+        ensure!(
+            resp_b.ok,
+            "client_b failed to click Multiplayer Lobby: {}",
+            resp_b.detail
+        );
         client_b
             .client
             .wait_ui_context("Lobby", Duration::from_secs(30))
             .await?;
         tokio::time::sleep(Duration::from_millis(300)).await;
 
-        self.select_map_and_start_mission(Some("whispering shed")).await?;
+        self.select_map_and_start_mission(Some("whispering shed"))
+            .await?;
 
         let timeout = Duration::from_secs(60);
         tokio::try_join!(

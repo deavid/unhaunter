@@ -33,6 +33,7 @@ impl Plugin for UnhaunterRenderPlugin {
         crate::systems::animation::app_setup(app);
         crate::systems::pre_mesh_hydration::app_setup(app);
         crate::systems::tile_visual_hydration::app_setup(app);
+        crate::systems::weather_precip::app_setup(app);
 
         app.add_systems(
             Startup,

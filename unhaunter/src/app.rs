@@ -52,11 +52,12 @@ use unthermal_plugin::plugin::UnhaunterThermalPlugin;
 // Audio & Spatial
 use unaudiobg_plugin::plugin::UnhaunterAudioBgPlugin;
 use unaudiospatial_plugin::plugin::UnhaunterSpatialAudioPlugin;
-use unworldaudio_plugin::plugin::UnhaunterWorldAudioPlugin;
 use unwalkie_logic::plugin::UnhaunterWalkieLogicPlugin;
 use unwalkie_plugin::plugin::{UnhaunterWalkieCorePlugin, UnhaunterWalkiePlugin};
+use unworldaudio_plugin::plugin::UnhaunterWorldAudioPlugin;
 
 // UI & Menu Systems
+use unloadout_plugin::plugin::UnhaunterLoadoutPlugin;
 use unlobby_plugin::plugin::UnhaunterLobbyPlugin;
 use unmainmenu_plugin::plugin::UnhaunterMenuPlugin;
 use unmanual_plugin::plugin::UnhaunterManualPlugin;
@@ -122,7 +123,10 @@ fn app_build_inner_with_mode(
         verbose,
         mute,
         low_graphics,
+        max_fps,
         include_draft_maps,
+        experimental_gear,
+        free_agency_gear,
         net_mode,
         installation_id_file,
         dedicated,
@@ -146,7 +150,13 @@ fn app_build_inner_with_mode(
     #[cfg(not(target_arch = "wasm32"))]
     let is_preview = render_preview.is_some();
     let include_draft_maps = include_draft_maps || is_preview;
+    if experimental_gear {
+        ungear_core::difficulty_ext::set_experimental_gear_flag(true);
+    }
     let mut app = App::new();
+    if free_agency_gear {
+        app.insert_resource(ungear_core::catalog::DevFreeAgencyGear);
+    }
 
     let filter = crate::log_filter::build_log_filter(verbose);
 
@@ -162,9 +172,7 @@ fn app_build_inner_with_mode(
             // UnhaunterMetricsPlugin below (global DIAGNOSTIC_CHANNEL single consumer).
             let minimal = MinimalPlugins.build().disable::<TaskPoolPlugin>();
             let minimal = match embedded_kind {
-                Some(EmbeddedServerKind::SoloLockstep) => {
-                    minimal.disable::<ScheduleRunnerPlugin>()
-                }
+                Some(EmbeddedServerKind::SoloLockstep) => minimal.disable::<ScheduleRunnerPlugin>(),
                 _ => minimal.set(ScheduleRunnerPlugin::run_loop(Duration::from_micros(
                     1_000_000 / 60,
                 ))),
@@ -205,9 +213,7 @@ fn app_build_inner_with_mode(
                 }
                 #[cfg(not(all(not(target_arch = "wasm32"), feature = "agent")))]
                 {
-                    eprintln!(
-                        "ERROR: --agent-port requires building with --features agent"
-                    );
+                    eprintln!("ERROR: --agent-port requires building with --features agent");
                     std::process::exit(1);
                 }
             }
@@ -454,6 +460,7 @@ fn app_build_inner_with_mode(
                         crate::embedded_server::create_memory_socket_pair();
                     let guard = crate::embedded_server::spawn_peer_host_server(
                         include_draft_maps,
+                        free_agency_gear,
                         port,
                         bind_addresses,
                         procman_channel.clone(),
@@ -467,7 +474,7 @@ fn app_build_inner_with_mode(
                     );
                     (
                         unreplicon_transport::resources::TransportConfig::MemoryClient {
-                            socket_id: 3,
+                            socket_id: 2,
                         },
                         unreplicon_transport::resources::SessionOrigin::MultiplayerLobby,
                         unreplicon_transport::resources::ClientConnectionMode::PeerHost,
@@ -515,6 +522,7 @@ fn app_build_inner_with_mode(
             },
         },
         UnhaunterLobbyPlugin,
+        UnhaunterLoadoutPlugin,
         UnhaunterTmxMapPlugin { include_draft_maps },
         UnhaunterMapLoadCorePlugin,
         UnhaunterMissionPlugin,
@@ -531,17 +539,38 @@ fn app_build_inner_with_mode(
         video_settings.apply_low_graphics();
     }
 
+    if let Some(fps) = max_fps {
+        if fps == 0.0 {
+            info!("Frame-rate cap disabled via --max-fps 0 (uncapped).");
+            app.insert_resource(unfps_plugin::resources::FpsLimit(0.0));
+        } else if fps.is_finite()
+            && fps > 0.0
+            && std::time::Duration::try_from_secs_f32(1.0 / fps).is_ok()
+        {
+            info!("Frame-rate cap set to {fps} via --max-fps (0 = uncapped).");
+            app.insert_resource(unfps_plugin::resources::FpsLimit(fps));
+        } else {
+            warn!("Ignoring invalid --max-fps value {fps}; keeping default cap.");
+        }
+    }
+
     if !embedded {
         app.add_plugins(UnhaunterMetricsPlugin);
     }
 
     if !dedicated {
-        app.insert_resource(crate::embedded_server::EmbeddedServerConfig { include_draft_maps });
+        app.insert_resource(crate::embedded_server::EmbeddedServerConfig {
+            include_draft_maps,
+            free_agency_gear,
+        });
         app.add_plugins(crate::embedded_server::EmbeddedServerPlugin);
         if matches!(net_mode, crate::app_args::CliNetMode::Solo) {
             let (server_sock, client_sock) = crate::embedded_server::create_memory_socket_pair();
-            let server_app =
-                crate::embedded_server::build_embedded_solo_server(include_draft_maps, server_sock);
+            let server_app = crate::embedded_server::build_embedded_solo_server(
+                include_draft_maps,
+                free_agency_gear,
+                server_sock,
+            );
             app.insert_non_send_resource(crate::embedded_server::EmbeddedServer(server_app));
             app.insert_resource(
                 unreplicon_transport::resources::PendingMemoryClientSocket::new(client_sock),
@@ -564,7 +593,6 @@ fn app_build_inner_with_mode(
         UnhaunterTruckCorePlugin,
         UnhaunterLightCorePlugin,
         UnhaunterInteractionCorePlugin,
-        UnhaunterRenderCorePlugin,
     ));
 
     // == CAREER & ECONOMY ==
@@ -610,6 +638,7 @@ fn app_build_inner_with_mode(
             UnhaunterFogPlugin,
             UnhaunterFogCorePlugin,
             UnhaunterSpatialPlugin,
+            UnhaunterRenderCorePlugin,
             UnhaunterRenderPlugin,
             UnhaunterGearPlugin,
             UnhaunterGearItemsPresentationPlugin,
@@ -688,9 +717,7 @@ impl bevy_seedling::firewheel::backend::AudioBackend for NoopAudioBackend {
 
     fn enumerator() -> Self::Enumerator {}
 
-    fn input_devices_simple(
-        &mut self,
-    ) -> Vec<bevy_seedling::firewheel::backend::DeviceInfoSimple> {
+    fn input_devices_simple(&mut self) -> Vec<bevy_seedling::firewheel::backend::DeviceInfoSimple> {
         vec![]
     }
 
@@ -761,10 +788,8 @@ impl bevy_seedling::firewheel::backend::AudioBackend for NoopAudioBackend {
                     frames: BLOCK_FRAMES,
                     process_timestamp: now,
                     duration_since_stream_start: now.saturating_duration_since(self.start_time),
-                    input_stream_status:
-                        bevy_seedling::firewheel::node::StreamStatus::empty(),
-                    output_stream_status:
-                        bevy_seedling::firewheel::node::StreamStatus::empty(),
+                    input_stream_status: bevy_seedling::firewheel::node::StreamStatus::empty(),
+                    output_stream_status: bevy_seedling::firewheel::node::StreamStatus::empty(),
                     dropped_frames: 0,
                 },
             );
@@ -794,10 +819,7 @@ mod tests {
                 .collect();
 
             for label in labels {
-                let Some(mut schedule) = app
-                    .world_mut()
-                    .resource_mut::<Schedules>()
-                    .remove(label)
+                let Some(mut schedule) = app.world_mut().resource_mut::<Schedules>().remove(label)
                 else {
                     continue;
                 };
@@ -816,7 +838,10 @@ mod tests {
                     verbose: 0,
                     mute: true,
                     low_graphics: false,
+                    max_fps: None,
                     include_draft_maps: false,
+                    experimental_gear: false,
+                    free_agency_gear: false,
                     net_mode: CliNetMode::Solo,
                     installation_id_file: None,
                     dedicated: false,
@@ -844,7 +869,10 @@ mod tests {
                     verbose: 0,
                     mute: true,
                     low_graphics: false,
+                    max_fps: None,
                     include_draft_maps: false,
+                    experimental_gear: false,
+                    free_agency_gear: false,
                     net_mode: CliNetMode::Solo,
                     installation_id_file: None,
                     dedicated: false,
@@ -872,7 +900,10 @@ mod tests {
                     verbose: 0,
                     mute: true,
                     low_graphics: false,
+                    max_fps: None,
                     include_draft_maps: false,
+                    experimental_gear: false,
+                    free_agency_gear: false,
                     net_mode: CliNetMode::Solo,
                     installation_id_file: None,
                     dedicated: true,

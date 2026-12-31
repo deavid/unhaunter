@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 use crossbeam_channel::{Receiver, Sender};
-use std::sync::{Arc, Mutex};
 pub use renet2_netcode::{MemorySocketClient, MemorySocketServer, new_memory_sockets};
+use std::sync::{Arc, Mutex};
 use unhub_client::protocol::{DedicatedToProcMan, ProcManToDedicated};
 pub use unreplicon_core::resources::{ClientConnectionMode, SessionOrigin, SoloEmbeddedMode};
 
@@ -9,16 +9,16 @@ pub use unreplicon_core::resources::{ClientConnectionMode, SessionOrigin, SoloEm
 pub enum TransportConfig {
     /// Solo client connected over `MemorySocketClient` (socket_id 0) to in-process `EmbeddedServer`.
     SoloMemory,
-    /// Client connected over `MemorySocketClient` (e.g. socket_id 3) to a native `--peer-host` server thread.
+    /// Client connected over `MemorySocketClient` (e.g. socket_id 2) to a native `--peer-host` server thread.
     MemoryClient { socket_id: u8 },
     /// In-process solo `EmbeddedServer` listening solely on `MemorySocketServer` (socket_id 0).
     MemoryServer,
-    /// Authoritative server listening on UDP + WebTransport + WebSocket (and optional `MemorySocketServer` at socket_id 3).
+    /// Authoritative server listening on UDP + WebTransport (and optional `MemorySocketServer` at socket_id 2).
     PeerHost {
         port: u16,
         bind_addresses: Vec<String>,
     },
-    /// Remote client connecting over UDP (native) or WebTransport/WebSocket (WASM).
+    /// Remote client connecting over UDP (native) or WebTransport (WASM).
     Join {
         address: String,
         ticket: Option<String>,
@@ -52,6 +52,14 @@ impl PendingMemoryClientSocket {
     pub fn take(&self) -> Option<renet2_netcode::MemorySocketClient> {
         self.0.lock().ok().and_then(|mut g| g.take())
     }
+}
+
+/// Returns `true` when the client either has an active `RenetClient` /
+/// `NetcodeClientTransport` or a `PendingMemoryClientSocket` waiting to be consumed.
+pub fn has_client_transport_or_pending(world: &World) -> bool {
+    world.contains_resource::<bevy_renet2::prelude::RenetClient>()
+        || world.contains_resource::<bevy_renet2::netcode::NetcodeClientTransport>()
+        || world.contains_resource::<PendingMemoryClientSocket>()
 }
 
 #[derive(Resource, Debug, Clone)]

@@ -135,16 +135,22 @@ pub(crate) fn calculate_stair_waypoints(
                     // Going up: start at bottom, end at top + offset
                     (stair_pos.y - 2.0, stair_pos.y + 2.0)
                 } else {
-                    // Going down: start at top, end at bottom + offset
-                    // This one is possibly unused.
-                    panic!("this case should not happen")
+                    // Going down in positive Y direction
+                    warn!(
+                        "calculate_stair_waypoints: unexpected XAxis +Y descending stair at {:?}",
+                        stair_pos
+                    );
+                    (stair_pos.y - 1.0, stair_pos.y + 3.0)
                 }
             } else {
                 // Stairs go in negative Y direction (mirrored)
                 if stair_component.z > 0 {
-                    // Going up: start at top, end at bottom + offset
-                    // This one is possibly unused.
-                    panic!("this case should not happen")
+                    // Going up in negative Y direction
+                    warn!(
+                        "calculate_stair_waypoints: unexpected XAxis -Y ascending stair at {:?}",
+                        stair_pos
+                    );
+                    (stair_pos.y + 2.0, stair_pos.y - 2.0)
                 } else {
                     // Going down: start at bottom, end at top + offset
                     (stair_pos.y + 1.0, stair_pos.y - 3.0)
@@ -172,8 +178,12 @@ pub(crate) fn calculate_stair_waypoints(
             let (start_x, end_x) = if positive_direction {
                 // Stairs go in positive X direction (normal)
                 if stair_component.z > 0 {
-                    // Going up: start at left, end at right + offset
-                    panic!("this case should not happen")
+                    // Going up in positive X direction
+                    warn!(
+                        "calculate_stair_waypoints: unexpected YAxis +X ascending stair at {:?}",
+                        stair_pos
+                    );
+                    (stair_pos.x - 2.0, stair_pos.x + 2.0)
                 } else {
                     // Going down: start at right, end at left + offset
                     (stair_pos.x - 1.0, stair_pos.x + 3.0)
@@ -184,8 +194,12 @@ pub(crate) fn calculate_stair_waypoints(
                     // Going up: start at right, end at left + offset
                     (stair_pos.x + 2.0, stair_pos.x - 2.0)
                 } else {
-                    // Going down: start at left, end at right + offset
-                    panic!("this case should not happen")
+                    // Going down in negative X direction
+                    warn!(
+                        "calculate_stair_waypoints: unexpected YAxis -X descending stair at {:?}",
+                        stair_pos
+                    );
+                    (stair_pos.x + 1.0, stair_pos.x - 3.0)
                 }
             };
 
@@ -208,6 +222,83 @@ pub(crate) fn calculate_stair_waypoints(
         _ => {
             // Fallback for unsupported orientations
             (*stair_pos, *stair_pos)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+    use unbehavior_core::behavior::Behavior;
+
+    fn behavior_with_orientation(orientation: Orientation) -> Behavior {
+        let mut cfg = unbehavior_core::behavior::SpriteConfig::from_class_str(
+            None,
+            String::new(),
+            0,
+            Default::default(),
+        );
+        cfg.orientation = orientation;
+        Behavior::from_config(cfg)
+    }
+
+    #[test]
+    fn calculate_stair_waypoints_never_panics_for_all_orientations_and_directions() {
+        let cases = [
+            (Orientation::XAxis, 1, 5.0),
+            (Orientation::XAxis, -1, 5.0),
+            (Orientation::XAxis, 1, -5.0),
+            (Orientation::XAxis, -1, -5.0),
+            (Orientation::YAxis, 1, 5.0),
+            (Orientation::YAxis, -1, 5.0),
+            (Orientation::YAxis, 1, -5.0),
+            (Orientation::YAxis, -1, -5.0),
+        ];
+
+        for (orientation, dz, pair_offset) in cases {
+            let mut world = World::new();
+            let stair_pos = Position {
+                x: 10.0,
+                y: 10.0,
+                z: 0.0,
+                visual_priority: 0.0,
+            };
+            let stair_comp = Stairs { z: dz };
+            let behavior = behavior_with_orientation(orientation);
+            world.spawn((stair_pos, stair_comp.clone(), behavior.clone()));
+
+            let paired_pos = match orientation {
+                Orientation::XAxis => Position {
+                    x: 10.0,
+                    y: 10.0 + pair_offset,
+                    z: dz as f32,
+                    visual_priority: 0.0,
+                },
+                Orientation::YAxis => Position {
+                    x: 10.0 + pair_offset,
+                    y: 10.0,
+                    z: dz as f32,
+                    visual_priority: 0.0,
+                },
+                _ => unreachable!(),
+            };
+            world.spawn((
+                paired_pos,
+                Stairs { z: -dz },
+                behavior_with_orientation(orientation),
+            ));
+
+            let (start, end) = world
+                .run_system_once(move |q: Query<(Entity, &Position, &Stairs, &Behavior)>| {
+                    calculate_stair_waypoints(&stair_pos, &stair_comp, &behavior, &q)
+                })
+                .expect("system should run");
+
+            assert!(start.x.is_finite() && start.y.is_finite() && start.z.is_finite());
+            assert!(end.x.is_finite() && end.y.is_finite() && end.z.is_finite());
+            assert_eq!(start.z, 0.0);
+            assert_eq!(end.z, dz as f32);
         }
     }
 }

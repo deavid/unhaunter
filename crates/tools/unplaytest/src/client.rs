@@ -42,7 +42,13 @@ impl AgentClient {
         let deadline = Instant::now() + timeout;
         loop {
             let url = format!("{}/health", self.base_url);
-            let last_err = match self.http.get(&url).timeout(Duration::from_secs(2)).send().await {
+            let last_err = match self
+                .http
+                .get(&url)
+                .timeout(Duration::from_secs(2))
+                .send()
+                .await
+            {
                 Ok(resp) if resp.status().is_success() => return Ok(()),
                 Ok(resp) => format!("HTTP {}", resp.status()),
                 Err(err) => err.to_string(),
@@ -223,7 +229,11 @@ impl AgentClient {
     }
 
     /// Poll perception until `ui_context == target` or `timeout` expires.
-    pub async fn wait_ui_context(&self, target: &str, timeout: Duration) -> Result<PlayerPerception> {
+    pub async fn wait_ui_context(
+        &self,
+        target: &str,
+        timeout: Duration,
+    ) -> Result<PlayerPerception> {
         let deadline = Instant::now() + timeout;
         loop {
             let last_ctx = match self.perception().await {
@@ -249,8 +259,12 @@ impl AgentClient {
     }
 
     /// Poll perception until `ui_context == "InGame"`, `simulation_state == "Ready"`, and `player.is_some()`.
+    ///
+    /// If solo mission selection routes through `LoadoutStaging` (Spec 19), automatically clicks
+    /// `"Deploy Mission"` (with a 1.5s cooldown) so existing playtest scenarios proceed cleanly.
     pub async fn wait_in_game_ready(&self, timeout: Duration) -> Result<PlayerPerception> {
         let deadline = Instant::now() + timeout;
+        let mut last_deploy_click: Option<Instant> = None;
         loop {
             let last_state = match self.perception().await {
                 Ok(p) => {
@@ -259,6 +273,23 @@ impl AgentClient {
                         && p.player.is_some()
                     {
                         return Ok(p);
+                    }
+                    if p.ui_context == "LoadoutStaging"
+                        && last_deploy_click
+                            .is_none_or(|t| t.elapsed() >= Duration::from_millis(1500))
+                        && let Some(btn) = p
+                            .ui_buttons
+                            .iter()
+                            .find(|b| b.label.contains("Deploy Mission") && !b.disabled)
+                    {
+                        let _ = self
+                            .act(&PlayerAction::ClickButton {
+                                entity_bits: Some(btn.entity_bits),
+                                label: Some(btn.label.clone()),
+                                hold_secs: None,
+                            })
+                            .await;
+                        last_deploy_click = Some(Instant::now());
                     }
                     format!(
                         "ui={} sim={} player={}",

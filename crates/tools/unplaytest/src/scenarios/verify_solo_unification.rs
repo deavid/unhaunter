@@ -33,6 +33,7 @@ pub async fn run_verify_solo_unification(
         "-s",
         "-screen 0 1280x800x24",
         &game_bin_str,
+        "--free-agency-gear",
         "--mute",
         "--agent-port",
         &agent_port_str,
@@ -43,7 +44,9 @@ pub async fn run_verify_solo_unification(
         ("BEVY_ASSET_ROOT", asset_root.as_str()),
     ];
 
-    println!("[verify-solo-unification] Launching single Solo unhaunter_game on agent_port={agent_port}");
+    println!(
+        "[verify-solo-unification] Launching single Solo unhaunter_game on agent_port={agent_port}"
+    );
     let _proc = ManagedProcess::spawn_with_options(
         "solo-unhaunter",
         "xvfb-run",
@@ -90,10 +93,15 @@ pub async fn run_verify_solo_unification(
     }
     let shot1 = artifacts_dir.join("solo_unification_ingame.png");
     client.screenshot(&shot1).await?;
-    println!("[verify-solo-unification] Mission 1 live! Screenshot saved to {}", shot1.display());
+    println!(
+        "[verify-solo-unification] Mission 1 live! Screenshot saved to {}",
+        shot1.display()
+    );
 
     // 3. Watchpoint #1: Pause for 17 real seconds (>15s Netcode keepalive timeout).
-    println!("[verify-solo-unification] Pausing for 17 real seconds to verify Netcode keepalive...");
+    println!(
+        "[verify-solo-unification] Pausing for 17 real seconds to verify Netcode keepalive..."
+    );
     client
         .act(&PlayerAction::PressKey {
             key: "Escape".to_string(),
@@ -201,7 +209,10 @@ pub async fn run_verify_solo_unification(
     }
     let shot2 = artifacts_dir.join("solo_unification_mission2.png");
     client.screenshot(&shot2).await?;
-    println!("[verify-solo-unification] Mission 2 live! Screenshot saved to {}", shot2.display());
+    println!(
+        "[verify-solo-unification] Mission 2 live! Screenshot saved to {}",
+        shot2.display()
+    );
 
     // Dump timeline artifact
     if let Ok(timeline) = client.timeline(Some(0)).await {
@@ -257,18 +268,6 @@ async fn wait_for_button(client: &AgentClient, substr: &str, timeout: Duration) 
 }
 
 async fn wait_for_ingame(client: &AgentClient, timeout: Duration) -> Result<()> {
-    let deadline = Instant::now() + timeout;
-    loop {
-        if let Ok(p) = client.perception().await
-            && p.ui_context == "InGame"
-            && p.player.is_some()
-        {
-            return Ok(());
-        }
-        if Instant::now() >= deadline {
-            let last = client.perception().await.ok();
-            bail!("timed out waiting for InGame with player; last={last:?}");
-        }
-        tokio::time::sleep(Duration::from_millis(400)).await;
-    }
+    client.wait_in_game_ready(timeout).await?;
+    Ok(())
 }
