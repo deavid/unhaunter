@@ -241,6 +241,9 @@ impl MatchCluster {
             "--agent-port".to_string(),
             agent_port_str,
         ];
+        if std::env::var_os("UNPLAYTEST_FULL_GRAPHICS").is_none() {
+            client_args.push("--low-graphics".to_string());
+        }
         if audio_capture {
             client_args.push("--agent-audio-capture".to_string());
         }

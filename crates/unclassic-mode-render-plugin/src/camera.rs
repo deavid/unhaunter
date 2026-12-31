@@ -13,6 +13,7 @@ use unpicking_core::picking::CustomSpritePickingCamera;
 use unplayer_core::components::MainPlayer;
 use unsettings_core::controls::ControlKeys;
 use unsettings_core::game::GameplaySettings;
+use unsettings_core::video::{VideoQuality, VideoSettings};
 use unspatial_core::direction::Direction;
 use unspatial_core::perspective;
 use unspatial_core::viewpoint::ActiveViewpoint;
@@ -346,10 +347,28 @@ fn cleanup_clear_camera(mut commands: Commands, q_clear: Query<Entity, With<GCam
     }
 }
 
+fn sync_camera_msaa_for_quality(
+    mut commands: Commands,
+    video_settings: Res<Persistent<VideoSettings>>,
+    q_cams: Query<(Entity, Option<&Msaa>), With<Camera>>,
+) {
+    let want_off = video_settings.quality == VideoQuality::VeryLow;
+    for (entity, msaa) in &q_cams {
+        if want_off {
+            if msaa != Some(&Msaa::Off) {
+                commands.entity(entity).insert(Msaa::Off);
+            }
+        } else if msaa == Some(&Msaa::Off) {
+            commands.entity(entity).remove::<Msaa>();
+        }
+    }
+}
+
 pub(crate) fn app_setup(app: &mut App) {
     app.init_resource::<ActiveViewpoint>();
     app.add_systems(OnEnter(UIContextState::InGame), setup);
     app.add_systems(OnExit(UIContextState::InGame), cleanup_clear_camera);
+    app.add_systems(PostUpdate, sync_camera_msaa_for_quality);
     app.add_systems(
         Update,
         (

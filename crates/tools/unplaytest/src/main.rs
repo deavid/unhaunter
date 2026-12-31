@@ -304,6 +304,8 @@ enum Commands {
         game_bin: PathBuf,
         #[arg(long, default_value = "./target/debug/unhaunter_dedicated")]
         server_bin: PathBuf,
+        #[arg(long, default_value_t = false)]
+        full_graphics: bool,
     },
 }
 
@@ -658,6 +660,7 @@ async fn main() -> Result<()> {
             max_secs,
             game_bin,
             server_bin,
+            full_graphics,
         } => {
             let cfg = WinMissionConfig {
                 artifacts_dir,
@@ -669,6 +672,7 @@ async fn main() -> Result<()> {
                 max_secs,
                 game_bin,
                 server_bin,
+                full_graphics,
             };
             tokio::select! {
                 res = run_win_mission(cfg) => res,

@@ -24,7 +24,7 @@ use unplayer_core::components::MainPlayer;
 use unrender_std::components::visuals::{
     AlphaModulator, EctoplasmVisuals, Emissive, Ethereal, ShadowCaster,
 };
-use unrender_std::custom_material1::CustomMaterial1;
+use unrender_std::custom_material1::{CustomMaterial1, linear_nearly_eq};
 use unsettings_core::video::VideoSettings;
 use unspatial_core::position::Position;
 
@@ -319,6 +319,15 @@ pub(crate) fn apply_lighting_to_sprites_system(
             (src_linear.to_vec4() * (1.0 - f) + dst_linear.to_vec4() * f)
                 .clamp(Vec4::ZERO, Vec4::ONE),
         );
+        // Skip no-op writes: touching the sprite/material marks it changed, and
+        // for `CustomMaterial1` that forces a full GPU re-prepare every frame.
+        // Compare against the (clamped) target, not the smoothed step, so slow
+        // easing (f = 0.01) still converges fully instead of freezing early.
+        let target_linear =
+            LinearRgba::from_vec4(dst_linear.to_vec4().clamp(Vec4::ZERO, Vec4::ONE));
+        if linear_nearly_eq(src_linear, target_linear) {
+            continue;
+        }
         if let Some(mut sprite) = o_sprite {
             sprite.color = smooth_color.into();
         } else if let Some(mat_handle) = o_mat

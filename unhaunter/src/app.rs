@@ -123,6 +123,7 @@ fn app_build_inner_with_mode(
         verbose,
         mute,
         low_graphics,
+        max_fps,
         include_draft_maps,
         experimental_gear,
         free_agency_gear,
@@ -538,6 +539,11 @@ fn app_build_inner_with_mode(
         video_settings.apply_low_graphics();
     }
 
+    if let Some(fps) = max_fps {
+        info!("Frame-rate cap set to {fps} via --max-fps (0 = uncapped).");
+        app.insert_resource(unfps_plugin::resources::FpsLimit(fps.max(0.0)));
+    }
+
     if !embedded {
         app.add_plugins(UnhaunterMetricsPlugin);
     }
@@ -822,6 +828,7 @@ mod tests {
                     verbose: 0,
                     mute: true,
                     low_graphics: false,
+                    max_fps: None,
                     include_draft_maps: false,
                     experimental_gear: false,
                     free_agency_gear: false,
@@ -852,6 +859,7 @@ mod tests {
                     verbose: 0,
                     mute: true,
                     low_graphics: false,
+                    max_fps: None,
                     include_draft_maps: false,
                     experimental_gear: false,
                     free_agency_gear: false,
@@ -882,6 +890,7 @@ mod tests {
                     verbose: 0,
                     mute: true,
                     low_graphics: false,
+                    max_fps: None,
                     include_draft_maps: false,
                     experimental_gear: false,
                     free_agency_gear: false,

@@ -9,13 +9,20 @@ use unmission_core::types::SimulationState;
 
 pub(crate) fn app_setup(app: &mut App) {
     app.init_resource::<power_visuals::LastPowerVisualState>()
+        .init_resource::<tiles::TileWriteBudgetState>()
         .add_systems(
             OnExit(UIContextState::InGame),
-            power_visuals::reset_last_power_visual_state,
+            (
+                power_visuals::reset_last_power_visual_state,
+                tiles::reset_tile_write_budget_state,
+            ),
         )
         .add_systems(
             OnEnter(SimulationState::TearingDown),
-            power_visuals::reset_last_power_visual_state,
+            (
+                power_visuals::reset_last_power_visual_state,
+                tiles::reset_tile_write_budget_state,
+            ),
         )
         .add_systems(
             PostUpdate,

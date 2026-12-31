@@ -119,11 +119,12 @@ pub(crate) fn spawn_miasma(
     let Ok(vf) = q_vf.single() else {
         return;
     };
+    let is_very_low = video_settings.quality == unsettings_core::video::VideoQuality::VeryLow;
     let count_quality = video_settings.quality.to_quality_factor2();
     let area_quality = video_settings.quality.to_quality_factor1();
     const THRESHOLD: f32 = 0.000001;
     const DIST_FACTOR: f32 = 0.00001;
-    const MIASMA_TARGET_SPRITE_COUNT: usize = 3;
+    let target_sprite_count: usize = if is_very_low { 1 } else { 3 };
     let mut rng = random_seed::rng();
     let dt = time.delta_secs();
 
@@ -167,13 +168,13 @@ pub(crate) fn spawn_miasma(
         let player_dst2 = player_pos.distance2(&miasma_sprite.base_position);
 
         let vis = vf.visibility_field[bpos.ndidx()] + DIST_FACTOR / player_dst2;
-        let target_f =
-            (f32::cbrt(*pressure) / 3.1 + 0.1).min(1.0) * MIASMA_TARGET_SPRITE_COUNT as f32;
+        let target_f = (f32::cbrt(*pressure) / 3.1 + 0.1).min(1.0) * target_sprite_count as f32;
         let target_count = (target_f * count_quality).ceil() as usize;
 
         let pos_count = count.entry(bpos).or_default();
 
-        if vis < THRESHOLD || *pos_count > target_count * 3 {
+        let max_per_cell = if is_very_low { 1 } else { target_count * 3 };
+        if vis < THRESHOLD || *pos_count > max_per_cell {
             miasma_sprite.despawn = true;
         } else {
             *pos_count += 1;
@@ -219,7 +220,7 @@ pub(crate) fn spawn_miasma(
         }
         let target9_f = (miasma.pressure_field[bpos.ndidx()] / 1.1 + 0.1).min(1.0)
             * 9.0
-            * MIASMA_TARGET_SPRITE_COUNT as f32;
+            * target_sprite_count as f32;
         let target9_count = (target9_f * count_quality).ceil() as usize;
 
         let pos9_count = bpos

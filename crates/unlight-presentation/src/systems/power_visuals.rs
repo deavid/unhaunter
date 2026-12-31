@@ -102,7 +102,7 @@ fn matches_visual_identity(current: &CustomMaterial1, target: &CustomMaterial1) 
         && current.data.padding == target.data.padding
         && current.data.margin == target.data.margin
         && current.data.y_anchor == target.data.y_anchor
-        && current.data.upscale_factor == target.data.upscale_factor
+        && current.data.upscale_factor.abs() == target.data.upscale_factor.abs()
 }
 
 fn update_single_visual(

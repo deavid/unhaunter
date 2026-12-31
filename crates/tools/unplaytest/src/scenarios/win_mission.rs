@@ -20,6 +20,7 @@ pub struct WinMissionConfig {
     pub max_secs: f32,
     pub game_bin: PathBuf,
     pub server_bin: PathBuf,
+    pub full_graphics: bool,
 }
 
 enum ClusterHandle {
@@ -101,17 +102,20 @@ async fn start_solo_mission(cfg: &WinMissionConfig) -> Result<(ClusterHandle, Ag
     let agent_port_str = cfg.agent_port.to_string();
     let game_bin_str = cfg.game_bin.to_string_lossy().into_owned();
 
-    let args = vec![
+    let use_low_graphics =
+        !cfg.full_graphics && std::env::var_os("UNPLAYTEST_FULL_GRAPHICS").is_none();
+    let mut args = vec![
         "-a",
         "-s",
         "-screen 0 1280x800x24",
         &game_bin_str,
         "--free-agency-gear",
         "--mute",
-        "--agent-port",
-        &agent_port_str,
-        "--agent-audio-capture",
     ];
+    if use_low_graphics {
+        args.push("--low-graphics");
+    }
+    args.extend(["--agent-port", &agent_port_str, "--agent-audio-capture"]);
     let envs = [
         ("RUST_LOG", "info"),
         ("BEVY_ASSET_ROOT", asset_root.as_str()),

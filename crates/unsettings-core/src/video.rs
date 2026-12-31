@@ -40,6 +40,8 @@ pub enum VideoSettingsValue {
     strum::EnumIter,
 )]
 pub enum VideoQuality {
+    #[strum(to_string = "Very Low")]
+    VeryLow,
     Low,
     Medium,
     #[default]
@@ -52,6 +54,7 @@ impl VideoQuality {
             VideoQuality::High => 1.0,
             VideoQuality::Medium => 0.3,
             VideoQuality::Low => 0.1,
+            VideoQuality::VeryLow => 0.05,
         }
     }
     pub fn to_quality_factor2(&self) -> f32 {
@@ -59,6 +62,7 @@ impl VideoQuality {
             VideoQuality::High => 1.0,
             VideoQuality::Medium => 0.5,
             VideoQuality::Low => 0.25,
+            VideoQuality::VeryLow => 0.1,
         }
     }
     pub fn to_quality_factor1(&self) -> f32 {
@@ -66,6 +70,7 @@ impl VideoQuality {
             VideoQuality::High => 1.0,
             VideoQuality::Medium => 0.707,
             VideoQuality::Low => 0.5,
+            VideoQuality::VeryLow => 0.3,
         }
     }
 }
@@ -128,7 +133,7 @@ impl VideoSettings {
     /// Applies the lowest in-memory graphics quality settings (suitable for
     /// software-rendered captures like Mesa `lavapipe`).
     pub fn apply_low_graphics(&mut self) {
-        self.quality = VideoQuality::Low;
+        self.quality = VideoQuality::VeryLow;
         self.max_upscale_factor = UpscaleFactorChoice::Native;
     }
 }
@@ -181,7 +186,7 @@ mod tests {
 
         settings.apply_low_graphics();
 
-        assert_eq!(settings.quality, VideoQuality::Low);
+        assert_eq!(settings.quality, VideoQuality::VeryLow);
         assert_eq!(settings.max_upscale_factor, UpscaleFactorChoice::Native);
         assert_eq!(settings.window_size, WindowSize::Big);
         assert_eq!(settings.aspect_ratio, AspectRatio::Ar16_10);

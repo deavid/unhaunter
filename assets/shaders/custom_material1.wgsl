@@ -84,8 +84,9 @@ fn fragment(
 
     var color: vec4<f32>;
 
-    if (material.upscale_factor >= 2.0) {
-        // For upscaled textures, we use simple bilinear filtering
+    if (material.upscale_factor >= 2.0 || material.upscale_factor < 0.0) {
+        // Fast single-sample path for upscaled textures and VeryLow (negative sign-bit sentinel).
+        // Native (+1.0) on Medium/High stays on the pixel-perfect 4-tap path below.
         color = textureSample(base_color_texture, base_color_sampler, sprite_uv);
     } else {
         // -->> (Pixel perfect): This uses a neares neighbor that attempts to mitigate moiré effect by antialiasing sub-pixel movements.
@@ -144,6 +145,10 @@ fn fragment(
         // <<--
     }
 
+
+    if (color.a < 0.005) {
+        discard;
+    }
 
     // Gamma correction based on location within the sprite for gradient effect
     let gamma_tl = material.gtl;
