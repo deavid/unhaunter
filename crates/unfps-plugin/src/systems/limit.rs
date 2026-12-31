@@ -81,16 +81,19 @@ fn fps_limiter(
     }
 
     let target_fps = fps_limit.0;
-    if target_fps <= 0.0 {
+    let target_frame_time = if target_fps.is_finite() && target_fps > 0.0 {
+        std::time::Duration::try_from_secs_f32(1.0 / target_fps).ok()
+    } else {
+        None
+    };
+    let Some(target_frame_time) = target_frame_time else {
         last_frame_end.0 = Instant::now();
         remaining_res.0 = 0.0;
         usage_res.0 = 0.0;
         LIMIT_REMAINING.tx(0.0);
         LIMIT_USAGE.tx(0.0);
         return;
-    }
-
-    let target_frame_time = std::time::Duration::from_secs_f32(1.0 / target_fps);
+    };
     let elapsed = now.duration_since(last_frame_end.0);
 
     let remaining = target_frame_time.as_secs_f32() - elapsed.as_secs_f32();

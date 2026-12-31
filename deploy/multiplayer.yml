@@ -489,10 +489,10 @@
     - name: Gather service facts for unprocman restart check
       ansible.builtin.service_facts:
 
-    - name: Restart unprocman to pick up updated library
+    - name: Signal unprocman to reload library
       ansible.builtin.systemd:
         name: unprocman
-        state: restarted
+        state: reloaded
       when: "'unprocman.service' in ansible_facts.services and ansible_facts.services['unprocman.service'].state == 'running'"
 
     # --- HMAC Secret Management ---
@@ -666,6 +666,9 @@
           User=unhaunter
           WorkingDirectory={{ install_dir }}
           ExecStart={{ install_dir }}/bin/{{ item.name }}
+          {% if item.name == 'unprocman' %}
+          ExecReload=/bin/kill -HUP $MAINPID
+          {% endif %}
           Restart=always
           RestartSec=5
           # Intentional in production: low expected traffic, high diagnostic value.

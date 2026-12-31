@@ -495,7 +495,14 @@ fn update_mundane_house_oneshots(
     // Emit at most one grounded cue, then enforce the global 12-18s silence gap.
     let emf_compressor_active = mundane_emf
         .as_deref()
-        .and_then(|m| m.sources.iter().find(|s| s.compressor_active).map(|_| true))
+        .and_then(|m| {
+            m.sources
+                .iter()
+                .find(|s| {
+                    s.kind == unbehavior_core::behavior::MundaneEmfSourceKind::CyclingCompressor
+                })
+                .map(|s| s.compressor_active)
+        })
         .unwrap_or(state.fridge_active_cycle);
     let compressor_changed = emf_compressor_active != state.fridge_active_cycle;
     if state.relay_click_timer <= 0.0 || compressor_changed {
@@ -900,6 +907,93 @@ mod tests {
             app.world().resource::<Messages<LocalSoundEvent>>().len(),
             2,
             "expected indoor creak LocalSoundEvent via ActiveViewpoint::RemoteFeed while MainPlayer is InTruck"
+        );
+    }
+
+    #[test]
+    fn fridge_compressor_cycle_tracks_on_off_on_ignoring_non_compressor_sources() {
+        use unaudiospatial_core::events::LocalSoundEvent;
+        use unbehavior_core::behavior::MundaneEmfSourceKind;
+        use unboard_core::resources::mundane_emf::MundaneEmfSource;
+        use unspatial_core::viewpoint::ViewMode;
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()));
+        app.init_resource::<MundaneHouseAudioState>();
+        app.init_resource::<RoomTopology>();
+        app.add_message::<LocalSoundEvent>();
+        app.insert_resource(ActiveViewpoint {
+            mode: ViewMode::LocalPlayer,
+            entity: None,
+            position: Position::new_i64(8, 8, 0),
+            direction: Direction::new_right(),
+            generation: 1,
+            rf_loss: 0.0,
+        });
+        app.world_mut()
+            .resource_mut::<RoomTopology>()
+            .room_tiles
+            .insert(BoardPosition { x: 8, y: 8, z: 0 }, "Kitchen".to_string());
+        app.world_mut().spawn((
+            MainPlayer,
+            Position::new_i64(8, 8, 0),
+            Direction::new_right(),
+        ));
+
+        let mut emf = MundaneEmfSources::default();
+        emf.sources.push(MundaneEmfSource::new(
+            Entity::from_bits(1),
+            Position::new_i64(2, 2, 0),
+            MundaneEmfSourceKind::BreakerPanel,
+        ));
+        emf.sources.push(MundaneEmfSource::new(
+            Entity::from_bits(2),
+            Position::new_i64(9, 8, 0),
+            MundaneEmfSourceKind::CyclingCompressor,
+        ));
+        app.insert_resource(emf);
+        app.add_systems(Update, update_mundane_house_oneshots);
+
+        {
+            let mut st = app.world_mut().resource_mut::<MundaneHouseAudioState>();
+            st.fridge_active_cycle = false;
+            st.global_silence_cooldown = 0.0;
+            st.relay_click_timer = 999.0;
+            st.creak_timer = 999.0;
+            st.pipe_timer = 999.0;
+            st.window_timer = 999.0;
+        }
+
+        // Transition false -> true.
+        app.update();
+        assert!(
+            app.world()
+                .resource::<MundaneHouseAudioState>()
+                .fridge_active_cycle
+        );
+
+        // Transition true -> false while BreakerPanel stays true.
+        app.world_mut().resource_mut::<MundaneEmfSources>().sources[1].compressor_active = false;
+        app.world_mut()
+            .resource_mut::<MundaneHouseAudioState>()
+            .global_silence_cooldown = 0.0;
+        app.update();
+        assert!(
+            !app.world()
+                .resource::<MundaneHouseAudioState>()
+                .fridge_active_cycle
+        );
+
+        // Transition false -> true again.
+        app.world_mut().resource_mut::<MundaneEmfSources>().sources[1].compressor_active = true;
+        app.world_mut()
+            .resource_mut::<MundaneHouseAudioState>()
+            .global_silence_cooldown = 0.0;
+        app.update();
+        assert!(
+            app.world()
+                .resource::<MundaneHouseAudioState>()
+                .fridge_active_cycle
         );
     }
 }

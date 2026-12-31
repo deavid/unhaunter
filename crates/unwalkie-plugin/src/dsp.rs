@@ -145,7 +145,7 @@ fn dot_product(a: &[f32], b: &[f32]) -> f32 {
 
 /// Configuration for [`WalkieRadioDspNode`].
 #[derive(Debug, Component, Clone, PartialEq)]
-pub struct WalkieRadioDspConfig {
+pub(crate) struct WalkieRadioDspConfig {
     /// Channel count (1 = mono, 2 = stereo).
     pub channels: NonZeroChannelCount,
 }
@@ -160,7 +160,7 @@ impl Default for WalkieRadioDspConfig {
 
 /// Real-time radio link DSP node attached to walkie voice playback.
 #[derive(Diff, Patch, Debug, Clone, Component)]
-pub struct WalkieRadioDspNode {
+pub(crate) struct WalkieRadioDspNode {
     /// `1.0` when local player has `InTruck` (Van base-station transceiver), `0.0` in the field.
     pub console_mix: f32,
     /// `0.0` (clear) .. `1.0` (severe Hunt EMI / RF chord loss / storm surge).
@@ -181,7 +181,7 @@ impl Default for WalkieRadioDspNode {
 
 impl WalkieRadioDspNode {
     /// Creates a new [`WalkieRadioDspNode`] with parameters clamped to `[0.0, 1.0]`.
-    pub fn new(console_mix: f32, interference: f32, carrier_gate: f32) -> Self {
+    pub(crate) fn new(console_mix: f32, interference: f32, carrier_gate: f32) -> Self {
         Self {
             console_mix: clamp_unit(console_mix, 0.0),
             interference: clamp_unit(interference, 0.0),
@@ -391,7 +391,7 @@ impl AudioNode for WalkieRadioDspNode {
 }
 
 /// Zero-allocation realtime processor for [`WalkieRadioDspNode`].
-pub struct WalkieRadioDspProcessor {
+pub(crate) struct WalkieRadioDspProcessor {
     params: WalkieRadioDspNode,
     sample_rate: f32,
     channel_count: usize,
@@ -416,6 +416,10 @@ pub struct WalkieRadioDspProcessor {
     // Pre-clip 4-pole High-Pass
     hp1: BiquadState,
     hp2: BiquadState,
+    hp1_fc_cached: f32,
+    hp2_fc_cached: f32,
+    hp1_coeffs: (f32, f32, f32, f32, f32),
+    hp2_coeffs: (f32, f32, f32, f32, f32),
 
     // Stage 3: Pre-clip auto-leveling lookahead limiter (`alimiter=limit=0.063`)
     lim1: LookaheadLimiter,
@@ -429,6 +433,11 @@ pub struct WalkieRadioDspProcessor {
     // Stage 5: 4-pole Speaker Low-Pass
     lp1: BiquadState,
     lp2: BiquadState,
+    lp1_fc_cached: f32,
+    lp2_fc_cached: f32,
+    lp1_coeffs: (f32, f32, f32, f32, f32),
+    lp2_coeffs: (f32, f32, f32, f32, f32),
+    coeffs_sr_cached: f32,
 
     // Stage 6: Decimated (~12 kHz) post-speaker `reverb-clap-room-2.wav` FIR convolver
     ir_decim_factor: usize,
@@ -450,7 +459,7 @@ pub struct WalkieRadioDspProcessor {
 
 impl WalkieRadioDspProcessor {
     /// Constructs a new processor with fixed-size state and no runtime audio-thread allocations.
-    pub fn new(params: WalkieRadioDspNode, sample_rate: f32, channel_count: usize) -> Self {
+    pub(crate) fn new(params: WalkieRadioDspNode, sample_rate: f32, channel_count: usize) -> Self {
         let clean_sr = if sample_rate.is_finite() && sample_rate >= 8000.0 {
             sample_rate
         } else {
@@ -479,6 +488,10 @@ impl WalkieRadioDspProcessor {
             crackle_env: 0.0,
             hp1: BiquadState::default(),
             hp2: BiquadState::default(),
+            hp1_fc_cached: -1.0,
+            hp2_fc_cached: -1.0,
+            hp1_coeffs: (1.0, 0.0, 0.0, 0.0, 0.0),
+            hp2_coeffs: (1.0, 0.0, 0.0, 0.0, 0.0),
             lim1: LookaheadLimiter::default(),
             os_up1: BiquadState::default(),
             os_up2: BiquadState::default(),
@@ -486,6 +499,11 @@ impl WalkieRadioDspProcessor {
             os_dn2: BiquadState::default(),
             lp1: BiquadState::default(),
             lp2: BiquadState::default(),
+            lp1_fc_cached: -1.0,
+            lp2_fc_cached: -1.0,
+            lp1_coeffs: (1.0, 0.0, 0.0, 0.0, 0.0),
+            lp2_coeffs: (1.0, 0.0, 0.0, 0.0, 0.0),
+            coeffs_sr_cached: -1.0,
             ir_decim_factor,
             ir_dec_lp: BiquadState::default(),
             ir_rec_lp1: BiquadState::default(),
@@ -502,7 +520,8 @@ impl WalkieRadioDspProcessor {
     }
 
     /// Updates target parameters directly (primarily for unit tests).
-    pub fn set_params(&mut self, console_mix: f32, interference: f32, carrier_gate: f32) {
+    #[cfg(test)]
+    pub(crate) fn set_params(&mut self, console_mix: f32, interference: f32, carrier_gate: f32) {
         self.params.console_mix = clamp_unit(console_mix, 0.0);
         self.params.interference = clamp_unit(interference, 0.0);
         self.params.carrier_gate = clamp_unit(carrier_gate, 1.0);
@@ -565,7 +584,13 @@ impl WalkieRadioDspProcessor {
     }
 
     /// Processes a single stereo/mono frame slice in-place without allocating.
-    pub fn process_frames(&mut self, inputs: &[&[f32]], outputs: &mut [&mut [f32]], frames: usize) {
+    #[cfg(test)]
+    pub(crate) fn process_frames(
+        &mut self,
+        inputs: &[&[f32]],
+        outputs: &mut [&mut [f32]],
+        frames: usize,
+    ) {
         self.process_inner(SilenceMask::NONE_SILENT, inputs, outputs, frames);
     }
 
@@ -631,6 +656,14 @@ impl WalkieRadioDspProcessor {
             .min(nyquist_cap);
         let (ir_b0, ir_b1, ir_b2, ir_a1, ir_a2) = rbj_lowpass(ir_cutoff, sr);
         let inv_decim = 1.0 / (self.ir_decim_factor as f32);
+        let final_lp_alpha = 1.0 - (-std::f32::consts::TAU * 2000.0 / sr).exp();
+        if (sr - self.coeffs_sr_cached).abs() > 1e-3 {
+            self.hp1_fc_cached = -1.0;
+            self.hp2_fc_cached = -1.0;
+            self.lp1_fc_cached = -1.0;
+            self.lp2_fc_cached = -1.0;
+            self.coeffs_sr_cached = sr;
+        }
 
         let mut max_abs_out = 0.0_f32;
 
@@ -712,8 +745,16 @@ impl WalkieRadioDspProcessor {
             // Stage 2: Pre-clip 4-pole RBJ Butterworth High-Pass (`600 + 700 Hz` field; `440 + 510 Hz` Van).
             let hp1_fc = lerp(lerp(600.0, 740.0, i), 440.0, c).clamp(20.0, nyquist_cap - 100.0);
             let hp2_fc = lerp(lerp(700.0, 840.0, i), 510.0, c).clamp(20.0, nyquist_cap - 100.0);
-            let (hp1_b0, hp1_b1, hp1_b2, hp1_a1, hp1_a2) = rbj_highpass(hp1_fc, sr);
-            let (hp2_b0, hp2_b1, hp2_b2, hp2_a1, hp2_a2) = rbj_highpass(hp2_fc, sr);
+            if (hp1_fc - self.hp1_fc_cached).abs() > 0.05 {
+                self.hp1_fc_cached = hp1_fc;
+                self.hp1_coeffs = rbj_highpass(hp1_fc, sr);
+            }
+            if (hp2_fc - self.hp2_fc_cached).abs() > 0.05 {
+                self.hp2_fc_cached = hp2_fc;
+                self.hp2_coeffs = rbj_highpass(hp2_fc, sr);
+            }
+            let (hp1_b0, hp1_b1, hp1_b2, hp1_a1, hp1_a2) = self.hp1_coeffs;
+            let (hp2_b0, hp2_b1, hp2_b2, hp2_a1, hp2_a2) = self.hp2_coeffs;
 
             let y_hp1 = self.hp1.process(x, hp1_b0, hp1_b1, hp1_b2, hp1_a1, hp1_a2);
             let y_hp = self
@@ -782,8 +823,16 @@ impl WalkieRadioDspProcessor {
                 .clamp(hp2_fc.max(hp1_fc) + 80.0, nyquist_cap);
             let lp2_fc = lerp(lerp(1500.0, 1180.0, i), 2100.0, c)
                 .clamp(hp2_fc.max(hp1_fc) + 80.0, nyquist_cap);
-            let (lp1_b0, lp1_b1, lp1_b2, lp1_a1, lp1_a2) = rbj_lowpass(lp1_fc, sr);
-            let (lp2_b0, lp2_b1, lp2_b2, lp2_a1, lp2_a2) = rbj_lowpass(lp2_fc, sr);
+            if (lp1_fc - self.lp1_fc_cached).abs() > 0.05 {
+                self.lp1_fc_cached = lp1_fc;
+                self.lp1_coeffs = rbj_lowpass(lp1_fc, sr);
+            }
+            if (lp2_fc - self.lp2_fc_cached).abs() > 0.05 {
+                self.lp2_fc_cached = lp2_fc;
+                self.lp2_coeffs = rbj_lowpass(lp2_fc, sr);
+            }
+            let (lp1_b0, lp1_b1, lp1_b2, lp1_a1, lp1_a2) = self.lp1_coeffs;
+            let (lp2_b0, lp2_b1, lp2_b2, lp2_a1, lp2_a2) = self.lp2_coeffs;
 
             let y_lp1 = self
                 .lp1
@@ -849,7 +898,6 @@ impl WalkieRadioDspProcessor {
             let y_lim = self.lim2.process(y_ir, lim2_thresh, 0.90, lim_att, lim_rel) * out_trim;
 
             // Stage 8: Gentle 1-pole 2 kHz low-pass to roll off harsh upper frequencies.
-            let final_lp_alpha = 1.0 - (-std::f32::consts::TAU * 2000.0 / self.sample_rate).exp();
             let y_in = if y_lim.is_finite() { y_lim } else { 0.0 };
             self.final_lp_state += final_lp_alpha * (y_in - self.final_lp_state);
             if self.final_lp_state.abs() < 1e-18 {

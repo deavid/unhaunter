@@ -18,7 +18,7 @@ const FONT_SIZE_PX: f32 = 11.0;
 
 /// Live linear gain meters written every frame by `weather_bus` and `mundane_house`.
 #[derive(Resource, Debug, Clone, Default)]
-pub struct WeatherAudioDebugMeters {
+pub(crate) struct WeatherAudioDebugMeters {
     // 9 ExteriorWeatherPool stems
     pub ambient_clean: f32,
     pub wind_steady: f32,
@@ -101,7 +101,7 @@ struct DebugMixerBarFill(MixerTrack);
 struct DebugMixerDbText(MixerTrack);
 
 /// Converts a linear gain multiplier to `(dB, bar_fraction)` mapped over `[-80.0, 0.0] dB`.
-pub fn linear_to_db_and_frac(linear: f32) -> (f32, f32) {
+pub(crate) fn linear_to_db_and_frac(linear: f32) -> (f32, f32) {
     if !linear.is_finite() || linear <= 1e-5 {
         return (f32::NEG_INFINITY, 0.0);
     }

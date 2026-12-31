@@ -540,8 +540,18 @@ fn app_build_inner_with_mode(
     }
 
     if let Some(fps) = max_fps {
-        info!("Frame-rate cap set to {fps} via --max-fps (0 = uncapped).");
-        app.insert_resource(unfps_plugin::resources::FpsLimit(fps.max(0.0)));
+        if fps == 0.0 {
+            info!("Frame-rate cap disabled via --max-fps 0 (uncapped).");
+            app.insert_resource(unfps_plugin::resources::FpsLimit(0.0));
+        } else if fps.is_finite()
+            && fps > 0.0
+            && std::time::Duration::try_from_secs_f32(1.0 / fps).is_ok()
+        {
+            info!("Frame-rate cap set to {fps} via --max-fps (0 = uncapped).");
+            app.insert_resource(unfps_plugin::resources::FpsLimit(fps));
+        } else {
+            warn!("Ignoring invalid --max-fps value {fps}; keeping default cap.");
+        }
     }
 
     if !embedded {

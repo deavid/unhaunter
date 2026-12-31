@@ -8,7 +8,7 @@ use unprofile_core::store::{PlayerProfileStore, ProfileRecoveryNotice, ProfileSt
 use web_time::{SystemTime, UNIX_EPOCH};
 
 /// Canonical RON serializer matching `0.3.x` `bevy-persistent` (`RonPrettyWithStructNames`).
-pub fn serialize_profile_ron(data: &PlayerProfileData) -> Result<String, String> {
+pub(crate) fn serialize_profile_ron(data: &PlayerProfileData) -> Result<String, String> {
     ron::ser::to_string_pretty(data, PrettyConfig::new().struct_names(true))
         .map_err(|e| format!("Failed to serialize PlayerProfileData as RON: {e}"))
 }
@@ -79,7 +79,7 @@ fn native_config_base_dir() -> PathBuf {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub fn native_profile_path(base_config_dir: &Path, channel: ProfileChannel) -> PathBuf {
+pub(crate) fn native_profile_path(base_config_dir: &Path, channel: ProfileChannel) -> PathBuf {
     match channel {
         ProfileChannel::Stable => base_config_dir.join("player_profile.ron"),
         ProfileChannel::Beta => base_config_dir.join("beta").join("player_profile.ron"),
@@ -151,13 +151,13 @@ fn atomic_write_native(primary: &Path, ron_str: &str) -> Result<(), String> {
 /// Native filesystem backend with `tmp + sync_all + .prev.ron rotate + rename`.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
-pub struct NativeProfileBackend {
+pub(crate) struct NativeProfileBackend {
     primary_path: PathBuf,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl NativeProfileBackend {
-    pub fn new(primary_path: PathBuf) -> Self {
+    pub(crate) fn new(primary_path: PathBuf) -> Self {
         Self { primary_path }
     }
 }
@@ -217,7 +217,7 @@ fn read_native_peer_candidates(
 /// one-time `.v{N}.bak.ron` pre-downgrade backup, non-destructive `.corrupt-<ts>.ron` quarantine,
 /// and `.prev.ron` auto-rollback with zero panics.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn load_native_profile_store(
+pub(crate) fn load_native_profile_store(
     base_config_dir: &Path,
     channel: ProfileChannel,
 ) -> (PlayerProfileStore, Option<ProfileRecoveryNotice>) {
@@ -225,7 +225,7 @@ pub fn load_native_profile_store(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub fn load_native_profile_store_for_version(
+pub(crate) fn load_native_profile_store_for_version(
     base_config_dir: &Path,
     channel: ProfileChannel,
     my_version_str: &str,
@@ -427,13 +427,13 @@ fn recover_native_corrupt(
 
 #[cfg(target_arch = "wasm32")]
 #[derive(Debug)]
-pub struct WasmLocalStorageBackend {
+pub(crate) struct WasmLocalStorageBackend {
     channel: ProfileChannel,
 }
 
 #[cfg(target_arch = "wasm32")]
 impl WasmLocalStorageBackend {
-    pub fn new(channel: ProfileChannel) -> Self {
+    pub(crate) fn new(channel: ProfileChannel) -> Self {
         Self { channel }
     }
 }
@@ -652,7 +652,7 @@ fn recover_wasm_corrupt(
 }
 
 /// Loads the active platform's `PlayerProfileStore` for the resolved `ProfileChannel`.
-pub fn load_player_profile_store() -> (PlayerProfileStore, Option<ProfileRecoveryNotice>) {
+pub(crate) fn load_player_profile_store() -> (PlayerProfileStore, Option<ProfileRecoveryNotice>) {
     let channel = ProfileChannel::current();
     #[cfg(not(target_arch = "wasm32"))]
     {

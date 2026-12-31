@@ -4,7 +4,7 @@
 //! rattles, appliance clicks, per-floor refrigerator hum) and the unified Spec 21 v3
 //! `ExteriorMasterBus` 4-tap weather audio, binaural portals, and 3D azimuthal thunder.
 
-pub mod debug_mixer_hud;
+pub(crate) mod debug_mixer_hud;
 pub(crate) mod mundane_house;
 pub mod plugin;
 pub(crate) mod weather_bus;

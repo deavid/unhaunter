@@ -35,7 +35,7 @@ pub(crate) const WALKIE_PEAK_CUTOFF_THRESHOLD: f32 = 0.85;
 pub(crate) const WALKIE_CARRIER_GATE_THRESHOLD: f32 = 0.20;
 /// Clean hook/input resource for Spec 21 lightning/grid-surge transients (`0.0..=0.45`).
 #[derive(Resource, Debug, Default, Clone, Copy)]
-pub struct WalkieStormSurge {
+pub(crate) struct WalkieStormSurge {
     pub intensity: f32,
 }
 /// Floor intensity applied when `UNHAUNTER_TEST_FORCE_HIGH_AGITATION=1` is set.

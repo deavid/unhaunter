@@ -11,7 +11,7 @@ use unwalkie_core::events::walkie_types::WalkieTalkingEvent;
 /// Dedicated audio pool for walkie-talkie voice playback so `bevy_seedling`
 /// always routes `WalkieSoundState::Talking` through [`WalkieRadioDspNode`].
 #[derive(PoolLabel, Debug, Clone, PartialEq, Eq, Hash)]
-pub struct WalkiePool;
+pub(crate) struct WalkiePool;
 
 fn create_walkie_pool(mut commands: Commands) {
     commands.spawn((
